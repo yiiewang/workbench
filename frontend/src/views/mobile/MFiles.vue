@@ -63,6 +63,16 @@ function openFile(name: string) {
 function goParent() {
   if (parentPath.value) router.push({ path: '/m/files', query: { path: parentPath.value } })
 }
+
+// 文件图标配色：按扩展名分组（共享样式见 styles/mobile.css 的 .m-row-icon.ext-*）
+function extCls(name: string): string {
+  const ext = (name.split('.').pop() || '').toLowerCase()
+  if (['go', 'ts', 'js', 'tsx', 'vue', 'py', 'java', 'rs', 'sh'].includes(ext)) return 'ext-code'
+  if (['md', 'txt', 'pdf', 'doc', 'docx'].includes(ext)) return 'ext-doc'
+  if (['json', 'yaml', 'yml', 'toml', 'ini', 'conf'].includes(ext)) return 'ext-conf'
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'ico'].includes(ext)) return 'ext-img'
+  return 'ext-other'
+}
 </script>
 
 <template>
@@ -91,7 +101,7 @@ function goParent() {
         <svg class="m-row-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
       </div>
       <div v-for="f in files" :key="f.name" class="m-list-row" @click="openFile(f.name)">
-        <span class="m-row-icon"><svg viewBox="0 0 16 16"><path d="M3 1h6l5 5v9H3V1z" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M9 1v5h5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></span>
+        <span class="m-row-icon" :class="extCls(f.name)"><svg viewBox="0 0 16 16"><path d="M3 1h6l5 5v9H3V1z" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M9 1v5h5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></span>
         <span class="m-row-name">{{ f.name }}</span>
         <span v-if="f.size" class="m-row-size">{{ formatSize(f.size) }}</span>
       </div>

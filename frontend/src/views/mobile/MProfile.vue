@@ -111,7 +111,7 @@ function doLogout() {
 
 <style scoped>
 .m-profile {
-  padding: 16px;
+  padding: 8px 16px 20px;
   max-width: 640px;
   margin: 0 auto;
   display: flex;
@@ -119,38 +119,42 @@ function doLogout() {
   gap: 12px;
 }
 .m-card {
-  background: var(--bg);
+  background: var(--glass);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 20px;
   padding: 16px;
 }
 .m-user-card {
   display: flex;
   align-items: center;
   gap: 14px;
+  border-radius: 24px;
+  background: linear-gradient(150deg, rgba(124, 92, 255, .3), rgba(255, 77, 157, .14) 62%, rgba(255, 255, 255, .04));
+  border-color: rgba(255, 255, 255, .14);
 }
 .m-avatar {
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  background: var(--accent);
-  color: #fff;
+  width: 54px;
+  height: 54px;
+  border-radius: 18px;
+  background: radial-gradient(circle at 30% 25%, #fff, #b6a8ff 55%, #22d3ee);
+  color: #14101f;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 24px;
-  font-weight: 600;
+  font-size: 21px;
+  font-weight: 700;
   flex-shrink: 0;
 }
 .m-user-meta { min-width: 0; }
-.m-user-name { font-size: 17px; font-weight: 600; color: var(--text); }
-.m-user-org { font-size: 13px; color: var(--text-dim); margin: 3px 0 6px; }
+.m-user-name { font-size: 17px; font-weight: 700; color: #fff; }
+.m-user-org { font-size: 11px; color: rgba(238, 241, 255, .6); margin: 4px 0 7px; }
 .m-role-tag {
   display: inline-block;
-  font-size: 11px;
-  color: var(--text-dim);
-  background: var(--code-bg);
-  border-radius: 3px;
+  font-size: 10.5px;
+  color: #e6dcff;
+  background: rgba(255, 255, 255, .1);
+  border: 1px solid rgba(255, 255, 255, .16);
+  border-radius: 9px;
   padding: 1px 8px;
 }
 
@@ -158,10 +162,10 @@ function doLogout() {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 6px 0;
-  font-size: 13px;
+  padding: 7px 0;
+  font-size: 12.5px;
   color: var(--text-dim);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid rgba(255, 255, 255, .06);
 }
 .m-info-row:last-child { border-bottom: none; }
 .m-info-row b { color: var(--text); font-family: var(--mono, monospace); font-weight: 500; }
@@ -169,50 +173,53 @@ function doLogout() {
 .m-email-actions { margin-top: 8px; }
 .m-email-btn {
   border: 1px solid var(--border);
-  background: var(--bg);
+  background: rgba(255, 255, 255, .05);
   color: var(--accent);
-  border-radius: 8px;
-  font-size: 13px;
-  padding: 6px 14px;
+  border-radius: 12px;
+  font-size: 12px;
+  padding: 7px 14px;
   cursor: pointer;
 }
-.m-email-btn.is-primary { background: var(--accent); color: #fff; }
+.m-email-btn.is-primary { background: var(--grad); color: #fff; border-color: transparent; }
 .m-email-edit { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
 .m-email-input {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
+  border: 1px solid rgba(124, 92, 255, .35);
+  border-radius: 12px;
+  background: rgba(16, 18, 30, .78);
   color: var(--text);
   font-size: 14px;
-  padding: 8px 10px;
+  padding: 9px 12px;
+  outline: none;
 }
+.m-email-input:focus { border-color: rgba(124, 92, 255, .7); }
 .m-email-edit-btns { display: flex; gap: 8px; justify-content: flex-end; }
 
-.m-section-title { font-size: 12px; color: var(--text-dim); margin-bottom: 8px; }
+.m-section-title { font-size: 11.5px; color: var(--text-muted); margin-bottom: 8px; }
 .m-org-item {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px 12px;
+  padding: 11px 13px;
   border: 1px solid var(--border);
-  border-radius: 8px;
-  font-size: 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, .04);
+  font-size: 13px;
   color: var(--text);
   margin-bottom: 8px;
   cursor: pointer;
 }
-.m-org-item.active { border-color: var(--accent); color: var(--accent); }
+.m-org-item.active { border-color: rgba(124, 92, 255, .55); color: #c9bcff; background: rgba(124, 92, 255, .16); }
 .m-org-check { font-weight: 700; }
 
 .m-logout {
   margin-top: 8px;
-  border: 1px solid #fde8ea;
-  background: #fff;
-  color: #cf222e;
-  border-radius: 12px;
-  font-size: 15px;
-  padding: 12px;
+  border: 1px solid rgba(255, 77, 157, .22);
+  background: rgba(255, 77, 157, .07);
+  color: #ff9db6;
+  border-radius: 16px;
+  font-size: 13px;
+  padding: 13px;
   cursor: pointer;
 }
-.m-logout:active { background: #fde8ea; }
+.m-logout:active { background: rgba(255, 77, 157, .16); }
 </style>

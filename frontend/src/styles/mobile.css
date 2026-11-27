@@ -1,5 +1,44 @@
-/* 移动端视图公共样式：views/mobile/* 各页面共用（页面容器/顶栏/列表行/空态），
+/* 移动端视图公共样式：views/mobile/* 各页面共用（主题令牌/页面容器/顶栏/列表行/空态），
    各页 scoped 样式只保留差异化部分。 */
+
+/* iOS 软键盘适配：输入控件字号 < 16px 时 Safari 聚焦会自动放大整页，
+   与键盘弹起叠加就表现为页面被顶偏、底部导航悬空、中间留白。
+   统一提到 16px；@supports 仅在 iOS(WebKit 触摸设备) 命中，桌面与安卓不受影响。 */
+@supports (-webkit-touch-callout: none) {
+  .m-app input:not([type='checkbox']):not([type='radio']),
+  .m-app textarea,
+  .m-app select {
+    font-size: 16px !important;
+  }
+}
+
+/* ===== Aurora Glass 主题令牌 =====
+   只在 .m-app 内覆盖全局浅色变量，PC 端完全不受影响；
+   各页沿用 var(--bg)/var(--text)/var(--border) 即可跟随换肤。 */
+.m-app {
+  --bg: #0a0b13;
+  --sidebar-bg: #12141e;
+  --header-bg: #0a0b13;
+  --text: #eef1ff;
+  --text-dim: rgba(238, 241, 255, .56);
+  --text-muted: rgba(238, 241, 255, .3);
+  --hover: rgba(255, 255, 255, .06);
+  --active: rgba(124, 92, 255, .18);
+  --selected: #8b7bff;
+  --accent: #8b7bff;
+  --border: rgba(255, 255, 255, .09);
+  --code-bg: rgba(0, 0, 0, .35);
+  --preview-bg: #0a0b13;
+  --grad: linear-gradient(135deg, #7c5cff, #22d3ee);
+  --glass: rgba(255, 255, 255, .055);
+}
+
+/* 玻璃卡片：列表容器 / 信息卡通用（不带 backdrop-filter，避免长列表在旧机型上掉帧） */
+.m-glass {
+  background: var(--glass);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+}
 
 /* 页面容器：居中限宽 + 全高 flex 列 */
 .m-page {
@@ -18,9 +57,11 @@
   align-items: center;
   gap: 10px;
   padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid rgba(255, 255, 255, .06);
   flex-shrink: 0;
-  background: var(--bg);
+  background: rgba(10, 11, 19, .72);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
   position: sticky;
   top: 0;
   z-index: 5;
@@ -37,7 +78,7 @@
 .m-page-title {
   flex: 1;
   min-width: 0;
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
@@ -45,31 +86,73 @@
   white-space: nowrap;
 }
 
-/* 列表容器与行 */
-.m-list { flex: 1; min-height: 0; overflow-y: auto; }
+/* 列表容器：玻璃卡片 + 内部滚动 */
+.m-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 12px 16px 16px;
+  border-radius: 20px;
+  background: var(--glass);
+  border: 1px solid var(--border);
+  -webkit-overflow-scrolling: touch;
+}
 .m-list-row {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 13px 16px;
-  border-bottom: 1px solid var(--border);
+  padding: 11px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, .06);
   cursor: pointer;
 }
+.m-list-row:last-child { border-bottom: none; }
 .m-list-row:active { background: var(--hover); }
-.m-row-icon { display: flex; width: 18px; height: 18px; color: var(--text-dim); flex-shrink: 0; }
-.m-row-icon.dir { color: var(--dir-color, #dcb67a); }
-.m-row-icon svg { width: 100%; height: 100%; }
+.m-row-icon {
+  display: flex;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #a5eeff;
+  background: rgba(34, 211, 238, .16);
+}
+.m-row-icon.dir { color: #ffb4d4; background: rgba(255, 77, 157, .16); }
+.m-row-icon.ext-code { color: #a5eeff; background: rgba(34, 211, 238, .16); }
+.m-row-icon.ext-doc { color: #c9bcff; background: rgba(124, 92, 255, .2); }
+.m-row-icon.ext-conf { color: #ffd894; background: rgba(255, 176, 32, .18); }
+.m-row-icon.ext-img { color: #ffb4d4; background: rgba(255, 77, 157, .16); }
+.m-row-icon.ext-other { color: var(--text-dim); background: rgba(255, 255, 255, .07); }
+.m-row-icon svg { width: 16px; height: 16px; }
 .m-row-name {
   flex: 1;
   min-width: 0;
-  font-size: 15px;
+  font-size: 14px;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.m-row-size { flex-shrink: 0; font-size: 12px; color: var(--text-muted); }
-.m-row-arrow { width: 16px; height: 16px; color: var(--text-muted); flex-shrink: 0; }
+.m-row-size { flex-shrink: 0; font-size: 11px; color: var(--text-muted); }
+.m-row-arrow { width: 15px; height: 15px; color: var(--text-muted); flex-shrink: 0; }
+
+/* 胶囊标签 */
+.m-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 11px;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, .04);
+  white-space: nowrap;
+}
+.m-pill.cool { color: #cdf3ff; border-color: rgba(34, 211, 238, .35); background: rgba(34, 211, 238, .12); }
+.m-pill.hot { color: #ffd9ea; border-color: rgba(255, 77, 157, .35); background: rgba(255, 77, 157, .12); }
 
 /* 空态/错误态 */
 .m-page-empty {
@@ -78,4 +161,4 @@
   font-size: 13px;
   color: var(--text-muted);
 }
-.m-page-empty.is-error { color: #cf222e; }
+.m-page-empty.is-error { color: #ff8095; }

@@ -49,6 +49,18 @@ const groups = computed(() => {
   ]
 })
 
+// 概览进度：已完成占比（圆环 r=34，周长 2πr ≈ 213.6）
+const counts = computed(() => {
+  const c = { progress: 0, todo: 0, done: 0 }
+  for (const t of tasks.value) {
+    if (t.status === 'progress' || t.status === 'todo' || t.status === 'done') c[t.status]++
+  }
+  return c
+})
+const total = computed(() => tasks.value.length)
+const donePct = computed(() => total.value ? Math.round((counts.value.done / total.value) * 100) : 0)
+const ringOffset = computed(() => (213.6 * (1 - donePct.value / 100)).toFixed(1))
+
 const priorityLabel: Record<string, string> = { high: '高', medium: '中', low: '低' }
 
 // 轻编辑：状态切换（乐观锁 PATCH，失败回滚；409 冲突重拉后提示）
@@ -109,6 +121,31 @@ function openFile(path: string) {
   </header>
 
   <div class="mt-body">
+    <!-- 概览：完成度圆环 + 三状态计数 -->
+    <div v-if="!loading && !loadError && tasks.length" class="mt-summary">
+      <div class="mt-ring">
+        <svg viewBox="0 0 84 84" width="84" height="84">
+          <defs>
+            <linearGradient id="mtRingGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#7c5cff" />
+              <stop offset="100%" stop-color="#22d3ee" />
+            </linearGradient>
+          </defs>
+          <circle cx="42" cy="42" r="34" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="8" />
+          <circle
+            cx="42" cy="42" r="34" fill="none" stroke="url(#mtRingGrad)" stroke-width="8"
+            stroke-linecap="round" stroke-dasharray="213.6" :stroke-dashoffset="ringOffset"
+          />
+        </svg>
+        <div class="mt-ring-num"><b>{{ donePct }}%</b><span>已完成</span></div>
+      </div>
+      <div class="mt-sum-meta">
+        <div class="mt-sum-line"><i style="background:#ff9a3c"></i>进行中<b>{{ counts.progress }}</b></div>
+        <div class="mt-sum-line"><i style="background:#8f93a8"></i>待办<b>{{ counts.todo }}</b></div>
+        <div class="mt-sum-line"><i style="background:#1fbf9a"></i>已完成<b>{{ counts.done }}</b></div>
+      </div>
+    </div>
+
     <div v-if="loading" class="m-page-empty">加载中…</div>
     <div v-else-if="loadError" class="m-page-empty is-error">{{ loadError }}</div>
     <div v-else-if="!tasks.length" class="m-page-empty">暂无任务，去 PC 端创建吧</div>
@@ -172,8 +209,43 @@ function openFile(path: string) {
 </template>
 <style scoped>
 
-.mt-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px; }
-.is-error { color: #cf222e; }
+.mt-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px 20px; }
+.is-error { color: #ff8095; }
+
+/* 概览卡：完成度圆环 + 三状态计数 */
+.mt-summary {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+  margin-bottom: 16px;
+  border-radius: 22px;
+  background: var(--glass);
+  border: 1px solid var(--border);
+}
+.mt-ring { position: relative; width: 84px; height: 84px; flex-shrink: 0; }
+.mt-ring svg { transform: rotate(-90deg); }
+.mt-ring-num {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+}
+.mt-ring-num b { font-size: 19px; font-weight: 700; color: var(--text); }
+.mt-ring-num span { font-size: 9px; color: var(--text-muted); }
+.mt-sum-meta { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+.mt-sum-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.mt-sum-line i { width: 7px; height: 7px; border-radius: 50%; }
+.mt-sum-line b { margin-left: auto; font-size: 12.5px; color: var(--text); font-weight: 600; }
 
 .mt-refresh {
   display: flex;
@@ -197,7 +269,7 @@ function openFile(path: string) {
 .mt-count {
   font-size: 11px;
   font-weight: 400;
-  background: var(--code-bg);
+  background: rgba(255, 255, 255, .07);
   border-radius: 9px;
   padding: 0 7px;
   color: var(--text-dim);
@@ -207,10 +279,10 @@ function openFile(path: string) {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px;
+  padding: 12px 14px;
   border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg);
+  border-radius: 16px;
+  background: var(--glass);
   margin-bottom: 8px;
   cursor: pointer;
 }
@@ -220,7 +292,7 @@ function openFile(path: string) {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  border: 2px solid var(--border);
+  border: 2px solid rgba(255, 255, 255, .22);
   background: none;
   cursor: pointer;
   display: flex;
@@ -229,12 +301,12 @@ function openFile(path: string) {
   flex-shrink: 0;
   color: #fff;
 }
-.mt-check.done { background: #1a7f37; border-color: #1a7f37; }
+.mt-check.done { background: var(--grad); border-color: transparent; }
 .mt-check svg { width: 13px; height: 13px; }
 
 .mt-main { flex: 1; min-width: 0; }
 .mt-name {
-  font-size: 15px;
+  font-size: 14px;
   color: var(--text);
   line-height: 1.4;
   word-break: break-word;
@@ -244,12 +316,20 @@ function openFile(path: string) {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 4px;
-  font-size: 11px;
-  color: var(--text-dim);
+  margin-top: 5px;
+  font-size: 10.5px;
+  color: var(--text-muted);
 }
-.mt-pri { padding: 0 5px; border-radius: 3px; background: var(--code-bg); }
-.mt-pri.high { color: #cf222e; background: #fde8ea; }
+.mt-pri {
+  padding: 1px 7px;
+  border-radius: 8px;
+  color: var(--text-dim);
+  background: rgba(255, 255, 255, .07);
+  border: 1px solid transparent;
+}
+.mt-pri.high { color: #ffb4c2; background: rgba(255, 77, 157, .16); border-color: rgba(255, 77, 157, .3); }
+.mt-pri.medium { color: #ffd894; background: rgba(255, 176, 32, .14); border-color: rgba(255, 176, 32, .26); }
+.mt-pri.low { color: #a9e8d8; background: rgba(31, 191, 154, .14); border-color: rgba(31, 191, 154, .26); }
 .mt-arrow { width: 16px; height: 16px; color: var(--text-muted); flex-shrink: 0; }
 
 /* 详情弹窗内容 */
@@ -257,16 +337,16 @@ function openFile(path: string) {
 .mt-status-btn {
   flex: 1;
   border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .05);
   color: var(--text-dim);
   font-size: 13px;
   padding: 8px 0;
   cursor: pointer;
 }
-.mt-status-btn.active.todo { border-color: #888; color: #555; background: var(--code-bg); }
-.mt-status-btn.active.progress { border-color: #b35900; color: #b35900; background: #fff4e1; }
-.mt-status-btn.active.done { border-color: #1a7f37; color: #1a7f37; background: #dafbe1; }
+.mt-status-btn.active.todo { border-color: rgba(255, 255, 255, .3); color: var(--text); background: rgba(255, 255, 255, .1); }
+.mt-status-btn.active.progress { border-color: rgba(255, 154, 60, .5); color: #ffc98a; background: rgba(255, 154, 60, .14); }
+.mt-status-btn.active.done { border-color: rgba(31, 191, 154, .5); color: #8ce8c8; background: rgba(31, 191, 154, .14); }
 
 .mt-detail-content {
   font-size: 13px;

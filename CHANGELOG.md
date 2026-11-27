@@ -7,6 +7,12 @@
 
 ### Fixed
 
+- **移动端（iOS）聚焦输入框时页面被顶偏、底部导航悬空、中间留白**：iOS 弹键盘只压缩视觉视口（`visualViewport`），布局视口与 `100vh`/`100dvh` 都不变，`.m-app` 仍按整屏高度排版；Safari 又会为露出输入框滚动布局视口，于是整屏外壳被顶飞、内联底部导航停在半空。叠加输入框字号 14px 触发聚焦自动放大，观感就是「整页缩放 + 错位」。改为：
+  - `frontend/src/views/mobile/MobileLayout.vue`：应用壳改 `position: fixed` 脱离文档流，挂载时监听 `visualViewport` 的 `resize`/`scroll`（rAF 合并高频回调），用内联 `height = vv.height`、`top = vv.offsetTop` 把外壳钉在当前可视区；键盘收起自动还原，`vv.scale > 1.05`（双指缩放）不介入，无 `visualViewport` 的老 WebView 回落到 CSS `height: 100%`
+  - `frontend/src/styles/mobile.css`：`@supports (-webkit-touch-callout: none)` 下把 `.m-app` 内 `input`/`textarea`/`select` 字号统一提到 16px，规避 Safari 聚焦自动放大；桌面与安卓样式不受影响
+  - `frontend/index.html`：viewport 补 `viewport-fit=cover`，配合 `.m-tabbar` 已有的 `env(safe-area-inset-bottom)` 与 `.m-app` 的 `env(safe-area-inset-top)` 处理刘海/Home 指示条
+  - 校验：`npx vue-tsc --noEmit`、`npx vite build`
+
 - **编排运行进度在长步骤执行期间停滞在 `running attempt 1/1`（前端看起来不会动态更新）**：进度快照只在「每次尝试开始」和「整层结束」两个时机落库，LLM 步骤跑几分钟期间 `pipeline_runs` 没有任何变化，SSE（1s 轮询比对差异）也就没有新事件可推；同时 attempt 文本借用 `StepResult.Error` 字段，界面上落在「输出 / 错误」区块里，读起来像报错。另外 server 侧的 `progress[]` 与 Runner 的 `results[]` 是两份状态源，下层步骤 attempt 落库时会用 `progress` 覆盖，已完成的节点可能从 ok 回退成 running。改为：
   - `Runner` 持有唯一状态源：步骤进入 running / 重试 / 结束时原地更新 `results` 并立刻回调全量快照（互斥锁保证并发步骤的回调顺序），删除 `OnAttempt` 与 server 侧 `progress[]`
   - `StepResult` 新增 `attempt` / `attempts` / `startedAt`（Unix 毫秒），`error` 只保留真实错误；每次状态迁移都落库——迁移次数是「步骤数 × 尝试次数」，量级很小，不做节流，避免丢掉最后一次 running 或终态前的快照
@@ -71,6 +77,16 @@
 - **AI 对话面板左缘拖拽调宽失效**：消息目录刻度容器 `.ai-toc`（z-index:2，left:0 宽 48px）盖住了拖拽条 `.ai-resizer`（z-index:1，宽 8px），面板中部拖拽条不可点击、仅头尾狭窄区域可触发；将 `.ai-resizer` 提到 z-index:3 恢复整条可拖拽
 
 ### Changed
+
+- **移动端 UI 换肤为「Aurora Glass」**：按已确认的原型重做视觉层，页面逻辑与接口不动（原型留存 `frontend/prototype/mobile-ui.html`）：
+  - 主题令牌：`.m-app` 内覆盖全局浅色变量（`--bg/--text/--border/--accent/--code-bg` 等）为深色极光配色，新增 `--grad`（紫青渐变）与 `--glass`（玻璃底）；`MobileLayout` 增加 `.m-aurora` 光斑背景层，各页沿用原变量即自动跟随，PC 端不受影响
+  - 底部导航：整条改悬浮玻璃胶囊（圆角 24 + 背景模糊），AI 拆出做成居中悬浮球（紫青渐变 + 光晕），其余 4 项左右各 2，安全区用 `margin-bottom: calc(12px + env(safe-area-inset-bottom))`
+  - 首页：问候区 + AI Hero 卡（渐变底 + 光球 + 白色 CTA「开始对话」）+ 功能宫格（文件/待办各占半栏，AI 定时任务整行宽）；移除原纵向大列表
+  - 文件：列表统一圆角玻璃卡（`.m-list`），文件图标按扩展名分组配色（`ext-code/doc/conf/img/other`，新增 `extCls()`），目录独立粉色
+  - AI 对话：顶栏玻璃悬浮、用户气泡改渐变胶囊（`:deep(.ai-bubble.user)` 覆盖全局气泡）、输入区改悬浮玻璃框 + 渐变发送键
+  - 待办：新增完成度圆环概览卡（`donePct`/`ringOffset` 由 `tasks` 派生，含三状态计数），任务卡改玻璃卡，优先级改彩色胶囊（高/中/低三色），详情弹窗状态按钮同步深色
+  - 我的：身份卡改渐变背景 + 圆角方形头像 + 半透明角色胶囊，信息行/组织项/退出按钮改深色玻璃
+  - 校验：`npx vue-tsc --noEmit`、`npx vite build`
 
 - **定时任务详情页「叠加运行」改为「运行视图」**：日志上来之后，原来的叠加模型暴露了四个问题——日志只在 Inspector 里按节点看（一次运行要逐个点节点，时间线断开）、进详情页不会自动跟随正在跑的运行、DAG 走 SSE 而执行记录卡片另走 3s 轮询 `pipeline_runs`（两套实时机制状态会打架）、跑完只有 `stepsSummary`，归档的 `steps[].log` 没有入口。改为：
   - 一次运行 = 一个 `activeRunId` 上下文：DAG 只管步骤状态，新增「运行控制台」按到达顺序把全部步骤日志分块合并（相邻同步骤聚成一块、可按步骤过滤、复制、可折叠、运行中自动跟底、上翻暂停跟随）

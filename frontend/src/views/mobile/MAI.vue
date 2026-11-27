@@ -190,15 +190,20 @@ onMounted(() => {
   align-items: center;
   gap: 8px;
   padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid rgba(255, 255, 255, .06);
   flex-shrink: 0;
+  background: rgba(10, 11, 19, .72);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  position: relative;
+  z-index: 2;
 }
-.mai-title { font-size: 16px; font-weight: 600; color: var(--text); }
+.mai-title { font-size: 17px; font-weight: 700; color: var(--text); }
 .mai-model {
   font-size: 10px;
-  color: var(--text-dim);
-  background: var(--code-bg);
-  border: 1px solid var(--border);
+  color: #cdf3ff;
+  background: rgba(34, 211, 238, .12);
+  border: 1px solid rgba(34, 211, 238, .3);
   border-radius: 9px;
   padding: 1px 8px;
   max-width: 140px;
@@ -344,21 +349,26 @@ onMounted(() => {
 }
 .mai-hello svg { width: 28px; height: 28px; opacity: .5; }
 
-/* 输入区 */
+/* 输入区：悬浮玻璃输入框，底部渐变遮住消息滚动 */
 .mai-input-wrap {
   flex-shrink: 0;
   padding: 8px 12px 10px;
-  border-top: 1px solid var(--border);
-  background: var(--bg);
+  background: linear-gradient(to top, rgba(10, 11, 19, .94) 55%, rgba(10, 11, 19, 0));
 }
 .mai-input {
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 8px 10px 6px;
-  background: var(--bg);
-  transition: border-color .15s;
+  border: 1px solid rgba(124, 92, 255, .35);
+  border-radius: 22px;
+  padding: 10px 12px;
+  background: rgba(16, 18, 30, .78);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  backdrop-filter: blur(22px) saturate(150%);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .45), 0 0 22px rgba(124, 92, 255, .14);
+  transition: border-color .15s, box-shadow .15s;
 }
-.mai-input:focus-within { border-color: var(--accent); }
+.mai-input:focus-within {
+  border-color: rgba(124, 92, 255, .7);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .45), 0 0 26px rgba(124, 92, 255, .28);
+}
 .mai-input-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
 .mai-chip {
   display: inline-flex; align-items: center; gap: 4px;
@@ -424,7 +434,7 @@ onMounted(() => {
 .mai-send {
   border: none;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--grad);
   color: #fff;
   cursor: pointer;
   width: 34px;
@@ -433,8 +443,17 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  box-shadow: 0 8px 20px rgba(124, 92, 255, .45);
 }
 .mai-send svg { width: 16px; height: 16px; }
-.mai-send:disabled { opacity: .35; cursor: default; }
-.mai-send.stop { background: var(--text-dim); }
+.mai-send:disabled { opacity: .35; cursor: default; box-shadow: none; }
+.mai-send.stop { background: rgba(255, 255, 255, .16); box-shadow: none; }
+
+/* 用户气泡：消息气泡样式在全局 ai-chat.css，移动端覆盖成渐变胶囊 */
+.m-ai :deep(.ai-bubble.user) {
+  background: var(--grad);
+  border-radius: 18px 18px 6px 18px;
+  padding: 10px 14px;
+  box-shadow: 0 10px 24px rgba(124, 92, 255, .3);
+}
 </style>

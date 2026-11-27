@@ -16,12 +16,28 @@ export interface PipelineGraphStep {
 export interface PipelineStepResult {
   id: string
   uses: string
-  status: 'ok' | 'failed' | 'skipped'
+  /** pending 只在运行中的快照出现（未执行）；最终结果里未执行的步骤是 skipped */
+  status: 'pending' | 'running' | 'ok' | 'failed' | 'skipped'
   output?: unknown
   error?: string
   /** llm 步的思考过程（非流式 Agent 一轮或多轮拼接） */
   reasoning?: string
   durationMs?: number
+  /** 当前/最后是第几次尝试；attempts 为允许的总次数（retry+1） */
+  attempt?: number
+  attempts?: number
+  /** 本步开始时间（Unix 毫秒）：运行中前端据此本地走秒 */
+  startedAt?: number
+  /** 本步执行日志（CI 风格）：运行中走 SSE log 增量，终态随结果归档 */
+  log?: string
+}
+
+/** 一条步骤日志增量（SSE log 事件） */
+export interface PipelineLogEvent {
+  step: string
+  text: string
+  /** true = 订阅时的历史回放（覆盖该步已有日志，而非追加） */
+  reset?: boolean
 }
 
 export interface PipelineRun {
@@ -55,6 +71,7 @@ export async function getPipelineRun(id: string): Promise<PipelineRun> {
 /**
  * 实时订阅一次编排运行（SSE）：GET /api/pipeline/runs/{id}/stream。
  * 事件：progress → onProgress（整份运行快照，steps 随 DAG 层推进增长）；
+ * log → onLog（步骤日志增量，服务端按 200ms 合批；订阅时先回放已产生的日志）；
  * end → 正常结束（resolve）；error → 抛 Error。服务端还会发 ": keep-alive"
  * 注释行（心跳），解析时忽略。断流（非 end 结束）以 resolve 收场，由调用方
  * 决定是否降级拉取最终详情。
@@ -63,6 +80,7 @@ export async function streamPipelineRun(
   id: string,
   opts: {
     onProgress: (run: PipelineRun) => void
+    onLog?: (ev: PipelineLogEvent) => void
     signal?: AbortSignal
   },
 ): Promise<void> {
@@ -70,6 +88,9 @@ export async function streamPipelineRun(
     events: {
       progress: (run) => {
         opts.onProgress(run as PipelineRun)
+      },
+      log: (ev) => {
+        opts.onLog?.(ev as PipelineLogEvent)
       },
       end: () => true, // 终态：服务端随后关闭连接
       error: (obj) => {

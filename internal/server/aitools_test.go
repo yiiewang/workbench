@@ -103,36 +103,37 @@ func (errWriter) Flush()                      {}
 // 审批协调器：跨请求决定传递、用户归属校验、一次性语义
 func TestApprovalHub(t *testing.T) {
 	var hub aiApprovalHub
+	scope := aiApprovalScope(42, "s1")
 
 	// 正常路径：create → resolve → 等待方收到决定
-	ch := hub.create("call_1", 42)
-	if ok := hub.resolve("call_1", 42, true); !ok {
+	ch := hub.create("call_1", 42, scope, "write_file", true)
+	if _, ok := hub.resolve("call_1", 42, aiApprovalApprove); !ok {
 		t.Fatal("resolve should succeed for owner")
 	}
-	if approved := <-ch; !approved {
-		t.Fatal("expected approved=true")
+	if d := <-ch; d != aiApprovalApprove {
+		t.Fatalf("expected approve decision, got %v", d)
 	}
 	// 一次性：同 id 二次 resolve 失败
-	if ok := hub.resolve("call_1", 42, true); ok {
+	if _, ok := hub.resolve("call_1", 42, aiApprovalApprove); ok {
 		t.Fatal("resolve should fail for consumed id")
 	}
 
 	// 归属校验：他人 resolve 失败，且不消费条目（本人仍可决定）
-	ch2 := hub.create("call_2", 42)
-	if ok := hub.resolve("call_2", 7, true); ok {
+	ch2 := hub.create("call_2", 42, scope, "write_file", true)
+	if _, ok := hub.resolve("call_2", 7, aiApprovalApprove); ok {
 		t.Fatal("resolve should fail for non-owner")
 	}
-	if ok := hub.resolve("call_2", 42, false); !ok {
+	if _, ok := hub.resolve("call_2", 42, aiApprovalDecline); !ok {
 		t.Fatal("owner resolve should succeed after foreign attempt")
 	}
-	if approved := <-ch2; approved {
-		t.Fatal("expected approved=false")
+	if d := <-ch2; d != aiApprovalDecline {
+		t.Fatalf("expected decline decision, got %v", d)
 	}
 
 	// remove 作废后 resolve 失败；等待方不会收到任何值（channel 无数据）
-	ch3 := hub.create("call_3", 42)
+	ch3 := hub.create("call_3", 42, scope, "write_file", true)
 	hub.remove("call_3")
-	if ok := hub.resolve("call_3", 42, true); ok {
+	if _, ok := hub.resolve("call_3", 42, aiApprovalApprove); ok {
 		t.Fatal("resolve should fail after remove")
 	}
 	select {
@@ -202,6 +203,17 @@ func TestReindexToolsRegistered(t *testing.T) {
 	}
 	if !seenFiles || !seenStatus {
 		t.Fatal("reindex tools missing from tools payload")
+	}
+}
+
+// 删除类工具必须逐次确认，不参与「本会话内允许该工具」的放行
+func TestAIToolAlwaysConfirm(t *testing.T) {
+	s := &Server{}
+	if tool := s.aiToolByName("delete_job"); tool == nil || !tool.NeedApproval || !tool.AlwaysConfirm {
+		t.Fatal("delete_job must always confirm")
+	}
+	if tool := s.aiToolByName("write_file"); tool == nil || !tool.NeedApproval || tool.AlwaysConfirm {
+		t.Fatal("write_file should be approved once per session")
 	}
 }
 

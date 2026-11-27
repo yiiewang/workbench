@@ -5,10 +5,10 @@ import { ref, computed, watch, reactive, shallowReactive, type InjectionKey } fr
 import { loggedIn, currentUser } from '../stores/auth'
 import {
   getAIStatus, chatStream, approveAITool, getAIRun,
-  listAISessions, getAISession, createAISession, appendAISessionMessages, deleteAISession,
+  listAISessions, getAISession, createAISession, appendAISessionMessages, deleteAISession, compactAISession, toTraceSteps,
   type ChatMessage, type AISessionSummary, type AiPayloadMessage,
   type MsgStep, type ToolCallView, type AIRun, type AIGateway,
-  type RagHit, type TokenUsage,
+  type RagHit, type TokenUsage, type TraceStep,
 } from '../api/ai'
 import { getFile, createDir, uploadFiles } from '../api/files'
 import { showToast, errMsg, isBinaryExt, extFromPath, copyToClipboard } from '../lib/common'
@@ -51,6 +51,11 @@ interface ChatSession {
   saved: Map<string, string>
   /** regenerate 待提交的截断锚点：删掉该消息之后的旧回复 */
   truncateAfter: string | null
+  /** 长会话压缩摘要与其覆盖的最后一条消息 clientMsgId（空 = 未压缩） */
+  summary: string
+  summaryUpto: string
+  /** 压缩请求进行中：同一会话不并发压缩 */
+  compacting: boolean
 }
 
 interface PendingRun { id: string; key: string; sessionId: string; dbSessionId: number | null }
@@ -139,7 +144,7 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
   }
   // shallowReactive 让会话增删也进响应式依赖，streamingSessions 才能随新会话更新
   const chatSessions = shallowReactive(new Map<string, ChatSession>())
-  function newSession(msgs: ChatMessage[] = [], dbId: number | null = null): ChatSession {
+  function newSession(msgs: ChatMessage[] = [], dbId: number | null = null, summary = '', summaryUpto = ''): ChatSession {
     const list = reactive<ChatMessage[]>(msgs)
     // 历史会话载入时自带 clientMsgId，先记为已落库，避免切回后重发整份消息
     const saved = new Map<string, string>()
@@ -149,7 +154,7 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
       sessionId: newId(), streaming: false, abortCtrl: null, runId: null,
       resumeStopped: false, resumedRunId: null,
       persisting: false, persistQueued: false, lastPersistAt: 0,
-      saved, truncateAfter: null,
+      saved, truncateAfter: null, summary, summaryUpto, compacting: false,
     })
     chatSessions.set(s.key, s)
     return s
@@ -237,6 +242,14 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
   function showMore() {
     visibleCount.value += LOAD_MORE_STEP
   }
+
+  // 当前会话的压缩摘要（空 = 未压缩）；summaryCovered 为被摘要替代的消息条数
+  const sessionSummary = computed(() => current.value?.summary || '')
+  const summaryCovered = computed(() => {
+    const s = current.value
+    if (!s?.summary) return 0
+    return summaryCoverIndex(s.messages, s) + 1
+  })
 
   // 切换当前展示的会话：只换引用，不打断其他会话正在进行的流
   function activate(s: ChatSession) {
@@ -407,6 +420,8 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
     return findByDbId(id) || newSession(
       (detail?.messages || []).filter(m => m?.role && typeof m.content === 'string'),
       detail.id,
+      detail.summary || '',
+      detail.summaryUpto || '',
     )
   }
 
@@ -478,6 +493,8 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
         if (tc && tc.result === undefined) tc.result = d.result
       } else if (e.event === 'rag_hits') {
         if (!live.ragHits?.length && Array.isArray(d.hits)) live.ragHits = d.hits
+      } else if (e.event === 'trace' && Array.isArray(d) && d.length) {
+        live.trace = toTraceSteps(d)
       } else if (e.event === 'usage' && typeof d.total_tokens === 'number') {
         live.usage = {
           promptTokens: Number(d.prompt_tokens) || 0,
@@ -650,7 +667,19 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
     return Math.ceil(chars / 4)
   }
 
-  function buildPayloadHistory(msgs: ChatMessage[]): AiPayloadMessage[] {
+  // 摘要覆盖到第几条（最后一条被摘要纳入的消息下标；-1 = 未覆盖）
+  function summaryCoverIndex(msgs: ChatMessage[], s: ChatSession): number {
+    if (!s.summary || !s.summaryUpto) return -1
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].clientMsgId === s.summaryUpto) return i
+    }
+    return -1
+  }
+
+  // 历史消息 → 上游 payload：已摘要覆盖的消息不再发送；装不下时从最新轮往前装。
+  // uncoveredDrop > 0 表示"被预算裁掉、但摘要没覆盖"的消息存在，调用方据此触发压缩。
+  function buildPayloadHistory(msgs: ChatMessage[], s: ChatSession): { out: AiPayloadMessage[]; uncoveredDrop: number } {
+    const firstSendable = summaryCoverIndex(msgs, s) + 1
     const rounds: ChatMessage[][] = []
     for (const m of msgs) {
       if (m.role === 'user') rounds.push([m])
@@ -663,14 +692,41 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
     let start = rounds.length
     for (let i = rounds.length - 1; i >= 0; i--) {
       const r = rounds[i]
-      const cost = r.reduce((s, m) => s + (m.toolCalls?.length ? 1 + m.toolCalls.length : 1), 0)
-      const roundTokens = r.reduce((s, m) => s + estimateTokens(m), 0)
+      const cost = r.reduce((acc, m) => acc + (m.toolCalls?.length ? 1 + m.toolCalls.length : 1), 0)
+      const roundTokens = r.reduce((acc, m) => acc + estimateTokens(m), 0)
       if (count + cost > HISTORY_BUDGET || tokens + roundTokens > tokenBudget) break
       count += cost
       tokens += roundTokens
       start = i
     }
-    return toPayloadMessages(rounds.slice(start).flat())
+    // 不把已摘要的消息再发一遍：装得下的部分从覆盖水位之后开始
+    const droppedBefore = rounds.slice(0, start).flat().length
+    const tail = rounds.slice(start).flat()
+    const skip = Math.max(0, firstSendable - droppedBefore)
+    return {
+      out: toPayloadMessages(tail.slice(skip)),
+      uncoveredDrop: Math.max(0, droppedBefore - firstSendable),
+    }
+  }
+
+  // 长会话压缩：把"装不下且未摘要"的旧轮次交给后端摘要（摘要随会话存库，按模型调用
+  // 计费但只在超预算时触发）。失败不阻塞本轮提问——退回原有的丢弃最旧轮次。
+  async function compactSessionOnce(s: ChatSession): Promise<boolean> {
+    if (s.dbSessionId == null || s.compacting) return false
+    s.compacting = true
+    try {
+      const r = await compactAISession(s.dbSessionId, {
+        gateway: modelSettings.value.gateway || undefined,
+      })
+      if (!r.compacted) return false
+      s.summary = r.summary
+      s.summaryUpto = r.upto
+      return true
+    } catch {
+      return false
+    } finally {
+      s.compacting = false
+    }
   }
 
   // 上游消息体：历史按 token 预算裁剪 + 引用文件全文并入当前 user 消息
@@ -678,11 +734,20 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
   async function buildStreamPayload(s: ChatSession, userMsg: ChatMessage): Promise<AiPayloadMessage[]> {
     const ctxText = await buildCtxText(userMsg.files || [])
     const history = s.messages.slice(0, -2)
+    let built = buildPayloadHistory(history, s)
+    // 水位消息在本 tab 找不到（例如别的 tab 写入了新消息）时不再触发压缩，
+    // 否则每次提问都会调用一次模型；摘要本身仍照常注入
+    const canCompact = !s.summary || summaryCoverIndex(history, s) >= 0
+    if (built.uncoveredDrop > 0 && canCompact && s.dbSessionId != null) {
+      if (await compactSessionOnce(s)) built = buildPayloadHistory(history, s)
+    }
     const question = ctxText
       ? `【引用文件内容】\n${ctxText}\n【引用文件结束】\n\n我的问题：${userMsg.content}`
       : userMsg.content
     return [
-      ...buildPayloadHistory(history),
+      // 摘要放在最前：它替代的是被裁掉的旧轮次，必须在同一位置
+      ...(s.summary ? [{ role: 'system' as const, content: `【此前对话摘要】\n${s.summary}\n【摘要结束】` }] : []),
+      ...built.out,
       { role: 'user', content: question },
     ]
   }
@@ -704,6 +769,9 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
       onUsage: (u: TokenUsage) => {
         live.usage = u
       },
+      onTrace: (steps: TraceStep[]) => {
+        live.trace = steps
+      },
       onDelta: (delta: string) => {
         live.content += delta
         appendStep(live.steps!, 'text', delta)
@@ -723,15 +791,26 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
         sc()
         throttledPersist(s)
       },
-      onApprovalRequest: (ar: { id: string; name: string; arguments: string }) => {
+      onApprovalRequest: (ar: { id: string; name: string; arguments: string; rememberable?: boolean }) => {
         const tc = live.toolCalls?.find(t => t.id === ar.id)
-        if (tc) tc.approval = 'pending'
+        if (tc) {
+          tc.approval = 'pending'
+          tc.rememberable = ar.rememberable === true
+        }
         sc()
       },
-      onApprovalResolved: (ar: { id: string; outcome: 'approved' | 'declined' | 'timeout' }) => {
-        // 超时场景由后端通知收尾；用户自己点击的场景与本地状态一致（幂等）
+      onApprovalResolved: (ar: { id: string; outcome: 'approved' | 'declined' | 'timeout'; remembered?: boolean }) => {
+        // 超时场景由后端通知收尾；用户自己点击的场景与本地状态一致（幂等）。
+        // remembered=true 表示该工具已按会话放行：本次可能压根没弹确认（自动放行），
+        // 卡片直接定格为已授权。
         const tc = live.toolCalls?.find(t => t.id === ar.id)
-        if (tc && tc.approval === 'pending') tc.approval = ar.outcome
+        if (!tc) return
+        if (ar.remembered) {
+          tc.approval = 'approved'
+          tc.remembered = true
+        } else if (tc.approval === 'pending') {
+          tc.approval = ar.outcome
+        }
         sc()
       },
     }
@@ -838,17 +917,21 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
   }
 
   // 用户对写工具调用的审批决定（Human-in-the-loop）：
-  // 先更新本地卡片状态（防重复点击），提交失败回滚为待确认允许重试
-  async function approveToolCall(id: string, approved: boolean) {
-    const mark = (val: 'pending' | 'approved' | 'declined') => {
+  // 先更新本地卡片状态（防重复点击），提交失败回滚为待确认允许重试。
+  // allowSession=true 表示「本会话内允许该工具」，同一会话后续调用不再询问。
+  async function approveToolCall(id: string, approved: boolean, allowSession = false) {
+    const mark = (val: 'pending' | 'approved' | 'declined', remembered = false) => {
       for (const m of messages.value) {
         const tc = m.toolCalls?.find(t => t.id === id)
-        if (tc) tc.approval = val
+        if (tc) {
+          tc.approval = val
+          if (remembered) tc.remembered = true
+        }
       }
     }
-    mark(approved ? 'approved' : 'declined')
+    mark(approved ? 'approved' : 'declined', approved && allowSession)
     try {
-      await approveAITool(id, approved)
+      await approveAITool(id, approved, allowSession)
     } catch (e: any) {
       showToast(errMsg(e, '提交失败，请重试'))
       mark('pending')
@@ -867,6 +950,10 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
     // 追加式存储不会删除内存里已 pop 的旧回复，靠截断锚点让后端删掉它及其后的消息
     const anchor = s.messages[s.messages.length - 1]
     if (anchor) s.truncateAfter = msgId(anchor)
+    // 后端在截断时会作废摘要（被摘要的消息已不可核对），本地同步清掉，
+    // 否则这一轮仍会把陈旧摘要注入上游
+    s.summary = ''
+    s.summaryUpto = ''
     await streamReply(s.messages[userIdx], s)
   }
 
@@ -949,6 +1036,36 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
     return `prompt ${fmtTokens(u.promptTokens)} · completion ${fmtTokens(u.completionTokens)} · 共 ${fmtTokens(u.totalTokens)} tokens`
   }
 
+  // 毫秒展示：不到 1 秒用 ms，否则保留一位小数的秒
+  function fmtMs(ms: number): string {
+    if (!ms || ms <= 0) return '—'
+    return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`
+  }
+
+  // 调用轨迹表格行：后端逐轮给出首字/耗时/消耗与上下文构成，这里只做格式化与工具归纳
+  function traceRows(m: ChatMessage): {
+    round: string; ttft: string; duration: string; input: string; output: string; ctx: string; ctxParts: string; tools: string
+  }[] {
+    return (m.trace || []).map(t => {
+      const c = t.context
+      const total = c ? c.system + c.rag + c.tools + c.history : 0
+      return {
+        round: String(t.round + 1),
+        ttft: fmtMs(t.ttftMs),
+        duration: fmtMs(t.durationMs),
+        input: fmtTokens(t.promptTokens),
+        output: fmtTokens(t.completionTokens),
+        ctx: total ? fmtTokens(total) : '—',
+        ctxParts: c
+          ? `系统 ${fmtTokens(c.system)} · 检索 ${fmtTokens(c.rag)} · 工具 ${fmtTokens(c.tools)} · 历史 ${fmtTokens(c.history)}`
+          : '',
+        tools: t.tools?.length
+          ? t.tools.join('、') + (t.toolFailures ? `（${t.toolFailures} 失败）` : '')
+          : '—',
+      }
+    })
+  }
+
   // assistant 消息是否有任何产出（正文/思考/工具/时序步骤任一）：
   // 中断的消息可能只有思考与工具调用、无正文——操作行（重新生成）仍应显示
   function hasReplyContent(m: ChatMessage): boolean {
@@ -981,7 +1098,7 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
 
   return {
     aiEnabled, aiModel, currentModel, gateways, modelSettings, updateModelSettings, messages, input, streaming,
-    visibleMessages, hiddenCount, showMore,
+    visibleMessages, hiddenCount, showMore, sessionSummary, summaryCovered,
     pendingCtxFiles, showFilePicker,
     dbSessionId, streamingSessions, sessions, sessionsOpen, sessionsLoading,
     fetchStatus, maybeRestoreLastSession,
@@ -989,7 +1106,7 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
     removeCtxFile, onPickFiles,
     toggleSessions, loadSessions, loadSession, removeSession, clearChat, timeAgo,
     copyMessage, regenerate, saveReplyAsFile, approveToolCall,
-    isStreamingTail, messageSegments, renderMessageMd, renderTextMd, usageText, hasCitedRefs, hasReplyContent, userInitial,
+    isStreamingTail, messageSegments, renderMessageMd, renderTextMd, usageText, traceRows, hasCitedRefs, hasReplyContent, userInitial,
     onInputKeydown,
   }
 }

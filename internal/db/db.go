@@ -119,14 +119,22 @@ func Open(dbPath string) (*DB, error) {
 }
 
 // markInterruptedRuns 服务启动时回收上一次进程遗留的 running 状态：
-// 进程被强杀时 job_runs 会永远停在 running，schedule_triggers 的租约
-// 也要等 15min 才过期；启动即标记为 interrupted 并释放租约。
-// 面向单实例部署：多实例同时启动时可能误标另一实例正在跑的任务。
+// 进程被强杀时 job_runs / pipeline_runs 会永远停在 running，
+// schedule_triggers 的租约也要等 15min 才过期；启动即标记为 interrupted
+// 并释放租约。面向单实例部署：多实例同时启动时可能误标另一实例正在跑的任务。
 func (d *DB) markInterruptedRuns() error {
 	now := time.Now().Format("2006-01-02 15:04:05")
 	if _, err := d.conn.Exec(
 		`UPDATE job_runs
 		 SET status = 'error: interrupted', err_msg = 'service restarted', finished_at = ?
+		 WHERE status = 'running'`, now); err != nil {
+		return err
+	}
+	// 编排运行中进度只存内存（见 server/pipeline_live.go），进程没了就再也
+	// 不会推进；标成 failed，前端不会对着一条永远 running 的 run 轮询/订阅
+	if _, err := d.conn.Exec(
+		`UPDATE pipeline_runs
+		 SET status = 'failed', err_msg = 'service restarted', updated_at = ?
 		 WHERE status = 'running'`, now); err != nil {
 		return err
 	}

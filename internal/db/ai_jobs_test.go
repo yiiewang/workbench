@@ -173,9 +173,22 @@ func TestMarkInterruptedRuns(t *testing.T) {
 		`UPDATE schedule_triggers SET last_status = 'running', lease_until = '2026-12-01 00:00' WHERE id = ?`, triggerID); err != nil {
 		t.Fatal(err)
 	}
+	// 编排运行中进度只在内存，进程重启后这条行不会再推进，必须回收
+	if err := d.CreatePipelineRun(ctx, 0, 0, "run-int", "t", "{}"); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := d.markInterruptedRuns(); err != nil {
 		t.Fatal(err)
+	}
+
+	var pStatus, pErr string
+	if err := d.conn.QueryRowContext(ctx,
+		`SELECT status, err_msg FROM pipeline_runs WHERE id = 'run-int'`).Scan(&pStatus, &pErr); err != nil {
+		t.Fatal(err)
+	}
+	if pStatus != "failed" || pErr == "" {
+		t.Fatalf("pipeline run status=%q err=%q, want failed with reason", pStatus, pErr)
 	}
 
 	runs, _ := d.ListAIJobRuns(ctx, 101, 10)

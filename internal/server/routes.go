@@ -123,6 +123,7 @@ func (s *Server) registerAIAPIRoutes(api iris.Party, auth iris.Handler) {
 	api.Get("/ai/sessions/{id}", auth, s.handleAISessionGet)
 	api.Delete("/ai/sessions/{id}", auth, s.handleAISessionDelete)
 	api.Put("/ai/sessions/{id}/messages", auth, s.handleAISessionMessagesUpsert)
+	api.Post("/ai/sessions/{id}/compact", auth, s.handleAISessionCompact)
 }
 
 // registerAdminRoutes 注册 Admin API（需 admin 或 org_admin 角色，

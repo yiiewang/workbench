@@ -18,6 +18,12 @@ const segments = computed(() => chat.messageSegments(props.message))
 const isLast = computed(() => props.index === chat.visibleMessages.value.length - 1)
 const streamingTail = computed(() => chat.isStreamingTail(props.index))
 const usage = computed(() => chat.usageText(props.message))
+const traceRows = computed(() => chat.traceRows(props.message))
+// 末轮上下文构成：首轮含检索全文、后续轮为摘要，末轮最能反映"上下文被谁占着"
+const traceLastCtx = computed(() => {
+  const rows = traceRows.value
+  return rows.length ? rows[rows.length - 1].ctxParts : ''
+})
 const cited = computed(() => chat.hasCitedRefs(props.message))
 
 // 过程块折叠状态：组件对应单条消息，key 只需段 idx。
@@ -107,6 +113,28 @@ function processTitle(seg: MsgSegment, si: number): string {
         <RagCitations v-if="cited" :hits="message.ragHits" />
         <span v-if="usage" class="ai-usage">{{ usage }}</span>
       </div>
+
+      <!-- 调用轨迹：每轮上游调用的首字延迟、耗时与 token（默认收起） -->
+      <details v-if="traceRows.length" class="ai-trace">
+        <summary>调用轨迹 · {{ traceRows.length }} 轮</summary>
+        <table class="ai-trace-table">
+          <thead>
+            <tr><th>轮</th><th>首字</th><th>耗时</th><th>输入</th><th>输出</th><th>上下文</th><th>工具</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in traceRows" :key="r.round">
+              <td>{{ r.round }}</td>
+              <td>{{ r.ttft }}</td>
+              <td>{{ r.duration }}</td>
+              <td>{{ r.input }}</td>
+              <td>{{ r.output }}</td>
+              <td :title="r.ctxParts">{{ r.ctx }}</td>
+              <td class="ai-trace-tools">{{ r.tools }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-if="traceLastCtx" class="ai-trace-ctx">末轮上下文（估算）：{{ traceLastCtx }}</div>
+      </details>
     </div>
   </div>
 </template>

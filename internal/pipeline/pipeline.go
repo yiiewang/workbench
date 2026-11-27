@@ -37,13 +37,23 @@ type Definition struct {
 
 // StepResult 单步执行结果
 type StepResult struct {
-	ID         string `json:"id"`
-	Uses       string `json:"uses"`
-	Status     string `json:"status"` // ok | failed | skipped
-	Output     any    `json:"output,omitempty"`
-	Error      string `json:"error,omitempty"`
-	Reasoning  string `json:"reasoning,omitempty"` // llm 步的思考过程（非流式 Agent 一轮或多轮拼接）
+	ID     string `json:"id"`
+	Uses   string `json:"uses"`
+	Status string `json:"status"` // pending | running | ok | failed | skipped
+	Output any    `json:"output,omitempty"`
+	Error  string `json:"error,omitempty"`
+	// Reasoning llm 步的思考过程（非流式 Agent 一轮或多轮拼接）
+	Reasoning  string `json:"reasoning,omitempty"`
 	DurationMs int64  `json:"durationMs"`
+	// Attempt 当前/最后是第几次尝试，Attempts 为允许的总次数（retry+1）
+	Attempt  int `json:"attempt,omitempty"`
+	Attempts int `json:"attempts,omitempty"`
+	// StartedAt 本步开始时间（Unix 毫秒）：运行中前端据此本地走秒，
+	// 长步骤期间不必等服务端推新快照也能看到"在动"
+	StartedAt int64 `json:"startedAt,omitempty"`
+	// Log 本步执行日志（CI 风格）：轮次、上游首字、工具调用与返回、生成进度。
+	// 运行中按块推给前端，终态随结果一起归档；单步上限见 server 侧。
+	Log string `json:"log,omitempty"`
 }
 
 var stepIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -174,10 +184,29 @@ type RunContext struct {
 
 	mu         sync.Mutex
 	reasonings map[string]string
+	// logHook 步骤日志出口（由 server 注入：运行中进内存 hub + SSE，终态归档）
+	logHook func(stepID, text string)
 }
 
 func NewRunContext(orgID, userID int64) *RunContext {
 	return &RunContext{OrgID: orgID, UserID: userID, Outputs: map[string]any{}, reasonings: map[string]string{}}
+}
+
+// SetLogHook 注入步骤日志出口：worker goroutine 里由各步执行器调用。
+func (r *RunContext) SetLogHook(fn func(stepID, text string)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.logHook = fn
+}
+
+// Logf 追加一条带时间戳的日志行（步骤执行器调用，worker goroutine 安全）。
+func (r *RunContext) Logf(stepID, format string, args ...any) {
+	r.mu.Lock()
+	hook := r.logHook
+	r.mu.Unlock()
+	if hook != nil {
+		hook(stepID, "["+time.Now().Format("15:04:05")+"] "+fmt.Sprintf(format, args...)+"\n")
+	}
 }
 
 // SetReasoning 记录某步 llm 的思考过程（worker goroutine 调用，需加锁）。
@@ -244,16 +273,16 @@ type Executor func(ctx context.Context, stepID, kind, name string, args map[stri
 // maxParallelSteps 同层并发上限：LLM / embedding 调用成本高，避免一次打满上游
 const maxParallelSteps = 4
 
-// Runner DAG 执行器：按依赖分层、同层并行；任一步失败即停，未执行步骤保持 skipped。
+// Runner DAG 执行器：按依赖分层、同层并行；任一步失败即停。
+// 步骤状态每迁移一次（进入 running / 重试 / 结束）就回调一次全量快照，
+// 运行中的快照因此能连续反映"跑到哪一步的第几次尝试"；未执行的步骤在快照里
+// 是 pending，收尾时统一回落为 skipped。
 type Runner struct {
 	StepTimeout time.Duration
 	// LLMStepTimeout llm 步单独超时（联网检索 + 长文生成通常更久）；0 表示沿用 StepTimeout。
 	LLMStepTimeout time.Duration
-	// OnAttempt 每次尝试开始前的进度回调（可选）：把 attempt 写进运行快照，
-	// 避免重试期间 pipeline_runs 的 steps 一直是空数组。
-	OnAttempt func(StepResult)
-	exec      Executor
-	onStep    func([]StepResult)
+	exec           Executor
+	onStep         func([]StepResult)
 }
 
 func NewRunner(exec Executor, onStep func([]StepResult)) *Runner {
@@ -282,11 +311,20 @@ func (r *Runner) Run(ctx context.Context, def Definition, rctx *RunContext) ([]S
 	}
 	results := make([]StepResult, len(def.Steps))
 	for i, s := range def.Steps {
-		results[i] = StepResult{ID: s.ID, Uses: s.Uses, Status: "skipped"}
+		// 初始为 pending：运行中的快照才能把"还没跑"与"已跳过"分开，
+		// 前端据此只给未执行步骤弱化、给 running 步骤做动效。
+		// 结束时仍为 pending 的步骤统一回落为 skipped（见函数末尾）。
+		results[i] = StepResult{ID: s.ID, Uses: s.Uses, Status: "pending"}
 	}
-	emit := func() {
+	// 状态迁移都在锁内改 results 并立刻回调整份快照：步骤在并发 goroutine 里跑，
+	// 同一把锁既保护 results，也保证回调顺序与真实推进顺序一致。
+	var mu sync.Mutex
+	update := func(fn func()) {
+		mu.Lock()
+		defer mu.Unlock()
+		fn()
 		if r.onStep != nil {
-			r.onStep(results)
+			r.onStep(append([]StepResult(nil), results...))
 		}
 	}
 
@@ -303,7 +341,8 @@ func (r *Runner) Run(ctx context.Context, def Definition, rctx *RunContext) ([]S
 				when = "on_success"
 			}
 			if (when == "on_success" && failed) || (when == "on_failure" && !failed) {
-				continue // 保持预填的 skipped
+				update(func() { results[idx].Status = "skipped" })
+				continue
 			}
 			runnable = append(runnable, idx)
 		}
@@ -320,10 +359,17 @@ func (r *Runner) Run(ctx context.Context, def Definition, rctx *RunContext) ([]S
 					defer wg.Done()
 					sem <- struct{}{}
 					defer func() { <-sem }()
-					out, err, dur := r.execWithRetry(ctx, s, kind, name, args, rctx)
+					onAttempt := func(attempt, total int, startedAt int64) {
+						update(func() {
+							results[idx] = StepResult{ID: s.ID, Uses: s.Uses, Status: "running",
+								Attempt: attempt, Attempts: total, StartedAt: startedAt}
+						})
+					}
+					out, err, dur, used := r.execWithRetry(ctx, s, kind, name, args, rctx, onAttempt)
 					outCh <- stepOutcome{
 						idx: idx,
 						res: StepResult{ID: s.ID, Uses: s.Uses, DurationMs: dur.Milliseconds(),
+							Attempt: used, Attempts: s.Retry + 1,
 							Reasoning: rctx.Reasoning(s.ID)},
 						out: out, err: err,
 					}
@@ -342,16 +388,34 @@ func (r *Runner) Run(ctx context.Context, def Definition, rctx *RunContext) ([]S
 					o.res.Status, o.res.Output = "ok", o.out
 					rctx.Outputs[o.res.ID] = o.out
 				}
-				results[o.idx] = o.res
+				update(func() { results[o.idx] = o.res })
 			}
 		}
-		emit() // 每层结束落一次全量快照
+	}
+	// 失败即停后，后续层的步骤不会再执行：pending 统一回落为 skipped，
+	// 避免最终结果里留下永远 pending 的步骤（只有运行中的快照才该出现 pending）
+	pending := false
+	for i := range results {
+		if results[i].Status == "pending" {
+			pending = true
+			break
+		}
+	}
+	if pending {
+		update(func() {
+			for i := range results {
+				if results[i].Status == "pending" {
+					results[i].Status = "skipped"
+				}
+			}
+		})
 	}
 	return results, firstErr
 }
 
-// execWithRetry 单步执行 + 固定退避重试；返回总耗时（含重试等待）。
-func (r *Runner) execWithRetry(ctx context.Context, s Step, kind, name string, args map[string]any, rctx *RunContext) (any, error, time.Duration) {
+// execWithRetry 单步执行 + 固定退避重试；返回总耗时（含重试等待）与实际尝试次数。
+// onAttempt 在每次尝试真正发出前回调，供调用方把 running + attempt 写进运行快照。
+func (r *Runner) execWithRetry(ctx context.Context, s Step, kind, name string, args map[string]any, rctx *RunContext, onAttempt func(attempt, total int, startedAt int64)) (any, error, time.Duration, int) {
 	start := time.Now()
 	var out any
 	var err error
@@ -361,26 +425,26 @@ func (r *Runner) execWithRetry(ctx context.Context, s Step, kind, name string, a
 	if kind == "llm" && r.LLMStepTimeout > 0 {
 		timeout = r.LLMStepTimeout
 	}
-	budgetCtx, cancelBudget := context.WithTimeout(ctx, timeout*time.Duration(s.Retry+1))
+	total := s.Retry + 1
+	budgetCtx, cancelBudget := context.WithTimeout(ctx, timeout*time.Duration(total))
 	defer cancelBudget()
-	for attempt := 0; attempt <= s.Retry; attempt++ {
+	for attempt := 0; attempt < total; attempt++ {
 		if attempt > 0 {
 			select {
 			case <-time.After(time.Duration(attempt) * 200 * time.Millisecond):
 			case <-budgetCtx.Done():
-				return nil, budgetCtx.Err(), time.Since(start)
+				return nil, budgetCtx.Err(), time.Since(start), attempt
 			}
 		}
-		if r.OnAttempt != nil {
-			r.OnAttempt(StepResult{ID: s.ID, Uses: s.Uses, Status: "running",
-				Error: fmt.Sprintf("attempt %d/%d", attempt+1, s.Retry+1)})
+		if onAttempt != nil {
+			onAttempt(attempt+1, total, start.UnixMilli())
 		}
 		stepCtx, cancel := context.WithTimeout(budgetCtx, timeout)
 		out, err = r.exec(stepCtx, s.ID, kind, name, args, rctx)
 		cancel()
 		if err == nil {
-			return out, nil, time.Since(start)
+			return out, nil, time.Since(start), attempt + 1
 		}
 	}
-	return nil, err, time.Since(start)
+	return nil, err, time.Since(start), total
 }

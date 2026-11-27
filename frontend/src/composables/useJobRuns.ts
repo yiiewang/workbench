@@ -1,16 +1,14 @@
-// 定时任务执行记录：加载、展开、运行中步骤轮询（AiJobsView 专用）。
-// job_runs 先落 running，前端用 pipelineRunId 轮询 pipeline_runs.steps 补齐实时步骤。
-import { ref, onBeforeUnmount } from 'vue'
+// 定时任务执行记录：加载与展开（AiJobsView 专用）。
+// 运行中的实时状态由「运行控制台」的 SSE 订阅负责（一次订阅同时驱动 DAG 与日志），
+// 这里不再轮询 pipeline_runs——两套实时机制并存时状态会打架。
+import { ref } from 'vue'
 import { listAIJobRuns, type AIJobRun } from '../api/aiJobs'
-import { getPipelineRun, type PipelineStepResult } from '../api/pipelines'
+import type { PipelineStepResult } from '../api/pipelines'
 
-export function useJobRuns(currentJobId: () => number | null) {
+export function useJobRuns() {
   const runs = ref<AIJobRun[]>([])
   const runsLoading = ref(false)
   const runsOpen = ref(new Set<number>())
-  // 运行中任务的逐步快照（key = job_runs.id）
-  const runLiveSteps = ref<Record<number, PipelineStepResult[] | undefined>>({})
-  const runPollTimers: Record<number, number> = {}
 
   function parseRunSteps(raw?: string): PipelineStepResult[] {
     if (!raw) return []
@@ -22,12 +20,8 @@ export function useJobRuns(currentJobId: () => number | null) {
     }
   }
 
-  /** 展开区展示的步骤：运行中优先用轮询快照，否则用落库摘要 */
+  /** 执行记录里的步骤摘要（运行中的实时步骤在运行控制台查看） */
   function runStepList(r: AIJobRun): PipelineStepResult[] {
-    if (r.status === 'running') {
-      const live = runLiveSteps.value[r.id]
-      if (live && live.length) return live
-    }
     return parseRunSteps(r.stepsSummary)
   }
 
@@ -43,59 +37,19 @@ export function useJobRuns(currentJobId: () => number | null) {
     }
   }
 
-  function stopRunPoll(id: number) {
-    const t = runPollTimers[id]
-    if (t) {
-      clearInterval(t)
-      delete runPollTimers[id]
-    }
-  }
-
-  function stopAllRunPolls() {
-    for (const id of Object.keys(runPollTimers)) stopRunPoll(Number(id))
-  }
-
-  async function refreshLiveRun(r: AIJobRun) {
-    if (!r.pipelineRunId) return
-    try {
-      const detail = await getPipelineRun(r.pipelineRunId)
-      runLiveSteps.value = { ...runLiveSteps.value, [r.id]: detail.steps }
-      if (detail.status !== 'running') {
-        stopRunPoll(r.id)
-        const id = currentJobId()
-        if (id) loadRuns(id)
-      }
-    } catch { /* 轮询失败静默，下一轮再试 */ }
-  }
-
-  function startRunPoll(r: AIJobRun) {
-    if (!r.pipelineRunId || runPollTimers[r.id]) return
-    refreshLiveRun(r)
-    runPollTimers[r.id] = window.setInterval(() => refreshLiveRun(r), 3000)
-  }
-
-  /** 展开/收起某条执行记录；展开运行中的记录时启动轮询 */
+  /** 展开/收起某条执行记录 */
   function toggleRun(i: number) {
     const s = new Set(runsOpen.value)
-    const opening = !s.has(i)
-    const r = runs.value[i]
-    if (opening) s.add(i)
-    else {
-      s.delete(i)
-      if (r) stopRunPoll(r.id)
-    }
+    if (s.has(i)) s.delete(i)
+    else s.add(i)
     runsOpen.value = s
-    if (opening && r?.status === 'running') startRunPoll(r)
   }
 
-  /** 切换选中任务时清空列表与所有轮询 */
+  /** 切换选中任务时清空列表与展开态 */
   function resetRuns() {
-    stopAllRunPolls()
     runs.value = []
-    runLiveSteps.value = {}
+    runsOpen.value = new Set()
   }
 
-  onBeforeUnmount(stopAllRunPolls)
-
-  return { runs, runsLoading, runsOpen, loadRuns, runStepList, toggleRun, resetRuns, stopAllRunPolls }
+  return { runs, runsLoading, runsOpen, loadRuns, runStepList, toggleRun, resetRuns }
 }

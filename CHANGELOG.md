@@ -7,6 +7,14 @@
 
 ### Fixed
 
+- **编排运行进度在长步骤执行期间停滞在 `running attempt 1/1`（前端看起来不会动态更新）**：进度快照只在「每次尝试开始」和「整层结束」两个时机落库，LLM 步骤跑几分钟期间 `pipeline_runs` 没有任何变化，SSE（1s 轮询比对差异）也就没有新事件可推；同时 attempt 文本借用 `StepResult.Error` 字段，界面上落在「输出 / 错误」区块里，读起来像报错。另外 server 侧的 `progress[]` 与 Runner 的 `results[]` 是两份状态源，下层步骤 attempt 落库时会用 `progress` 覆盖，已完成的节点可能从 ok 回退成 running。改为：
+  - `Runner` 持有唯一状态源：步骤进入 running / 重试 / 结束时原地更新 `results` 并立刻回调全量快照（互斥锁保证并发步骤的回调顺序），删除 `OnAttempt` 与 server 侧 `progress[]`
+  - `StepResult` 新增 `attempt` / `attempts` / `startedAt`（Unix 毫秒），`error` 只保留真实错误；每次状态迁移都落库——迁移次数是「步骤数 × 尝试次数」，量级很小，不做节流，避免丢掉最后一次 running 或终态前的快照
+  - 前端：流程图 chip 与 Inspector 显示「第 N/M 次」；运行中用 `startedAt` 本地每秒走秒（新增 `composables/useNow.ts` 与 `lib/common.ts` 的 `formatElapsed`），长步骤期间也有"在动"的反馈；Inspector 改为只记选中 id、按 id 从 `runSteps` 实时取结果，不再依赖 `select` 事件穿透的旧快照；「输出 / 错误」按状态拆成「运行进度 / 输出 / 错误」
+  - 细节：无 `retry` 的步骤不再显示「第 1/1 次」（仅 `attempts > 1` 时显示）；Inspector 对 `pending` 步骤显示「运行进度 · 等待执行…」，不再落到「输出 ·（无输出）」
+  - 校验：`go build -tags sqlite_fts5 ./...`、`go test -tags sqlite_fts5 ./internal/pipeline/ ./internal/server/ -count=1`、`npx vue-tsc --noEmit`、`npx vite build`
+  - 后续：本条「每次迁移都整份落库」的写法已被 `### Changed` 首条「内存直推 + 终态归档」取代，`StepResult` 新增字段与前端展示沿用
+
 - **工具轮预算提示里的「已调用次数」恒为 0**：`handleAIChat` 的 `toolCallsUsed` 声明后从未递增，每轮注入的系统提示固定是「已调用 0 次工具」，模型无法据此判断预算消耗。改为在工具轮分支按 `len(res.ToolCalls)` 累加
   - 校验：`go test -tags sqlite_fts5 ./internal/server/ -run TestHandleAIChat -count=1`
 
@@ -64,6 +72,35 @@
 
 ### Changed
 
+- **定时任务详情页「叠加运行」改为「运行视图」**：日志上来之后，原来的叠加模型暴露了四个问题——日志只在 Inspector 里按节点看（一次运行要逐个点节点，时间线断开）、进详情页不会自动跟随正在跑的运行、DAG 走 SSE 而执行记录卡片另走 3s 轮询 `pipeline_runs`（两套实时机制状态会打架）、跑完只有 `stepsSummary`，归档的 `steps[].log` 没有入口。改为：
+  - 一次运行 = 一个 `activeRunId` 上下文：DAG 只管步骤状态，新增「运行控制台」按到达顺序把全部步骤日志分块合并（相邻同步骤聚成一块、可按步骤过滤、复制、可折叠、运行中自动跟底、上翻暂停跟随）
+  - 入口统一：`viewRun` 打开运行视图（运行中建 SSE 订阅，已结束直接回放归档结果与日志）；「立即执行」拿到 `pipelineRunId` 后直接订阅（不先 GET，避开新建 run 的读竞态）；进入任务详情页自动跟随最近一次 `running` 的执行
+  - 日志状态收敛为一份 `runLog`（`{step,text}[]`）：SSE `log` 增量追加、`reset` 回放替换该步、终态快照用 `logsFromSteps` 整体校正；Inspector 的「日志」页签由 `logsByStep` 从同一份日志派生，不再维护副本
+  - 删除 `useJobRuns` 的 3s 轮询与 `runLiveSteps`：执行记录只读 `stepsSummary`，运行中的实时步骤交给运行视图；SSE 结束后照旧刷新执行记录。文案相应改为「跟随本次运行 / 查看运行日志」
+  - 校验：`npx vue-tsc --noEmit`、`npx vite build`（后端接口未改）
+  - 文档同步：`02` §9.3 / §9.4、`03` §5.9
+- **编排 `llm` 步改为流式读取 + CI 风格步骤日志**：此前后台模型调用是整包非流式请求（`io.ReadAll` 后一次解析），一步 llm 跑几分钟期间前端只有「运行中…」，看不出卡在哪一轮；慢运行的典型形态（`fetch_news` 2m27s → `analyze` 3m57s）只能从耗时反推：
+  - 后端流式化：新增 `aiChatRound`（自 `aiChatCompletionStream` 拆出，额外返回本轮 `usage`），定时任务 / 编排 llm 步 / 会话摘要 / 邮件排版统一发 `stream:true` + `stream_options.include_usage`；新增 `streamAIReader` 承接原 `forwardAIStream` 的逐行解析循环（`tap` 转发下游 + `onDelta(kind,text)` 回调增量），`parseAIDataLine` 同时返回正文与思考增量并累计 `Reasoning`
+  - 步骤日志：`pipeline.RunContext` 增 `SetLogHook` 与 `Logf`（`[HH:MM:SS]` 前缀 + 换行），`StepResult` 增 `log` 字段；`runPipeline` 注入钩子写 `pipelineLive`，单步上限 64KB、触顶截断并补一行提示，终态 `attachLogs` 并进步骤结果后随 `pipeline_runs` 归档；`GET /api/pipeline/runs/{id}` 运行中也返回已产生的日志
+  - SSE：新增 `log` 事件（`{step,text,reset?}`），执行侧逐块写入、下发按 200ms 合批（攒满 16KB 立即刷），订阅时先回放已有日志（`reset:true`，前端按覆盖处理，刷新/中途接入不重不漏）
+  - 日志内容：执行包装层记每步 `开始 <kind>：<name>` 与「完成/失败（耗时）」；`execPipelineLLM` 记 prompt 字数与工具清单、上游首字、每累计 2000 字一条推进、最终生成字数；`aiChatAgent` 记工具轮次上限与模型、每轮请求（消息数/工具数）、首字/耗时/`finish_reason`/正文与思考字数、工具名与参数（200 字截断）、工具返回字节数与耗时、累计 tokens、最终回答字数
+  - 前端：节点 Inspector 拆「输出 / 日志」页签（等宽、自动跟底部、用户上翻后暂停跟随、一键复制），`api/pipelines.ts` 增 `onLog` 与 `PipelineStepResult.log`；新增 `formatDuration`（`147548ms` → `2m28s`，1s 以下保留毫秒）替换执行记录与流程图 chip 的原始毫秒显示
+  - 测试：`aijob_agent_test.go` 的 `agentTestServer` 与 `aicompact_test.go` 的上游 mock 从整包 JSON 改为 SSE 分片（新增 `writeChatReplySSE` 转换器）；新增 `TestPipelineLiveLogs`（订阅回放、增量、单步截断、归档合并），`TestPipelineRunStreamLive` 增 `log` 事件断言
+  - 校验：`go build -tags sqlite_fts5 ./...`、`go test -tags sqlite_fts5 ./internal/... -count=1`、`go test -race -tags sqlite_fts5 ./internal/server/ -run TestPipeline`、`npx vue-tsc --noEmit`、`npx vite build`
+  - 文档同步：`02` §9.3 / §9.4、`03` §5.9 / §7.3
+- **编排运行进度改为「内存直推 + 终态归档」**：上一版每次步骤状态迁移都整份重写 `pipeline_runs.steps`，SSE 端点再 1s 轮询这张表比对 JSON 当消息总线用——写入量随「已完成步的大输出 × 剩余迁移次数」放大，实时性也被 1s 轮询卡住：
+  - 运行态：新增 `server/pipeline_live.go` 的 `pipelineLive` hub（`start` / `update` / `finish` / `snapshot` / `subscribe`，单把互斥锁；订阅缓冲 1，落后时丢旧值保最新）。`runPipeline` 每次状态迁移只 `update` 内存并广播，`Runner.Run` 返回后先 `save()` 归档终态再 `finish()` 摘掉内存态——读取方任一时刻看到的都是「内存里 running」或「库里终态」
+  - SSE：`GET /api/pipeline/runs/{id}/stream` 改为订阅内存态，状态迁移即推送，不再查库；无内存态（已结束 / 进程重启遗留）读一次库推终态后关闭（遗留的 `running` 行不再挂到连接寿命上限）。`GET /api/pipeline/runs/{id}` 运行中把内存步骤覆盖到库里的行上，「立即执行」后 3s 轮询的卡片照常看到进度
+  - 修一个被旧实现掩盖的缺陷：`loggingMiddleware` 的 `ctx.Record()` 会把整个响应体攒到请求结束才吐，而跳过名单里只有 `/api/media`、`/api/ai/chat`——编排进度 SSE 一直拿不到增量（旧实现事件大且间隔久，看起来"在更新"）。抽出 `streamingSkipPrefixes()` + `isStreamingPath()`，压缩与 `Record()` 共用，名单补 `/api/pipeline/runs/`
+  - 崩溃回收：`markInterruptedRuns` 补 `pipeline_runs`（`running` → `failed` + `service restarted`），进程被强杀后不再留一条永远 running 的运行记录
+  - 校验：`go build -tags sqlite_fts5 ./...`、`go test -tags sqlite_fts5 ./internal/server/ ./internal/db/ ./internal/pipeline/ -count=1`、`go test -race ./internal/server/ -run TestPipeline`；新增 `TestPipelineLiveHub`（广播/落后丢弃/跨 run 隔离/终态摘除/重复 cancel）、`TestPipelineRunStreamLive`（订阅即推、迁移即推、终态 progress+end、未被压缩）、`TestPipelineRunGetOverlaysLive`（运行中读内存、结束后读归档），`TestMarkInterruptedRuns` 补 `pipeline_runs` 断言
+  - 文档同步：`02` §9.2 / §9.3 / §9.4、`03` §5.9 / §7.3
+- **AI 系统提示词协议优化：检索前置、引用可溯源、read_file 边界收敛**：
+  - `aiSystemPrompt` 重写为 6 条：文件内容类问题**必须先 `search_files`**（即使已知路径也不跳过）；通用知识/方案讨论不检索（独立成条）；回答必须标注来源（服务端注入的编号片段标 `[n]`，工具检索结果标「路径 第N行」）；`read_file` 仅限「检索命中但片段上下文不足」与「用户明确要求看完整内容」两种场景；写操作先说明计划、一次一个等确认；结论优先、不编造
+  - `search_files` 工具描述同步为「必须先检索」，片段不足时换关键词而不是转为读取整个文件
+  - 引用标注的取舍：`[n]` 只对服务端注入的编号片段生效（前端 `ragHits` 只含前置检索结果，工具二次检索的命中没有对应卡片），因此工具结果改用「路径 第N行」标注，避免产生点了没反应的悬空编号
+  - 新增 `TestAISystemPromptProtocol` 锁定时间锚点与上述协议要点
+  - 校验：`go build -tags sqlite_fts5 ./...`、`go test -tags sqlite_fts5 ./internal/server/ -run 'TestAISystemPromptProtocol|TestHandleAIChat' -count=1`
 - **定时任务侧栏选中态与 AI 会话列表统一**：`.aijobs-s-item.active` 原为左侧 3px accent 竖条 + `--code-bg` 底色 + 标题变 accent 色，改为与 `.ai-session-item.current` 一致（`--active` 浅底 + 1px accent 描边）；描边用 `inset 0 0 0 1px` 绘制，避免加 border 造成 1px 尺寸抖动，标题不再变色
   - 校验：`npx vite build`
 - **重构：断开 `indexStore ↔ useTreeStore` 循环依赖，auth 收敛为单一入口**：
@@ -322,6 +359,40 @@
 
 ### Added
 
+- **编排 DAG 运行态可视化：执行过程中在流程图上显示运行动效**：此前运行中只有顶部「正在执行…」一行字，节点上 `running` 没有任何样式，且「还没跑」与「已跳过」都渲染成 `skipped`（同为淡出），看不出跑到了哪一步
+  - 状态语义：Runner 初始状态由 `skipped` 改为 `pending`，`when` 不满足时显式写 `skipped`，失败即停后剩余的 `pending` 在收尾统一回落为 `skipped`（最终结果不会残留 pending）；`server/pipeline.go` 的进度快照同步改 `pending`，前端 `PipelineStepResult.status` 扩展为 `pending | running | ok | failed | skipped`
+  - 动效：运行中节点外扩呼吸环（`pg-ping`）+ 左侧色条脉冲 + 徽标改旋转缺口圈，重试时 chip 显示「第 N/M 次」；指向运行中节点的连线变 accent 色流动虚线（含独立的 accent 箭头 marker）；未执行节点虚线弱化、已跳过整体淡出、失败节点红框且色条转红。`prefers-reduced-motion` 下保留颜色、关闭动画
+  - 叠加入口：`overlayRun` 在运行仍为 `running` 时建立 SSE 订阅实时跟随（此前只拉一次静态快照）；已存任务点「立即执行」后，若已排到 running 的编排运行则自动叠加并跟随
+  - 校验：`go test -tags sqlite_fts5 ./internal/pipeline/ ./internal/server/`、`npx vue-tsc --noEmit`、`npx vite build`；新增 `TestRunnerPendingStatus`
+  - 文档同步：`02` §9.2 / §9.3、`03` §5.9
+- **长会话压缩：预算装不下的旧轮次改为摘要，不再静默丢弃**：此前 `buildPayloadHistory` 装不下就直接丢弃最旧轮次，丢掉的往往是最早定下的需求与约束（「只改 master」「不要动 site/」），且用户无感知
+  - 存储：迁移 `000007_session_summary` 给 `ai_sessions` 加 `summary` / `summary_upto`（后者记录被摘要纳入的最后一条消息 clientMsgId，前端据此跳过已摘要的消息）；`SaveAISessionSummary` 落库；`UpsertAISessionMessages` 在 `truncateAfter` 截断时清空摘要（被摘要的消息已不可核对，宁可下次重新压缩）
+  - 接口：`POST /api/ai/sessions/{id}/compact`（`{gateway?, keepRounds?}`）读取会话消息，保留最近 `keepRounds`（默认 4、上限 10）轮，把更早且未被摘要覆盖的部分交给**当前所选模型**生成摘要；`aiChatCompletionWith` 新增按网关调用入口，`aiChatCompletion` 保留为默认网关的薄封装。单次输入上限 24k 字、单条截断 2k 字，水位只推进到实际并入的最后一条，剩余下次继续
+  - 前端：`buildPayloadHistory` 改为返回「被裁掉且未被摘要覆盖」的条数，`buildStreamPayload` 据此触发一次压缩后重算；payload 按「摘要 system 消息 + 水位之后原文 + 当前问题」组装；水位在本 tab 找不到时不再触发压缩（避免每轮调用模型），`regenerate` 同步清空本地摘要；新增 `AiSummary.vue`，PC 与移动端会话顶部展示可展开的「上下文摘要 · 已替代 N 条旧消息」
+  - 校验：`go test -tags sqlite_fts5 ./internal/server/ ./internal/db/`、`npx vue-tsc --noEmit`、`npx vite build`；新增 `TestHandleAISessionCompact`（水位推进 + 重复调用不再打模型 + 保留区间不进摘要）、`TestAISessionSummary`（往返 + 截断清空）
+  - 文档同步：`02` §8.6、`03` §6.1 / §6.2 / §7.2、`docs/README.md`（迁移基线改为 squash 后 7 版本 / 14 脚本、表 23 项）
+- **AI 对话新增会话轨迹（每轮上游调用的耗时与消耗）**：此前只有整轮 `usage` 聚合，看不到单次调用的耗时、首字延迟与工具失败，提示词改动是否生效无从验证。现在每轮记录一条 `aiTraceStep`：
+  - 采集：`forwardAIStream` 记录 TTFT（开始读流 → 首个增量分片，思考增量也算，避免带 reasoning 的模型被记成正文首字），`handleAIChat` 记录 duration（发出请求 → 流结束，含建连与排队）与当轮 usage；`runAIChatToolRound` 改为返回失败数（结果带 `error` 字段计一次），工具名由 `aiTraceToolNames` 提取
+  - 下发与落库：最终轮 `sseWriteEvent(w, "trace", trace)`（AI 对话流第 9 类自定义事件）；同一份数据在 defer 里 `run.addEvent("trace", trace)`，失败的运行也保留已跑过的轮次
+  - 前端：`api/ai.ts` 新增 `TraceStep` 与 `toTraceSteps`（SSE 与后台 run 回放共用一份 snake_case → camelCase 映射），`applyRunSnapshot` 补 `trace` 事件，`AiMessage.vue` 在回答下方加「调用轨迹 · N 轮」折叠表（轮 / 首字 / 耗时 / 输入 / 输出 / 工具），样式见 `ai-chat.css`
+  - 校验：`go build -tags sqlite_fts5 ./...`、`go test -tags sqlite_fts5 ./internal/server/ -count=1`；新增 `TestForwardAIStreamTTFTWithReasoning`，`TestHandleAIChat_ToolRound` 补 trace 断言
+  - 文档同步：`02` §8.2 / §8.6、`03` §5.3 / §7.3、`docs/README.md`（SSE 自定义事件 8 → 9 类）
+- **AI 对话上下文用量分项（估算）**：`prompt_tokens` 只有总量，看不出系统提示词、检索片段、工具定义、历史各占多少，调整提示词或检索条数时无从评估。`buildAIChatPayload` 在组装本轮请求时同步累计 `aiContextBreakdown`（`system` 含工具轮预算提示，`rag` 首轮全文/后续轮摘要，`tools` 为实际下发的工具定义 JSON，`history` 含工具调用参数与结果），随每轮 trace 的 `context` 字段下发；`aiEstimateTokens` 按 ASCII 4 字符 / 非 ASCII 1 字符估算，与网关 `prompt_tokens` 同量级但不逐 token 相等
+  - 前端：轨迹表新增「上下文」列（悬停看四项构成），表下列末轮构成
+  - 校验：`go test -tags sqlite_fts5 ./internal/server/ -run 'TestHandleAIChat|TestAIEstimateTokens'`、`npx vue-tsc --noEmit`
+  - 文档同步：`02` §8.6、`03` §5.3 / §7.3
+- **写工具审批新增「本会话内允许该工具」（对话级权限档）**：此前每个写类工具调用都要单独点一次「批准」，同一轮 Agent 循环里连续写文件 / 改任务时反复打断
+  - 协调器：`aiApproval` 记录会话键、工具名与 `rememberable`，`resolve` 改收 `aiApprovalDecision`（declined / approve / allowSession）；选 `allowSession` 时顺带写入 `aiApprovalHub.allow`（键为 `aiApprovalScope(userID, req.sessionId)`）。`allowed()` 命中则跳过 `approval_request`，直接以 `approval_resolved{remembered:true}` 定格卡片后执行。放行表仅在内存，12 小时未使用失效，条目达 256 时顺带清理过期会话
+  - 不可放行：`aiTool` 新增 `AlwaysConfirm`，`delete_job` 与全部 MCP 工具置 true——勾选「本会话内允许」也只作本次批准，前端在 `rememberable=false` 时不显示该按钮
+  - 接口与事件：`POST /api/ai/approval` 增 `allowSession` 并回 `{status, remembered}`；`approval_request` 增 `rememberable`，`approval_resolved` 增可选 `remembered`
+  - 前端：`ToolCallList.vue` 待确认区新增「本会话内允许」按钮（`flex-wrap` 兼容窄屏），徽标在 `remembered` 时显示「会话内已授权」；`useAIChat` 的 `approveToolCall(id, approved, allowSession)` 同步本地卡片状态
+  - 校验：`go test -tags sqlite_fts5 ./internal/server/ ./internal/db/ ./internal/pipeline/ -count=1`、`npx vue-tsc --noEmit`、`npx vite build`；新增 `TestAIWriteToolApprovalSessionAllow`（同会话第二次不再弹审批、文件仍落盘）、`TestAIApprovalHubSessionAllow`（按用户/会话/工具隔离、过期失效、不可记住降级）、`TestAIToolAlwaysConfirm`
+  - 文档同步：`02` §8.3、`03` §5.3 / §7.3
+- **新增 AI 助手能力对标文档 `docs/07-ai-capability-benchmark.md`**：以 CodeBuddy 5.0.0 发布说明为参照，只取与「单人、单入口、自建网关」同构的部分，核对工作台现状后列出六项演进候选
+  - 现状核对：前端 `buildPayloadHistory` 按 `HISTORY_BUDGET` 与 `contextTokens * 0.75` 从最新轮往前装，装不下即**静默丢弃最旧轮次**（丢的多是最早的需求与约束）；`handleAIChat` 只有整轮 `usage` 聚合，无单次调用耗时/工具失败/首字延迟；`aiApprovalHub` 逐次审批且无会话级放行（P2 已补，见上方会话级放行条目）；`sqlite_fts5` 已编译但只有 RAG 在用
+  - 候选与优先级：P0 会话轨迹 + 上下文用量分项（无迁移，直接支撑提示词效果验证）→ P1 长会话压缩（摘要 + 保留最近轮，替换静默截断）→ P2 对话级权限档 / Fork 会话 / 历史提问全文检索
+  - 明确不采纳：安全扫描、Team 模式 / ACP / CLI、Steer / `/btw` / Split、会话导出导入、模型收藏等（理由逐条写在文档 §5）
+  - 文档同步：新增 `docs/07-ai-capability-benchmark.md`、`docs/README.md` 升 `docs v2.8` 并补 §2 导航 / §3.2 基线 / §4 更新记录；本文档只作规划，**未改动任何代码**
 - **定时任务结果邮件改为信件式模板 + AI 排版**：此前所有 `user.notify` 邮件都走同一张卡片式模板（类型行 / 大标题 / Markdown 转 HTML / 蓝色按钮），AI 提示词任务虽已能输出 HTML 片段，也只被 `mdToHTML` 当 Markdown 转义。本次按 `docs/email-template-preview.html` 原型改成「固定信件外框 + AI 整理正文版式」：
   - 模板与消毒：新增 `internal/notify/email_letter.go`，`renderLetterEmailHTML` 渲染品牌标识 / `{{.UserName}}` 问候 / 正文 / 落款 / 页脚；`sanitizeAIHTML` 基于 `golang.org/x/net/html` 做标签白名单（脚本/图片/表单整棵丢弃、未知标签 unwrap、文本重新转义、`style`/`class`/`on*` 全丢），链接沿用 `safeHref` 只放行 `site_url` 同域、外链降级为纯文字，样式由 `letterTagStyle` 统一注入；`htmlToPlainText` 从同一份 HTML 提取 multipart 的 text 部分
   - 投递链路：`notify.EmailNotifier` 注入 `BodyFormatter`（60s 超时），`notifyUserBody` 仅在 `UserNotifyEvent.JobName` 非空时把任意格式正文（HTML 片段 / 工具输出 / JSON / Markdown / 纯文本）交给排版器，再消毒嵌入信件式模板；`notify_user` 短通知、任务到期/时刻提醒，以及 AI 未配置 / 超时 / 返回空时降级回卡片式 + `mdToHTML`，邮件照发。`notify` 包不反向依赖 `Server`，排版器实现在 `server/email_format.go`（复用 `aiChatCompletion`），由 `Server.New` 装配时注入

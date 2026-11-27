@@ -53,7 +53,7 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 	ctx.Values().Set(aiRunCtxKey, runCtx)
 
 	orgID, userID := currentOrgID(ctx), currentUserID(ctx)
-	run := &aiRunState{id: uuid.NewString(), orgID: orgID, userID: userID, events: []any{}}
+	run := &aiRunState{id: uuid.NewString(), orgID: orgID, userID: userID, sessionID: req.SessionId, events: []any{}}
 	ctx.Values().Set(aiRunStateKey, run)
 	if err := s.db.CreateAIRun(runCtx, orgID, userID, run.id, req.QAId, req.SessionId); err != nil {
 		serverError(ctx, "create ai run failed", err)
@@ -61,7 +61,12 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 	}
 	// 任一路径退出都落库最终状态；正常结束时在 [DONE] 前改为 done。
 	runStatus, runErrMsg := "failed", ""
+	// trace 每轮上游调用的轨迹：收尾时并入 events（失败的运行也保留已跑过的轮次）
+	var trace []aiTraceStep
 	defer func() {
+		if len(trace) > 0 {
+			run.addEvent("trace", trace)
+		}
 		if runStatus == "failed" && runErrMsg == "" {
 			runErrMsg = "对话未完成（上游错误或运行中断）"
 		}
@@ -81,7 +86,7 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 	toolCallsUsed := 0    // 已执行的工具调用数（用于每轮预算提示）
 
 	for round := 0; ; round++ {
-		payload, forceAnswer := s.buildAIChatPayload(prep, &req, gw, round, toolCallsUsed)
+		payload, forceAnswer, ctxParts := s.buildAIChatPayload(prep, &req, gw, round, toolCallsUsed)
 		body, err := json.Marshal(payload)
 		if err != nil {
 			serverError(ctx, "marshal ai payload failed", err)
@@ -94,6 +99,7 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 			return
 		}
 
+		reqStart := time.Now()
 		resp, err := aiClient.Do(upReq)
 		if err != nil {
 			// 流已开（Agent 前几轮已推给前端）时只能走 SSE 错误事件，
@@ -137,25 +143,43 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 		if !alive {
 			return // 非镜像 writer 的断连兜底
 		}
-		// 聚合本轮 token 消耗（Agent 多轮累加）
-		if res.Usage != nil {
-			usageSum.PromptTokens += res.Usage.PromptTokens
-			usageSum.CompletionTokens += res.Usage.CompletionTokens
-			usageSum.TotalTokens += res.Usage.TotalTokens
+		// 本轮的轨迹快照：duration 含建连与排队，ttft 从开始读流算起
+		step := aiTraceStep{
+			Round:        round,
+			Model:        gw.Model,
+			TTFTMs:       res.TTFTMs,
+			DurationMs:   time.Since(reqStart).Milliseconds(),
+			FinishReason: res.FinishReason,
+			Tools:        aiTraceToolNames(res.ToolCalls),
+			Context:      &ctxParts,
 		}
+		if res.Usage != nil {
+			step.PromptTokens = res.Usage.PromptTokens
+			step.CompletionTokens = res.Usage.CompletionTokens
+			step.TotalTokens = res.Usage.TotalTokens
+		}
+		// 聚合本轮 token 消耗（Agent 多轮累加）
+		usageSum.PromptTokens += step.PromptTokens
+		usageSum.CompletionTokens += step.CompletionTokens
+		usageSum.TotalTokens += step.TotalTokens
 
 		// 工具轮：模型请求调工具 → SSE 通知前端 → 后端执行 → 结果回传 → 下一轮
 		if prep.toolsOn && !forceAnswer && res.FinishReason == "tool_calls" && len(res.ToolCalls) > 0 {
-			prep.msgs = s.runAIChatToolRound(ctx, w, run, prep.msgs, res, round)
+			var failures int
+			prep.msgs, failures = s.runAIChatToolRound(ctx, w, run, prep.msgs, res, round)
+			step.ToolFailures = failures
+			trace = append(trace, step)
 			toolCallsUsed += len(res.ToolCalls)
 			continue
 		}
 
-		// 最终轮（stop / 无工具请求 / 达到轮数上限）：usage 事件 + 统一结束标记
+		// 最终轮（stop / 无工具请求 / 达到轮数上限）：usage / trace 事件 + 统一结束标记
+		trace = append(trace, step)
 		if usageSum.TotalTokens > 0 {
 			sseWriteEvent(w, "usage", usageSum)
 			run.addEvent("usage", usageSum)
 		}
+		sseWriteEvent(w, "trace", trace)
 		if _, werr := io.WriteString(w, "data: [DONE]\n\n"); werr != nil {
 			return
 		}
@@ -163,6 +187,61 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 		runStatus = "done"
 		return
 	}
+}
+
+// aiTraceStep 一轮上游调用的耗时与消耗快照（会话轨迹的最小单元）。
+// 每轮结束追加一条，最终随 SSE trace 事件下发并写入 ai_runs.events（event: trace），
+// 刷新后由前端回放；工具参数与结果不在轨迹里，见对应的 tool_call / tool_result 事件。
+type aiTraceStep struct {
+	Round            int      `json:"round"`
+	Model            string   `json:"model"`
+	TTFTMs           int64    `json:"ttft_ms"`     // 开始读流 → 首个增量分片
+	DurationMs       int64    `json:"duration_ms"` // 发出请求 → 流结束（含建连与排队）
+	PromptTokens     int64    `json:"prompt_tokens"`
+	CompletionTokens int64    `json:"completion_tokens"`
+	TotalTokens      int64    `json:"total_tokens"`
+	FinishReason     string   `json:"finish_reason,omitempty"`
+	Tools            []string `json:"tools,omitempty"`         // 本轮请求的工具名
+	ToolFailures     int      `json:"tool_failures,omitempty"` // 返回 error 的调用数
+	// Context 本轮请求的上下文构成（估算）：系统提示词 / 注入的检索片段 /
+	// 工具定义 / 历史与当前问题，用于判断上下文被谁占用
+	Context *aiContextBreakdown `json:"context,omitempty"`
+}
+
+// aiContextBreakdown 一轮请求的上下文构成（估算 token）。
+// 网关只返回 prompt_tokens 总量、不返回分项，故四项为按字符估算，之和可在
+// 同一量级上对照 prompt_tokens，但不保证逐 token 相等。
+type aiContextBreakdown struct {
+	System  int64 `json:"system"`
+	RAG     int64 `json:"rag"`
+	Tools   int64 `json:"tools"`
+	History int64 `json:"history"`
+}
+
+// aiEstimateTokens 按字符估算 token：ASCII 约 4 字符 / token，非 ASCII
+// （中日韩等）约 1 字符 / token。只用于上下文构成的可观测量级，不追求精确。
+func aiEstimateTokens(s string) int64 {
+	var ascii, wide int64
+	for _, r := range s {
+		if r < 0x80 {
+			ascii++
+		} else {
+			wide++
+		}
+	}
+	return (ascii+3)/4 + wide
+}
+
+// aiTraceToolNames 提取本轮工具调用的名字（无调用时返回 nil，JSON 里省略字段）
+func aiTraceToolNames(calls []aiToolCall) []string {
+	if len(calls) == 0 {
+		return nil
+	}
+	names := make([]string, len(calls))
+	for i, c := range calls {
+		names[i] = c.Function.Name
+	}
+	return names
 }
 
 // aiChatPrep 一次对话的上游恒定部分：端点、工具开关、消息体与 RAG 上下文。
@@ -223,30 +302,46 @@ func (s *Server) prepareAIChat(ctx iris.Context, runCtx context.Context, req *ai
 	return prep
 }
 
-// buildAIChatPayload 组装本轮上游请求体，返回 payload 与是否已进入强制回答轮。
-// 每轮按需组装 messages，不改动 prep.msgs 本身：
+// buildAIChatPayload 组装本轮上游请求体，返回 payload、是否已进入强制回答轮，
+// 以及本轮上下文构成（估算 token）。每轮按需组装 messages，不改动 prep.msgs 本身：
 //  1. 检索片段首轮给全文、后续轮给摘要，避免整段原文随每轮重发；
 //  2. 工具轮显式告知剩余轮次，避免预算隐到最后一轮才收敛
 //     （实测 6 轮 thinking 逐轮膨胀到 29070 字）。
 //
 // 工具轮次用尽后不再携带 tools：模型只能文本回答，否则上限轮模型仍可能请求调工具
 // 被掐断，表现为"只有工具卡片没有回答"。
-func (s *Server) buildAIChatPayload(prep aiChatPrep, req *aiChatRequest, gw config.ChatGateway, round, toolCallsUsed int) (map[string]any, bool) {
+func (s *Server) buildAIChatPayload(prep aiChatPrep, req *aiChatRequest, gw config.ChatGateway, round, toolCallsUsed int) (map[string]any, bool, aiContextBreakdown) {
 	forceAnswer := round >= aiMaxToolRounds
+
+	// 上下文构成：系统提示词单列；检索片段与工具定义在下面按实际注入量累加；
+	// 其余消息（历史问题、工具调用参数与结果）计入 history
+	var bd aiContextBreakdown
+	for _, m := range prep.msgs {
+		if m.Role == "system" {
+			bd.System += aiEstimateTokens(m.Content)
+			continue
+		}
+		bd.History += aiMessageTokens(m)
+	}
 
 	payloadMsgs := make([]aiMessage, len(prep.msgs), len(prep.msgs)+2)
 	copy(payloadMsgs, prep.msgs)
 	if prep.ragMsg != nil {
 		if round == 0 {
 			payloadMsgs = append(payloadMsgs, *prep.ragMsg)
+			bd.RAG += aiEstimateTokens(prep.ragMsg.Content)
 		} else {
-			payloadMsgs = append(payloadMsgs, aiMessage{Role: "system", Content: ragBriefPrompt(prep.ragPromptHits)})
+			brief := ragBriefPrompt(prep.ragPromptHits)
+			payloadMsgs = append(payloadMsgs, aiMessage{Role: "system", Content: brief})
+			bd.RAG += aiEstimateTokens(brief)
 		}
 	}
 	if prep.toolsOn && !forceAnswer && round > 0 {
-		payloadMsgs = append(payloadMsgs, aiMessage{Role: "system", Content: fmt.Sprintf(
+		hint := fmt.Sprintf(
 			"工具轮次预算：剩余 %d 轮（已调用 %d 次工具）。信息足够时直接给出最终回答。",
-			aiMaxToolRounds-round, toolCallsUsed)})
+			aiMaxToolRounds-round, toolCallsUsed)
+		payloadMsgs = append(payloadMsgs, aiMessage{Role: "system", Content: hint})
+		bd.System += aiEstimateTokens(hint)
 	}
 
 	payload := map[string]any{
@@ -268,10 +363,24 @@ func (s *Server) buildAIChatPayload(prep aiChatPrep, req *aiChatRequest, gw conf
 		payload["reasoning_effort"] = req.ReasoningEffort
 	}
 	if prep.toolsOn && !forceAnswer {
-		payload["tools"] = aiToolsPayload(s.allTools())
+		tools := aiToolsPayload(s.allTools())
+		payload["tools"] = tools
 		payload["tool_choice"] = "auto"
+		// 工具定义按实际下发的 JSON 估算（每轮固定开销，通常是最容易被忽略的一块）
+		if b, err := json.Marshal(tools); err == nil {
+			bd.Tools = aiEstimateTokens(string(b))
+		}
 	}
-	return payload, forceAnswer
+	return payload, forceAnswer, bd
+}
+
+// aiMessageTokens 单条消息的估算 token：正文 + 工具调用的名字与参数
+func aiMessageTokens(m aiMessage) int64 {
+	n := aiEstimateTokens(m.Content)
+	for _, tc := range m.ToolCalls {
+		n += aiEstimateTokens(tc.Function.Name) + aiEstimateTokens(tc.Function.Arguments)
+	}
+	return n
 }
 
 // newAIUpstreamRequest 构造上游请求：鉴权头 + SSE Accept + 链路排障 header。
@@ -314,12 +423,18 @@ func openAIChatStream(ctx iris.Context, w aiStreamWriter, run *aiRunState, prep 
 
 // runAIChatToolRound 执行一轮工具调用：SSE 通知前端 → 执行（写类工具走审批）→
 // 结果回传下一轮 messages。每个工具轮落一次快照，断连期间也能看到完成到哪一步。
-func (s *Server) runAIChatToolRound(ctx iris.Context, w aiStreamWriter, run *aiRunState, msgs []aiMessage, res aiRoundResult, round int) []aiMessage {
+// 返回值 failures 为返回 error 的调用数（供会话轨迹统计工具失败）。
+func (s *Server) runAIChatToolRound(ctx iris.Context, w aiStreamWriter, run *aiRunState, msgs []aiMessage, res aiRoundResult, round int) ([]aiMessage, int) {
 	msgs = append(msgs, aiMessage{Role: "assistant", Content: res.Content, ToolCalls: sanitizeToolCalls(res.ToolCalls)})
+	failures := 0
 	for _, call := range res.ToolCalls {
 		sseWriteEvent(w, "tool_call", call)
 		run.addEvent("tool_call", call)
 		result := s.runToolWithApproval(ctx, w, call)
+		// 工具失败的统一约定：返回带 error 字段的对象（见 execAITool）
+		if m, ok := result.(map[string]any); ok && m["error"] != nil {
+			failures++
+		}
 		data := map[string]any{
 			"id":     call.ID,
 			"name":   call.Function.Name,
@@ -335,5 +450,5 @@ func (s *Server) runAIChatToolRound(ctx iris.Context, w aiStreamWriter, run *aiR
 	if round+1 >= aiMaxToolRounds {
 		msgs = append(msgs, aiMessage{Role: "system", Content: "工具调用轮次已达上限。请停止调用工具，基于以上已获得的工具结果直接回答用户问题；信息不足的部分明确说明，不要编造。"})
 	}
-	return msgs
+	return msgs, failures
 }

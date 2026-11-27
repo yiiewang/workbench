@@ -10,6 +10,7 @@ import { useAIChat, aiChatKey } from '../../composables/useAIChat'
 import { useStickyScroll } from '../../composables/useStickyScroll'
 import FilePickerModal from '../modal/FilePickerModal.vue'
 import AiMessage from './AiMessage.vue'
+import AiSummary from './AiSummary.vue'
 import AiRailPanel from './AiRailPanel.vue'
 import AiSettingsPopover from './AiSettingsPopover.vue'
 import AiComposer from './AiComposer.vue'
@@ -331,6 +332,7 @@ function onResizeStart(e: MouseEvent) {
             <div>有问题尽管问，Enter 发送</div>
           </div>
 
+          <AiSummary />
           <AiMessage v-for="(m, i) in visibleMessages" :key="i" :message="m" :index="i" />
         </div>
 

@@ -64,6 +64,8 @@ type aiRunState struct {
 	content      strings.Builder
 	disconnected bool
 	lastFlush    time.Time
+	// sessionID 前端会话 ID：写工具「本会话内允许」的放行键（见 aiapproval.go）
+	sessionID string
 }
 
 func (r *aiRunState) addEvent(name string, data any) {
@@ -584,10 +586,11 @@ func aiSystemPrompt(now time.Time) string {
 		"当前时间：" + local + "。涉及\"今天/明天/下周\"等日期推算时一律以此为准，不要凭空猜测。\n" +
 		"思考与执行协议：\n" +
 		"1. 先确定目标，再按需调用工具。同一轮可以并行发起互不依赖的调用，但同一目的不要重复发起。\n" +
-		"2. 只有用户文件内容相关的问题才用 search_files；通用知识、方案讨论直接回答。信息足够时直接给出结论，不要为确认细节反复检索；检索无命中即停止并说明未找到。\n" +
-		"3. 执行写操作（创建/修改任务、写文件、发通知、安排定时任务）前，先用一两句话说明计划与关键参数，一次只安排一个写操作，等确认后再进行下一个。\n" +
-		"4. 用户消息中已附的文件内容无需再调用 read_file；read_file 只用于已确认存在的具体文件。\n" +
-		"5. 回答只给结论与依据，不复述已排除的方案，不编造。\n"
+		"2. 用户文件内容相关的问题必须先 search_files 语义检索，即使已经知道文件路径也不要跳过检索直接读取；通用知识、方案讨论类问题直接回答，不检索。\n" +
+		"3. 回答用到检索内容时必须在相应结论后标注来源：系统注入的编号片段标 [n]（与片段编号一一对应），search_files 返回的结果标「路径 第N行」。片段不足以回答时换关键词再次检索，而不是改去读整个文件；检索无命中即停止并说明未找到，不要猜测内容。\n" +
+		"4. read_file 只用于两种情况：① 检索命中了具体文件，但片段上下文不足以回答，需要读取该文件补充；② 用户明确指定文件路径并要求查看完整内容。用户消息中已附的文件内容无需再检索或读取。\n" +
+		"5. 执行写操作（创建/修改任务、写文件、发通知、安排定时任务）前，先用一两句话说明计划与关键参数，一次只安排一个写操作，等确认后再进行下一个。\n" +
+		"6. 回答只给结论与依据，不复述已排除的方案，不编造。\n"
 }
 
 // sanitizeToolCalls 把无法解析的 arguments 置为 {}：模型输出被 max_tokens
@@ -671,17 +674,21 @@ func summarizeToolResult(name string, raw []byte) string {
 }
 
 // ============================================================
-// 非流式单次调用（编排 llm 步骤等后台场景用）
+// 后台单次调用（编排 llm 步骤、定时任务、会话摘要等）
 // ============================================================
 
-// aiChatOnce 非流式调用上游 /chat/completions，返回首个回复文本。
-// 不带工具；带工具白名单的 llm 步走 aiChatAgent。
-func (s *Server) aiChatOnce(ctx context.Context, prompt string) (string, error) {
-	msg, _, err := s.aiChatCompletion(ctx, map[string]any{
+// aiChatOnce 单轮生成（编排里不带工具的 llm 步）：上游流式读取后汇总返回，
+// onDelta 供调用方记录生成进度（不需要进度时传 nil）。
+func (s *Server) aiChatOnce(ctx context.Context, prompt string, onDelta func(kind, text string)) (string, error) {
+	gw, ok := s.cfg.AI.Chat.DefaultGateway()
+	if !ok {
+		return "", fmt.Errorf("AI not configured (ai.chat.gateways)")
+	}
+	msg, _, err := s.aiChatCompletionStream(ctx, gw, map[string]any{
 		"messages": []aiMessage{
 			{Role: "user", Content: prompt},
 		},
-	})
+	}, onDelta)
 	if err != nil {
 		return "", err
 	}
@@ -933,7 +940,8 @@ func (s *Server) handleAIJobRuns(ctx iris.Context) {
 
 // runToolWithApproval 执行一次工具调用，写类工具先经用户审批：
 //
-//	tool_call 事件先发（前端立即建卡片）→ approval_request 事件（卡片进入待确认态）
+//	tool_call 事件先发（前端立即建卡片）→ 本会话已放行该工具则直接执行
+//	→ 否则 approval_request 事件（卡片进入待确认态）
 //	→ 阻塞等待 POST /api/ai/approval 的决定（或超时/断开）
 //	→ approval_resolved 事件（卡片定格）→ 执行或跳过
 //
@@ -943,32 +951,50 @@ func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call ai
 	if tool == nil || !tool.NeedApproval {
 		return s.execAITool(ctx, call) // 读类工具或未知工具直接走原路径
 	}
+	run, _ := ctx.Values().Get(aiRunStateKey).(*aiRunState)
 	// 客户端已断开：无人能点确认，跳过写工具并把原因回传给模型自行收尾，
 	// 后台循环的剩余步骤（含最终回复）继续执行。
-	if run, ok := ctx.Values().Get(aiRunStateKey).(*aiRunState); ok && run.disconnected {
+	if run != nil && run.disconnected {
 		return map[string]any{"error": "用户已断开连接，写操作已跳过"}
 	}
 
+	userID := currentUserID(ctx)
+	scope := ""
+	if run != nil {
+		scope = aiApprovalScope(userID, run.sessionID)
+	}
+	// 本会话已放行该工具：不再打扰用户，但仍推一条 resolved 事件让卡片定格
+	if s.aiApprovals.allowed(scope, call.Function.Name) {
+		sseWriteEvent(w, "approval_resolved", map[string]any{
+			"id":         call.ID,
+			"outcome":    "approved",
+			"remembered": true,
+		})
+		return s.execAITool(ctx, call)
+	}
+
 	// 审批 ID 直接复用 tool_call ID（一次对话内上游保证唯一）
-	ch := s.aiApprovals.create(call.ID, currentUserID(ctx))
+	rememberable := !tool.AlwaysConfirm
+	ch := s.aiApprovals.create(call.ID, userID, scope, call.Function.Name, rememberable)
 	sseWriteEvent(w, "approval_request", map[string]any{
-		"id":        call.ID,
-		"name":      call.Function.Name,
-		"arguments": call.Function.Arguments,
+		"id":           call.ID,
+		"name":         call.Function.Name,
+		"arguments":    call.Function.Arguments,
+		"rememberable": rememberable && scope != "",
 	})
 
-	var approved bool
+	var decision aiApprovalDecision
 	var outcome string
 	select {
-	case approved = <-ch:
-		if approved {
-			outcome = "approved"
-		} else {
+	case decision = <-ch:
+		if decision == aiApprovalDecline {
 			outcome = "declined"
+		} else {
+			outcome = "approved"
 		}
 	case <-time.After(aiApprovalTimeout):
 		s.aiApprovals.remove(call.ID)
-		approved, outcome = false, "timeout"
+		decision, outcome = aiApprovalDecline, "timeout"
 	case <-ctx.Request().Context().Done():
 		// 等待期间断开：作废审批、不执行写工具，循环继续收尾
 		s.aiApprovals.remove(call.ID)
@@ -976,12 +1002,13 @@ func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call ai
 		return map[string]any{"error": "用户已断开连接，写操作已跳过"}
 	}
 
-	sseWriteEvent(w, "approval_resolved", map[string]any{
-		"id":      call.ID,
-		"outcome": outcome,
-	})
+	resolved := map[string]any{"id": call.ID, "outcome": outcome}
+	if decision == aiApprovalAllowSession && rememberable && scope != "" {
+		resolved["remembered"] = true
+	}
+	sseWriteEvent(w, "approval_resolved", resolved)
 
-	if !approved {
+	if decision == aiApprovalDecline {
 		switch outcome {
 		case "declined":
 			return map[string]any{"error": "user declined this operation"}
@@ -993,11 +1020,13 @@ func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call ai
 }
 
 // handleAIApproval POST /api/ai/approval — 用户对写工具调用的审批决定。
-// 请求体 {id, approved}；id 为 approval_request 事件携带的 tool_call ID。
+// 请求体 {id, approved, allowSession}；id 为 approval_request 事件携带的 tool_call ID，
+// allowSession=true 表示批准并在本会话内不再询问该工具（删除类工具会降级为本次批准）。
 func (s *Server) handleAIApproval(ctx iris.Context) {
 	var req struct {
-		ID       string `json:"id"`
-		Approved bool   `json:"approved"`
+		ID           string `json:"id"`
+		Approved     bool   `json:"approved"`
+		AllowSession bool   `json:"allowSession"`
 	}
 	if err := readJSON(ctx, &req); err != nil {
 		writeFail(ctx, iris.StatusBadRequest, CodeInvalidJSON)
@@ -1007,13 +1036,22 @@ func (s *Server) handleAIApproval(ctx iris.Context) {
 		writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "id is required")
 		return
 	}
-	if !s.aiApprovals.resolve(req.ID, currentUserID(ctx), req.Approved) {
+	decision := aiApprovalDecline
+	if req.Approved {
+		decision = aiApprovalApprove
+		if req.AllowSession {
+			decision = aiApprovalAllowSession
+		}
+	}
+	remembered, ok := s.aiApprovals.resolve(req.ID, currentUserID(ctx), decision)
+	if !ok {
 		// 不存在 / 已处理 / 非本人发起：统一按未找到返回，不泄露其他用户的审批状态
 		writeFail(ctx, iris.StatusNotFound, CodeNotFound)
 		return
 	}
-	slog.Info("ai approval resolved", "user", currentUserID(ctx), "id", req.ID, "approved", req.Approved)
-	writeOK(ctx, map[string]any{"status": "ok"})
+	slog.Info("ai approval resolved", "user", currentUserID(ctx), "id", req.ID,
+		"approved", req.Approved, "allowSession", req.AllowSession, "remembered", remembered)
+	writeOK(ctx, map[string]any{"status": "ok", "remembered": remembered})
 }
 
 // ============================================================
@@ -1026,6 +1064,14 @@ type aiRoundResult struct {
 	FinishReason string       // stop | tool_calls | length | ...
 	ToolCalls    []aiToolCall // 按 index 升序、分片已拼接完成的工具调用
 	Usage        *aiUsage     // 本轮 token 消耗（stream_options.include_usage，末尾分片携带）
+	// Reasoning 思考阶段增量（不并入正文，仅后台任务用于记录思考字数/内容）
+	Reasoning string
+	// TTFTMs 从开始读流到首个增量分片（思考/正文/工具任一）的毫秒数，
+	// 供会话轨迹衡量首字延迟；一轮无任何增量时为 0。
+	TTFTMs int64
+	// sawDelta 本轮是否已收到过任一增量：仅供 forwardAIStream 判定首字，
+	// 不参与对外结构。
+	sawDelta bool
 }
 
 // aiUsage 上游 usage 分片（Agent 多轮由调用方累加）
@@ -1037,8 +1083,11 @@ type aiUsage struct {
 
 // aiStreamDelta 上游流式分片中需要解析的增量字段
 type aiStreamDelta struct {
-	Content   string `json:"content"`
-	ToolCalls []struct {
+	Content string `json:"content"`
+	// ReasoningContent 思考阶段增量：正文不并入（前端按原样解析），
+	// 这里只用于判定"首字已到"，避免带思考的模型首字延迟被记为正文首字
+	ReasoningContent string `json:"reasoning_content,omitempty"`
+	ToolCalls        []struct {
 		Index    int    `json:"index"`
 		ID       string `json:"id,omitempty"`
 		Function struct {
@@ -1057,28 +1106,36 @@ type aiStreamChunk struct {
 	Usage *aiUsage `json:"usage"`
 }
 
-// forwardAIStream 逐行转发上游 SSE 给前端并同步解析增量：
-//   - data: [DONE] 不转发（Agent 中间轮的结束标记不能提前终止前端读取，
-//     由调用方在最终轮后统一补发）；其余行原样透传 + flush；
+// streamAIReader 读上游 SSE 并解析增量：
+//   - tap 逐行回调（转发给浏览器用；返回 false 表示下游已断开）；
+//   - onDelta 按增量类型回调（content / reasoning），供后台任务记录进度；
 //   - tool_calls 分片按 index 累积（id/name 首个分片携带，arguments 逐片拼接）；
-//   - 返回 alive=false 表示客户端已断开。
-func forwardAIStream(w aiStreamWriter, reader *bufio.Reader, onDelta func(string)) (aiRoundResult, bool) {
+//   - 返回 alive=false 表示调用方要求中断（客户端已断开）。
+func streamAIReader(reader *bufio.Reader, tap func(line string) bool, onDelta func(kind, text string)) (aiRoundResult, bool) {
 	var res aiRoundResult
 	acc := map[int]*aiToolCall{}
+	// 首字延迟从开始读流计时（不含建连与排队，那部分计入轨迹的 duration_ms）
+	start := time.Now()
+	ttftDone := false
 
 	for {
 		line, err := reader.ReadString('\n')
 		if line != "" {
-			if strings.TrimRight(line, "\r\n") == "data: [DONE]" {
-				// 不转发，等最终轮统一发送
-			} else {
-				if _, werr := io.WriteString(w, line); werr != nil {
-					return res, false // 客户端已断开
-				}
-				w.Flush()
+			if tap != nil && !tap(line) {
+				return res, false
 			}
-			if delta := parseAIDataLine(line, &res, acc); delta != "" && onDelta != nil {
-				onDelta(delta)
+			content, reasoning := parseAIDataLine(line, &res, acc)
+			if onDelta != nil {
+				if content != "" {
+					onDelta("content", content)
+				}
+				if reasoning != "" {
+					onDelta("reasoning", reasoning)
+				}
+			}
+			if !ttftDone && res.sawDelta {
+				res.TTFTMs = time.Since(start).Milliseconds()
+				ttftDone = true
 			}
 		}
 		if err != nil {
@@ -1098,21 +1155,42 @@ func forwardAIStream(w aiStreamWriter, reader *bufio.Reader, onDelta func(string
 	return res, true
 }
 
+// forwardAIStream 逐行转发上游 SSE 给前端并同步解析增量：
+//   - data: [DONE] 不转发（Agent 中间轮的结束标记不能提前终止前端读取，
+//     由调用方在最终轮后统一补发）；其余行原样透传 + flush；
+//   - 返回 alive=false 表示客户端已断开。
+func forwardAIStream(w aiStreamWriter, reader *bufio.Reader, onDelta func(string)) (aiRoundResult, bool) {
+	return streamAIReader(reader, func(line string) bool {
+		if strings.TrimRight(line, "\r\n") == "data: [DONE]" {
+			return true // 不转发，等最终轮统一发送
+		}
+		if _, err := io.WriteString(w, line); err != nil {
+			return false // 客户端已断开
+		}
+		w.Flush()
+		return true
+	}, func(kind, text string) {
+		if kind == "content" && onDelta != nil {
+			onDelta(text)
+		}
+	})
+}
+
 // parseAIDataLine 解析一行 SSE data（data: {...}），累积内容与工具调用分片，
-// 返回本行的正文增量（供后台 run 即时落库）。
-func parseAIDataLine(line string, res *aiRoundResult, acc map[int]*aiToolCall) string {
+// 返回本行的正文与思考增量（供转发与后台任务即时消费）。
+func parseAIDataLine(line string, res *aiRoundResult, acc map[int]*aiToolCall) (content, reasoning string) {
 	if !strings.HasPrefix(line, "data:") {
-		return ""
+		return "", ""
 	}
 	payload := strings.TrimSpace(line[len("data:"):])
 	if payload == "" || payload == "[DONE]" {
-		return ""
+		return "", ""
 	}
 	var chunk aiStreamChunk
 	if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
-		return "" // 错误分片/未知格式：透传已做，解析忽略
+		return "", "" // 错误分片/未知格式：透传已做，解析忽略
 	}
-	var text strings.Builder
+	var text, think strings.Builder
 	if chunk.Usage != nil {
 		res.Usage = chunk.Usage
 	}
@@ -1120,8 +1198,14 @@ func parseAIDataLine(line string, res *aiRoundResult, acc map[int]*aiToolCall) s
 		if ch.FinishReason != "" {
 			res.FinishReason = ch.FinishReason
 		}
+		// 思考/正文/工具任一增量都算"首字已到"
+		if ch.Delta.Content != "" || ch.Delta.ReasoningContent != "" || len(ch.Delta.ToolCalls) > 0 {
+			res.sawDelta = true
+		}
 		res.Content += ch.Delta.Content
+		res.Reasoning += ch.Delta.ReasoningContent
 		text.WriteString(ch.Delta.Content)
+		think.WriteString(ch.Delta.ReasoningContent)
 		for _, tc := range ch.Delta.ToolCalls {
 			cur, ok := acc[tc.Index]
 			if !ok {
@@ -1137,7 +1221,7 @@ func parseAIDataLine(line string, res *aiRoundResult, acc map[int]*aiToolCall) s
 			cur.Function.Arguments += tc.Function.Arguments
 		}
 	}
-	return text.String()
+	return text.String(), think.String()
 }
 
 // normalizeAIEndpoint 归一化上游端点：

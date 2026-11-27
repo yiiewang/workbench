@@ -8,22 +8,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/kataras/iris/v12"
+	"github.com/yiiewang/workbench/internal/db"
 	"github.com/yiiewang/workbench/internal/pipeline"
 )
 
 // pipelineRunTimeout 后台异步执行一份编排的总超时
 const pipelineRunTimeout = 15 * time.Minute
 
-// pipelineStreamPoll 轮询 pipeline_runs 的间隔（进度按 DAG 层落库，秒级足够）
-const pipelineStreamPoll = time.Second
-
 // pipelineStreamHeartbeat SSE 心跳间隔：慢步骤（llm 单步最长 5min）期间
 // 无事件可推，定期发一条注释行防止代理/浏览器按空闲连接掐断
 const pipelineStreamHeartbeat = 15 * time.Second
+
+// pipelineLogFlushInterval 步骤日志合并写间隔：上游按 token 推增量，
+// 逐块写 SSE 会把一秒钟拆成几十个事件；攒 200ms 批量下发。
+const pipelineLogFlushInterval = 200 * time.Millisecond
 
 func parsePipelineDefinition(raw string) (pipeline.Definition, error) {
 	var def pipeline.Definition
@@ -67,23 +70,26 @@ func (s *Server) handlePipelineRun(ctx iris.Context) {
 }
 
 // handlePipelineRunStream GET /api/pipeline/runs/{id}/stream — SSE 实时推送运行进度。
-// 推送源是 pipeline_runs 表轮询：Runner.onStep 按层全量快照落库，本端点比对
-// status/steps/err_msg 变化即推一份 progress（data 为整份运行快照），终态
-// （done/failed）再推 end 后关闭。不做进程内 pub/sub——DB 轮询对定时触发等
-// 所有入口产生的 run 一视同仁，实现最简，且执行端无需任何改动。
+// 运行中的 run 直接订阅内存 hub（Runner 每次状态迁移即推送，不查库）；
+// 没有内存态的 run（已结束 / 进程重启前遗留）读一次库推终态即关闭。
 func (s *Server) handlePipelineRunStream(ctx iris.Context) {
 	orgID, userID := currentOrgID(ctx), currentUserID(ctx)
 	runID := ctx.Params().Get("id")
-	rctx := ctx.Request().Context()
 
-	run, ok, err := s.db.GetPipelineRun(rctx, orgID, userID, runID)
-	if err != nil {
-		serverError(ctx, "get pipeline run failed", err)
-		return
-	}
-	if !ok {
-		writeFail(ctx, iris.StatusNotFound, CodeNotFound)
-		return
+	// 先订阅：成功即拿到订阅瞬间的快照，不存在「取快照 → 订阅」之间漏掉更新
+	snap, ch, cancel, live := s.pipelineLive.subscribe(runID)
+	var archived db.PipelineRun
+	if !live {
+		run, ok, err := s.db.GetPipelineRun(ctx.Request().Context(), orgID, userID, runID)
+		if err != nil {
+			serverError(ctx, "get pipeline run failed", err)
+			return
+		}
+		if !ok {
+			writeFail(ctx, iris.StatusNotFound, CodeNotFound)
+			return
+		}
+		archived = run
 	}
 
 	ctx.ContentType("text/event-stream; charset=utf-8")
@@ -91,48 +97,88 @@ func (s *Server) handlePipelineRunStream(ctx iris.Context) {
 	ctx.Header("X-Accel-Buffering", "no")
 	ctx.StatusCode(iris.StatusOK)
 	w := newSSEStreamWriter(ctx.ResponseWriter(), nil)
-	// 连接建立先推一份当前快照（叠加历史 run 时立即有状态可显示）
-	sseWriteEvent(w, "progress", run)
-	if run.Status != "running" {
-		sseWriteEvent(w, "end", map[string]string{"status": run.Status})
+	if !live {
+		sseWriteEvent(w, "progress", archived)
+		if archived.Status != "running" {
+			sseWriteEvent(w, "end", map[string]string{"status": archived.Status})
+			return
+		}
+		// 库里 running 但内存里没有执行者：不会再有新快照，直接结束，
+		// 不挂到连接寿命上限（启动回收会把这类遗留行标成 failed）
+		sseWriteEvent(w, "error", map[string]string{"msg": "run 已不在执行中（进程重启或已完成）"})
 		return
 	}
+	defer cancel()
 
-	lastStatus, lastSteps, lastErr := run.Status, string(run.Steps), run.Error
-	ticker := time.NewTicker(pipelineStreamPoll)
-	defer ticker.Stop()
+	// 日志订阅：先补订阅瞬间已产生的日志（刷新页面/中途接入也能看到完整输出），
+	// 再收增量；与进度同一把锁登记，补历史与增量不重不漏。
+	replay, logCh, cancelLog, logsLive := s.pipelineLive.subscribeLogs(runID)
+	if logsLive {
+		defer cancelLog()
+	}
+
+	// 连接建立先推一份当前进度（叠加历史 run 时立即有状态可显示）
+	sseWriteEvent(w, "progress", pipelineRunSnapshot(runID, snap))
+	replayLog := func(stepID, text string) {
+		if text != "" {
+			sseWriteEvent(w, "log", pipelineLogEvent{Step: stepID, Text: text, Reset: true})
+		}
+	}
+	seen := make(map[string]struct{}, len(replay))
+	for _, step := range snap.Steps { // 按步骤定义顺序写，跨步骤不乱
+		replayLog(step.ID, replay[step.ID])
+		seen[step.ID] = struct{}{}
+	}
+	for stepID, text := range replay {
+		if _, ok := seen[stepID]; !ok {
+			replayLog(stepID, text)
+		}
+	}
+
 	hb := time.NewTicker(pipelineStreamHeartbeat)
 	defer hb.Stop()
-	// 连接寿命上限 = 执行总超时 + 1min 余量：进程崩溃会让 run 永远停在
-	// running（落库方已不在），无此上限连接将永久挂起
+	flushTicker := time.NewTicker(pipelineLogFlushInterval)
+	defer flushTicker.Stop()
+	var pending strings.Builder
+	pendingStep := ""
+	flush := func() {
+		if pending.Len() == 0 {
+			return
+		}
+		sseWriteEvent(w, "log", pipelineLogEvent{Step: pendingStep, Text: pending.String()})
+		pending.Reset()
+	}
+	// 连接寿命上限 = 执行总超时 + 1min 余量（兜底：执行方异常消失时不留永久连接）
 	limit := time.After(pipelineRunTimeout + time.Minute)
 	for {
 		select {
-		case <-rctx.Done(): // 客户端断开
+		case <-ctx.Request().Context().Done(): // 客户端断开
 			return
 		case <-limit:
+			flush()
 			sseWriteEvent(w, "error", map[string]string{"msg": "run 超时仍在 running，订阅结束"})
 			return
 		case <-hb.C:
+			flush()
 			fmt.Fprint(w, ": keep-alive\n\n")
 			w.Flush()
-		case <-ticker.C:
-			r, ok, err := s.db.GetPipelineRun(rctx, orgID, userID, runID)
-			if err != nil {
-				slog.Error("pipeline run stream: query failed", "run", runID, "err", err)
-				return
+		case <-flushTicker.C:
+			flush()
+		case ev := <-logCh:
+			if ev.Step != pendingStep {
+				flush()
+				pendingStep = ev.Step
 			}
-			if !ok {
-				sseWriteEvent(w, "error", map[string]string{"msg": "run not found"})
-				return
+			pending.WriteString(ev.Text)
+			// 大块输出不必等节拍：攒满 16KB 立即写，避免前端看到明显停顿
+			if pending.Len() >= 16<<10 {
+				flush()
 			}
-			if r.Status == lastStatus && string(r.Steps) == lastSteps && r.Error == lastErr {
-				continue
-			}
-			lastStatus, lastSteps, lastErr = r.Status, string(r.Steps), r.Error
-			sseWriteEvent(w, "progress", r)
-			if r.Status != "running" {
-				sseWriteEvent(w, "end", map[string]string{"status": r.Status})
+		case next := <-ch:
+			flush()
+			sseWriteEvent(w, "progress", pipelineRunSnapshot(runID, next))
+			if next.Status != "running" {
+				sseWriteEvent(w, "end", map[string]string{"status": next.Status})
 				return
 			}
 		}

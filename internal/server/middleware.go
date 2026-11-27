@@ -12,23 +12,37 @@ import (
 	"github.com/kataras/iris/v12"
 )
 
-// compressionSkipPrefixes 排除压缩的流式接口：
+// streamingSkipPrefixes 流式响应路径，两条中间件都要绕开：
+//   - 不压缩：gzip 攒够一块才吐，SSE 的逐条小增量在压缩层下没有收益，
+//     还会让进度事件卡在缓冲区里看不到实时推进
+//   - 不 Record：ResponseRecorder 把整个响应体攒在内存里、请求结束才 flush，
+//     流式增量同样直接失效
+//
+// 具体路径：
 //   - /api/media：http.ServeContent 的 Range 语义与压缩不兼容
 //     （客户端按未压缩字节区间请求，压缩后区间错位，视频拖动直接失效）
-//   - /api/ai/chat：SSE 逐行透传（每行 flush 的小增量在压缩层下无收益，
-//     徒增大量小 gzip 块与解压开销）
-func compressionSkipPrefixes() []string {
-	return []string{"/api/media", "/api/ai/chat"}
+//   - /api/ai/chat：对话 SSE 逐行透传
+//   - /api/pipeline/runs/：编排进度 SSE（/stream）与详情 JSON 同前缀
+//     （详情同样跳过，JSON 不大，压缩与记录收益可忽略）
+func streamingSkipPrefixes() []string {
+	return []string{"/api/media", "/api/ai/chat", "/api/pipeline/runs/"}
+}
+
+// isStreamingPath 是否属于流式响应路径（前缀匹配）
+func isStreamingPath(p string) bool {
+	for _, prefix := range streamingSkipPrefixes() {
+		if strings.HasPrefix(p, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) compressionMiddleware() iris.Handler {
 	return func(ctx iris.Context) {
-		p := ctx.Path()
-		for _, prefix := range compressionSkipPrefixes() {
-			if strings.HasPrefix(p, prefix) {
-				ctx.Next()
-				return
-			}
+		if isStreamingPath(ctx.Path()) {
+			ctx.Next()
+			return
 		}
 		// 客户端未声明 Accept-Encoding 时 iris 内部自动回退原 writer（静默失败）
 		_ = ctx.CompressWriter(true)
@@ -38,9 +52,9 @@ func (s *Server) compressionMiddleware() iris.Handler {
 
 func (s *Server) loggingMiddleware() iris.Handler {
 	return func(ctx iris.Context) {
-		// /api/media、/api/ai/chat 必须跳过 Record：ResponseRecorder 会把整个响应体攒在
-		// 内存里、请求结束才 flush，那样就不是流式了（大视频/SSE 增量直接失效）。
-		if ctx.Path() != "/api/media" && ctx.Path() != "/api/ai/chat" {
+		// 流式响应必须跳过 Record：ResponseRecorder 会把整个响应体攒在
+		// 内存里、请求结束才 flush，那样就不是流式了（大视频/SSE 增量直接失效）
+		if !isStreamingPath(ctx.Path()) {
 			ctx.Record()
 		}
 		ctx.Next()

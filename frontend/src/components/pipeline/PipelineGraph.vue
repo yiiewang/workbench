@@ -5,6 +5,8 @@
 // steps 传入时叠加运行状态；点击节点 emit select，详情由父级 Inspector 展示。
 import { computed, ref, watch } from 'vue'
 import type { PipelineGraphStep, PipelineStepResult } from '../../api/pipelines'
+import { formatElapsed, formatDuration } from '../../lib/common'
+import { useNow } from '../../composables/useNow'
 
 interface LayoutNode {
   step: PipelineGraphStep
@@ -17,6 +19,10 @@ interface LayoutNode {
 
 interface Edge {
   d: string
+  /** 目标步骤运行中：连线做流动动效（表示数据正流进这一步） */
+  flowing: boolean
+  /** 上下游都已完成：连线着已完成色 */
+  done: boolean
 }
 
 interface Layout {
@@ -41,6 +47,8 @@ const GAP_X = 96
 const GAP_Y = 26
 const PAD = 28
 const arrowId = 'pg-arrow-' + Math.random().toString(36).slice(2, 9)
+// 流动连线的箭头用 accent 色：marker 的 fill 不继承 path 的 stroke
+const arrowActiveId = 'pg-arrow-a-' + Math.random().toString(36).slice(2, 9)
 const selectedId = ref('')
 
 function empty(error: string): Layout {
@@ -161,7 +169,11 @@ const layout = computed<Layout>(() => {
       const x2 = target.x
       const y2 = target.y + NODE_H / 2
       const bend = Math.max(32, (x2 - x1) / 2)
-      edges.push({ d: `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}` })
+      edges.push({
+        d: `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`,
+        flowing: target.status === 'running',
+        done: from.status === 'ok' && (target.status === 'ok' || target.status === 'running'),
+      })
     }
   })
   return { nodes, edges, width, height, error: '' }
@@ -174,11 +186,19 @@ function statusMark(status: string): string {
   return ''
 }
 
+// 有节点在跑时本地每秒走一次，用于显示已用时长（服务端长步骤期间不会推新快照）
+const nowMs = useNow(() => layout.value.nodes.some(n => n.status === 'running'))
+
 function chips(n: LayoutNode): string[] {
   const out = [n.kind]
   if (n.step.when && n.step.when !== 'on_success') out.push(n.step.when)
   if (n.step.retry) out.push(`retry ${n.step.retry}`)
-  if (n.result?.durationMs) out.push(`${n.result.durationMs}ms`)
+  if (n.result?.durationMs) out.push(formatDuration(n.result.durationMs))
+  // 运行中：第几次尝试（仅重试步骤）+ 已用时长，重试期间也能看出跑到第几次
+  if (n.status === 'running') {
+    if (n.result?.attempts && n.result.attempts > 1) out.push(`第 ${n.result.attempt}/${n.result.attempts} 次`)
+    if (n.result?.startedAt) out.push(formatElapsed(nowMs.value - n.result.startedAt))
+  }
   return out
 }
 
@@ -209,8 +229,17 @@ watch([() => props.definition, () => props.steps], () => {
           <marker :id="arrowId" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
             <path d="M 0 0 L 9 4.5 L 0 9 z" fill="var(--border)" />
           </marker>
+          <marker :id="arrowActiveId" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
+            <path d="M 0 0 L 9 4.5 L 0 9 z" fill="var(--accent)" />
+          </marker>
         </defs>
-        <path v-for="(e, i) in layout.edges" :key="i" :d="e.d" :marker-end="`url(#${arrowId})`" />
+        <path
+          v-for="(e, i) in layout.edges"
+          :key="i"
+          :d="e.d"
+          :class="{ done: e.done, flowing: e.flowing }"
+          :marker-end="e.flowing ? `url(#${arrowActiveId})` : `url(#${arrowId})`"
+        />
       </svg>
       <div
         v-for="n in layout.nodes"
@@ -224,7 +253,8 @@ watch([() => props.definition, () => props.steps], () => {
         <span class="pg-bar"></span>
         <div class="pg-top">
           <code class="pg-id">{{ n.step.id }}</code>
-          <span v-if="n.status" class="pg-badge" :class="n.status">{{ statusMark(n.status) }}</span>
+          <!-- pending 不占位：未执行步骤只靠虚线弱化，不显示空徽标 -->
+          <span v-if="n.status && n.status !== 'pending'" class="pg-badge" :class="n.status">{{ statusMark(n.status) }}</span>
         </div>
         <div class="pg-uses">{{ n.step.uses }}</div>
         <div class="pg-chips">
@@ -254,6 +284,13 @@ watch([() => props.definition, () => props.steps], () => {
 .pg-canvas { position: relative; flex-shrink: 0; margin: auto; }
 .pg-edges { position: absolute; left: 0; top: 0; pointer-events: none; }
 .pg-edges path { fill: none; stroke: var(--border); stroke-width: 1.5; opacity: .9; }
+.pg-edges path.done { stroke: var(--text-muted); }
+/* 目标步骤运行中：连线流动，表示数据正流进这一步 */
+.pg-edges path.flowing {
+  stroke: var(--accent); stroke-width: 2; opacity: 1;
+  stroke-dasharray: 7 6;
+  animation: pg-flow .9s linear infinite;
+}
 .pg-node {
   position: absolute; box-sizing: border-box; padding: 10px 12px 8px 15px;
   border: 1px solid var(--border); border-radius: 12px;
@@ -263,20 +300,40 @@ watch([() => props.definition, () => props.steps], () => {
 }
 .pg-node:hover { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0, 0, 0, .12); }
 .pg-node.active { outline: 2px solid var(--accent); outline-offset: 2px; }
-.pg-node.skipped { opacity: .55; }
+/* 未执行（pending）用虚线弱化，已跳过（skipped）整体淡出——两者不再混为一谈 */
+.pg-node.pending { opacity: .72; border-style: dashed; }
+.pg-node.skipped { opacity: .45; }
+.pg-node.running { border-color: var(--accent); }
+/* 运行中：外扩呼吸环 + 左侧色条脉冲，不依赖截图也能看出哪一步在跑 */
+.pg-node.running::after {
+  content: ''; position: absolute; inset: -4px; border-radius: 16px;
+  border: 2px solid var(--accent); pointer-events: none;
+  animation: pg-ping 1.6s ease-out infinite;
+}
+.pg-node.running .pg-bar { animation: pg-bar-pulse 1.1s ease-in-out infinite; }
+.pg-node.failed { border-color: #cf222e; }
 .pg-bar { position: absolute; left: 0; top: 10px; bottom: 10px; width: 4px; border-radius: 0 4px 4px 0; background: var(--accent); }
 .pg-node.tool .pg-bar { background: #3b82f6; }
 .pg-node.api .pg-bar { background: #8b5cf6; }
 .pg-node.llm .pg-bar { background: #10a37f; }
+/* 失败压过种类色：写在种类色之后，同权重才能生效 */
+.pg-node.failed .pg-bar { background: #cf222e; }
 .pg-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .pg-id { font-size: 13px; font-weight: 650; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pg-badge {
   margin-left: auto; width: 18px; height: 18px; border-radius: 50%; flex-shrink: 0;
+  box-sizing: border-box;
   display: flex; align-items: center; justify-content: center; font-size: 11px; color: #fff;
 }
 .pg-badge.ok { background: #2e7d32; }
 .pg-badge.failed { background: #cf222e; }
 .pg-badge.skipped { background: #9e9e9e; }
+/* 运行中：空圈 + 顶部缺口旋转，比静态省略号更能表示"正在跑" */
+.pg-badge.running {
+  background: transparent;
+  border: 2px solid var(--border); border-top-color: var(--accent);
+  animation: pg-spin .8s linear infinite;
+}
 .pg-uses {
   font-size: 11px; color: var(--text-dim); font-family: var(--mono, monospace);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -285,5 +342,28 @@ watch([() => props.definition, () => props.steps], () => {
 .pg-chip {
   font-size: 9px; line-height: 1.5; padding: 1px 6px; border-radius: 10px;
   border: 1px solid var(--border); color: var(--text-dim); white-space: nowrap;
+}
+@keyframes pg-ping {
+  0% { opacity: .5; transform: scale(1); }
+  70% { opacity: 0; transform: scale(1.05); }
+  100% { opacity: 0; transform: scale(1.05); }
+}
+@keyframes pg-bar-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .3; }
+}
+@keyframes pg-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes pg-flow {
+  to { stroke-dashoffset: -13; }
+}
+/* 系统开启"减少动态效果"时保留颜色区分，去掉所有动画 */
+@media (prefers-reduced-motion: reduce) {
+  .pg-node.running,
+  .pg-node.running::after,
+  .pg-node.running .pg-bar,
+  .pg-badge.running,
+  .pg-edges path.flowing { animation: none; }
 }
 </style>

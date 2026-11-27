@@ -67,11 +67,12 @@ func (s *Server) initMCPTools() error {
 				params = map[string]any{"type": "object", "properties": map[string]any{}}
 			}
 			s.mcpTools = append(s.mcpTools, aiTool{
-				Name:         mcpToolName(cfg.Name, t.Name),
-				Desc:         "[MCP: " + cfg.Name + "] " + t.Description,
-				Params:       params,
-				NeedApproval: true,
-				Exec:         mcpToolExec(c, t.Name),
+				Name:          mcpToolName(cfg.Name, t.Name),
+				Desc:          "[MCP: " + cfg.Name + "] " + t.Description,
+				Params:        params,
+				NeedApproval:  true,
+				AlwaysConfirm: true, // 外部系统操作不纳入本会话放行
+				Exec:          mcpToolExec(c, t.Name),
 			})
 		}
 		slog.Info("mcp server tools loaded", "name", cfg.Name, "tools", len(tools))

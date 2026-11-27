@@ -6,6 +6,7 @@ import { useAIChat, aiChatKey } from '../../composables/useAIChat'
 import { useStickyScroll } from '../../composables/useStickyScroll'
 import FilePickerModal from '../../components/modal/FilePickerModal.vue'
 import AiMessage from '../../components/ai/AiMessage.vue'
+import AiSummary from '../../components/ai/AiSummary.vue'
 import RagRefTooltip from '../../components/ai/RagRefTooltip.vue'
 
 const listEl = ref<HTMLElement | null>(null)
@@ -105,6 +106,7 @@ onMounted(() => {
       <button v-if="hiddenCount" class="ai-load-more" @click="showMore">
         加载更早的 {{ hiddenCount }} 条消息
       </button>
+      <AiSummary />
       <AiMessage v-for="(m, i) in visibleMessages" :key="i" :message="m" :index="i" />
     </div>
 

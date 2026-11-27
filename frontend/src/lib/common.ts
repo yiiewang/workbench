@@ -200,6 +200,22 @@ export function formatSize(bytes: number) {
   return (bytes / Math.pow(1024, i)).toFixed(i > 0 ? 1 : 0) + ' ' + units[i];
 }
 
+/** 格式化已用时长（毫秒 → 12s / 3m05s / 1h02m），用于运行中步骤本地走秒 */
+export function formatElapsed(ms: number) {
+  const total = Math.max(0, Math.round(ms / 1000));
+  if (total < 60) return total + 's';
+  const m = Math.floor(total / 60);
+  if (m < 60) return m + 'm' + String(total % 60).padStart(2, '0') + 's';
+  return Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0') + 'm';
+}
+
+/** 格式化已完成耗时（毫秒 → 820ms / 2.4s / 2m28s）：秒级以下保留毫秒精度 */
+export function formatDuration(ms: number) {
+  if (ms < 1000) return Math.max(0, Math.round(ms)) + 'ms';
+  if (ms < 10_000) return (ms / 1000).toFixed(1).replace(/\.0$/, '') + 's';
+  return formatElapsed(ms);
+}
+
 /** Toast 提示（需要页面有 #toast 元素） */
 let toastTimer: any = null;
 export function showToast(msg: string) {

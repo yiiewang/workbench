@@ -46,7 +46,10 @@ type aiTool struct {
 	// NeedApproval 写类工具标记：执行前需经用户确认（见 aiapproval.go），
 	// 审批不通过时模型收到的结果是拒绝说明，由模型向用户解释。
 	NeedApproval bool
-	Exec         func(s *Server, ctx iris.Context, args map[string]any) any
+	// AlwaysConfirm 即使本会话已放行该工具也要逐次确认（删除类、外部 MCP 工具）：
+	// 一次「本会话内允许」不应覆盖破坏性或越出本系统范围的操作。
+	AlwaysConfirm bool
+	Exec          func(s *Server, ctx iris.Context, args map[string]any) any
 }
 
 // aiTools 工具注册表：顺序稳定（tools payload 顺序会影响模型选择倾向）
@@ -83,7 +86,7 @@ var aiTools = []aiTool{
 	},
 	{
 		Name: "search_files",
-		Desc: "语义检索用户文件（RAG）：按自然语言问题返回最相关的文本片段（含文件路径与起始行号）。回答文件内容类问题时优先使用；前置检索的片段不够时，换关键词再次调用，不要猜测路径盲读文件",
+		Desc: "语义检索用户文件（RAG）：按自然语言问题返回最相关的文本片段（含文件路径与起始行号）。回答文件内容类问题时必须先检索；片段不够时换关键词再次调用，不要转为读取整个文件",
 		Params: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -291,8 +294,9 @@ var aiTools = []aiTool{
 			},
 			"required": []string{"jobId"},
 		},
-		NeedApproval: true,
-		Exec:         execDeleteAIJob,
+		NeedApproval:  true,
+		AlwaysConfirm: true,
+		Exec:          execDeleteAIJob,
 	},
 	{
 		Name: "notify_user",

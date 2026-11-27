@@ -44,6 +44,9 @@ type Server struct {
 	rag *rag.Service
 	// mcpTools 启动时从 ai.mcp.servers 拉取的外部工具表（与内置 aiTools 同构）
 	mcpTools []aiTool
+	// pipelineLive 编排运行态（内存）：运行中进度只在这里，终态才归档到
+	// pipeline_runs（见 pipeline_live.go）
+	pipelineLive pipelineLiveHub
 }
 
 // New 创建 Server 实例

@@ -40,6 +40,50 @@
   opacity: .8;
   user-select: none;
 }
+/* 调用轨迹：默认收起的单行摘要，展开为紧凑表格（轮 / 首字 / 耗时 / 输入输出 / 工具） */
+.ai-trace {
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--text-dim);
+}
+.ai-trace > summary {
+  cursor: pointer;
+  opacity: .8;
+  user-select: none;
+}
+.ai-trace > summary:hover { opacity: 1; }
+.ai-trace-table {
+  margin-top: 4px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.ai-trace-table th,
+.ai-trace-table td {
+  padding: 2px 8px 2px 0;
+  text-align: left;
+  font-weight: normal;
+  white-space: nowrap;
+}
+.ai-trace-table th { color: var(--text-dim); opacity: .7; }
+.ai-trace-table tbody tr + tr td { border-top: 1px solid var(--border); }
+.ai-trace-tools { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.ai-trace-ctx { margin-top: 4px; opacity: .7; }
+/* 长会话压缩摘要：模型实际看到的旧对话替代内容 */
+.ai-summary {
+  margin: 8px 0;
+  padding: 6px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.ai-summary > summary { cursor: pointer; user-select: none; }
+.ai-summary-body {
+  margin-top: 6px;
+  white-space: pre-wrap;
+  line-height: 1.6;
+  color: var(--text);
+}
 /* 加载更早消息（长会话渲染窗口） */
 .ai-load-more {
   align-self: center;
@@ -211,12 +255,13 @@
   position: relative;
   z-index: 1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
   border-top: 1px solid var(--border, rgba(127, 127, 127, 0.25));
 }
-.ai-tool-confirm-tip { flex: 1; font-size: 11px; color: var(--text-dim); }
+.ai-tool-confirm-tip { flex: 1 1 auto; min-width: 8em; font-size: 11px; color: var(--text-dim); }
 .ai-tool-btn {
   flex: none;
   border: 1px solid var(--border, rgba(127, 127, 127, 0.3));
@@ -230,6 +275,9 @@
 .ai-tool-btn.is-ok:hover { background: rgba(60, 160, 70, 0.14); }
 .ai-tool-btn.is-no { color: #a04040; border-color: rgba(220, 80, 80, 0.5); }
 .ai-tool-btn.is-no:hover { background: rgba(220, 80, 80, 0.14); }
+/* 本会话内允许：会话级放行的入口，比单次批准更弱的强调色 */
+.ai-tool-btn.is-allow { color: var(--accent); border-color: var(--accent); }
+.ai-tool-btn.is-allow:hover { background: var(--code-bg); }
 /* ---- 过程块（思考 + 工具调用，时间序，可折叠）：正文流内的轻量折叠行 ---- */
 .ai-process { margin-bottom: 6px; border-left: 2px solid var(--border); padding-left: 8px; }
 .ai-process-toggle {

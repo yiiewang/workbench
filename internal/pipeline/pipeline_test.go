@@ -133,9 +133,15 @@ func TestRunnerSequenceAndFailure(t *testing.T) {
 	if len(results) != 4 || results[0].Status != "ok" || results[1].Status != "ok" || results[2].Status != "failed" || results[3].Status != "skipped" {
 		t.Fatalf("unexpected results: %+v", results)
 	}
-	// 线性链 4 层；失败后仍遍历剩余层做 when 判定，故每层各落一次快照
-	if len(snapshots) != 4 {
-		t.Fatalf("onStep should emit once per layer, got %d", len(snapshots))
+	// 每次状态迁移（running → ok/failed/skipped）都落一份快照，末次快照与最终结果一致
+	if len(snapshots) <= 4 {
+		t.Fatalf("expected per-transition snapshots, got %d", len(snapshots))
+	}
+	last := snapshots[len(snapshots)-1]
+	for i, r := range results {
+		if last[i].Status != r.Status {
+			t.Fatalf("last snapshot %s = %s, want %s", r.ID, last[i].Status, r.Status)
+		}
 	}
 }
 
@@ -267,19 +273,33 @@ func TestRunnerOnFailureSkippedWhenSuccess(t *testing.T) {
 	}
 }
 
-func TestRunnerOnAttemptPerRetry(t *testing.T) {
-	var attempts []string
+func TestRunnerProgressSnapshotsPerRetry(t *testing.T) {
+	var snapshots []StepResult
 	runner := NewRunner(func(context.Context, string, string, string, map[string]any, *RunContext) (any, error) {
 		return nil, errors.New("boom")
-	}, nil)
-	runner.OnAttempt = func(sr StepResult) { attempts = append(attempts, sr.Error) }
+	}, func(results []StepResult) { snapshots = append(snapshots, results[0]) })
 	_, err := runner.Run(context.Background(),
 		Definition{Steps: []Step{{ID: "s1", Uses: "llm", Retry: 2}}}, NewRunContext(1, 2))
 	if err == nil {
 		t.Fatal("want error")
 	}
-	if len(attempts) != 3 || attempts[0] != "attempt 1/3" || attempts[2] != "attempt 3/3" {
-		t.Fatalf("attempts = %v", attempts)
+	var attemptSeq []int
+	for _, r := range snapshots {
+		if r.Status != "running" {
+			continue
+		}
+		// attempt 走独立字段，不再借 error 字段传进度文本
+		if r.Error != "" || r.StartedAt == 0 || r.Attempts != 3 {
+			t.Fatalf("bad running snapshot: %+v", r)
+		}
+		attemptSeq = append(attemptSeq, r.Attempt)
+	}
+	if len(attemptSeq) != 3 || attemptSeq[0] != 1 || attemptSeq[2] != 3 {
+		t.Fatalf("attempt seq = %v, want [1 2 3]", attemptSeq)
+	}
+	last := snapshots[len(snapshots)-1]
+	if last.Status != "failed" || last.Attempt != 3 || last.Attempts != 3 {
+		t.Fatalf("final snapshot = %+v", last)
 	}
 }
 
@@ -309,5 +329,38 @@ func TestRunnerLLMStepTimeout(t *testing.T) {
 	}
 	if toolDeadline >= 500*time.Millisecond {
 		t.Fatalf("tool deadline = %v, want ~100ms", toolDeadline)
+	}
+}
+
+// 运行中的快照用 pending 标记"还没跑"，最终结果不允许残留 pending：
+// 前端据此把未执行（虚线）与已跳过（淡出）区分开，并只给 running 步骤做动效。
+func TestRunnerPendingStatus(t *testing.T) {
+	def := Definition{Steps: []Step{
+		{ID: "a", Uses: "llm"},
+		{ID: "b", Uses: "llm"},
+		{ID: "c", Uses: "llm"},
+	}}
+	var snapshots [][]StepResult
+	runner := NewRunner(
+		func(context.Context, string, string, string, map[string]any, *RunContext) (any, error) {
+			return "ok", nil
+		},
+		func(rs []StepResult) { snapshots = append(snapshots, append([]StepResult(nil), rs...)) },
+	)
+
+	results, err := runner.Run(context.Background(), def, NewRunContext(1, 2))
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if len(snapshots) != 6 {
+		t.Fatalf("snapshots = %d, want 6 (running + done per step)", len(snapshots))
+	}
+	if snapshots[0][0].Status != "running" || snapshots[0][1].Status != "pending" || snapshots[0][2].Status != "pending" {
+		t.Fatalf("first snapshot must mark current running and unstarted pending: %+v", snapshots[0])
+	}
+	for _, r := range results {
+		if r.Status == "pending" {
+			t.Fatalf("final results must not keep pending: %+v", results)
+		}
 	}
 }

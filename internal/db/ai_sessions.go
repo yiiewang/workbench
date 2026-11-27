@@ -19,6 +19,10 @@ type AISession struct {
 	Messages  json.RawMessage `json:"messages"`
 	CreatedAt string          `json:"createdAt"`
 	UpdatedAt string          `json:"updatedAt"`
+	// Summary 长会话压缩摘要，SummaryUpto 为其覆盖的最后一条消息 clientMsgId
+	// （空串表示尚未压缩）；前端据此跳过已摘要的旧消息。
+	Summary     string `json:"summary,omitempty"`
+	SummaryUpto string `json:"summaryUpto,omitempty"`
 }
 
 // AISessionMessage 一条会话消息。ClientMsgID 由前端生成，缺失时回退为
@@ -193,10 +197,10 @@ func (d *DB) CreateAISession(ctx context.Context, orgID, userID int64, title, me
 func (d *DB) GetAISession(ctx context.Context, orgID, userID, id int64) (AISession, bool, error) {
 	var s AISession
 	err := d.conn.QueryRowContext(ctx,
-		`SELECT id, title, created_at, updated_at FROM ai_sessions
+		`SELECT id, title, created_at, updated_at, summary, summary_upto FROM ai_sessions
 		 WHERE org_id = ? AND user_id = ? AND id = ?`,
 		orgID, userID, id).
-		Scan(&s.ID, &s.Title, &s.CreatedAt, &s.UpdatedAt)
+		Scan(&s.ID, &s.Title, &s.CreatedAt, &s.UpdatedAt, &s.Summary, &s.SummaryUpto)
 	if err == sql.ErrNoRows {
 		return s, false, nil
 	}
@@ -251,6 +255,14 @@ func (d *DB) upsertSessionMessages(ctx context.Context, orgID, userID, sessionID
 			sessionID, afterID); err != nil {
 			return err
 		}
+		// 重新生成会删掉被摘要覆盖的消息：摘要内容已不可核对，整体作废，
+		// 下一轮按需重新压缩（宁可多一次模型调用，也不留下与消息不一致的摘要）。
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE ai_sessions SET summary = '', summary_upto = ''
+			 WHERE id = ? AND org_id = ? AND user_id = ?`,
+			sessionID, orgID, userID); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE ai_sessions SET updated_at = datetime('now')
@@ -265,6 +277,15 @@ func (d *DB) upsertSessionMessages(ctx context.Context, orgID, userID, sessionID
 		}
 	}
 	return tx.Commit()
+}
+
+// SaveAISessionSummary 保存长会话压缩摘要与覆盖水位（最后一条被摘要的 clientMsgId）。
+func (d *DB) SaveAISessionSummary(ctx context.Context, orgID, userID, sessionID int64, summary, upto string) error {
+	_, err := d.conn.ExecContext(ctx,
+		`UPDATE ai_sessions SET summary = ?, summary_upto = ?, updated_at = datetime('now')
+		 WHERE id = ? AND org_id = ? AND user_id = ?`,
+		summary, upto, sessionID, orgID, userID)
+	return err
 }
 
 // DeleteAISession 删除会话：子表无外键，需在同一事务里显式清理消息行

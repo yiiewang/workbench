@@ -215,10 +215,13 @@ POST /api/ai/chat（SSE）
        无 tool_calls → 补 [DONE]；有 → tool_call/tool_result → 回传继续
        达上限轮：不下发 tools + system 提示「基于已有结果直接回答」
   → 增量落库（aiRunWriter 按 300ms maybeFlush 写 result + defer 最终态 done/failed）
-  → usage 事件（多轮累加）→ [DONE]
+  → 每轮组装 trace 快照（ttft/duration/usage/工具名/失败数/上下文构成）
+  → usage + trace 事件（多轮累加）→ [DONE]
 ```
 
 工具执行统一经 `aiToolRunCtx` 取 `runCtx`，断连后 DB/RAG 操作仍可继续。写类工具走 `runToolWithApproval`：`approval_request` → 三路 `select`（用户决定 / 5 分钟超时 / 客户端断开）→ `approval_resolved`；**断连后写类工具无人确认，直接跳过并回传说明性错误**让模型收尾。审批 ID 复用上游 `tool_call.ID`，`aiApprovalHub` 校验绑定用户、一次性、作废语义，`POST /api/ai/approval` 对不存在/已处理/非本人统一 404。
+
+会话级放行：`approval_request` 携带 `rememberable`（工具 `!AlwaysConfirm` 且有会话 ID），用户提交 `allowSession=true` 时 `resolve` 顺带把工具写进 `aiApprovalHub.allow`，键为 `aiApprovalScope(userID, req.sessionId)`；此后同会话同工具的调用跳过 `approval_request`，直接以 `approval_resolved{remembered:true}` 定格卡片后执行。放行表仅在内存（`aiApprovalHub.allow`，与待审批表共用一把互斥锁），条目 12 小时未使用即失效，条目数达 256 时顺带清理过期会话；`delete_job` 与 MCP 工具 `AlwaysConfirm=true`，勾选放行也只作本次批准。
 
 ### 5.4 前端断连恢复（1b）
 
@@ -328,15 +331,32 @@ triggerJob（定时任务：读 jobs.target_json 里的内联 Definition，
          tool/<name> → execAITool（复用内置/MCP 工具）
          api/<path>  → 站内 /api/*，自签短期 token + X-Org-Id，
                         经 app.ServeHTTP 内部调用
-         llm         → aiChatOnce 非流式；with.tools 有白名单时走
-                        aiChatAgent（非流式 tool_calls → 工具执行 →
-                        role:"tool" 结果回灌，最多 5 轮）
+         llm         → aiChatOnce 单轮（上游按流读取、后台汇总）；
+                        with.tools 有白名单时走 aiChatAgent（流式
+                        tool_calls → 工具执行 → role:"tool" 结果回灌，
+                        最多 5 轮）。两条路径都把轮次/首字/耗时/工具
+                        调用与返回大小写进 RunContext 步骤日志
        execWithRetry：retry ≤5、固定退避 200ms×次数、每步 5min 超时
-  → 每层结束 onStep 落一次 pipeline_runs 全量快照；主流程失败即停
+  → 每次步骤状态迁移 onStep 回调 → 更新内存态 pipelineLive 并广播给订阅的
+    SSE（不写库）；步骤日志经 RunContext.SetLogHook 追加进同一内存态
+    （单步 64KB 上限，超出截断加提示）；Runner 返回后先把日志并进步骤结果、
+    再归档一次终态到 pipeline_runs；主流程失败即停
+    步骤状态：pending（未执行，仅运行中快照）→ running（带 attempt/attempts/
+    startedAt）→ ok / failed；when 不满足与失败后未执行的步骤最终回落为 skipped
+  → 前端据此在 DAG 上做运行动效：running 节点呼吸环 + 色条脉冲 + 徽标旋转，
+    指向 running 节点的连线流动高亮，pending 虚线弱化、skipped 淡出；
+    节点 chip 与 Inspector 显示「第 N/M 次」并用 startedAt 本地每秒走秒
+  → 运行视图（一次 run 上下文）：DAG 只管状态，日志进「运行控制台」按到达顺序
+    分块合并（相邻同步聚成一块，可按步骤过滤、复制、运行中自动跟底）。
+    进入方式统一：立即执行 / 执行记录「查看运行日志」/ 进页面自动跟随最近的
+    running 执行；同一个 SSE 订阅同时驱动 DAG 与日志，执行记录不再轮询
   → 工具只回步骤摘要；直调返回 runId；完整输出 GET /api/pipeline/runs/{id}
-  → GET /api/pipeline/runs/{id}/stream（SSE）：1s 轮询 pipeline_runs 比对
-    status/steps/err_msg 变化推 progress（整份快照），终态推 end 后关闭；
-    15s 心跳注释行防代理掐断，连接寿命上限 = 执行总超时 + 1min
+    （运行中该接口把内存态步骤覆盖到库里的行上）
+  → GET /api/pipeline/runs/{id}/stream（SSE）：订阅内存态，状态迁移即推
+    progress（整份快照），日志按 200ms 合批推 log（{step,text}；订阅时先
+    回放已有日志，带 reset:true 由前端覆盖），终态推 end 后关闭；无内存态
+    则读库推一次终态。15s 心跳注释行防代理掐断，连接寿命上限 = 执行总超时
+    + 1min
 ```
 
 **领域解耦**：编排 Definition 内联在 `jobs.target_json` 里（`000027` 删除独立模板表与版本表）；`jobs` 只存执行定义（`target_type` / `target_json` / `allow_write` / context / notify，000023 删掉 4 个调度列），cron / 启停 / 最近状态由 `target_type='job'` 的 `schedule_triggers` 规则提供。`db` 层不解析 Definition。`schedule.NewTriggersJob` 只按 `target_type` 分发，`supportedTriggerTargets` 白名单只登记 `job`，目标是否存在与归谁所有由 `server/schedule_triggers.go` 的 `validateTriggerTarget` 在装配层校验（创建后目标绑定不可变）；删除任务经 `DeleteCronTriggersForTarget` 清理孤儿规则。`jobs` / `pipeline_runs` / `schedule_triggers` 都按 `org_id + user_id` 隔离，跨身份读任务返回 `40401`。
@@ -351,7 +371,9 @@ triggerJob（定时任务：读 jobs.target_json 里的内联 Definition，
 
 ### 6.1 迁移体系
 
-`internal/db/migrations/` 用 golang-migrate，`//go:embed migrations/*.sql` 内嵌，每版本一对 `.up.sql` / `.down.sql`。`db.migrate()` 用 `sqlite3.Config{NoTxWrap:true}`（PRAGMA 在事务内无效）；存量库无 `schema_migrations` 但有 `users` 时 `Force(1)` 跳过 baseline。禁止手写 `BEGIN`/`COMMIT`；仅 baseline 允许 `IF NOT EXISTS`。
+`internal/db/migrations/` 用 golang-migrate，`//go:embed migrations/*.sql` 内嵌，每版本一对 `.up.sql` / `.down.sql`。`db.migrate()` 用 `sqlite3.Config{NoTxWrap:true}`（PRAGMA 在事务内无效）；存量库无 `schema_migrations` 但有 `users` 时 `Force(baselineVersion)` 跳过 baseline。禁止手写 `BEGIN`/`COMMIT`；仅 baseline 允许 `IF NOT EXISTS`。
+
+**现行文件（squash 后）**：`000001_core` ~ `000006_jobs` 六组按域合并的 baseline（`baselineVersion = 6`），`000007_session_summary` 为 squash 后第一个增量迁移（长会话压缩：`ai_sessions.summary` / `summary_upto`）。下方表格是 squash **前**的历史版本链，仅作决策追溯，不代表当前文件清单。
 
 | 版本 | 主题 | 版本 | 主题 |
 |---|---|---|---|
@@ -374,13 +396,13 @@ triggerJob（定时任务：读 jobs.target_json 里的内联 Definition，
 
 000020 是 SQLite 无 `DROP COLUMN` 时的标准重建写法；其 `.down.sql` 建回 `pipeline_templates_legacy`，按 `target_type='pipeline_template'` 从 `schedule_triggers` 取最近一条反向回填调度列。`000018`–`000026` 的历史脚本保留不动以维持新建库迁移链，`000027` 在运行时删表；其 `.down.sql` 只重建空表，模板数据不可恢复。
 
-### 6.2 现行表清单（22 项，含虚拟表与框架表）
+### 6.2 现行表清单（23 项，含虚拟表与框架表）
 
 | 组 | 表 | 关键列 / 约束 |
 |---|---|---|
 | 组织权限 | `orgs`、`roles`、`users`、`user_orgs`、`user_org_feature`、`app_secrets`、`rate_limits` | `users` 含 `is_platform_admin`/`revision`/`email`；`user_org_feature` 唯一 `(user_id,org_id,feature_code)` |
 | 业务 | `tasks`、`shares`、`notify_log` | `tasks.PK(id,user_id,org_id)` + `files`/`scheduled_time`/`due_time`；`notify_log` 唯一 `(topic,dedup_key,notify_date)` |
-| AI 会话调度 | `ai_sessions`、`jobs`、`job_runs` | `ai_sessions.messages` 为前端快照 JSON；`jobs` 只存执行定义（`target_type`/`target_json`/`allow_write`/context/notify/`retry`，无调度列）；`job_runs` 含 `target_type`/`pipeline_run_id`/`steps_summary`/`err_msg`/`duration_ms`/`finished_at` |
+| AI 会话调度 | `ai_sessions`、`ai_session_messages`、`jobs`、`job_runs` | `ai_session_messages` 行级存消息（`(session_id, client_msg_id)` 唯一，`extras JSON` 存展示态字段，`role`/`content` 独立列）；`ai_sessions.summary`/`summary_upto` 为长会话压缩摘要与其覆盖的最后一条 clientMsgId；`jobs` 只存执行定义（`target_type`/`target_json`/`allow_write`/context/notify/`retry`，无调度列）；`job_runs` 含 `target_type`/`pipeline_run_id`/`steps_summary`/`err_msg`/`duration_ms`/`finished_at` |
 | **后台运行** | `ai_runs` | `id TEXT PK`、org/user、`qa_id`/`session_id`、`status running/done/failed`、`events JSON`、`result`、`err_msg`、时间戳；索引 `(org_id,user_id,started_at DESC)` |
 | **编排运行** | `pipeline_runs` | `id TEXT PK`、org/user、`name`、`definition JSON`、`status`、`steps JSON`、`err_msg`、时间戳；同款 owner 索引；Definition 由任务 `target_json` 内联提供 |
 | **通用触发规则** | `schedule_triggers` | `id`、org/user、`target_type`（当前仅 `job`）、`target_id`、`cron_expr`、`enabled`、`last_run_at`/`last_status`、`lease_until`、时间戳；索引含 owner、enabled 与 `(target_type,target_id)` |
@@ -437,7 +459,7 @@ RAG 五表 ← 按 (org_id,user_id) 分区，vec0 用 owner PARTITION KEY
 |---|---|---|
 | GET | `/api/ai/status` | `{enabled, model, tools}` |
 | POST | `/api/ai/chat` | SSE 对话（后台 run + Agent 循环） |
-| POST | `/api/ai/approval` | 写工具审批 `{id, approved}` |
+| POST | `/api/ai/approval` | 写工具审批 `{id, approved, allowSession}`（`allowSession` = 本会话内允许该工具） |
 | POST | `/api/ai/reindex` | 全量重建（并发 `40902`）；与 `reindex_*` 工具共用 `startReindex` |
 | GET | `/api/ai/reindex/status` · `/api/ai/index-status` | 进度 / 文件索引状态 |
 | GET | `/api/ai/runs` · `/api/ai/runs/{id}?offset=` | 后台运行列表（不含 events）/ 详情（含 events，按 `offset` 切出 `delta` 与新游标） |
@@ -445,14 +467,16 @@ RAG 五表 ← 按 (org_id,user_id) 分区，vec0 用 owner PARTITION KEY
 | PUT · DELETE | `/api/jobs/{id}` | 更新 / 删除（同步 `/api/schedule/triggers` 的 job 规则） |
 | GET | `/api/jobs/{id}/runs` | 执行历史（含 targetType / pipelineRunId / stepsSummary / durationMs） |
 | GET · POST | `/api/ai/sessions` | 会话列表 / 创建 |
-| GET · PUT · DELETE | `/api/ai/sessions/{id}` | 会话详情 / 更新 / 删除 |
+| GET · PUT · DELETE | `/api/ai/sessions/{id}` | 会话详情（含 `summary`/`summaryUpto`）/ 更新 / 删除 |
+| PUT | `/api/ai/sessions/{id}/messages` | 消息级追加（`truncateAfter` 截断；截断时摘要作废） |
+| POST | `/api/ai/sessions/{id}/compact` | 长会话压缩：摘要旧轮次并推进 `summary_upto`，`{gateway?, keepRounds?}` |
 
 **编排与通用触发**（8 条，全部带 `auth` 且按 org+user 隔离）：
 
 | Method | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/pipeline/runs` · `/api/pipeline/runs/{id}` | 运行列表（不含 steps）/ 详情（含逐步结果） |
-| GET | `/api/pipeline/runs/{id}/stream` | SSE 实时进度：`progress`（整份运行快照，按 DAG 层推进）→ 终态 `end` 关闭；推送源为 pipeline_runs 表 1s 轮询，非进程内 pub/sub |
+| GET | `/api/pipeline/runs` · `/api/pipeline/runs/{id}` | 运行列表（不含 steps）/ 详情（含逐步结果；运行中覆盖内存里的进度） |
+| GET | `/api/pipeline/runs/{id}/stream` | SSE 实时进度：`progress`（整份运行快照，状态迁移即推）→ 终态 `end` 关闭；推送源是进程内 `pipelineLive`，无内存态时读库推一次终态 |
 | POST | `/api/pipeline/run` | 直调 Definition，后台异步执行，返回 `runId`；任务的编排定义走 `jobs.target_json`，无模板 CRUD 接口 |
 | GET · POST | `/api/schedule/triggers` | 规则列表（可按 `targetType`/`targetId` 过滤）/ 创建；`targetType` 仅 `job` |
 | GET · PUT · DELETE | `/api/schedule/triggers/{id}` | 规则详情 / 更新 / 删除 |
@@ -463,18 +487,21 @@ RAG 五表 ← 按 (org_id,user_id) 分区，vec0 用 owner PARTITION KEY
 
 ### 7.3 SSE 协议
 
-服务端 `sseWriteEvent` 发出 **8 类**自定义事件，另有 OpenAI 兼容无名增量与最终 `data: [DONE]`：
+服务端 `sseWriteEvent` 发出 **9 类**自定义事件，另有 OpenAI 兼容无名增量与最终 `data: [DONE]`：
 
 | event | 载荷 | 时机 |
 |---|---|---|
 | `run_id` | `{id}` | 流 header 就绪后一次性，供断连恢复 |
 | `rag_hits` | `{hits:[{path,content,startLine,distance}]}` | RAG 命中后一次性 |
 | `tool_call` / `tool_result` | `aiToolCall{...}` / `{id,name,result}` | 每轮工具调用与结果 |
-| `approval_request` / `approval_resolved` | `{id,name,arguments}` / `{id,outcome}` | 写工具等待 / 定格 |
+| `approval_request` / `approval_resolved` | `{id,name,arguments,rememberable}` / `{id,outcome,remembered?}` | 写工具等待 / 定格；`remembered` 表示该工具已按会话放行（自动放行时无 `approval_request` 前导） |
 | `usage` | `{prompt_tokens,completion_tokens,total_tokens}` | 最终轮（Agent 多轮累加） |
+| `trace` | `[{round,model,ttft_ms,duration_ms,prompt_tokens,completion_tokens,total_tokens,finish_reason,tools,tool_failures,context:{system,rag,tools,history}}]` | 最终轮一次性下发每轮上游调用的耗时、消耗与上下文构成（估算）；同一份数据作为 `trace` 事件写入 `ai_runs.events`，刷新后回放 |
 | `error` | `{msg}` | 流已开启后上游失败；前端重抛时打 `business=true`，与刷新/网络造成的客户端流中断区分 |
 
 前端 `api/ai.ts` 逐行解析 `event:` + `data:`，`chatStream` 把 `run_id` / `onDone` 交给 `useAIChat`；断连后经 `getAIRun(id, offset)` 按 300ms 取 `delta/offset` 增量续写；历史按「轮」预算（展开后 ≤28 条）裁剪以适配后端 30 条上限。
+
+编排运行流（`/api/pipeline/runs/{id}/stream`，`api/pipelines.ts`）是另一套事件：`progress`（整份运行快照）、`log`（步骤日志增量 `{step,text,reset?}`，服务端 200ms 合批）、`end` / `error`，见 §5.9。
 
 ### 7.4 前端请求封装
 

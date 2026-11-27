@@ -176,3 +176,52 @@ func TestAISessionMessageUpsert(t *testing.T) {
 		t.Fatalf("failed truncate changed data: %+v", got)
 	}
 }
+
+// 长会话压缩：摘要与水位往返；regenerate 删除消息后摘要一并作废
+// （摘要内容已无法与消息核对，宁可下次重新压缩）。
+func TestAISessionSummary(t *testing.T) {
+	d, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer d.Close()
+
+	orgID, err := d.EnsureOrg(t.Context(), "cm")
+	if err != nil {
+		t.Fatalf("ensure org: %v", err)
+	}
+	uid, err := d.UpsertUser(t.Context(), orgID, "u1", "x", 2)
+	if err != nil {
+		t.Fatalf("upsert user: %v", err)
+	}
+	id, err := d.CreateAISession(t.Context(), orgID, uid, "t", `[
+		{"clientMsgId":"u1","role":"user","content":"需求一"},
+		{"clientMsgId":"a1","role":"assistant","content":"好的"}]`)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	if err := d.SaveAISessionSummary(t.Context(), orgID, uid, id, "摘要正文", "a1"); err != nil {
+		t.Fatalf("save summary: %v", err)
+	}
+	sess, exists, err := d.GetAISession(t.Context(), orgID, uid, id)
+	if err != nil || !exists {
+		t.Fatalf("get: exists=%v err=%v", exists, err)
+	}
+	if sess.Summary != "摘要正文" || sess.SummaryUpto != "a1" {
+		t.Fatalf("summary roundtrip mismatch: %q / %q", sess.Summary, sess.SummaryUpto)
+	}
+
+	// regenerate：从 a1 截断，摘要应被清空
+	if err := d.UpsertAISessionMessages(t.Context(), orgID, uid, id,
+		`[{"clientMsgId":"a1","role":"assistant","content":"重答"}]`, "u1"); err != nil {
+		t.Fatalf("truncate: %v", err)
+	}
+	sess, _, err = d.GetAISession(t.Context(), orgID, uid, id)
+	if err != nil {
+		t.Fatalf("get after truncate: %v", err)
+	}
+	if sess.Summary != "" || sess.SummaryUpto != "" {
+		t.Fatalf("summary must be cleared on truncate: %q / %q", sess.Summary, sess.SummaryUpto)
+	}
+}

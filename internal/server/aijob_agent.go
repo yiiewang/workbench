@@ -4,6 +4,7 @@ package server
 // 白名单同时是该步的静态预授权（定时执行无界面审批）。
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -12,8 +13,10 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/yiiewang/workbench/internal/config"
 	"github.com/yiiewang/workbench/internal/pipeline"
 )
 
@@ -23,6 +26,28 @@ func (s *Server) aiChatCompletion(ctx context.Context, payload map[string]any) (
 	if !ok {
 		return aiMessage{}, "", fmt.Errorf("AI not configured (ai.chat.gateways)")
 	}
+	return s.aiChatCompletionWith(ctx, gw, payload)
+}
+
+// aiChatCompletionWith 按指定网关调用：会话压缩等"跟随用户当前选择的模型"
+// 的场景直接传解析后的网关，其余调用方仍用 aiChatCompletion 走默认网关。
+func (s *Server) aiChatCompletionWith(ctx context.Context, gw config.ChatGateway, payload map[string]any) (aiMessage, string, error) {
+	return s.aiChatCompletionStream(ctx, gw, payload, nil)
+}
+
+// aiChatCompletionStream 非 UI 的模型调用（定时任务 / 编排 llm 步 / 会话摘要 /
+// 邮件排版共用）：上游统一走流式请求，边读边把增量回调给调用方；
+// onDelta 为 nil 时退化为"读完再返回"。
+//
+// 之前这条路径是整包非流式请求：一步 llm 跑几分钟期间调用方看不到任何进展，
+// 也无法记录首字耗时与思考字数。流式化后调用方可以按块记日志（见 execPipelineLLM）。
+func (s *Server) aiChatCompletionStream(ctx context.Context, gw config.ChatGateway, payload map[string]any, onDelta func(kind, text string)) (aiMessage, string, error) {
+	msg, finish, _, err := s.aiChatRound(ctx, gw, payload, onDelta)
+	return msg, finish, err
+}
+
+// aiChatRound 一次上游请求 + 流式汇总；额外返回本轮 usage（Agent 多轮累加记账用）。
+func (s *Server) aiChatRound(ctx context.Context, gw config.ChatGateway, payload map[string]any, onDelta func(kind, text string)) (aiMessage, string, *aiUsage, error) {
 	thinking := s.cfg.AI.Chat.Thinking
 	if gw.Thinking != nil {
 		thinking = *gw.Thinking
@@ -31,39 +56,34 @@ func (s *Server) aiChatCompletion(ctx context.Context, payload map[string]any) (
 		payload["chat_template_kwargs"] = map[string]any{"thinking": true}
 	}
 	payload["model"] = gw.Model
+	payload["stream"] = true
+	payload["stream_options"] = map[string]any{"include_usage": true}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return aiMessage{}, "", err
+		return aiMessage{}, "", nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, normalizeAIEndpoint(gw.BaseURL), bytes.NewReader(body))
 	if err != nil {
-		return aiMessage{}, "", err
+		return aiMessage{}, "", nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+gw.APIKey)
+	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("X-Model-Request-Id", uuid.NewString())
 	resp, err := aiClient.Do(req)
 	if err != nil {
-		return aiMessage{}, "", err
+		return aiMessage{}, "", nil, err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return aiMessage{}, "", err
-	}
 	if resp.StatusCode != http.StatusOK {
-		return aiMessage{}, "", fmt.Errorf("upstream %s: %s", resp.Status, truncateStr(string(raw), 200))
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return aiMessage{}, "", nil, fmt.Errorf("upstream %s: %s", resp.Status, truncateStr(string(raw), 200))
 	}
-	var out struct {
-		Choices []struct {
-			Message      aiMessage `json:"message"`
-			FinishReason string    `json:"finish_reason"`
-		} `json:"choices"`
+	res, _ := streamAIReader(bufio.NewReader(resp.Body), nil, onDelta)
+	if res.FinishReason == "" && res.Content == "" && len(res.ToolCalls) == 0 {
+		return aiMessage{}, "", nil, fmt.Errorf("unexpected upstream response")
 	}
-	if err := json.Unmarshal(raw, &out); err != nil || len(out.Choices) == 0 {
-		return aiMessage{}, "", fmt.Errorf("unexpected upstream response")
-	}
-	return out.Choices[0].Message, out.Choices[0].FinishReason, nil
+	return aiMessage{Role: "assistant", Content: res.Content, ReasoningContent: res.Reasoning, ToolCalls: res.ToolCalls}, res.FinishReason, res.Usage, nil
 }
 
 // 上游网关偶发把工具调用以 <tool_calls:xxxx>…</tool_calls:xxxx> 的文本形式
@@ -86,14 +106,19 @@ func stripToolMarkers(text string) string {
 	return strings.TrimSpace(text)
 }
 
-// aiChatAgent 按白名单驱动非流式工具循环，最多 aiMaxToolRounds 轮；
+// aiChatAgent 按白名单驱动工具循环，最多 aiMaxToolRounds 轮；
 // 最后一轮不带 tools，强制模型用已有结果给出文本回答。
 // 返回值带完整 reasoning：定时任务没有流式通道，思考过程只能随响应一次落库。
+// 每轮的首字/耗时/工具调用都写进步骤日志（stepID），慢任务能看出卡在哪一轮。
 // 空正文视为失败——否则 runPipeline 记 ok，邮件只剩步骤列表（实测 job 9）。
-func (s *Server) aiChatAgent(ctx context.Context, prompt string, names []string, def pipeline.Definition, rctx *pipeline.RunContext) (string, string, error) {
+func (s *Server) aiChatAgent(stepID string, ctx context.Context, prompt string, names []string, def pipeline.Definition, rctx *pipeline.RunContext) (string, string, error) {
 	tools := s.scheduledAgentTools(names)
 	if len(tools) == 0 {
 		return "", "", fmt.Errorf("no usable tools in whitelist")
+	}
+	gw, ok := s.cfg.AI.Chat.DefaultGateway()
+	if !ok {
+		return "", "", fmt.Errorf("AI not configured (ai.chat.gateways)")
 	}
 	stepDef := def
 	stepDef.AllowWrite = mergeAllowWrite(def.AllowWrite, names)
@@ -106,8 +131,10 @@ func (s *Server) aiChatAgent(ctx context.Context, prompt string, names []string,
 			"4. 正文即交付物：不要输出工具调用标记、检索过程或「我将要…」之类的说明。"},
 		{Role: "user", Content: prompt},
 	}
+	rctx.Logf(stepID, "工具轮次上限 %d，模型 %s", aiMaxToolRounds, gw.Model)
 	toolCallsUsed := 0
 	var reasoning strings.Builder
+	var usage aiUsage
 	for round := 0; ; round++ {
 		forceAnswer := round >= aiMaxToolRounds
 		// 工具轮之间显式告知剩余轮次：该路径没有对话侧的 UI 提示，
@@ -125,26 +152,57 @@ func (s *Server) aiChatAgent(ctx context.Context, prompt string, names []string,
 			payload["tools"] = aiToolsPayload(tools)
 			payload["tool_choice"] = "auto"
 		}
-		msg, finish, err := s.aiChatCompletion(ctx, payload)
+		if forceAnswer {
+			rctx.Logf(stepID, "第 %d 轮：轮次已用尽，强制输出回答（不带工具）", round+1)
+		} else {
+			rctx.Logf(stepID, "第 %d 轮：请求模型（消息 %d 条，工具 %d 个）", round+1, len(payloadMsgs), len(tools))
+		}
+		start := time.Now()
+		var firstAt time.Duration
+		contentChars, reasoningChars := 0, 0
+		msg, finish, roundUsage, err := s.aiChatRound(ctx, gw, payload, func(kind, text string) {
+			if firstAt == 0 {
+				firstAt = time.Since(start)
+			}
+			if kind == "content" {
+				contentChars += len([]rune(text))
+			} else {
+				reasoningChars += len([]rune(text))
+			}
+		})
 		if err != nil {
+			rctx.Logf(stepID, "第 %d 轮失败（%s）：%v", round+1, formatLogDuration(time.Since(start)), err)
 			return "", reasoning.String(), err
 		}
+		if roundUsage != nil {
+			usage.PromptTokens += roundUsage.PromptTokens
+			usage.CompletionTokens += roundUsage.CompletionTokens
+			usage.TotalTokens += roundUsage.TotalTokens
+		}
+		rctx.Logf(stepID, "第 %d 轮：首字 %s，耗时 %s，finish=%s，正文 %d 字，思考 %d 字",
+			round+1, formatFirstByte(firstAt), formatLogDuration(time.Since(start)), finish, contentChars, reasoningChars)
 		reasoning.WriteString(msg.ReasoningContent)
 		if forceAnswer || finish != "tool_calls" || len(msg.ToolCalls) == 0 {
 			text := stripToolMarkers(msg.Content)
 			if strings.TrimSpace(text) == "" {
+				rctx.Logf(stepID, "第 %d 轮未返回正文，任务失败", round+1)
 				if r := strings.TrimSpace(reasoning.String()); r != "" {
 					return "", reasoning.String(), fmt.Errorf("empty model response (reasoning %d chars)", len([]rune(r)))
 				}
 				return "", reasoning.String(), fmt.Errorf("empty model response")
 			}
+			rctx.Logf(stepID, "最终回答 %d 字，累计 tokens %d（in %d / out %d）",
+				len([]rune(text)), usage.TotalTokens, usage.PromptTokens, usage.CompletionTokens)
 			return text, reasoning.String(), nil
 		}
 		msgs = append(msgs, aiMessage{Role: "assistant", Content: msg.Content, ToolCalls: sanitizeToolCalls(msg.ToolCalls)})
 		for _, call := range msg.ToolCalls {
 			toolCallsUsed++
+			rctx.Logf(stepID, "工具调用 %s(%s)", call.Function.Name, truncateStr(call.Function.Arguments, 200))
+			toolStart := time.Now()
 			result := s.execAgentTool(ctx, call, names, stepDef, rctx)
 			resultJSON, _ := json.Marshal(result)
+			rctx.Logf(stepID, "工具返回 %s：%d 字节（%s）", call.Function.Name, len(resultJSON), formatLogDuration(time.Since(toolStart)))
 			msgs = append(msgs, aiMessage{Role: "tool", ToolCallID: call.ID,
 				Content: summarizeToolResult(call.Function.Name, resultJSON) + string(resultJSON)})
 		}

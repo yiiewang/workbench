@@ -3,8 +3,9 @@ package server
 // 编排执行装配：把 internal/pipeline 引擎接到平台已有能力上。
 //   tool/<name> → 复用 AI 工具注册表（合成 iris.Context，工具层零改动）
 //   api/<path>  → 站内 /api/* 自请求（自签 token 带当前用户身份）
-//   llm         → 非流式一次生成（aiChatOnce）；带 with.tools 时走 Agent 工具循环
-// 每步状态写入 pipeline_runs，查询接口形态照 ai_runs。
+//   llm         → 一次生成（上游按流读取、后台汇总）；带 with.tools 时走 Agent 工具循环
+// 运行中进度与步骤日志留在内存（pipeline_live.go），终态才写 pipeline_runs；
+// 查询接口形态照 ai_runs。
 
 import (
 	"bytes"
@@ -17,7 +18,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -119,12 +119,68 @@ func (s *Server) execPipelineLLM(stepID string, ctx context.Context, args map[st
 	if err != nil {
 		return nil, err
 	}
+	rctx.Logf(stepID, "prompt %d 字%s", len([]rune(prompt)), formatToolNames(names))
 	if len(names) == 0 {
-		return s.aiChatOnce(ctx, prompt)
+		start := time.Now()
+		var firstAt time.Duration
+		generated, next := 0, 2000
+		content, err := s.aiChatOnce(ctx, prompt, func(kind, text string) {
+			if firstAt == 0 {
+				firstAt = time.Since(start)
+				rctx.Logf(stepID, "上游首字 %s", formatLogDuration(firstAt))
+			}
+			if kind != "content" {
+				return
+			}
+			// 逐块记日志太吵：每累计 2000 字记一条，看得到推进即可
+			generated += len([]rune(text))
+			if generated >= next {
+				rctx.Logf(stepID, "已生成 %d 字", generated)
+				next = generated + 2000
+			}
+		})
+		if err != nil {
+			return nil, err
+		}
+		rctx.Logf(stepID, "生成 %d 字", len([]rune(content)))
+		return content, nil
 	}
-	content, reasoning, err := s.aiChatAgent(ctx, prompt, names, def, rctx)
+	content, reasoning, err := s.aiChatAgent(stepID, ctx, prompt, names, def, rctx)
 	rctx.SetReasoning(stepID, reasoning)
 	return content, err
+}
+
+// formatLogDuration 日志里的时长：820ms / 2.4s / 2m28s / 1h05m
+func formatLogDuration(d time.Duration) string {
+	ms := d.Milliseconds()
+	switch {
+	case ms < 1000:
+		return strconv.FormatInt(ms, 10) + "ms"
+	case ms < 10_000:
+		return strconv.FormatFloat(float64(ms)/1000, 'f', 1, 64) + "s"
+	case ms < 60_000:
+		return strconv.FormatInt(ms/1000, 10) + "s"
+	case ms < 3_600_000:
+		return fmt.Sprintf("%dm%02ds", ms/60_000, ms%60_000/1000)
+	default:
+		return fmt.Sprintf("%dh%02dm", ms/3_600_000, ms%3_600_000/60_000)
+	}
+}
+
+// formatFirstByte 首字延迟：一轮没有任何增量时记"无增量"（0 不是真实耗时）
+func formatFirstByte(d time.Duration) string {
+	if d <= 0 {
+		return "无增量"
+	}
+	return formatLogDuration(d)
+}
+
+// formatToolNames 日志里的工具清单（空清单不输出）
+func formatToolNames(names []string) string {
+	if len(names) == 0 {
+		return "，无工具"
+	}
+	return "，工具 [" + strings.Join(names, ",") + "]"
 }
 
 // execPipelineAPI 调用站内 /api/*：自签 token 携带当前用户身份，
@@ -174,7 +230,7 @@ func (s *Server) execPipelineAPI(ctx context.Context, name string, args map[stri
 }
 
 // runPipeline 编排执行核心：与 HTTP 上下文解耦，AI 工具 / HTTP 直调 /
-// 定时任务触发共用。逐步落库，返回步骤结果与最终错误。
+// 定时任务触发共用。运行中进度进内存 hub，终态落一次库，返回步骤结果与最终错误。
 func (s *Server) runPipeline(ctx context.Context, orgID, userID int64, runID string, def pipeline.Definition) ([]pipeline.StepResult, error) {
 	defJSON, _ := json.Marshal(def)
 	if err := s.db.CreatePipelineRun(ctx, orgID, userID, runID, def.Name, string(defJSON)); err != nil {
@@ -190,46 +246,51 @@ func (s *Server) runPipeline(ctx context.Context, orgID, userID int64, runID str
 	}
 
 	rctx := pipeline.NewRunContext(orgID, userID)
+	// 步骤日志：执行器写 RunContext，运行中直推 SSE（pipelineLive.log），
+	// 终态随 attachLogs 归档进 StepResult.Log
+	rctx.SetLogHook(func(stepID, text string) { s.pipelineLive.log(runID, stepID, text) })
 	exec := func(stepCtx context.Context, stepID, kind, name string, stepArgs map[string]any, rctx *pipeline.RunContext) (any, error) {
+		start := time.Now()
+		rctx.Logf(stepID, "开始 %s：%s", kind, name)
+		var (
+			out any
+			err error
+		)
 		switch kind {
 		case "tool":
-			return s.execPipelineTool(stepCtx, name, stepArgs, def, rctx)
+			out, err = s.execPipelineTool(stepCtx, name, stepArgs, def, rctx)
 		case "llm":
-			return s.execPipelineLLM(stepID, stepCtx, stepArgs, def, rctx)
+			out, err = s.execPipelineLLM(stepID, stepCtx, stepArgs, def, rctx)
 		case "api":
-			return s.execPipelineAPI(stepCtx, name, stepArgs, def, rctx)
+			out, err = s.execPipelineAPI(stepCtx, name, stepArgs, def, rctx)
 		default:
-			return nil, fmt.Errorf("unknown step kind %q", kind)
+			err = fmt.Errorf("unknown step kind %q", kind)
 		}
+		if err != nil {
+			rctx.Logf(stepID, "失败（%s）：%v", formatLogDuration(time.Since(start)), err)
+		} else {
+			rctx.Logf(stepID, "完成（%s）", formatLogDuration(time.Since(start)))
+		}
+		return out, err
 	}
-	// 进度快照：初始全部 skipped，每次尝试前把该步标成 running + attempt N/M，
-	// 重试期间也能从 GET /api/pipeline/runs/{id} 看到卡在哪一步。
-	progress := make([]pipeline.StepResult, len(def.Steps))
-	for i, st := range def.Steps {
-		progress[i] = pipeline.StepResult{ID: st.ID, Uses: st.Uses, Status: "skipped"}
-	}
-	var progressMu sync.Mutex
+	// 运行中的进度只进内存 hub（订阅方由 SSE 直推），库里只写终态：
+	// 状态迁移次数是「步骤数 × 尝试次数」，逐次落库会重复序列化已完成的
+	// 大输出，且让 pipeline_runs 变成消息总线（见 pipeline_live.go）。
+	s.pipelineLive.start(runID)
 	runner := pipeline.NewRunner(exec, func(results []pipeline.StepResult) {
-		save("running", "", results)
+		s.pipelineLive.update(runID, results)
 	})
-	runner.OnAttempt = func(sr pipeline.StepResult) {
-		progressMu.Lock()
-		defer progressMu.Unlock()
-		for i := range progress {
-			if progress[i].ID == sr.ID {
-				progress[i] = sr
-			}
-		}
-		snapshot := append([]pipeline.StepResult(nil), progress...)
-		save("running", "", snapshot)
-	}
 	results, runErr := runner.Run(ctx, def, rctx)
+	status, errMsg := "done", ""
 	if runErr != nil {
-		save("failed", runErr.Error(), results)
-		return results, runErr
+		status, errMsg = "failed", runErr.Error()
 	}
-	save("done", "", results)
-	return results, nil
+	// 先把内存里累积的步骤日志并进结果，再归档终态、摘内存态：
+	// 读取方任一时刻看到的都是「内存里 running」或「库里终态（含日志）」
+	s.pipelineLive.attachLogs(runID, results)
+	save(status, errMsg, results)
+	s.pipelineLive.finish(runID, status, results)
+	return results, runErr
 }
 
 // aiJobIDFromArgs 解析 run_pipeline 的可选 jobId（JSON number/string 都可能）。
@@ -251,8 +312,9 @@ func aiJobIDFromArgs(v any) int64 {
 	return 0
 }
 
-// execRunPipeline AI 工具入口：整条流程一次审批，按序执行并逐步落库。
-// 结果只回传步骤摘要，完整输出由 GET /api/pipeline/runs/{id} 查询。
+// execRunPipeline AI 工具入口：整条流程一次审批，按序执行（运行态在内存、
+// 终态归档，步骤日志随结果落库）。结果只回传步骤摘要，完整输出与日志由
+// GET /api/pipeline/runs/{id} 查询。
 func execRunPipeline(s *Server, ctx iris.Context, args map[string]any) any {
 	raw, err := json.Marshal(args)
 	if err != nil {
@@ -340,7 +402,8 @@ func (s *Server) handlePipelineRunsList(ctx iris.Context) {
 }
 
 func (s *Server) handlePipelineRunGet(ctx iris.Context) {
-	run, ok, err := s.db.GetPipelineRun(ctx.Request().Context(), currentOrgID(ctx), currentUserID(ctx), ctx.Params().Get("id"))
+	runID := ctx.Params().Get("id")
+	run, ok, err := s.db.GetPipelineRun(ctx.Request().Context(), currentOrgID(ctx), currentUserID(ctx), runID)
 	if err != nil {
 		serverError(ctx, "get pipeline run failed", err)
 		return
@@ -348,6 +411,12 @@ func (s *Server) handlePipelineRunGet(ctx iris.Context) {
 	if !ok {
 		writeFail(ctx, iris.StatusNotFound, CodeNotFound)
 		return
+	}
+	// 运行中的步骤结果只在内存里（终态才归档），查详情时覆盖上去，
+	// 让「立即执行」后的轮询与刷新也能看到当前进度与已产生的日志
+	if snap, live := s.pipelineLive.snapshotWithLogs(runID); live {
+		run.Status = snap.Status
+		run.Steps = pipelineStepsJSON(snap.Steps)
 	}
 	writeOK(ctx, run)
 }

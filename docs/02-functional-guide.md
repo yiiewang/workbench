@@ -164,7 +164,7 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 |---|---|
 | 请求 | `POST /api/ai/chat`，`{messages, qaId?, sessionId?}`；`messages` 为 OpenAI chat 格式，≤30 条，请求体 ≤512 KB；`qaId`/`sessionId` 为 ≤64 可打印标识，透传为上游 `X-QA-Id`/`X-Session-Id` |
 | 响应 | `text/event-stream`；默认事件为 OpenAI 兼容增量（`delta.content` / `delta.reasoning_content`），结束 `data: [DONE]` |
-| 自定义事件 | `run_id`、`rag_hits`、`usage`、`tool_call` / `tool_result`、`approval_request` / `approval_resolved`、`error` |
+| 自定义事件 | `run_id`、`rag_hits`、`usage`、`trace`、`tool_call` / `tool_result`、`approval_request` / `approval_resolved`、`error` |
 
 ### 8.3 内置工具（16 个，`ai.tools=true` 时）
 
@@ -184,7 +184,9 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | 索引 | `reindex_status` | 无（返回进度快照副本） | 否 |
 | 编排 | `run_pipeline` | `name`, `allowWrite`, `steps`（步骤含 `needs` / `when` / `retry`，见 §9） | **是** |
 
-写类工具执行前，SSE 流发 `approval_request` 并暂停；用户在工具卡片点「批准/拒绝」，决定经 `POST /api/ai/approval {id, approved}` 提交。**5 分钟未确认按拒绝处理**，关闭面板或停止生成会作废未决审批；拒绝/超时以说明性结果回传模型继续对话。所有外部 MCP 工具（`mcp_<server>_<tool>`）一律需审批。工具结果截断到 32 KB，Agent 最多 5 轮工具调用，达到上限时强制用已有结果作答。
+写类工具执行前，SSE 流发 `approval_request` 并暂停；用户在工具卡片点「批准 / 拒绝」，决定经 `POST /api/ai/approval {id, approved, allowSession}` 提交。**5 分钟未确认按拒绝处理**，关闭面板或停止生成会作废未决审批；拒绝/超时以说明性结果回传模型继续对话。所有外部 MCP 工具（`mcp_<server>_<tool>`）一律需审批。工具结果截断到 32 KB，Agent 最多 5 轮工具调用，达到上限时强制用已有结果作答。
+
+写类卡片另有「**本会话内允许**」：批准的同时把该工具记入本次对话的放行表，后续同类调用直接执行、不再弹确认（卡片标「会话内已授权」）。放行表只在内存里按「用户 + 会话」保存、12 小时无使用即失效，服务重启或新开对话即清空；`delete_job` 与全部 MCP 工具（`AlwaysConfirm`）不参与放行，始终逐次确认。
 
 > `create_task` 是写操作但注册表未设 `NeedApproval`，与「写操作先请求确认」的系统提示表述不完全一致；其余写类工具均需审批。
 
@@ -204,7 +206,7 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 |---|---|
 | 开流 | 后端创建 `ai_runs` 记录（`running`），SSE header 就绪后先推 `run_id` 事件，前端把 runId 存 `sessionStorage` |
 | 后台 | 上游请求与全部工具执行绑定独立 `runCtx`（总超时 15 分钟），不再依赖 HTTP 请求 ctx；`aiRunWriter` 在首次写失败后标记断连并静默吞掉后续写入，循环照常跑完 |
-| 落库 | `aiRunWriter` 每收到增量按 300ms 节流写 `ai_runs.result`（`maybeFlush`），退出时由 defer 写最终态（`done`/`failed`）；`events` 保存 `run_id`/`rag_hits`/`tool_call`/`tool_result`/`usage`，详情接口按 `offset` 游标切出增量 `delta` |
+| 落库 | `aiRunWriter` 每收到增量按 300ms 节流写 `ai_runs.result`（`maybeFlush`），退出时由 defer 写最终态（`done`/`failed`）；`events` 保存 `run_id`/`rag_hits`/`tool_call`/`tool_result`/`usage`/`trace`，详情接口按 `offset` 游标切出增量 `delta` |
 | 审批 | 断连后写类工具无人确认，直接跳过并回传「用户已断开连接，写操作已跳过」让模型基于已有结果收尾；审批等待中断开同样作废 |
 | 恢复 | 静默断流时前端保持 `streaming`，按 300ms 轮询 `GET /api/ai/runs/{id}?offset=<游标>`，用 `delta` 续着输出并推进 `offset`；工具调用、引用与 token 用量按 id 补齐，不再补「（已中断）」占位 |
 | 刷新 | `maybeRestoreLastSession` 末尾触发 `resumePendingRuns()`：`sessionStorage` 中的 `PendingRun[]` 按会话归属逐个恢复（含已完成的断流遗留，30 分钟过期保护），本地丢失时用 `GET /api/ai/runs` 兜底找仍 `running` 的；浏览器刷新造成的 `ReadableStream` 中断判为可恢复，不写 `⚠` 占位；PC 与移动端共用同一逻辑 |
@@ -216,6 +218,10 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 ### 8.6 会话与消息操作
 
 会话历史存 `ai_sessions`，流式期间节流保存快照（含工具调用、引用、token 用量），刷新后自动接上最近会话（同 tab 内主动「新对话」且尚未提问时除外）。列表最多 50 条、只取摘要；长会话按「轮」截断（展开后 ≤28 条），默认只渲染最近 5 条。消息支持复制、重新生成、保存为文件（`/ai/YYYY-MM-DD-主题.md`）。PC 与移动端共用 `components/ai/AiMessage.vue` 渲染单条消息（时序分段、正文 markdown、RAG 引用、token、hover 操作），通过 `aiChatKey` 注入各自的 `useAIChat` 实例，避免审批/重新生成作用到错误会话；PC 面板左栏 `.ai-rail` 用 `railOpen` + `railTab` 把会话列表、索引状态、消息目录合成三个 tab（同 tab 再点或 Esc 收起，窄视口退化为覆盖式抽屉），原来的消息目录刻度条与独立索引状态抽屉已并入其中；宽度拖拽与剧场模式保留。
+
+**长会话压缩**：历史装不下预算（`contextTokens × 0.75` 或 28 条）时，前端先调 `POST /api/ai/sessions/{id}/compact`，把"装不下且未被摘要覆盖"的旧轮次交给**当前所选模型**摘要，摘要与水位（最后一条被摘要的消息 clientMsgId）存入 `ai_sessions`；此后发送用「摘要 + 水位之后的原文」替代被裁掉的轮次，早期定下的约束不再静默丢失。触发条件仅限超预算，同一会话串行；后端单次最多并入 24k 字、单条约 2k 字，剩余部分下次继续，`keepRounds` 默认保留最近 4 轮（上限 10）。会话顶部「上下文摘要」可展开查看模型实际看到的内容。压缩失败不阻塞提问，退回原有的丢弃最旧轮次；重新生成（截断消息）会让摘要作废并本地同步清空。
+
+**调用轨迹**：每条回答下方「调用轨迹 · N 轮」默认收起，展开为逐轮表格——轮次、首字延迟（开始读流 → 首个增量分片，思考增量也算）、耗时（发出请求 → 流结束，含建连与排队）、输入/输出 token、上下文（估算，悬停看构成）、本轮工具名与失败数；表下另列末轮上下文构成「系统 / 检索 / 工具 / 历史」四项。数据由 `trace` 事件一次性下发并随消息快照落库，刷新后仍在；上游未返回 usage 时 token 列显示 0。上下文四项按字符估算（ASCII 约 4 字符 / token、中日韩约 1 字符 / token），与网关返回的 `prompt_tokens` 同量级但不逐 token 相等。轨迹只记工具名，参数与结果见对应的工具卡片。
 
 **其他限制**：`@` 引用仅文本类文件，单文件截断 20k 字；`read_file` 本体 ≤4 MB、内容 ≤64 KB，前 512 字节含 NUL 视为二进制；检索 8 秒超时静默降级；修改 `ai.embedding.dim` 会作废全部向量，必须全量 reindex；上游不支持 `include_usage` 时不显示 token 消耗。
 
@@ -233,7 +239,7 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | 条件与重试 | `when` ∈ 空 / `on_success` / `on_failure` / `always`（默认 `on_success`）：主流程失败后跳过，补偿步骤仍可执行；`retry` ∈ 0–5，固定退避 200ms×次数 |
 | 插值 | `with` 中的字符串支持 `{{ steps.<id>.output }}` 引用已完成步骤输出（字符串直嵌，其余 JSON 序列化；未产出的引用原样保留） |
 | 输出 | `run_pipeline` 工具只回步骤摘要；直调返回 `runId`；完整每步输出走 `GET /api/pipeline/runs/{id}` |
-| 状态查询 | `GET /api/pipeline/runs?limit=`、`GET /api/pipeline/runs/{id}`，按 org+user 隔离；实时进度走 SSE `GET /api/pipeline/runs/{id}/stream`（事件 `progress` 推整份快照、终态 `end` 关闭、`error` 报错） |
+| 状态查询 | `GET /api/pipeline/runs?limit=`、`GET /api/pipeline/runs/{id}`，按 org+user 隔离（运行中的详情来自内存态进度，含已产生的步骤日志）；实时进度走 SSE `GET /api/pipeline/runs/{id}/stream`（事件 `progress` 推整份快照、状态迁移即推送，`log` 推步骤日志增量并按 200ms 合批、订阅时先回放已有日志，终态 `end` 关闭，`error` 报错） |
 
 示例（概念：`fetch_a` / `fetch_b` 同层并行，`summary` 等两者完成）：
 
@@ -261,15 +267,15 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | 定义存储 | `jobs.target_json` 里 `{type:"pipeline", definition}` | Definition 与任务名称 / cron / 预授权一起存在同一行，无独立模板实体；按 org+user 隔离 |
 | 定时触发 | `GET|POST /api/jobs`、`PUT|DELETE /api/jobs/{id}` | 任务自带 `cronExpr` / `enabled`，后端映射为 `schedule_triggers` 中 `targetType="job"` 的规则；每分钟扫描、CAS 租约占用（同分钟不重跑、长任务跨分钟不重复），`lastRunAt` / `lastStatus` 回写 |
 | 直接执行 | `POST /api/pipeline/run` | 提交 `{definition}` 后台异步执行，立即返回 `runId`；任务详情页「立即执行」用它跑当前编辑中的 Definition，不写任务执行历史。启动后前端自动建立 SSE 订阅实时刷新流程图，终态自动刷新执行记录 |
-| 编辑与可视化 | `/jobs` | 任务详情下方是 DAG 流程图 + 节点 Inspector（uses/needs/when/retry/with/输出），可切换 JSON 编辑；执行记录里带 `pipelineRunId` 的运行可把状态叠加到流程图；「立即执行」后节点状态随 DAG 层推进实时刷新（头部「运行中…」指示），断流自动降级为拉取最终结果 |
+| 编辑与可视化 | `/jobs` | 任务详情下方是 DAG 流程图 + 节点 Inspector（uses/needs/when/retry/with/输出），可切换 JSON 编辑；执行记录里带 `pipelineRunId` 的运行点「查看运行日志」即进入**运行视图**（DAG 叠加状态 + 下方运行控制台，运行中自动建立 SSE 订阅跟随；进入详情页会**自动跟随最近一次仍在运行**的执行，「立即执行」后直接订阅）；控制台把全部步骤日志按到达顺序分块合并，可按步骤过滤、复制、折叠，运行中自动跟底（上翻暂停）；运行态区分四种视觉：运行中节点呼吸环 + 左侧色条脉冲 + 徽标旋转、未执行节点虚线弱化、已跳过整体淡出、失败节点红框，指向运行中节点的连线做流动高亮；运行中节点的 chip 显示已用时长（本地每秒走秒），配了 `retry` 的再显示「第 N/M 次」；节点 Inspector 的「输出 / 日志」两个页签，日志按 CI 风格逐行给出轮次、首字、耗时、工具调用与返回大小，运行中自动跟到底部（向上翻阅时暂停跟随）并可一键复制；系统开启「减少动态效果」时去掉动画、只保留颜色。断流自动降级为拉取最终结果 |
 
 **编排定义与调度规则属于同一条任务**：cron / 启停 / 最近执行状态都在任务与 `schedule_triggers` 上，运行明细在 `pipeline_runs`。任务删除时 `DeleteCronTriggersForTarget` 级联清理指向它的规则，避免调度器每分钟报「目标不存在」。`supportedTriggerTargets` 白名单只登记 `job`，`validateTriggerTarget` 校验目标归属，创建后绑定不可变。
 
 ### 9.3 操作流程
 
 1. 模型在对话中给出 Definition → 触发一次**整条流程的界面确认**（`run_pipeline` 是写类工具）；或在 `/jobs` 新建任务、选「编排流程」并保存内联 Definition。
-2. Runner 用 `Layers()` 分层执行：缺省 `needs` 保持顺序，显式依赖形成 DAG，同层并发上限 4；每步独立 5 分钟超时、可 `retry`；主流程失败即停，补偿步骤（`on_failure` / `always`）仍可执行；每层结束落一次 `pipeline_runs` 全量快照。
-3. 三类能力由服务端注入：`tool/<name>` 复用现有 AI 工具；`api/<path>` 仅限站内 `/api/*`（自签短期 token + `X-Org-Id`，经内部 `ServeHTTP` 调用）；`llm` 默认走非流式 `aiChatOnce`，步骤 `with.tools` 写了工具名白名单时改走非流式 Agent 循环（模型最多 5 轮自主调工具，结果回灌后再生成文本）。
+2. Runner 用 `Layers()` 分层执行：缺省 `needs` 保持顺序，显式依赖形成 DAG，同层并发上限 4；每步独立 5 分钟超时、可 `retry`；主流程失败即停，补偿步骤（`on_failure` / `always`）仍可执行；每次步骤状态迁移（进入 running / 重试 / 结束）只更新进程内进度并即时推给 SSE，运行结束才把终态归档一次到 `pipeline_runs`。运行中的进度用 `pending`（未执行）与 `running`（执行中，带 `attempt` / `attempts` / `startedAt`）区分，最终结果里未执行的步骤回落为 `skipped`。
+3. 三类能力由服务端注入：`tool/<name>` 复用现有 AI 工具；`api/<path>` 仅限站内 `/api/*`（自签短期 token + `X-Org-Id`，经内部 `ServeHTTP` 调用）；`llm` 默认单轮生成（`aiChatOnce`：上游按流读取、后台汇总），步骤 `with.tools` 写了工具名白名单时改走 Agent 循环（模型最多 5 轮自主调工具，结果回灌后再生成文本）。两条路径都按 CI 风格写步骤日志：轮次、首字延迟、每轮耗时、`finish_reason`、正文字数、工具名与参数、工具返回大小、累计 tokens；运行中经 SSE `log` 事件推给前端，终态随结果归档。前端在节点 Inspector 的「日志」页签查看（等宽、自动跟底、可复制）。
 4. 定时规则由 `cron_triggers_runner` 每分钟扫描，命中后由 `triggerJob` 读任务的 `target_json` Definition 执行；执行与请求连接解耦，断连后仍会落库。
 
 ### 9.4 限制条件
@@ -279,7 +285,8 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 - `api/<path>` 只能调站内 `/api/*`，不能访问外部地址；工具执行仍走各自沙箱与结果限长。
 - 定时任务、触发规则与运行记录均按 org+user 隔离；跨身份访问返回 `40401`（而非 403）。
 - 定时触发依赖 `schedule.enabled`，为进程内每分钟扫描，无持久化队列；任务增删改下一分钟生效。
-- 每步输出会写入 `pipeline_runs.steps`，大结果会增大数据库。
+- 每步输出在运行结束时写入 `pipeline_runs.steps`，大结果会增大数据库；运行中的进度只在进程内存里，服务重启后该次运行的 `running` 记录会被标成 `failed`（`service restarted`）。
+- 单步日志上限 64 KB，超出后截断并留一行「日志已达 64KB 上限」提示；日志同样只存在内存里，终态写入 `pipeline_runs.steps[].log`。SSE 的 `log` 事件按 200 ms 合批下发，中间接入或刷新页面会先收到一次 `reset` 回放补齐已有日志。
 
 ## 10. AI 定时任务与通知
 

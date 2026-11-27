@@ -2,15 +2,16 @@
 // Agent 工具调用卡片列表：每次工具调用一张可折叠卡片（名称 + 参数摘要），
 // 展开后显示执行结果 JSON。result 未到达 = 执行中（转圈态）。
 // 写类工具（write_file / update_task）带审批确认：pending 态显示
-// 「批准 / 拒绝」按钮，决定后正常显示结果/拒绝原因。
+// 「批准 / 拒绝」，可放行的工具再多一个「本会话内允许」；决定后正常显示结果/
+// 拒绝原因。已按会话放行的工具，后续调用由后端直接执行，卡片标为已授权。
 // 由 PC 面板（AiChat.vue）与移动端（MAI.vue）共用，样式在全局 ai-chat.css。
 import { ref, watch } from 'vue'
 import type { ToolCallView } from '../../api/ai'
 import { prettyJson } from '../../lib/common'
 
 const props = defineProps<{ calls: ToolCallView[] }>()
-// 审批决定回调（useAIChat 注入）
-const emit = defineEmits<{ approve: [id: string, approved: boolean] }>()
+// 审批决定回调（useAIChat 注入）：allowSession = 本会话内允许该工具
+const emit = defineEmits<{ approve: [id: string, approved: boolean, allowSession?: boolean] }>()
 
 const open = ref(new Set<number>())
 
@@ -66,9 +67,10 @@ function resultText(r: unknown): string {
 
 const hasError = (r: unknown) => !!r && typeof r === 'object' && 'error' in (r as Record<string, unknown>)
 
-// 审批状态徽标
-function approvalBadge(a?: ToolCallView['approval']): string {
-  switch (a) {
+// 审批状态徽标：会话放行的优先级最高（本次可能未弹确认）
+function approvalBadge(c: ToolCallView): string {
+  if (c.remembered) return '会话内已授权'
+  switch (c.approval) {
     case 'pending': return '待确认'
     case 'approved': return '已批准'
     case 'declined': return '已拒绝'
@@ -88,15 +90,21 @@ function approvalBadge(a?: ToolCallView['approval']): string {
         <span class="ai-tool-name">{{ c.name || '未知工具' }}</span>
         <span class="ai-tool-args">{{ argSummary(c.arguments) }}</span>
         <!-- 审批徽标：写类工具的确认状态 -->
-        <span v-if="c.approval" class="ai-tool-approval" :class="`is-${c.approval}`">{{ approvalBadge(c.approval) }}</span>
+        <span v-if="c.approval" class="ai-tool-approval" :class="`is-${c.approval}`">{{ approvalBadge(c) }}</span>
         <span v-else-if="c.result === undefined" class="ai-tool-pending">执行中…</span>
         <svg class="ai-tool-chevron" :class="{ 'is-open': open.has(i) }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M6 9l6 6 6-6"/>
         </svg>
       </button>
-      <!-- 待确认：批准 / 拒绝按钮 -->
+      <!-- 待确认：批准 / 拒绝 / 本会话内允许 -->
       <div v-if="c.approval === 'pending'" class="ai-tool-confirm">
         <span class="ai-tool-confirm-tip">此操作将修改你的数据</span>
+        <button
+          v-if="c.rememberable"
+          class="ai-tool-btn is-allow"
+          title="本会话内不再询问该工具（删除类工具不适用）"
+          @click="emit('approve', c.id, true, true)"
+        >本会话内允许</button>
         <button class="ai-tool-btn is-ok" @click="emit('approve', c.id, true)">批准</button>
         <button class="ai-tool-btn is-no" @click="emit('approve', c.id, false)">拒绝</button>
       </div>

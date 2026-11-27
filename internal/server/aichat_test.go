@@ -4,6 +4,7 @@ package server
 // 覆盖上游 payload 组装、工具轮、usage/[DONE] 收尾与后台 run 落库。
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yiiewang/workbench/internal/config"
 	"github.com/yiiewang/workbench/internal/db"
@@ -19,6 +21,22 @@ import (
 // sseLines 把多行 SSE 拼成一段响应体
 func sseLines(lines ...string) string {
 	return strings.Join(lines, "\n\n") + "\n\n"
+}
+
+// 系统提示词协议：检索前置、引用标注与 read_file 边界的回归基线。
+func TestAISystemPromptProtocol(t *testing.T) {
+	p := aiSystemPrompt(time.Date(2026, 11, 27, 18, 56, 0, 0, time.Local))
+	for _, want := range []string{
+		"当前时间：2026-11-27 18:56 周五",
+		"必须先 search_files",
+		"[n]",
+		"read_file 只用于两种情况",
+		"一次只安排一个写操作",
+	} {
+		if !strings.Contains(p, want) {
+			t.Fatalf("system prompt missing %q:\n%s", want, p)
+		}
+	}
 }
 
 // readTestBody 读取 httptest 抓到的原始响应体
@@ -141,7 +159,7 @@ func TestHandleAIChat_ToolRound(t *testing.T) {
 		}).Expect().Status(http.StatusOK).Raw()
 	body := readTestBody(t, resp)
 
-	for _, want := range []string{"event: tool_call", `"name":"list_tasks"`, "event: tool_result", "没有任务", "data: [DONE]"} {
+	for _, want := range []string{"event: tool_call", `"name":"list_tasks"`, "event: tool_result", "没有任务", "event: trace", "data: [DONE]"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("SSE body missing %q:\n%s", want, body)
 		}
@@ -184,5 +202,81 @@ func TestHandleAIChat_ToolRound(t *testing.T) {
 	}
 	if len(runs) != 1 || runs[0].Status != "done" || !strings.Contains(runs[0].Result, "没有任务") {
 		t.Fatalf("run not persisted as done: %+v", runs)
+	}
+
+	// 会话轨迹：两轮（工具轮 + 回答轮）各一条，工具轮记录调用的工具名
+	run, ok, err := d.GetAIRun(context.Background(), orgID, userID, runs[0].ID)
+	if err != nil || !ok {
+		t.Fatalf("get run: ok=%v err=%v", ok, err)
+	}
+	var events []struct {
+		Event string          `json:"event"`
+		Data  json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(run.Events, &events); err != nil {
+		t.Fatalf("decode run events: %v", err)
+	}
+	var trace []aiTraceStep
+	for _, ev := range events {
+		if ev.Event == "trace" {
+			if err := json.Unmarshal(ev.Data, &trace); err != nil {
+				t.Fatalf("decode trace: %v", err)
+			}
+		}
+	}
+	if len(trace) != 2 {
+		t.Fatalf("trace steps = %d, want 2: %+v", len(trace), trace)
+	}
+	if trace[0].Round != 0 || len(trace[0].Tools) != 1 || trace[0].Tools[0] != "list_tasks" || trace[0].ToolFailures != 0 {
+		t.Fatalf("first trace step must record list_tasks without failure: %+v", trace[0])
+	}
+	if trace[1].Round != 1 || trace[1].FinishReason != "stop" || len(trace[1].Tools) != 0 {
+		t.Fatalf("second trace step must be the final answer: %+v", trace[1])
+	}
+	// 上下文构成：首轮同时含系统提示词、历史问题与工具定义（未配置 RAG）
+	if c := trace[0].Context; c == nil || c.System == 0 || c.History == 0 || c.Tools == 0 || c.RAG != 0 {
+		t.Fatalf("first trace step context breakdown wrong: %+v", c)
+	}
+	if c := trace[1].Context; c == nil || c.System == 0 {
+		t.Fatalf("second trace step must still carry context breakdown: %+v", c)
+	}
+}
+
+// 上下文构成估算口径：ASCII 约 4 字符 / token，中文约 1 字符 / token
+func TestAIEstimateTokens(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		want int64
+	}{
+		{"", 0},
+		{"abcd", 1},
+		{"abcde", 2},
+		{"你好", 2},
+		{"ab你好", 3}, // 2 个 ASCII → 1，2 个汉字 → 2
+	} {
+		if got := aiEstimateTokens(c.in); got != c.want {
+			t.Fatalf("aiEstimateTokens(%q) = %d, want %d", c.in, got, c.want)
+		}
+	}
+}
+
+// 首字延迟把思考增量也算作首字：带 reasoning 的模型不等正文到达才计时。
+func TestForwardAIStreamTTFTWithReasoning(t *testing.T) {
+	pr, pw := io.Pipe()
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		io.WriteString(pw, `data: {"choices":[{"delta":{"reasoning_content":"先想想"}}]}`+"\n\n")
+		io.WriteString(pw, "data: [DONE]\n\n")
+		pw.Close()
+	}()
+	res, alive := forwardAIStream(&flushBuffer{}, bufio.NewReader(pr), nil)
+	if !alive {
+		t.Fatal("stream must stay alive for a reasoning-only round")
+	}
+	if res.Content != "" {
+		t.Fatalf("reasoning content must not leak into answer text: %q", res.Content)
+	}
+	if res.TTFTMs < 15 {
+		t.Fatalf("TTFT must be measured from the reasoning delta, got %dms", res.TTFTMs)
 	}
 }

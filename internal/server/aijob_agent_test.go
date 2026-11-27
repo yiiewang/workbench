@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -27,8 +29,7 @@ func agentTestServer(t *testing.T, reply func(round int, payload map[string]any)
 		}
 		out := reply(round, payload)
 		round++
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(out)
+		writeChatReplySSE(w, out)
 	}))
 	cfg := &config.Config{}
 	cfg.AI.Chat.Gateways = []config.ChatGateway{{
@@ -61,6 +62,52 @@ func chatReply(content string, calls ...aiToolCall) map[string]any {
 
 func agentCall(id, name, args string) aiToolCall {
 	return aiToolCall{ID: id, Type: "function", Function: aiToolCallFunction{Name: name, Arguments: args}}
+}
+
+// writeChatReplySSE 把 chatReply 构造的"整包响应"拆成 SSE 分片写回：
+// 正文/思考各一条 delta，工具调用按 index 下发，末尾补 finish_reason 与 [DONE]。
+// 后台调用链已统一走流式请求，mock 也必须按 SSE 响应。
+func writeChatReplySSE(w http.ResponseWriter, out map[string]any) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	flusher, _ := w.(http.Flusher)
+	emit := func(payload any) {
+		raw, _ := json.Marshal(payload)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", raw)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+	delta := map[string]any{}
+	finish := "stop"
+	choices, _ := out["choices"].([]any)
+	for _, item := range choices {
+		ch, _ := item.(map[string]any)
+		if f, ok := ch["finish_reason"].(string); ok && f != "" {
+			finish = f
+		}
+		msg, _ := ch["message"].(map[string]any)
+		for _, key := range []string{"content", "reasoning_content"} {
+			if text, ok := msg[key].(string); ok && text != "" {
+				delta[key] = text
+			}
+		}
+		calls, _ := msg["tool_calls"].([]aiToolCall)
+		if len(calls) > 0 {
+			fragments := make([]map[string]any, 0, len(calls))
+			for i, call := range calls {
+				fragments = append(fragments, map[string]any{
+					"index": i, "id": call.ID, "type": "function",
+					"function": map[string]any{"name": call.Function.Name, "arguments": call.Function.Arguments},
+				})
+			}
+			delta["tool_calls"] = fragments
+		}
+	}
+	if len(delta) > 0 {
+		emit(map[string]any{"choices": []any{map[string]any{"delta": delta}}})
+	}
+	emit(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": finish}}})
+	_, _ = io.WriteString(w, "data: [DONE]\n\n")
 }
 
 func payloadMessages(payload map[string]any) []map[string]any {
@@ -205,7 +252,7 @@ func TestAIJobAgentLoop(t *testing.T) {
 	})
 	defer closeSrv()
 
-	out, _, err := s.aiChatAgent(context.Background(), "请汇总", []string{"agent_echo"},
+	out, _, err := s.aiChatAgent("run", context.Background(), "请汇总", []string{"agent_echo"},
 		pipeline.Definition{}, pipeline.NewRunContext(1, 2))
 	if err != nil {
 		t.Fatalf("agent loop: %v", err)
@@ -238,7 +285,7 @@ func TestAIJobAgentRoundLimit(t *testing.T) {
 	})
 	defer closeSrv()
 
-	out, _, err := s.aiChatAgent(context.Background(), "请汇总", []string{"agent_echo"},
+	out, _, err := s.aiChatAgent("run", context.Background(), "请汇总", []string{"agent_echo"},
 		pipeline.Definition{}, pipeline.NewRunContext(1, 2))
 	if err != nil {
 		t.Fatalf("agent loop: %v", err)
@@ -266,7 +313,7 @@ func TestAIJobAgentRejectsToolOutsideWhitelist(t *testing.T) {
 	})
 	defer closeSrv()
 
-	out, _, err := s.aiChatAgent(context.Background(), "请汇总", []string{"agent_echo"},
+	out, _, err := s.aiChatAgent("run", context.Background(), "请汇总", []string{"agent_echo"},
 		pipeline.Definition{}, pipeline.NewRunContext(1, 2))
 	if err != nil || out != "已说明" {
 		t.Fatalf("out=%q err=%v", out, err)
@@ -359,7 +406,7 @@ func TestAIJobAgentEmptyResponse(t *testing.T) {
 	})
 	defer closeSrv()
 
-	_, _, err := s.aiChatAgent(context.Background(), "请汇总", []string{"agent_echo"},
+	_, _, err := s.aiChatAgent("run", context.Background(), "请汇总", []string{"agent_echo"},
 		pipeline.Definition{}, pipeline.NewRunContext(1, 2))
 	if err == nil || !strings.Contains(err.Error(), "empty model response") {
 		t.Fatalf("err = %v, want empty model response", err)

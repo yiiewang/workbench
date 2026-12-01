@@ -5,7 +5,512 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **月视图事件配色随主题适配 + 条带与 chip 边距对齐**：
+  - **问题**：条带/chip 的配色写死了深色主题的浅色文字（`#cbb9ff`/`#9ff0cc`/`#ffb0cf`），浅色主题下变成「浅底浅字」看不清；跨天条带贴到单元格边缘，而单日 chip 有 6px 内边距，两者左右不齐
+  - **配色**：`desktop.css` `:root` 新增 `--td-ev-*` 语义变量（浅色底：深字 + 低饱和底，如 `#4b32c3` on `rgba(124,92,255,.14)`），并在 `@media (prefers-color-scheme: dark)` 里覆盖为原深色主题值；月视图条带/chip 改用变量，字重 500 提升可读性
+  - **对齐**：条带 `left/width` 改为 `calc(比例% + 6px)` / `calc(比例% - 12px)`，与 chip 的单元格内边距一致；补 `box-sizing: border-box`
+  - 校验：用真实 dist CSS 搭 harness 在浅色主题下截图确认（文字清晰、条带与 chip 左右对齐），确认后删除 harness；`pnpm build` 通过；已重编 `build/workbench`（需重启）
+
+- **修复月视图与列表视图同时渲染、月视图被压到 5 行**：
+  - **根因**：`+N more` 的浮层 `<template v-if>` 被插在月视图 `v-else-if` 与列表视图 `v-else` 之间，打断了 `v-if/v-else` 链——列表的 `v-else` 改挂到浮层上，导致「没开浮层」时列表一直渲染，两个视图同时占高度，月视图 6 行被挤成 5 行、条带与 chip 挤压重叠
+  - **修复**（`TodoView.vue`）：浮层移到视图链之外（列表视图之后、`.tab-content` 内），视图链恢复 day/week/month/list 四选一；同时清掉一处多余的 `</div>`
+  - **顺带修布局**：`.td-mcell` 补 `min-width: 0`（此前 grid 列被单元格内长标题的 min-content 撑到 7×180px，第 7 列周日溢出容器看不到）；`.td-mtask` 补 `flex: none`（否则 flex 收缩把 chip 压扁、文字重叠）；`.td-mweek` 最小行高改为 `calc(70px + var(--band))`（条带层 + 数字行 + 内容各留够空间，不再把 chip 挤到条带上）；`.td-mweeks` 改为纵向滚动
+  - **折叠计数**：按日统计（`隐藏条带覆盖该日 + 超出 3 个的 chip`），所以被折叠条带覆盖的每一天都会出现各自的 `+N more`，不再只出现在首日
+  - 校验：用真实构建 CSS 搭临时 harness 截图核对（7 列完整、6 行齐全、30/1 各显示 `+1 more`、11 号显示 `+2 more`）；`pnpm build`（含 `vue-tsc --noEmit`）通过；已重编 `build/workbench` 并确认新 UI 嵌入（需重启）
+
+- **AI 审计补齐对话与后台 run，审计页支持展开 detail**：
+  - **采集**：`handleAIChat` 创建 run 后写 `ai.chat`（网关、消息条数、run id，不含对话内容）；`aiRunState.flush` 在 `done`/`failed` 终态写 `ai.run.finish`（状态、输出字节数、错误），`running` 快照不记；中间件排除 `/api/ai/chat` 与 `/api/ai/approval`，避免与专门记录重复
+  - **界面**：审计页行可点击展开 `detail`（JSON 美化、只读、`pre` 内滚动），便于直接看路由模板/字段名/错误；行悬停与展开态有底色反馈
+  - **原型**：15a 增补「对话请求」示例行（`ai_run #…`），与实现动作类型对齐
+  - **文档**：`docs/02` §10.2 AI 专项补 `ai.chat` / `ai.run.finish`；`docs/03` §5.8、`docs/08` 全平台采集段同步
+  - 校验：`go test ./internal/server/ ./internal/db/` 通过；`pnpm build`（含 vue-tsc）通过
+
+- **页面骨架宽度统一（header / body / 右栏共用一套尺寸）**：
+  - **问题**：头部样式统一后，各页主体仍是各自尺寸——内容区左右留白 26（Todo / 定时任务 / 审计）、22（用户管理 / 任务详情）、12·20·16（文件页 tab 栏 / 面包屑 / 状态栏）、38（首页）；且 `AiJobsView`、`AdminView` 的 scoped 根节点残留 `padding: 24px 28px`、`padding: 12px 16px`——这两条与 `desktop.css` 的 `.d-shell .xxx { padding: 0 }` 同权重（0,2,0）但后加载，等于把整页又缩进一次，头部与内容都不在 26px 网格上
+  - **尺寸令牌**：`.d-shell` 新增 `--dw-page-x: 26px` / `--dw-page-y: 22px` / `--dw-page-rail: 340px`，头部、主体、页脚统一引用
+  - **主体**：`#todo-app .tab-content`、`.jobs-layout`、`.aijobs-scroll`（含 run-view）、`.admin-board > .board`、`.audit-body` 统一 `var(--dw-page-y) var(--dw-page-x)`；右栏 330 / 348 / 286 → `var(--dw-page-rail)`（340）
+  - **清除覆盖**：删掉 `AiJobsView` 的 `.aijobs-page { padding: 24px 28px }` 与 `AdminView` 的 `.admin-board { padding: 12px 16px; overflow: auto }`，骨架交回 `desktop.css`
+  - **文件页**：tab 栏 12 → 26、面包屑 20 → 26、状态栏 16 → 26，内容边与其它页对齐
+  - **首页**：顶栏 64px / 38px 内边距 → 60px / 26px，内容区 38px → 26px
+  - **侧栏**：删除 `AiJobsSidebar` / `AuditSidebar` 自己渲染的第二行标题（`定时任务` / `审计` + 分隔线），标题与数量徽标统一由 layout 的 `.sidebar-header` 渲染（与 `EXPLORER` / `TASKS 78` 一致）
+  - **路由**：`config.yaml` 补 `"/audit": "__spa__"`（此前访问 `/audit` 落到 API 兜底，返回裸 JSON）
+  - 校验：`vue-tsc --noEmit`、`vite build` 通过；浏览器实测 `/`、`/file`、`/todo`、`/jobs`、`/admin`、`/audit` 六屏 head.x=337、标题 x=363、主体 padding 22/26、右栏 340
+
+- **审计扩展到全平台操作（含 AI），补分类、网段与 180 天保留**：
+  - **采集方式**：新增 `auditHTTPMiddleware`（`internal/server/audit.go`，挂在全局中间件链，鉴权后执行）——记录所有 `POST/PUT/PATCH/DELETE`；GET 只记 `export` 类，列表/预览不记；审计自身查询与站内信已读标记不记。`action=http.<method> <route 模板>`，`trigger=http`，`status` 记 HTTP 码
+  - **分类**：迁移 `000012_audit_scope` 给 `audit_logs` 加 `category` / `ip` 与 `(org_id,category,id DESC)` 索引；按路径首段映射 `auth`/`user`/`file`/`task`/`share`/`ai`/`job`/`system`，历史行回填（`job.*`→job、`notify.*`→system）
+  - **AI 专项**：`execAITool` 每次调用写 `tool.<name>`（参数键、结果字节数、错误、耗时）；`handleAIApproval` 写 `ai.approval`（`allow` / `allow-session` / `deny`）
+  - **隐私边界**：`detail` 只放路由模板/方法/状态码/耗时/JSON 顶层字段名与错误文本，不落请求体与响应体原文；IP 只存网段（IPv4 /24、IPv6 /48），由 `maskClientIP` 处理
+  - **保留**：`PurgeAuditLogs` + `schedule.NewAuditRetentionJob`（每天 04:30）清理 180 天前记录；`server.New` 启动时也清一次（调度关闭时的兜底）
+  - **接口与界面**：`/api/audit`、`/api/audit/export` 增加 `category` 过滤，CSV 增列 `category`/`ip`；审计页「类型」改为分类下拉、表格加「分类」列（AI/定时任务/任务/认证着色），动作文案支持 `http.*` / `tool.*` / `ai.approval`，侧栏补采集口径与 180 天保留；原型 15a 同步（分类列、分类筛选、采集口径、保留策略、8 类示例行）
+  - **文档**：`docs/02` §10.2 改写为全平台审计（覆盖范围/字段/隐私/保留）、限制汇总更新；`docs/03` §5.8 补中间件说明、§6.2 `audit_logs` 行补列；`docs/08` 数据模型与全平台采集章节更新
+  - 校验：`go test ./internal/db/ ./internal/server/ ./internal/schedule/` 全绿（新增 `TestHTTPSAuditMiddleware` 断言写请求留痕、读请求不留痕、只存字段名不泄露值；`TestPurgeAuditLogs`）；`pnpm build`（含 vue-tsc）通过
+
+- **月视图设计原型独立成文件（`frontend/prototype/todo-month.html`）**：
+  - **背景**：月视图条带布局在实现里反复调不干净（日期被条带挤下去、行高不齐），改为先出独立静态原型定稿再回填实现
+  - **原型内容**：完整 2026-12 月视图（6 周），含跨整月长任务、3 条同跨度任务（超出 3 道折叠 `+N`）、单日 chips、今天徽标；数据与真实截图一致
+  - **设计要点**：1px 细网格线代替圆角卡片；日期数字**绝对定位在单元格行首**（各周同一基线，不参与条带占位）；条带层固定在数字行下方（`BAND_TOP=22px`，道高 18px），淡色底 + 同色系文字 + 前导圆点；跨周只在实际首尾处圆角，延续侧外溢连成一条；单日 chip 同风格，窄宽度下文字省略
+  - **验证**：用 IDE 内置浏览器截图核对；CDP 量取 `.month-head` 与 `.week` 均为 1178px、7 列各 168px，头部与日期列对齐
+  - **已回填实现**（`calendar.ts` `monthWeeks` + `TodoView.vue` + `desktop.css`）：每周条带最多 3 道、单格最多 3 个 chip，超出部分（含被折叠的条带，按覆盖日计）折叠为 **`+N more`**；点击在按钮下方弹出当日全部任务浮层（`.td-daypop`，列出覆盖该日的条带 + 单日 chip，点条目直接打开任务，点遮罩关闭）；条带 `top = 22 + lane*18`，日期数字绝对定位行首、单元格 `padding-top: calc(22px + var(--band))`
+  - **原型同步**：`todo-month.html` 增加同样的 `+N more` 按钮与浮层交互（点击已在内置浏览器验证）
+
+- **看板视图按创建时间倒序（最新在最上）**：
+  - `board.ts` `getTasksByStatus`：标签筛选后按 `createdAt` 降序，`createdAt` 相同或缺失时回落 `sortOrder` 降序（本地新建、尚未回读服务端的任务）
+  - 仅影响展示顺序，不改变 `sort_order` 落库与拖拽逻辑
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过；已重编 `build/workbench`（需重启进程生效）
+
+- **页面头部统一为 `PageTopbar`（原型共用一个 `.topbar`，实现此前拆成了 6 套）**：
+  - **问题**：原型各屏头部是同一份 `.topbar`（60px / padding 0 26 / 底部分隔线 / 标题 15.5px 650 / 说明 11px），但增量移植时各页各写一套——Todo `.td-topbar`（60px、26px 内边距、有分隔线）、定时任务列表 `.aj-topbar`（`padding: 16px 26px 0`、无分隔线、标题 15px）、任务详情 `.aijobs-head`（`h2 16px + p`，完全另一套字号）、用户管理 `.adm-topbar`（14/22 内边距、标题 16px）、审计 `.audit-head`（塞在 24/28 页面内边距里、无分隔线、`h2 16px`），高度 44–60 不一、标题字号 15/15.5/16px 不一，页面底部主体内边距也各是 22/26、18/26/22、14/22、24/28
+  - **新增** `frontend/src/components/shell/PageTopbar.vue`：`title` / `subtitle` 两个 prop + 默认插槽放右侧操作区；样式收进 `styles/desktop.css` 的 `.d-shell .page-head`（`min-height: 60px`、`gap: 14px`、`padding: 12px 26px`、`border-bottom: 1px solid var(--dw-line-soft)`、`background: var(--dw-topbar)`、`.ttl` 15.5px/650、`.crumbs` 11px 单行省略），窄屏（≤900px）自动折行
+  - **替换**：`TodoView.vue`（标题/范围 + 导入·清空·导出 + 视图分段 + 新建，逻辑不变）、`AiJobsView.vue` 列表屏（标题/说明 + 搜索框 + 新建）与详情/运行屏（原来的 `h2 + p` 改为 `headTitle` / `headSubtitle` 两个 computed，覆盖运行视图、新建、编辑三种形态）、`AdminView.vue`、`AuditView.vue`
+  - **审计页顺带**：页面从「内边距里放头部」改为 `PageTopbar` + `.audit-body`（`flex: 1` + 18/26/22 内边距）承载过滤条与表格，头部与其它屏同高同分隔线
+  - **删除**旧头部样式：`.td-topbar`、`.aj-topbar`、`.aijobs-head` / `.aijobs-head h2` / `.aijobs-status`、`.adm-topbar`、`.audit-head`（保留列表搜索框 `.aj-search`、详情按钮组 `.aijobs-head-actions`）
+  - **不动的两处**：首页工作台头（品牌 + 全局搜索 + 站内信 + 头像，原型里本就不是 `.topbar`）与文件页标签栏（44px + 面包屑 + 状态栏，原型 04 同构）；移动端已有统一的 `.m-page-header`，未改
+  - 校验：`vue-tsc --noEmit` 通过；界面渲染未在本环境验证
+
+### Added
+
+- **月视图：跨天任务改为连续条带（参考 iOS 月视图）**：
+  - **问题**：此前月视图每个日期格各贴一个 chip，长周期任务在整月每天重复出现，看不出真实跨度
+  - **改动**（`calendar.ts`）：新增 `monthWeeks`——按 6 周分行；跨天任务按周切成条带（记录 `startIdx`/`endIdx`/`lane` 与 `contLeft`/`contRight` 延续标记，同周贪心分道避免重叠）；单日任务仍落在单元格 chips 里
+  - **模板/样式**（`TodoView.vue` + `desktop.css`，视觉按 iOS 日历 12 月视图重做）：日期格去掉圆角卡片与间隙，改为 1px 细网格线（右/上分隔）；日期数字左上小字、今天为红色圆形徽标；日期行统一 `padding-top: monthBarPad + 4`（取各周条带层最大高度）保证跨周纵向对齐；条带绝对定位浮在格子顶部，淡色底 + 同色系文字 + 前导圆点（待办灰 / 进行中紫 / 已完成绿 / 逾期粉），跨周延续侧去圆角外溢连成一条；单日任务 chip 同样改为淡色底 + 圆点，不再实心紫白字
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过；已重编 `build/workbench` 并确认嵌入（需重启进程生效）
+
+- **日视图长事件块补充信息（含附件数 / 创建日期 / 备注展开）**：
+  - **背景**：跨天任务按天裁剪后常见「00:00–24:00」的整块，块内只有标题 + 时间，大片空白
+  - **改动**（`calendar.ts` + `TodoView.vue`）：`dayTimed` 增加 `tall` 标记（跨度 ≥ 90 分钟），高块内追加——状态/优先级/进度/负责人/附件数/创建日期小胶囊（`.td-dev-chip`）、标签色点列表（`.td-dev-tag`）、正文摘要两行截断（`.td-dev-desc`）
+  - **备注展开**：摘要下方「展开备注」点击后按需 `GET /api/tasks/{id}` 拉全文（列表只有 `contentPreview`），展开态取消行数限制、`max-height: 132px` 块内滚动、保留换行；再点收起；展开区 `@click.stop` 不触发编辑弹窗
+  - **后端**：`TaskItem.CreatedAt`（`created_at`，只读）随列表/详情/JSON 接口下发，PATCH 不写该列（库默认值）
+  - **实现顺带**：`lib/todoTags` 新增 `tagsOfTask`（返回全部标签及颜色，供块内多标签展示）
+  - 校验：`go build ./...`、`go test -tags sqlite_fts5 ./internal/db`、`pnpm build`（含 `vue-tsc`）通过；已重编 `build/workbench` 并确认新 UI 嵌入（需重启进程生效）
+
+- **文档同步：功能说明 / 软件设计 / 原型对照（站内信与审计）**：
+  - `docs/02-functional-guide.md`：功能地图补「站内信」「审计日志」两行；§10 通知链路改写为「默认站内信 + 审计，邮件需显式」，结果邮件排版标注「仅显式邮件路径」；新增 §10.1 站内信（写入/读取/前端/保留）、§10.2 审计日志（动作、字段、查询与 CSV 导出、隔离与保留）、§10.3 邮件投递（`notify.email` 与 `tool/send_email`、收件人授权规则）；能力矩阵补两行，限制汇总补「站内信 / 审计」约束与「邮件不再默认」
+  - `docs/03-design.md`：§5.8 执行链路图改为 `runPipeline → job_runs + 站内信 + 审计 →（仅 notify.email）user.notify`，并补投递策略与 `email:<地址>` 授权说明；§6.2 表清单 23 → 25 项，新增 `inbox_messages` / `audit_logs` 行；§6.3 关系图补两条
+  - `frontend/prototype/parity-audit.md`：头部补「2026-12-01 增量」说明（02/14/15a 已与实现同步产出、逐项核对无差异；未重跑其余屏的既有结论）
+  - **实现顺带加固**：`InsertInboxMessage` 对正文做 32 KB 截断、空主题兜底「(无主题)」，避免单条站内信撑爆页面/库
+  - 校验：`go test ./internal/db/ ./internal/server/` 通过
+
+- **原型补齐站内信 / 投递策略 / 审计屏（02、14、15a）**：
+  - **02 功能首页**：顶栏铃铛由「小红点」改为站内信入口——数字未读 badge（示例 2）+ 展开态浮层（3 条示例：未读、已读、失败·已读），figcaption 下补交互注释（未读数、点条目已读并跳转、全部已读）
+  - **14 任务详情**：结果投递卡由「收件人邮箱 chips + SMTP 正常」改为策略卡——`站内信 ✓` / `邮件 ✗` pill、target 与静态预授权 chips、策略说明（默认只投站内信，邮件需显式开启或流程含 `tool/send_email`）、底部「开启邮件投递」按钮
+  - **新增 15a 审计日志屏**（深浅两版）：左栏「审计」入口（active 态）、侧栏说明（只读、保留策略、可见范围）、过滤条（类型 / 目标 ID / 条数 / 结果计数）、只读表格（时间/动作/目标/触发/状态/耗时/渠道/用户，含 ok / running / error: 429 三种状态示例）、「导出 CSV」按钮；新增 `.inbox-*` 与 `.audit-*` 样式
+  - **编号与统计**：屏号用 `15a` 后缀（沿用 10a/10b/10c 先例，不打乱既有 16 屏号）；模块条 E 组 `03 screens` → `04 screens`、desc 补「审计」；总览 `6 组 20 屏` → `6 组 21 屏`，分组名改为「定时任务编排与审计」
+  - 校验：两份原型 `<figure>` 21/21 闭合、标签栈无错；15a 用到的 35 个 class 均能在各自 CSS 中解析到定义（浏览器运行时本环境注入失败，改用静态校验）
+
+- **日视图重叠任务横向排布（泳道）**：
+  - **问题**：当天时间重叠的任务（尤其按天裁剪后的跨天任务，都是 00:00–24:00 整天）全部画在同一横向位置，标题互相压住、无法区分
+  - **修复**（`calendar.ts` `dayTimed`）：重叠簇内**一律按泳道等分**（互不重叠、标题都可读），并按下任务 id 去重。参考图里「长事件沉底全宽」的做法依赖长短事件在竖直方向错开，而本应用大量是整天裁剪的跨天任务（跨度完全相同），沉底会导致标题压字（看起来像重复），因此不采用
+  - **部署提醒**：UI 经 `//go:embed frontend/dist` 打进 Go 二进制，仅 `pnpm build` 不会更新运行中的服务——需重新 `go build`（或 `make all`）并重启进程
+  - **模板/样式**：事件改由 `.td-dev-layer` 承载（绝对定位铺满时间轴、左侧让出 50px 刻度）；`.td-dev` 改为 iOS 式外观——淡色底 + 左侧 3px 强调条（按状态取色：进行中紫 / 待办灰 / 已完成绿 / 逾期粉）+ 标题 + 时钟图标时间行；跨天裁剪边保持虚线
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过
+
+- **审计查询页、CSV 导出与收件人参数级预授权（P2）**：
+  - **页面**：新增 `/audit`（`AuditView.vue` + `AuditSidebar.vue`），桌面左栏加「审计」入口（移动端隐藏，`/audit` 窄屏回 `/m`，与定时任务一致）；表格列 时间/动作/目标/触发/状态/耗时/渠道/用户，支持类型（job/user/全部）、目标 ID、条数（50/100/200）过滤，动作中文化（任务开始/任务结束/邮件投递/站内信），状态按 ok/run/error 着色
+  - **导出**：`GET /api/audit/export?target=&id=&limit=` 返回 CSV（UTF-8 BOM，Excel 友好，默认最多 5000 行），隔离规则与列表一致；前端 `exportAudit` 走 `authFetch` 取 blob 触发下载（鉴权走 header，不能用裸链）
+  - **db**：`ListAuditLogs` limit 上限 200 → 5000（导出一次取全，接口默认仍是 50）
+  - **收件人参数级预授权**（`execPipelineTool` + `execSendEmail`）：执行工具前把 `def.AllowWrite` 放入工具上下文；`emailRecipientAllowed` 允许「空地址 / 本人邮箱」，其他地址必须在 `allowWrite` 精确列出 `email:<地址>`（大小写不敏感，非法地址直接拒绝）。`send_email` 的审计 detail 改为 JSON（subject + 实际收件人）
+  - 校验：`go test ./internal/db/ ./internal/server/ ./internal/notify/` 全绿（新增 `TestAuditAPIExportCSV`、`TestEmailRecipientAllowed`）；`pnpm build`（含 vue-tsc）通过
+
+- **Todo 周甘特行高与任务条对齐（去掉「大格子 + 小任务条」）**：
+  - **问题**：`.g-row` 用 `flex: 1` 把行撑满甘特容器，而任务条固定 34px，导致单行被拉到约 90px、任务条上下留出大片空白带
+  - **修复**（`styles/desktop.css`）：`.g-row` 改 `flex: none; height: 34px`（与 `.g-bar` 同高，`.g-cell` 随行高收缩）；行数超出容器时 `.g-body` 内部纵向滚动（`overflow-y: auto`），不再压缩行高
+  - 原型 10 屏同步（深浅两版 `.g-row`/`.g-body`）
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过
+
+- **Todo 日历头部按钮重排 + 日视图跨天任务按天裁剪**：
+  - **布局**：`‹ / 今天(本周/本月) / ›` 三键成组，统一放到「日 / 周 / 月 / 列表」分段左侧（此前 ‹ 在标题左侧、今天与 › 在分段右侧，前后切换被拆成两处）；列表视图不显示翻页；原型 10 / 10a / 10b / 10c 四屏同步，深浅两版
+  - **跨天任务**（`calendar.ts` `dayTimed`）：此前多日任务在覆盖的每一天都按同一时间窗整体渲染（如 11-29 09:00 → 12-01 18:00，三天都显示 09:00–18:00，看不出延续）。现在按天裁剪——开始日：起点 → 24:00；中间日：整天；结束日：00:00 → 截止时刻；被裁剪的边用虚线（`.td-dev.clip-top` / `.clip-bottom`）；时间标签改为真实跨度（如「11-29 09:00 – 至 12-01 18:00」）。无时刻的跨天任务仍归「全天」区（chips）
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过
+
+- **站内信与审计查询接口 + 前端入口（P1）**：
+  - **接口**（`internal/server/inbox.go`，路由 `routes.go`）：
+    - `GET /api/inbox?limit=&before=` → `{messages, unread}`，倒序分页（`before` 为上一页最后一条 id）
+    - `POST /api/inbox/{id}/read`、`POST /api/inbox/read-all`（幂等，只能操作自己的信）
+    - `GET /api/audit?target=&id=&limit=` → `{logs}`，按组织隔离；`isOrgManager` 可查全组织，普通成员只看自己的记录
+  - **db 读操作**（`internal/db/inbox_audit.go`）：`ListInboxMessages`（limit 上限 100，默认 30）、`CountUnreadInbox`、`MarkInboxRead`、`MarkAllInboxRead`、`ListAuditLogs`（target_type/target_id 过滤，limit 上限 200）
+  - **前端**：
+    - `src/api/inbox.ts`：列表/单条已读/全部已读
+    - 首页顶栏铃铛（`HomeView.vue`）：未读数 badge（>99 显示 99+）、点击浮层列表（标题/时间/两行摘要/未读点）、点条目标记已读并跳 `link`、`全部已读`；原「暂无新通知」toast 移除
+    - 任务详情「结果投递」卡（`AiJobsView.vue`）：显示「站内信 ✓ / 邮件 ✓|✗」；邮件开关按钮写 `notify.email`（`PUT /api/jobs/{id}`）；检测 Definition 含 `tool/send_email` 时提示「流程已定义 send_email 步骤」
+  - 校验：`go test ./internal/server/ -run "TestInboxAPI|TestAuditAPI"` 通过（新增 2 个接口测试）；`pnpm build`（含 vue-tsc）通过
+
+- **Todo 重复任务（视图展开语义）**：
+  - 迁移 `000011_task_repeat`：`tasks.repeat_rule TEXT`（JSON `{"freq","interval","until"}`），空串归一 nil，未知频率丢弃、interval 缺省为 1
+  - `db.TaskItem.Repeat *RepeatRule`（daily / weekdays / weekly / monthly / yearly）+ `encodeTaskRepeat`/`decodeTaskRepeat`；Update/Add/Get/GetByID/GetTasksJSONByOwner 全链路读写；PATCH 缺字段回填同 tags/reminders
+  - 前端 `lib/repeat.ts`：`expandRepeatDates`（区间展开；weekdays 跳周末、monthly/yearly 短月跳过、until 上限、最多 1000 次迭代）、`occurrenceEnd`、`shiftDate`、`REPEAT_OPTIONS`
+  - `calendar.ts`：`getTasksCoveringDate` 与 `listDays` 对重复任务展开虚拟实例（复用基础任务 id → 点击即编辑基础任务；跨天实例从 dateStr 前推 span 天回看），月/日/列表视图带 ↻ 标记
+  - 编辑弹窗新增「重复」下拉（不重复 / 每天 / 工作日 / 每周 / 每月 / 每年），新建与快捷保存携带 `repeat`
+  - 校验：`go build ./...`、`go test -tags sqlite_fts5 ./internal/db ./internal/schedule`、`pnpm build` 全部通过（新增 `TestTasks_RepeatRoundTrip`：往返、interval 归一、非法频率丢弃、列表 JSON 下发）
+  - 已知限制：周甘特仍按基础任务展示（不做实例展开）；重复实例不额外触发提醒（提醒扫描以基础任务的 scheduled 日期为准）
+
+- **Todo 多重提醒（iOS Calendar 提醒层对齐）**：
+  - 迁移 `000009_task_reminders`：`tasks.reminders TEXT`（JSON 数组，元素为相对计划开始时刻提前的分钟数，0 = 准时），空串/`[]` 归一为 nil
+  - `db.TaskItem.Reminders []int` + `encodeTaskReminders`/`decodeTaskReminders`（负偏移丢弃）；Update/Add/Get/GetByID/GetTasksJSONByOwner 全链路读写；PATCH 缺字段回填同 tags
+  - 新增 `ScanCustomReminders(now)`：取未完成、带 reminders 且 `scheduled` 在 [今天, +31 天] 的候选，在 Go 侧按 `base = scheduled + scheduled_time`（无时刻按当天 09:00）减偏移计算命中分钟；`scan` 与既有 start/due 到点提醒并存，每项提醒各自发一条 `task.reminder`（Kind=custom，带 Offset），去重键 `id:custom:<offset>:<hhmm>`
+  - `schedule/jobs.go`：`TimeReminderQuerier` 增 `ScanCustomReminders`，每分钟扫描后追加自定义提醒发布；`notify/email.go` 增加 custom 类型渲染（「任务提醒 / 提前 N 分钟提醒」，含分钟/小时/天的人话换算）
+  - 前端：`api/tasks.ts` 增 `reminders?: number[]`；编辑弹窗新增「提醒」chips（准时 / 提前 15 分钟 / 1 小时 / 1 天，可多选，样式 `.td-remind-chip`）
+  - **顺带修复**：`confirmCreate` 与 `quickSaveEdit` 此前丢掉 `scheduledTime`/`dueTime`（编辑器里设的时刻保存不上），`EDIT_FIELDS` 也缺这些字段——现在新建/快捷保存/冲突检测都带 `scheduledTime`/`dueTime`/`tags`/`reminders`
+  - 校验：`go test -tags sqlite_fts5 ./internal/db ./internal/schedule` 通过（新增 `TestTasks_RemindersRoundTrip`、`TestScanCustomReminders`：时刻/全天 09:00 基准、已完成后跳过、分钟精度）；`pnpm build`（含 vue-tsc）通过
+
+- **定时任务结果投递改为「站内信 + 审计」优先，邮件改为显式动作（P0 后端）**：
+  - **背景**：此前 `runAIJobOnce` 无条件 `bus.Publish(TopicUserNotify)`，每次执行成功/失败都经 `notify.EmailNotifier` 发邮件，且 pipeline 结果还要过 AI 排版（额外一次 LLM 调用）；`jobs.notify_json` 自建表起就没被任何代码消费；全仓无站内信与审计表。设计见 `docs/08-aijob-notify-audit-design.md`
+  - **迁移 `000010_inbox_audit`**（真实库当前停在 000007，已在数据副本上验证 000008→000010 升级）：`inbox_messages`（org/user、source、source_id、subject、body、link、read_at）+ `audit_logs`（ts、action、target、trigger、status、duration_ms、channels、detail，只追加）
+  - **db 层**（`internal/db/inbox_audit.go`）：`InsertInboxMessage`（写入后按用户裁剪到最近 200 条，裁剪不跨用户）、`InsertAuditLog`（detail 超 4KB 截断）
+  - **执行链路**：
+    - `execAIJob(ctx, job, trigger)` 新增触发来源参数；每次尝试写一条 `job.run.start` 审计（含 pipeline_run_id / run_runs 行号）
+    - `runAIJobOnce(ctx, job, trigger)`：删除无条件邮件发布；改为写站内信（source=job_run、source_id=job_runs.id、link=`/jobs?id=<job>`、失败主题加「失败 · 」前缀）+ 一条 `job.run.finish` 审计（最终状态、耗时、attempts、实际渠道 `inbox` / `inbox,email`）
+    - 邮件只在 `notify_json.email=true`（`jobEmailNotifyEnabled`）时发布；cron 与手动两条路径分别标记 `trigger=cron|manual`
+  - **新工具 `tool/send_email`**（`aitools.go`）：显式发邮件步骤，`NeedApproval`（定时执行须列入 `allowWrite` 才放行）；收件人缺省为本人邮箱，其他地址直接拒绝（跨用户收件人的 `email:<addr>` 参数级预授权留 P2）；写 `notify.email` 审计
+  - **`notify_user` 工具**：额外落一条站内信 + `notify.inbox` 审计，邮件行为不变
+  - 校验：`CGO_ENABLED=1 go build -tags sqlite_fts5 ./...` 通过；`go test ./internal/db/ ./internal/server/ ./internal/notify/` 全绿（新增 `TestInboxInsertAndTrim`、`TestInsertAuditLog`、`TestJobEmailNotifyEnabled`）
+
+- **Todo 标签显隐筛选（原型第 3 期交互落地）**：
+  - `stores/todoStore` 新增 `hiddenTags`；`lib/todoTags.ts` 新增 `isTaskVisible`——任务全部标签都被取消勾选才隐藏，多标签任务有一个可见即保留，无标签任务始终可见
+  - 视图取数统一过滤：`board.ts` 新增 `visibleTasks`，四象限/看板分组/摘要计数（完成率、逾期、延期、拥挤日期）全部走它；`calendar.ts` 的周甘特、日期格、月格、日视图、列表分组全部加过滤；写操作（拖拽改状态、勾选完成、新建、编辑）仍走全量 `tasks`，不会因筛选丢失数据
+  - 侧栏「标签 · 日历」改为勾选框行（`.td-tag-item` + `.cal-check`，同原型 10b 方形勾选框）：点击切换显隐，隐藏项降透明度，标题右侧显示「N 隐藏」，底部提供「显示全部」复位；计数仍为全量
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过
+  - 未做：筛选状态仅存内存（刷新/切页恢复），如需持久化再加 localStorage；标签管理（改名/改色/删除）
+
+- **Todo 日视图落地 + 任务标签字段（iOS Calendar 对齐：视图层收官 / 标签后端化）**：
+  - **日视图**（纯前端，未改后端）：`calendar.ts` 新增 `currentDate`/`dayTitle`/`changeDay`/`goToToday`；`dayTasks`（按 `scheduled..due` 覆盖当日）、`dayAllDay`（无任何精确时刻的归全天区）、`dayTimed`（`HH:mm` → 当日分钟数 → 百分比定位，缺一端时刻时另一端按 60 分钟补）、`dayHours`（24 小时刻度）
+  - **关键发现**：`tasks.scheduled_time`/`due_time` 列与 API `scheduledTime`/`dueTime` 字段早已存在（`db.go:71-74`，`time_reminders.go` 到点提醒在用），格式 `HH:mm`、空 = 无精确时间；「全天」即两端都为空，因此**日视图与全天语义均无需新字段**（上一轮「日视图需加时刻字段」的结论有误，已在此更正）
+  - `TodoView.vue`：日历分段补「日」（日/周/月/列表）；‹ › / 今天按钮改用 `calPrev`/`calNext`/`calToday` 统一分发（列表视图无翻页）；日视图 = 全天 chips 区 + 24 行 × 34px 时间轴（`.td-dbody` 816px，事件绝对定位），进入视图自动滚到 07:00
+  - `desktop.css`：新增 `.td-dgrid`/`.td-allday`/`.td-achip`/`.td-dscroll`/`.td-dbody`/`.td-drow`/`.td-dtime`/`.td-dline`/`.td-dev`
+- **任务标签字段 tags（后端 + 前端接入）**：
+  - 迁移 `000008_task_tags`（up/down）：`ALTER TABLE tasks ADD COLUMN tags TEXT NOT NULL DEFAULT ''`，存 JSON 数组，空串/`[]` 读出归一为 nil（omitempty 不下发，空标签序列化与旧版一致）
+  - `db.TaskItem.Tags []string` + `encodeTaskTags`/`decodeTaskTags`；`UpdateTask`/`AddTask`/`GetTasks`/`GetTaskByID`/`GetTasksJSONByOwner` 全部读写 tags
+  - `server.go` PATCH 缺字段回填：tags 走 omitempty，请求未携带时回填服务端现值（与 content/scheduledTime/dueTime 同规则），显式传 `[]` 即清空
+  - 前端：`api/tasks.ts` 增加 `tags?: string[]`；`lib/todoTags.ts` 从「按 id 假造标签」改为真实字段（`tagColor` 预设三色 + 调色板哈希、`tagOfTask`、`collectTags`）；侧栏「标签 · 日历」按真实 tags 汇总计数，无标签显示「暂无标签」；编辑弹窗新增「标签 · 日历」输入（datalist 提示已有标签，留空 = 未分类）；看板卡片与四象限任务行加标签 pill（色点 + 名称）
+  - 校验：`go test -tags sqlite_fts5 ./internal/db`（新增 `TestTasks_TagsRoundTrip`：写入/读出/清空/列表 JSON 往返）通过；`pnpm build`（含 `vue-tsc --noEmit`）通过
+  - 未做：标签侧栏显隐筛选（勾选过滤）、标签管理（重命名/改色/删除）、重复与多重提醒字段
+
+- **Todo 日历实现：新增月视图 / 列表视图（原型 10b/10c 落地 · iOS Calendar 对齐第 1 期，纯前端部分）**：
+  - **背景**：原型四期已验收，进入实现。任务数据只有纯日期 `scheduled`/`due`（无时刻），故日视图（小时时间轴）需先加时刻字段，属后端模型改动；本轮先落地不依赖新字段的月/列表两视图
+  - **`composables/todo/calendar.ts`**：新增 `TodoCalView`（week/month/list）、`calView`/`setCalView`；月域 `currentMonthStart`/`monthTitle`/`monthCells`（周一开头 6×7=42 格，`inMonth` 标记补位日期，`getTasksCoveringDate` 按 `scheduled..due` 覆盖 + 已完成置后排序）/`changeMonth`/`goToThisMonth`；列表域 `listDays`（未来 7 天按 `scheduled||due` 归组，空日略过，今天/明天/周X 标签）/`listTitle`；统一 `calRangeTitle`（顶栏范围文案）与 `calVisibleCount`（当前视图任务数）
+  - **`views/TodoView.vue`**：日历头部加 `周/月/列表` 分段（复用 `.td-seg`，类名 `td-cal-seg`）；‹ › / 今天按钮按视图切换为 `changeMonth`/`changeWeek`（列表视图固定未来 7 天不显示翻页）；副标题按视图切换；月视图 6×7 网格（状态着色：待办灰 / 进行中紫 / 已完成绿+删除线 / 逾期粉，单日超 3 项折叠「还有 N 项」）；列表视图按日分组（状态色条 + 标题 + 状态·负责人 + 优先级 pill）；点击任务打开编辑弹窗，只读成员查看时禁用
+  - **`styles/desktop.css`**：新增 `.td-mgrid`/`.td-mweeks`/`.td-mcell`/`.td-mtask`/`.td-mmore`/`.td-list`/`.td-lday`/`.td-litem` 等暗色 shell 样式，全部走 `--dw-*` 变量，与周甘特同视觉语言
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过
+  - 当时判断「日视图需加时刻字段」有误——`scheduled_time`/`due_time` 早已存在，日视图已于下一轮补齐（见上方条目）
+
+- **修复「手动执行成功但最近状态显示未执行」**：
+  - **现象**：任务 15（每周五个人周报与下周规划）2026-11-30 19:17 手动「立即执行」成功，`job_runs` 有 ok 记录，但列表/详情头部仍显示「未执行」
+  - **根因**：`AIJob.LastRunAt/LastStatus` 取的是 `schedule_triggers`（`aiJobSelectCols` 子查询）；手动执行走 `RunJobNow`，按设计不占用/回写调度租约，所以该任务从未被 cron 触发过时触发器的 `last_run_at/last_status` 始终为空——状态源与实际执行记录脱节
+  - **修复**（`internal/db/time_reminders.go`）：`last_run_at/last_status` 改为优先取该任务最近一条 `job_runs`（`ORDER BY id DESC LIMIT 1`），没有执行记录时才回落 `schedule_triggers`；cron 与手动两条执行路径都会落 `job_runs`（`execAIJob` 统一写入），因此这是唯一真实来源。僵尸 `running` 行由已有的 `markInterruptedRuns` 在启动时改成 `error: interrupted`，不会卡在「运行中」
+  - **前端无需改动**：`ok / error: … / running` 文案映射上一轮已对齐（成功 / 失败 / 运行中）
+  - **真实库验证**：5 个任务全部返回真实最近执行——job 15 → `2026-11-30 19:17 ok`，job 9 → `2026-11-30 16:39 ok`（此前显示 11-30 15:10 的 429 失败）
+  - 校验：`CGO_ENABLED=1 go test -tags sqlite_fts5 ./internal/db/ ./internal/server/` 通过（不带 tag 时全量测试因环境缺 fts5 失败，与本改动无关）
+
+- **修复详情页右栏整块消失（CSS 权重定胜负）**：
+  - **根因**：详情页网格写在 `desktop.css` 的 `.d-shell .aijobs-scroll`（权重 0,2,0），而组件 scoped 的 `.aijobs-scroll` 编译成 `.aijobs-scroll[data-v-*]` 也是 0,2,0；打包后组件样式单独成文件（`AiJobsView-*.css`）在主样式之后加载，同权重后者胜 → `display:flex; flex-direction:column` 覆盖 `display:grid`，右栏（Next run / 执行记录 / 结果投递）被挤到表单下方、首屏不可见。运行视图不受影响是因为 `.d-shell .aijobs-scroll.run-view` 权重 0,3,0
+  - **修复**：详情与运行视图的容器/子项选择器统一加 `.aijobs-page` 提到 0,3,0（`run-view` 系列到 0,4,0），窄屏媒体查询里同选择器在后、仍按单列生效；产物 CSS 已确认新规则生效、scoped 规则被压住
+  - 排查方法记录：`dist/assets/index-*.css` 搜 `.aijobs-scroll` 与 `AiJobsView-*.css` 的 scoped 规则对比权重与加载顺序，不再只靠 `pnpm build` 通过判断"改好了"
+- **详情表单按原型 14 屏收口**：
+  - 静态预授权 + 失败重试改为两列并排（`form-row-cols`：`minmax(0,1fr) 200px`），提示文案精简为「未列出的写操作步骤会失败」「仅无写操作时生效」
+  - 启用任务改为原型 `.switch-row` 结构：左侧「启用任务 / 增删改下一分钟生效，无需重启」，右侧 CSS 开关（`switch-ctl` + `switch-track/thumb`，不再用原生 checkbox 直接裸露）
+  - Definition 编辑框由 `rows=12 / min-height 220px` 收到 `rows=8 / max-height 220px`，长流程内部滚动，贴近原型紧凑的 def-box 比例
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过；UI 走 `go:embed`，`:4000` 需 `make run` 重新编译后才看到新产物
+
+- **原型 08/09/10a 屏：日历交互示意——拖拽/右键菜单/搜索（iOS Calendar 交互层对齐 · 第 4 期/共 4 期，iOS Calendar 对齐收官）**：
+  - **10a 日视图拖拽示意**：超时单测事件条加 `.d-ev.drag` 拖拽中态（紫色描边 + 下坠阴影），下方加 `.d-ghost` 落点虚线框（12:30–14:00），事件 sub 标注「11:00 – 12:30 → 12:30」，副标题改为「拖拽中，落点吸附 15 分钟刻度」——小时级拖拽 + 网格吸附规格
+  - **09 看板右键快捷菜单**：待办列首卡加 `.ctx-menu`（打开 ↗ / 编辑 / 改期… / 重复… / 分隔线 / 删除任务 danger），solid 面板（`var(--screen)`）+ 大投影，可跨列悬浮（col 无 overflow 裁切）——对应 iOS 长按快捷操作
+  - **08 四象限搜索展开态**：顶栏搜索 icon → `.search.on` 展开输入框（query「超时」+ ⌘K）+ `.search-drop` 下拉（结果 3 条：标签色点 + 任务名 + 日期/全天，首条选中态；底部「在日历中查看 ↗」）——iOS 日历搜索结果跳日历的口径
+  - **CSS**（新增 6 个类 + `.topbar` 补 `position:relative` 作定位锚）：深浅两版面板投影/danger 色分别适配（深 rgba(0,0,0,.55)/#ff4d9d，浅 rgba(16,24,45,.18)/#b3245c）；figcaption 同步标注交互示意
+  - 四期收官：视图（日/周/月/列表）→ 字段（全天/重复/多重提醒）→ 分类（标签即日历）→ 交互（拖拽/菜单/搜索）已全部落到原型；实现侧排期未动
+
+- **定时任务详情页 / 编排运行视图按原型 14、15 屏重新适配**：
+  - **背景**：上一轮只修了失败状态与运行入口，两个视图的整体结构未对原型——详情页把「流程图 + Inspector」和表单并排（原型 14 屏只有表单卡 + 右栏三卡，DAG 属于运行页），Definition 只有一句提示没有编辑面，Next run 卡显示 cron 原文而不是下一次时间；运行视图头部仍是详情页的「立即执行/停用/删除/保存」，缺 run 标识与本次运行摘要，日志区固定 240px 撑破网格行
+  - **详情视图（14 屏）**：
+    - 表单卡头部补 `编排流程` / `已启用·已停用` pill（`ach-left` 容器）；Definition 改为表单内 JSON 编辑面（`textarea.def-textarea`，与流程图同一份 `form.definition`），提示文案同步为 uses/needs/when/retry/预授权规则
+    - 流程图 + Inspector 改为 `v-if="activeRunId"`，仅运行视图渲染；`desktop.css` 详情网格改单行 `"form side"`，表单卡占满左列并在卡内滚动（原型 `.job-form-scroll`）
+    - Next run 卡主数字改为 `cronNextLabel` 真值（今天/明天/周X HH:mm），副行显示 cron + 启停 + 最近执行时间
+    - 执行记录卡按原型只列最近 5 条（`RUNS_PREVIEW`），超出时头部「查看全部 / 收起」展开已加载的全量记录；刷新按钮并入 `ach-actions`
+    - 头部副标题补「· 下次 {时间}」（启用时）
+  - **运行视图（15 屏）**：
+    - 头部切为「编排运行」+ `{任务名} · run #短ID · 运行中/已完成/失败`，操作区换成「关闭运行视图 / 跟随最新」（原型同位置），隐藏立即执行/停用/删除/保存
+    - 流程图工具栏只留「运行中 pill / N / M 步完成 / 查看·编辑 JSON」；「跟随最新 / 关闭运行视图」移到头部
+    - 运行日志头运行中显示 `LIVE`（其余显示已完成/失败），移除重复的「关闭」；`desktop.css` 让控制台撑满 run-grid 的 log 行（日志区自身滚动）
+    - 侧栏新增「本次运行」摘要（run 短 ID · 状态 · 步骤进度 · 订阅 SSE 实时更新）：主区域通过 `aijobs:run` 自定义事件下发，`AiJobsSidebar` 订阅并与 `aijobs:changed` 同一套事件约定，关闭运行视图时下发 null 收起
+  - **原型同步**（desktop-ui.html / desktop-ui-light.html）：15 屏交互注释改为「头部『关闭运行视图』返回任务详情，侧栏『本次运行』显示 run 短 ID 与步骤进度」
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过
+
+- **原型 08/09/10b/11 屏：标签即日历（iOS Calendar 分类体系对齐 · 第 3 期/共 4 期）**：
+  - **背景**：对应 iOS Calendar 的多日历体系——标签=日历分类，侧栏可勾选显隐、带颜色标识，任务可归入某个分类；这也是 parity-audit 高优项（实现 TodoView 无标签体系）的原型规格补全
+  - **侧栏标签区**（08 四象限补区块 / 09 看板 / 10b 月视图改造）：圆点 `.key` → 方形勾选框 `.cal-check`（12px 圆角，选中=标签色填充+发光，未勾选=空心，示意「内容」「其他」分类隐藏）；分区标题改「标签 · 日历」并加右侧「管理」入口
+  - **11 屏编辑弹窗**：新增「标签 · 日历」单选下拉（色点 + pipeline ▾），与「责任人」并排一行——对应 iOS 日历事件的单日历归属；屏 08/09/10b 侧栏同步
+  - **弹窗尺寸修正**：第 2 期三字段加入后 638px 实际放不下（按控件高度精算左列会溢出 ~150px 被 `overflow:hidden` 裁切），task-dialog 高度 638 → 760px（frame 860px 内）；同时删除重复/提醒两条 hint 腾空间（预设规格已记录在本文件第 2 期条目）
+  - **深浅两版同步**（desktop-ui.html / desktop-ui-light.html）：`.cal-check` 未勾选描边深色版 rgba(255,255,255,.28) / 浅色版 rgba(20,28,54,.3)；浅色版新增屏残留的深色内联色 #ffb4d4 → #b3245c
+  - 范围备案：第 4 期交互（小时级拖拽/长按菜单/搜索）待后续推进
+
+- **原型 11 屏：任务编辑弹窗补全天/重复/多重提醒字段（iOS Calendar 字段层对齐 · 第 2 期/共 4 期）**：
+  - **背景**：第 1 期补齐日历视图层后，第 2 期对齐 iOS Calendar 的事件字段——弹窗原只有 标题/状态/优先级/进度/起止时间/责任人/关联文件/Markdown 正文，缺 全天、重复、提醒三项；起止时间已有（计划开始/截止），不重复加
+  - **全天**（`switch-row` 复用现有开关组件，默认关）：开启后归入日历全天区、不显示具体时刻（与 10a 屏全天区呼应）
+  - **重复**：下拉「不重复」+ hint 列出 iOS 同款预设（每天 / 工作日 / 每周 / 每月 / 每年 / 自定义）
+  - **提醒**：chips 多重提醒示意（`准时 ×` / `提前 15 分钟 ×` / `＋ 添加提醒`），hint 标注上限与预设（准时 / 提前 5–30 分钟 / 1 小时 / 1 天）；样式复用关联文件的 `tagchip`
+  - **深浅两版同步**（desktop-ui.html / desktop-ui-light.html），屏 11 figcaption 更新为「表单 + 全天/重复/多重提醒 + Markdown 正文」；未新增 CSS，全部复用现有组件（switch-row / tagchip / hint）
+
+- **原型 10a/10b/10c 屏：Todo 日历新增日/月/列表视图（iOS Calendar 视图层对齐 · 第 1 期/共 4 期）**：
+  - **背景**：todo 功能要对齐 iOS Calendar 全部能力，分四期做且原型先行；第 1 期为视图扩展——原日历视图只有周甘特一种，补齐 iOS Calendar 的日/月/列表三视图（日历内 `日/周/月/列表` 分段切换，`cal-seg` 新组件，放在 cal-head 右侧）
+  - **10a 日视图**（day view）：小时时间轴（08:00–19:00，`daygrid`/`d-row`/`d-time`），任务条按起止时间绝对定位（`d-ev` 四色：紫=pipeline/青=移动端/粉=逾期或高优/灰=其他），顶部「全天」区（`d-allday` + `d-chip`），当前时刻红线 + 时间标签（`d-now`，15:40）；侧栏「今日概览」按状态计数
+  - **10b 月视图**（month view）：6 周 × 7 天网格（`monthgrid`/`m-cell`），任务 chip 按标签着色（同日视图四色，已完成绿 + 删除线），非本月日期 `dim` 减淡，今天单元格高亮，单日超出显示「还有 N 项」（`m-more`）；侧栏改「标签 · 日历分类」着色图例（为第 3 期标签即日历铺垫）
+  - **10c 列表视图**（list view）：按日期分组聚合未来 7 天（`listview`/`l-day`/`l-item`），无安排日期自动略过；行 = 时间段 + 标签色条（`l-stripe`）+ 任务名 + 标签·负责人 sub + 状态 pill（提醒/进度/逾期）
+  - **深浅两版同步**（desktop-ui.html / desktop-ui-light.html）：Todo 分组 04 screens → 07 screens，总览文案 17 屏 → 20 屏；屏号用 10a/10b/10c 后缀插入在周甘特（10）与编辑弹窗（11）之间，不打乱 parity-audit.md 既有屏号引用；屏 10 figcaption 由「日历甘特」改为「日历周视图」（与 10a/10b/10c 命名对齐，即 cal-seg 四视图中的「周」）
+  - 范围备案：第 2 期字段扩展（全天/起止时间/重复/多重提醒，改 11 屏编辑弹窗）、第 3 期标签即日历（audit 高优）、第 4 期交互（小时级拖拽/长按菜单/搜索）待后续推进
+
+- **修复任务失败被显示为「未执行」（error: 前缀状态未适配）**：
+  - **现象**：cron 触发失败时调度器回写自由文本状态（`error: 原因`，如 `error: step "run" failed: upstream 429 … 触发限流`），前端 `jobStatusText/Class` 只认 `running/ok/failed` 字面量，其余兜底显示「未执行」——失败与从未执行不可区分（截图实测：job 9 在 2026-11-30 15:10 因上游 429 限流失败，列表与详情头部均显示「未执行」）
+  - **修复**（`AiJobsView.vue`）：`jobStatusText/jobStatusClass/jobIconClass/statusText` 增加 `lastStatus` 以 `error` 开头 → 失败/hot/err 的判断；列表状态胶囊与详情头部悬停可见完整错误文本（`title`）；列表内联 console 头的 run pill 失败时显示「失败」+ `hot` 样式（原样输出整串 error 文本且无样式类）
+  - **原型同步**（desktop-ui.html / desktop-ui-light.html）：13 屏交互注释补「最近状态口径」——error 前缀显示 ✕ 失败、悬停看完整错误，从未触发才显示未执行；14 屏补「头部最近状态同列表口径」
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过
+
+- **原型 13/14/15 屏：编排运行视图入口规格对齐**：
+  - **背景**：实现里运行视图的入口缺失或藏得太深——执行记录里「跟随本次运行 / 查看运行日志」按钮在每条记录展开后才可见；列表「跟进运行 · 查看运行详情」只跳详情表单页（`openJobDetail`），不会进入运行视图；自动跟随仅在进页时 `selected === null` 生效
+  - **14 屏执行记录**（desktop-ui.html / desktop-ui-light.html）：最新一条改为「运行中」示意行（琥珀 dot + `pill warn`），行上直接带「跟随本次运行 ↗」入口；次条成功行带「查看运行 ↗」入口——入口不再藏在展开后的详情里，复用 `.more` 样式
+  - **交互注释**：13 屏运行中状态胶囊「直达运行视图跟随本次运行」（原为进详情页再跟随）；14 屏「跟进运行」/状态胶囊/执行记录行入口均「直达运行视图」；15 屏进入来源改为「列表运行中任务的『跟进运行』直达，或执行记录行上的『跟随本次运行 / 查看运行』」
+
+- **定时任务执行记录行直出「查看运行 / 跟随本次运行」入口**：
+  - **问题**：运行视图入口藏在每条执行记录展开后的「查看运行日志」按钮里，未展开完全不可见；任务运行中想回看/跟随只能先展开记录再点按钮
+  - **模板**（`AiJobsView.vue` 执行记录卡片）：行头部（`aijob-run-head`）新增 `aijob-run-open` 入口（`@click.stop`，不触发行展开）——仅 `pipelineRunId` 存在时显示；文案三态：「跟随本次运行 ↗」（运行中）/「查看运行 ↗」（已结束）/「关闭运行视图」（该 run 正在运行视图中查看，点击即 `clearRun`）；移除展开区底部原 `aijob-run-link` 按钮及其样式
+  - **无需改动的路径**：列表页「跟进运行」与运行中状态胶囊（`openJobDetail`）已可用——`watch(selected)` 进详情时会自动跟随最近一次运行中的 run；从列表触发执行（`runJobFromList` / `runNow`）也早已直达运行视图
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过
+
+- **用户管理看板视觉细节对齐原型 16（统计卡/功能行/头部信息）**：
+  - **统计卡**：居中紫色数字 → **左对齐 + 深色数字**（原型 stat-num 为近黑 `var(--dw-text)`），padding 加大（18px 20px）、圆角 14px，label 下移 6px
+  - **Member Features 行**：两列网格 → **单列全宽行**；每行新增**彩色图标块**（32px 圆角方块，file 青色文件夹 / share 粉色分享节点 / todo 紫色勾选 / admin 琥珀人员，SVG 同原型 ufeatures）；行 padding 10px 14px、圆角 12px；头部副标题由用户名改为原型说明「当前组织内的功能开关 · 仅 owner / admin 可操作」
+  - **头部信息**：org 行补邮箱（`orgName · email`，无邮箱不显示）；操作按钮改中文「编辑 / 重置密码 / 删除」（同原型）；头像恢复 56px / 圆角 18px / 原型渐变投影
+  - **udetail kv 卡**：行距 6px → 9px、圆角 14px，与原型行高一致
+  - **右栏三卡**：圆角 14px、padding 13px 15px 微调
+  - **间距**：`.uboard` 纵向 gap 12 → 14px
+  - 改动文件：`AdminView.vue`（script 增 `featureIcons` 映射 + 模板 feature-item 图标块）与 `desktop.css`（桌面主题 stat/feature/detail/av/aside 规则）
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过
+
+- **用户管理看板布局重构为原型 16 结构（修正上一轮三列实现）**：
+  - **问题**：上一轮在旧两列（`.board-left` 240px 竖窄概览列 + `.board-right`）基础上加右栏三卡成三列 grid，与原型 16 的「左主卡 + 右 340px 三卡列」结构不符；且 `desktop.css` 仍有 `.d-shell .admin-board > .board { 240px minmax(0,1fr) }` 旧规则，特异性压过 scoped 样式，实际渲染仍是旧两列
+  - **模板（`AdminView.vue`）**：改为原型结构——左主卡 `.uboard` 纵向堆叠（`.uboard-top` 横排：56px 圆角方形渐变头像 + 名称/组织/role 标签 + spacer + Edit/Reset Pwd/Delete 按钮横排 → `stats-grid` 四统计 → `detail-card` kv → `features-panel`）+ 右列 `.board-aside` 三卡（最近活动/账号状态/权限提示，内容不变）；删除 `board-left`/`board-right` 包裹
+  - **样式**：scoped 与 `desktop.css` 同步改——`.board { minmax(0,1fr) 340px; gap:0 }`，左主卡 `padding-right:18px + border-right` 分隔、右卡列 `padding-left:18px`（与原型 desktop-ui.html:1062-1069 同构）；`desktop.css` 删除 `board-left`/`avatar`/`ov-*`/`overview-actions`/`board-right` 旧规则，新增 `.uboard`/`.uboard-top`/`.av`/`.ub-*`/`.aside-*` 桌面主题规则
+  - **响应式**：≤900px 单列堆叠（主卡取消右边框、右栏取消左 padding、头部横排可换行）；≤540px 操作按钮占满整行
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过
+
+- **低级文案微差打包对齐原型（4 处）**：
+  - **登录页脚**（`LoginView.vue`，原型 desktop-ui.html:1165-1171）：「Workbench · 私有部署」→「© {年份} Workbench · v{版本} · 私有部署」；版本号取自 `package.json`（import 解构，`resolveJsonModule` 已开启）；原型中的虚构公司名不照抄
+  - **首页 Hero tag**（`HomeView.vue`，原型 :1269）：「AI 工作台 · 组织协同」→「{问候语} · AI 助手在线」（复用既有 `greeting` computed，与 h2 问候同源）；原型里的演示模型名 gpt-4o 不照抄
+  - **任务优先级 pill「低」**（`HomeView.vue`，原型 :1378）：绿色 `ok` 样式改回中性灰（`cls: ''`），与原型一致
+  - **账号弹窗补「通知邮箱」行**（`DefaultLayout.vue`，原型 :1467-1472）：kv 列表第四行 `currentUser.email`，未设置时显示「—」
+  - **核实后跳过的项**：MTodo 任务行 📎 徽标（audit 标未实现，实际 MTodo.vue:211 已有 `mt-files`）；最近文件行相对时间（`treeItem` 无 mtime 字段，后端不动不添加）；其余「低·有意 / 低·增强 / 低·待确认」条目（演示凭据、状态分区、导入导出按钮、角色三卡片等）维持现状
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过
+
+- **首页搜索框升级为全局 ⌘K 快速搜索（对齐原型 02 全局搜索入口）**：
+  - **原型差异**：原型 home-top 搜索框「搜索文件、任务、会话… + ⌘K」是全局搜索入口（desktop-ui.html:1254-1258）；实现点击只是跳 `/file`
+  - **新增 `components/modal/QuickSearchModal.vue`**：⌘K 弹窗，四组检索、分组展示（导航 / 文件 / 任务 / 会话，各组彩色 kind 徽标），输入小写包含过滤（每组最多 6 条）；↑↓ 跨组连续切换、Enter 执行选中项、Esc 关闭，底部操作提示条；打开时自动聚焦
+  - **数据源（全部真实）**：导航按 `hasFeature`/`canManageUsers` 过滤（文件/Todo/定时任务/用户管理）；文件用 HomeView 已加载的根目录列表（props 传入，仅根目录——树深层未加载，暂不递归）；任务用 `getTasks` 结果；AI 会话打开弹窗时调 `listAISessions()` 现拉一次（失败降级为空，不影响其余搜索）
+  - **选择行为**：文件 → `/file#/文件名`（同首页最近文件打开方式）；任务/导航 → 对应路由；**会话 → 新事件 `workbench:ai-open-session`**（`AiChat.vue` 新增监听：校验登录与 AI 启用后打开面板并 `loadSession(id)` 直达该会话，与既有 `workbench:ai-open` / `workbench:ai-ask` 外部事件同模式）
+  - **`HomeView.vue`**：全局 keydown 监听 ⌘K / Ctrl+K（`preventDefault`）打开弹窗，搜索框点击从「跳 /file」改为打开弹窗（title 改「全局搜索（⌘K）」）；`goFiles` 仍被「查看全部」引用，无死代码
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过
+
+- **用户管理补右栏三卡与组织概览统计（部分占位，对齐原型 16/17）**：
+  - **右栏三卡（原型 16 `.admin-board` 右列，desktop-ui.html:3463-3483）**：`AdminView.vue` 用户看板由两列（概览 + 统计详情）扩为三列（`240px 1fr 236px`），新增 `.board-aside`
+    - 「最近活动」：**占位假数据**——`recentActivities` 写死四条（同原型文案：完成自测 / 创建分享 / 更新任务 / 登录设备），彩色圆点 + 时间；后端无活动流数据源，注释标明待接入
+    - 「账号状态」：**通知邮箱为真实数据**（`selectedUser.email`，超宽省略）；「状态 active」「待处理邀请 0」无数据源，占位写死（`AdminUser` 无 status 字段）
+    - 「权限提示」：静态说明卡（平台 admin 跨组织 / org_admin 仅本组织且不能授予 admin 角色），纯文案
+  - **组织概览统计（原型 17 主区，desktop-ui.html:3527-3532）**：未选中用户的空状态区改为「四统计卡 + 虚线占位卡 + New User 按钮」——Members（`users.length`）、Admins（`admin`/`org_admin` 计数）为**真实数据**；Invites / Inactive 无数据源，占位 0 并带「·占位」角标
+  - **显示边界**：AdminView 进入页面会自动选中第一个用户（既有 watch 逻辑），空状态仅在成员列表为空时出现，组织概览四卡因此大多不展示——与原型「未选中态」语义一致
+  - 响应式：≤900px 三列纵向堆叠（既有 `.board { 1fr }` 规则覆盖），组织概览 4→2 列
+  - 后端未改动；原型 17 的角色三卡片选择 / 继承组织配置 switch 属低优先项，本次未做
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过
+
+- **文件浏览器侧栏补收藏分区（占位假数据，对齐原型 04）**：
+  - **原型差异**：原型 Explorer 树底部有「收藏 / 管理」分区（★ 星标文件两行：`02-functional-guide.md`、`runner.go`，desktop-ui.html:1602-1612）；实现 `ExplorerSidebar.vue` 无
+  - **改动（`ExplorerSidebar.vue`）**：`TreeNode` 之后新增收藏分区——`side-label`（复用既有 `.d-shell .side-label` 样式，「管理」占位无交互）+ 两条 `tree-row`（★ 星标 + 假文件名，写死在 `FAVORITE_FILES` 常量，代码注释标明占位、接入真实收藏接口后替换）
+  - **显示条件**：`showFavorites = dsMode === 'browser'`——分享模式（`/s/*`）下分享范围内不存在收藏概念，不展示
+  - **交互边界**：纯展示、不绑定打开/右键逻辑（假路径点击会 404）；行内 `cursor: default`
+  - 样式：scoped 新增 `.exp-fav-label`（顶距 18px 与树分隔）与 `.exp-fav-row .ftype`（星标 `#ffb020`）
+  - 后端未改动；原型 04 的 tab dirty/已保存状态项按用户决定跳过
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过
+
+- **Todo 标签体系补位（占位数据，对齐原型 09）**：
+  - **原型差异**：原型 09 侧栏有「标签」筛选区（pipeline / 移动端 / 内容，彩色圆点 + 计数）+ 看板卡片标签 pill（如「移动端」「#keyboard」）；实现的任务数据无标签字段、两处均缺失
+  - **占位标签模块（新文件 `lib/todoTags.ts`）**：预设 `TODO_TAGS` 三项（pipeline `#7c5cff` / 移动端 `#22d3ee` / 内容 `#ff4d9d`，颜色取自原型 desktop-ui.html:2304-2309）；`tagForTask(task)` 按任务 id 字符码求和取模，确定性分配一个标签——同一任务每次渲染标签一致，侧栏计数与卡片 pill 同源。注释标明纯假数据，接入真实标签字段后整体替换
+  - **卡片标签 pill（`TaskItem.vue`）**：meta 行优先级标签后新增 `.task-item-tag`，颜色经 CSS 变量 `--tag-color` 注入（`color-mix` 12% 透明底 + 同色文字），list / card 两种变体统一显示
+  - **侧栏标签分区（`TodoSidebar.vue`）**：「状态」分区后新增「标签」区，沿用 `.td-nav-item` 结构（彩色圆点 inline `background` + `box-shadow` 辉光，同原型），计数由 `tagCounts` computed 对现有任务逐一 `tagForTask` 统计得出；不做点击筛选（数据为假，筛选无意义）
+  - 样式：`todo.css` 新增 `#todo-app .task-item-tag`；侧栏零新增样式
+  - 后端未改动（任务模型无标签字段，符合「后端不动、假数据占位」约束）
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过
+
+- **Markdown 文档头部信息条与目录统计块对齐原型 21（doc-meta 三徽标 + toc-stat）**：
+  - **doc-meta 徽标（原型 21 `.doc-meta`）**：`FileViewer.vue` 的 `#meta` 槽新增三个信息 pill，插在「修改时间 / 大小 / 标签」之后
+    - 「已分享 N 人」：**真实数据**——新增 `allShares` 拉取（watch `[sharesRevision, path]`，`listShares()` 全量列表后按 `resourcePath === props.path` 过滤出 `shared` computed；`sharesRevision` 为 useShare 既有修订信号，分享/取消分享后自动刷新；`dsMode === 'share'`（分享预览态）时不拉取）；无分享记录时不显示
+    - 「关联任务 N」：**真实数据**——`EditorArea.vue` 以 `dsMode === 'share' ? undefined : relatedTasks.length` 经新 prop `relatedCount` 传入（`relatedTasks` 为既有 `getTasksByFile` 数据，分享预览态下本就清空）；为空时隐藏
+    - 「AI 摘要已生成」：**占位假数据**（原型有此项但暂无数据源，写死展示，代码注释已标明）
+  - **toc-stat 统计块（原型 21 `.toc-stat`）**：`MarkdownToc.vue` pane 形态（桌面双栏右栏）末尾新增统计块——「Linked / 关联任务 N 项 · 引用来源 3 处」；关联任务数经新 prop `relatedCount` 由 `MarkdownPreview.vue`（splitMode 分支）透传为真实数据，「引用来源 3 处」为占位假数据（注释标明）；样式 `.toc-pane .toc-stat`（顶部虚线分隔 + 灰色小字，`.l` / `.v` 行样式）
+  - **数据流**：`FileViewer`（取数与注 pill）→ `MarkdownPreview`（透传 prop）→ `MarkdownToc`（展示统计块），三级 prop 均为可选，移动端 / 非 split 模式不受影响
+  - 后端未改动；文件 dirty/已保存状态徽标项按用户决定跳过
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过
+
+- **定时任务列表页补顶栏 / 真搜索 / 下次执行列（对齐原型 13 topbar）**：
+  - **顶栏**：`AiJobsView.vue` 列表态新增 topbar（标题「AI 定时任务」+ 说明「到点自动执行 · 结果邮件送达」+ 搜索框 + 「＋ 新建任务」按钮，样式 `.aj-topbar` / `.aj-search`）；原先放在列表卡片头的新建按钮移入顶栏，卡片头保留「全部任务」描述与「调度器正常」pill
+  - **搜索（真过滤）**：`jobQuery` + `filteredJobs` 按任务名称 / prompt 文本小写包含匹配，无结果时空态显示「没有匹配『xx』的任务」；无任务时的引导空态不变
+  - **下次执行列改真值**：新增 `lib/cronNext.ts`——5 段 cron 的下次触发计算，语义对照后端 `internal/schedule/scheduler.go` 的 `CronSpec.Matches`/`Next`（Vixie cron：dom 与 dow 均受限取并集、7 归一周日、支持 `*`/列表/区间/步进/英文别名），求值时区固定 UTC+8（与列表页脚注「按服务器时区（UTC+8）」同口径）；天不命中按天跳过、月不命中直接跳月，避免逐分钟扫 4 年。`aj-next` 列改为显示「今天 15:10 / 明天 09:30 / 周X 15:00 / MM-DD HH:mm」，small 注记启用状态；`lastRunAt` 从该列挪到「最近状态」下方（新增 `.aj-status-cell` / `.aj-last`）。停用任务显示「— / 已停用」
+  - 后端未改动（`internal/**` 无变更）；时段语义与调度器实际触发对齐依赖 `cfg.Schedule.Timezone` 为 UTC+8
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过；`cronNextLabel` 用例验证——周五 16:00(+08) 基准下 `0 15 * * 1-5`→周一 15:00、`0 18 * * 5`→今天 18:00、`*/15 * * * *`→16:15、`0 15 * 12 *`→明天 15:00（月过滤）、`0 15 1 1 *`→01-01 15:00、非法表达式→「—」
+
+- **AI 创建/更新任务的工具描述补时间换算约束（修复 AI 建任务时刻默认零点）**：
+  - **现象**：AI 通过 `create_task` 建任务时，`dueTime/scheduledTime` 常被省略或填 `00:00`，「明天下午3点」这类真实时刻落不到任务上
+  - **根因**：`aiSystemPrompt`（`ai.go`）已注入「当前时间」并约束日期推算，但 `aitools.go` 的工具描述只写了日期格式（YYYY-MM-DD）与「可选」，没有告诉模型：相对日期要按当前时间换算、用户给出明确时刻时必须换成 HH:mm 传入、未提及时刻时省略时刻字段
+  - **改动（仅工具描述文案，`execCreateTask` / `execUpdateTask` 逻辑与校验未动）**：
+    - `create_task.Desc` 补「日期与时刻一律按系统提示中的当前时间换算为真实值，不要凭空猜测」
+    - `scheduled` / `due` 参数描述注明「明天/下周五」等相对表述按当前时间换算（默认值语义不变）
+    - `create_task` 的 `scheduledTime` / `dueTime` 描述改为「用户给出明确时刻（如「下午3点」「晚上8点前」）时必须换算为 24 小时制传入；未提及时刻时省略本字段，不要传 00:00」
+    - `update_task` 的 `scheduled` / `due` / `scheduledTime` / `dueTime` 同步加换算与「勿默认 00:00」约束（「传空串清除」语义保留）
+  - 校验：`go build ./...` 通过；`CGO_ENABLED=1 go test -tags sqlite_fts5 ./internal/server/ -count=1` ok
+
+- **定时任务列表页交互对齐原型 interact-note（LIVE 日志 + 节点过滤联动）**：
+  - **列表页 LIVE 日志（原型 13「点任务行 → 右栏 Run log 概览 + 左栏 LIVE 日志」）**：此前列表内联 console（`.aj-console`）只回放最近一次运行的 `stepsSummary` 归档，任务运行中时不实时。`AiJobsView.vue` 新增列表态 SSE 跟随：选中任务 `lastStatus === 'running'` 时拉最近一条 `job_runs`，有 `pipelineRunId` 则 `streamPipelineRun` 订阅（`listStreamAbort` 独立 AbortController，与详情页 `runStreamAbort` 互不干扰）；`onProgress` 快照实时驱动内联 console 与 run-panel timeline（`listLiveSteps` 优先，无流时回落归档数据），console 头显示 LIVE pill；终态自动停订阅并刷新 `loadHoverRuns` / `loadJobs` 让状态回落归档。触发点统一在 `watch([hoverJobId, selected])`——切走选中行、进详情（`selected !== null`）、run 结束三个路径都会 `stopListStream`，不残留订阅
+  - **点 DAG 节点联动过滤控制台（原型 15「点节点可过滤」）**：`onInspect` 在选中节点时同步设置 `logFilter = step.id`（控制台只看该步日志），再次点击同一节点或点空白清除过滤回到「全部步骤」；Inspector 里的手动「只看 xxx」按钮与下拉过滤行为不变
+  - **执行记录「跟随本次运行」入口**：核对已存在（`.aijob-run-link`，`pipelineRunId` 存在即显示，运行中文案为「跟随本次运行」，查看态与关闭态互切），本次未改动
+  - 回归项确认：运行中状态胶囊 ↗ 进详情自动跟随最近 run（`watch(selected)` 既有逻辑）、详情页「立即执行」就地跟随不跳页、SSE 断流兜底拉最终详情，均未受影响
+  - 边界：列表页断流不重连（保留已收快照），详情页的断流兜底逻辑不变；原型 13/14/15 其余交互（Run log 悬浮概览、跟随最新、关闭运行视图、日志折叠置底）此前已实现
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过
+
+- **外部 MCP 工具不再要求审批**：`aitools_mcp.go` 桥接进来的工具硬编码 `NeedApproval` / `AlwaysConfirm` 为 `true`，每次调用都弹确认卡片且不能「本会话内允许」，与内置检索类工具体验割裂。改为不设这两项（零值即 `false`），MCP 工具与 `list_dir` / `web_search` 等读类工具走同一条 `execAITool` 直接执行路径
+  - **连带简化**：`execAITool` 的日志分级不再需要 `!strings.HasPrefix(tool.Name, "mcp_")` 例外——MCP 工具已非 `NeedApproval`、本就落在 Debug 分支，条件收敛为 `tool.NeedApproval`
+  - **连带行为**：`checkToolAllowWrite`（编排/定时任务创建与执行期共用，`pipeline.go`、`aijob_target.go`）以 `NeedApproval` 判定写类工具，MCP 工具因此无需登记进 `allowWrite` 即可用作 llm 步 `with.tools` 或 `tool/mcp_*` 步骤
+  - 注释同步：`aiapproval.go`「删除类与 MCP 工具永不放行」→「删除类工具」、`aiTool.AlwaysConfirm` 字段注释、`aitools_mcp.go` 包注释与 `mcpToolExec` 注释、`aijob_target.go` 调度校验清单、`config.yaml` 的 mcp 段说明
+  - 测试：`TestMCPToolsMerge` 断言改为「MCP 工具不要求审批（`NeedApproval` / `AlwaysConfirm` 均为 false）」
+  - 校验：`go build ./...`、`CGO_ENABLED=1 go test -tags sqlite_fts5 ./... -count=1`（rc=0，8 个包 ok，无 FAIL）
+
+- **移动端不再提供 AI 定时任务（/jobs 回落 /m，首页移除入口）**：
+  - 移动端 `/m/*` 是独立壳、功能做减法（分享管理、用户管理等只在 PC 提供）；但 `/jobs` 此前未列入 `PC_TO_MOBILE`，手机上会直接渲染 PC 版 `AiJobsView.vue`（靠 `desktop.css` 的 ≤900px 规则兜底），首页还保留「AI 定时任务」入口，等于半支持一个 PC 功能
+  - `router/index.ts`：`PC_TO_MOBILE` 增加 `'/jobs': '/m'`，手机访问 `/jobs`（含 `?id=` 旧链接）回落到移动首页；守卫的 `{ path, replace }` 不保留 query，不会把 `id` 带到首页；`MOBILE_TO_PC` 不新增（没有 `/m/jobs` 路由）
+  - `views/mobile/MHome.vue`：移除「AI 定时任务」快捷入口（快捷入口只剩文件 / 待办，`.m-grid` 两列布局自然成立），清理只服务于该卡片的 `listAIJobs` / `AIJob` / `jobs` / `enabledJobs` 及 `Promise.allSettled` 里的对应请求；Hero 文案「对话、@ 引用文件、定时任务」改为「历史会话」，避免引导到移动端不存在的功能
+  - **边界**：PC 端 `/jobs`、`desktop.css` 的 ≤900px 兜底样式、`PipelineGraph.vue` 的窄屏纵向列表全部保留——桌面浏览器窗口缩到 900px 以下仍会用到，不属于移动端专属路径；`AiJobsView.vue` / `useAIJobForm` / `useJobRuns` 未改
+  - 校验：`pnpm build`（含 vue-tsc）；CDP 375px 访问 `/jobs?id=15` 最终落在 `/m`、快捷入口只剩「文件 / 待办」、无横向溢出；1400px 下 `/jobs` 仍正常渲染 PC 详情
+
+- **定时任务详情页窄屏流程图改为纵向步骤列表（≤900px 只剩第一列节点可见）**：
+  - **现象**：375px 视口下 `/jobs` 详情/运行视图的流程图是一块 `1176×438` 的横向画布塞进 `295×300` 的板子里，横向纵向都要滚，首屏只能看到 `fetch_tasks` / `fetch_news` 两个节点，后续 `analyze → create_followups → notify` 全部在可视区外，看起来像「详情页没适配」
+  - **根因**：上一轮的 ≤900px 适配只把外层 `.aijobs-scroll` / `.pipe-main` 改成纵向 flex、板高落回 300px，但 `PipelineGraph.vue` 的画布尺寸仍是固定 `NODE_W=208` + `GAP_X=96` + `PAD=28`，按层横向铺开；层数越多画布越宽，窄屏必然溢出，且 4 层高度也超过 300px
+  - **修复（`components/pipeline/PipelineGraph.vue`）**：新增 `narrow` 状态（`matchMedia('(max-width: 900px)')`，与全局断点一致，挂载/卸载时同步监听）；窄屏改渲染 `.pg-list` 纵向步骤列表，按 Kahn 层序排列，每项保留节点 id、uses、状态徽标、类型/耗时 chips，并把连线语义写成文字（`承接上一步` / `无依赖` / `← fetch_tasks、fetch_news`）；点击仍 `emit('select')`，Inspector 选中联动不变。样式新增 `.pg-list` / `.pg-item`（左侧能力色条、pending 虚线、running/failed 描边），依赖与状态 chip 在列表内允许换行
+  - **配套（`styles/desktop.css` ≤900px 段）**：`.pipe-board` 由固定 `height: 300px` 改为 `height: auto; min-height: 0; max-height: 60vh`，高度交给列表内容，超高时列表内部滚动，不再裁掉后续节点
+  - **边界**：>900px 仍走原 SVG DAG（实测 1400px 下 `pg-scroll` 存在、canvas 1176px、板高 320px），布局算法与连线生成未改；`AiJobsView.vue` 模板与逻辑未动
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过；CDP 375px / dpr=2 / mobile 实测 5 个步骤全部渲染、`docScrollWidth=375` 无横向溢出、点击 `analyze` 后 Inspector 显示「依赖 needs fetch_tasks、fetch_news」；1400px 桌面回归确认 SVG DAG 与三栏不变
+
+- **定时任务 13–15 屏补齐 ≤900px 移动端布局（此前窄屏仍套桌面双栏 grid）**：
+  - **根因**：`/jobs` 未列入 `PC_TO_MOBILE`，≤900px 依旧渲染 `AiJobsView.vue`；但 `desktop.css` 的 `.d-shell .aijobs-scroll` 写死 `minmax(0,1fr) 348px`、`.run-view` 写死 `minmax(0,1fr) 286px` + `overflow:hidden` + `grid-template-rows: minmax(0,1fr) 226px`，全文件唯一的 900px 断点只改了 `.d-body`。手机上固定右栏把主区挤空，且 `display:contents` + `height:100%` 的 DAG 板失去 grid 行高后会塌高 → 详情页表现为「渲染不了」
+  - 在 `desktop.css` **末尾**新增 `@media (max-width: 900px)`（置于详情页规则之后，保证同特异性时后写覆盖）：编辑态 / 运行态 `.aijobs-scroll` 统一改 `flex-direction:column` + `overflow-y:auto`，底部留 `calc(72px + env(safe-area-inset-bottom))` 给固定底部导航；`grid-area` / `grid-template-*` 在 flex 下自动失效，**零模板改动**
+  - `.pipe-main` 由运行态 `display:contents` / 编辑态 `1fr 286px` 改为纵向 flex，顺序 DAG → 节点详情 → 运行日志；DAG 板 `height:100%` 落回 300px、日志体 240→200px、Inspector `overflow:auto` → `visible`、执行记录卡取消嵌套滚动（避免手机上滚不动）
+  - 顶栏操作按钮、DAG 头、日志头加 `flex-wrap`，`.pipe-board-tools` 换行占满一行；屏 13 列表页 `jobs-layout` 改单列并自身滚动、任务行收成「名称 + 状态」两列（隐藏 cron / 下次执行 / 开关 / 表头）、run-panel 限高 420px
+  - **iOS 防缩放**：`.d-shell` 不在 `.m-app` 内，`mobile.css` 的 `@supports (-webkit-touch-callout:none)` 16px 规则覆盖不到；把 `.form-input` 由 12px/30px 提到 16px/40px，textarea 改 `height:auto` + `min-height:120px`
+  - **边界**：`AiJobsView.vue` 模板与逻辑、`PipelineGraph.vue`、原型 `frontend/prototype/*` 均未改；>900px 桌面双栏 / run-grid 保持原样（新断点只在窄屏生效，且位于文件末尾）
+  - 校验：`vue-tsc --noEmit`、`vite build` 通过（仅有既有的 chunk 体积警告）；用打包后的 `dist/assets/index-*.css` 在 500px 视口实测计算样式（`aijobs-scroll: flex/auto/72px`、`pipe-main: flex`、`pipe-board: 300px`、输入框 16px、无横向溢出），1400px 视口仍为 `grid` + `display:contents`；真实渲染效果交由用户确认
+
+- **AI 对话头部按原型精简为 3 个按钮（剧场 / 新对话 / 关闭），模型设置迁到输入区**：原型 `.ap-head` 只有这三个入口，实现多出「模型设置」与剧场态「侧栏切换」。直接删会丢模型参数入口，故先把入口迁走再删：
+  - `AiComposer.vue` 的模型 pill 从 `<span>` 改为 `<button>`（新增 `settingsOpen` prop + `openSettings` 事件），hover/激活态高亮；`AiChat.vue` 监听后切 `settingsOpen`
+  - `AiSettingsPopover` 从 `.ai-header` 移到新增的 `.ai-composer-area` 内，定位由 `top:46px/right:10px` 改为 `bottom: calc(100% + 8px)`，相对输入区向上浮出，不再出现在面板顶部
+  - 删掉头部「模型设置」齿轮按钮与剧场态「侧栏切换」按钮；`data-settings-toggle` 属性一并移除（无外部引用）
+  - **防回归**：删掉侧栏开关后，`openRail` 原「同一 tab 再点即收起」会让侧栏收起且再无入口打开，改为只切 tab 不收起——剧场态侧栏固定展示（进入自动展开、退出由 `toggleTheater` 自动隐藏），与原型一致
+  - 校验：`vue-tsc --noEmit`、`vite build`
+
+- **AI 对话 screen 12 按原型收尾（RAG / 调用轨迹 / 索引卡）**：
+  - **RAG 引用常显**：`RagCitations.vue` 从「引用来源(N) 折叠开关 + 展开路径列表」改为原型 `.rag-row` 的一行常显 chips（编号 + 路径 + `#L行号`，点击跳转）；从 `AiMessage.vue` 的 `.ai-meta` 里移出、独立成行（原型在正文与 trace 之间），同步删除 `ai-chat.css` 里 `display:contents` 等折叠期样式
+  - **调用轨迹**：`<details>` 的 summary 改成原型 `.ap-trace` 单行卡片（padding/圆角/描边/底色常显），文案补「首字 Ns」；表格明细仍可点击展开，功能不丢
+  - **索引卡**：第三行从「文本块」改为原型「上次重建」，值取 `AIIndexStatus.items[].indexedAt` 的最近一次并用 `timeAgo()` 格式化——不编造全量重建时间
+  - **剧场态配色**：`.rag-chip` 用 `var(--dw-code)`（浅 `#0d6b78` / 暗 `#b8f2ff`）+ 淡青底与青边框，`.ap-trace` / `.ap-reason` 同款单行卡片，颜色随主题一处切换
+  - **头部按钮未精简**：原型只有「剧场 / 新对话 / 关闭」3 个，实现还有「模型设置」和剧场态「侧栏切换」。去掉会丢模型参数入口与侧栏开关（后者是之前「退出剧场侧栏未隐藏」修复的一部分），需要单独确认，本轮不动
+  - 校验：`vue-tsc --noEmit`、`vite build`
+
+- **定时任务 13–15 屏继续对齐原型（侧栏运行概览 + 结果投递 chips）**：
+  - **屏 13 侧栏**：任务行补「运行中」状态 pill（`lastStatus === 'running'`）；新增 `section-label`「运行概览」+ 两格统计（`enabledCount` 启用任务、`okCount` 最近成功，均取自 `AIJob` 已有字段，**不冒充原型示例里的「今日执行 18 / 成功率 94%」**）；「＋ 新建任务」从顶部移到底部 CTA（`margin-top:auto`，对应原型 `side-foot`）；侧栏设 `height:100%` + `overflow-y:auto`，任务多时可滚
+  - **屏 14 结果投递**：`allowWrite` 从单个 pill 拆成逐个 chip（`writeChips` computed，`allowWrite` 逗号分隔解析），无授权时显示 `no-write` 灰 chip，对应原型 `.tagchip.on`；补 `.delivery-chip` 主题样式
+  - `Definition` 的 JSON 语法高亮块**未做**：实现已有 `pipe-json` textarea + `PipelineGraph` 流程图切换，功能等价，补高亮需另引入渲染层，成本高收益低
+  - 校验：`vue-tsc --noEmit`、`vite build`
+
+- **定时任务 13–15 屏继续对齐原型（执行记录归位 + DAG 头部补全）**：
+  - **屏 14**：执行记录卡原先留在详情页左栏第三行，原型 14 的 `job-side` 右栏顺序是 `Next run → 执行记录 → 结果投递`。把执行记录卡移进 `.job-side` 并按此顺序排列，`.aijobs-scroll` 编辑态 grid 从三行 `form/pipe/runs + side` 简化为两行 `form/pipe + side`；右栏 `runs-card` 设 `flex:1` + `min-height:0`，`.aijobs-card-body` 自身滚动，对应原型 `.run-list { flex:1 }`
+  - **屏 15**：`pipe-board-head` 补原型 dag-head 的两个元素——`运行中` 状态 pill 与 `N / M 步完成` 进度 pill（`doneSteps` 统计非 `pending`/`running` 的步骤），以及「跟随最新」按钮（调 `openRunStream(activeRunId, runSteps)` 重新订阅，内部先 `stopRunStream` 避免双订阅）；`pipe-board-tools` 加 `flex-wrap` 防止 5 个元素挤在一起
+  - 补 `.d-shell .pill .dot` 通用小圆点样式（此前列表页「调度器正常」pill 里的 `.dot` 无样式，是个空 span）
+  - 校验：`vue-tsc --noEmit`、`vite build`
+
+- **定时任务 13–15 屏按原型补齐页面结构**：交互链路上一轮已落地，但页面视觉仍与原型有差距——13 屏右栏缺结果说明卡，14 屏是纵向堆叠而非 `1fr 348px` 双栏，15 屏的 DAG/日志/Inspector 没有排成 `flow insp / log insp`。按原型补齐：
+  - **屏 13**：`.rp-body` 在 timeline 与 prompt 之间新增 `.rp-note` 青色结果说明卡（执行结果写入执行记录、失败自动重试 N 次，取自 `AIJob.retry`）；`rp-head .meta` 第三格改为「目标 · targetType」；`rp-prompt .tags` 补能力 pill（`pipeline` / `llm`）
+  - **屏 14 详情双栏**：`.d-shell .aijobs-scroll` 改 grid `minmax(0,1fr) 348px` + `grid-template-areas: "form side" "pipe side" "runs side"`，表单卡 / 流程图区 / 执行记录各占左栏一行，右侧新增 `.job-side`（`Next run` 卡 + `结果投递` 卡）。数据只用现有字段（`cronExpr` / `lastRunAt` / `targetType` / `form.allowWrite` / `form.retry`），不编造原型示例里的收件人与 Token 统计
+  - **屏 15 运行视图**：`.aijobs-scroll` 加 `run-view` class（`!!activeRunId`），运行时切 `grid-template-areas: "flow insp" "log insp"` + `minmax(0,1fr) 226px`，隐藏表单 / 执行记录 / 右栏；用 `display: contents` 拆掉 `.pipe-main` 的盒子，让 `.pipe-board`(flow)、`.pipe-console`(log)、`.pipe-inspector`(跨两行 insp) 成为 run-grid 的直接项目——**零模板搬动**，编辑态与运行态共用同一份 DOM。编辑态 `.pipe-main` 固定 `1fr 286px` 并排，不再依赖 1700px 媒体查询
+  - 校验：`vue-tsc --noEmit`、`vite build`；无头浏览器被登录页拦截，渲染效果交由用户确认
+
+- **AI 定时任务列表补齐「运行中查看」与「立即执行跳转」交互**：原型 13→14→15 的链路是列表选中运行中任务 → LIVE 日志/run-panel → 运行视图，但实现里：列表行点击只高亮 + 拉运行记录，右栏只有「编辑任务」「立即执行」；`runJobFromList` 触发后仅 toast「已触发执行」并刷新列表，原地不动，用户看不到本次执行过程。补充：
+  - 新增 `openJobDetail(id)`：设 `hoverJobId` 后 `router.push({ query: { id } })`；详情页 `watch(selected)` 已有「进入时自动跟随仍在运行的那次执行」逻辑，跳转即为完整解法，无需另建运行视图
+  - `runJobFromList` 触发成功后 `loadJobs()` + `openJobDetail(id)`，toast 改为「已触发，正在跟随本次运行」
+  - `watch(selected)` 的自动跟随从 `await viewRun(...)`（先 GET 详情）改为直接 `openRunStream(live.pipelineRunId)`，与 `runNow` 一致——刚触发的 run 落库与详情可读之间存在读竞态，先 GET 会失败
+  - 列表行「最近状态」列的运行中 pill 改为可点按钮（`运行中 ↗` + `title="查看运行详情"` + `@click.stop` 避免触发行选中）；非运行中保持纯展示
+  - 右栏 `.rp-actions` 仅在运行时多一个整行的「跟进运行 · 查看运行详情」按钮；详情页本就是「详情 + 编辑」合一（原型 14），故不再另加与「编辑任务」同目标的重复按钮。`desktop.css` 给 `.rp-actions` 加 `flex-wrap`，`.rp-open` 独占一行，并给状态胶囊补 hover 反馈
+  - 两份原型（`desktop-ui.html` / `desktop-ui-light.html`）在 13/14/15 屏 figcaption 下新增 `.interact-note` 交互标注（列表→详情→运行视图的跳转与 SSE 跟随关系），并补对应 CSS；两份内容一致
+  - 校验：`vue-tsc --noEmit`、`vite build`，两份原型 `interact-note` 差异比对为空
+
+- **AI 对话面板按原型 screen 12 全面对齐**：原实现与原型 `.ap` 结构存在多处偏差，逐项修正：
+  - **布局**：输入区从 `.ai-body` grid 内部移出，改为 `.ai-panel` flex 列的第三个子元素（与 `.ai-header`、`.ai-body` 同级），匹配原型 `ap > ap-head + ap-body + ap-input` 三段式结构；`.ai-body` grid 从双行改为单行
+  - **头部**：orb + 标题 + 副标题 + 状态 pill 从仅剧场态可见改为始终显示；移除头部的侧栏切换按钮（原型无此按钮）；移除 `.ai-model` 芯片（模型信息已在副标题和输入区展示）
+  - **消息**：移除头像（原型无头像）；新增 `.ai-who` 元信息行（"AI · 思考 6s · 读取了 3 个文件"，取自 trace 首轮 ttft 与 ragHits 数量）；气泡限宽 user 72% / assistant 88%；user 气泡圆角改为 `14px 14px 4px 14px`
+  - **输入区**：紫色描边边框（`rgba(124,92,255,.2)`，剧场态 `.34`）；新增模型 pill 展示在工具行右侧；发送按钮从圆形改为圆角方形（32px / `border-radius: 9px`）配渐变背景与阴影
+  - **侧栏会话**：新增日期分组标签（"今天"/"更早"）；每条会话项增加 SVG 图标；会话项布局改为图标 + 信息列水平排列
+  - **剧场背景**：新增 `.ai-stage-bg` 模糊布局骨架（三列 grid + blur(2px) + opacity .5），剧场模式下 teleport 到 body 层叠在面板下方
+  - 校验：`vue-tsc --noEmit`、`vite build`
+
+- **AI 定时任务列表页按原型重构为双栏布局**：原实现只有单栏列表占满宽度，与原型 `jobs-layout: grid 1fr 330px` 不一致。改为：
+  - 左栏：任务列表卡片（行点击高亮选中，不跳转详情）+ 底部内联 console 展示最近运行步骤日志
+  - 右栏 330px：run-panel（运行统计 3 格 + 竖向 timeline 展示步骤状态 + prompt 展示 + 编辑/执行按钮）
+  - 脚本新增 `hoverJobId` 选中态、`loadHoverRuns` 加载选中任务的最近 5 次运行、`runJobFromList` 从列表直接触发执行
+  - `jobs-layout` grid 容器替代原 `aj-list-card` 独占宽度；列表卡片改为 flex 列布局，console 区域 flex:1 填充剩余高度
+  - 校验：`vue-tsc --noEmit`、`vite build`，无头 Chrome 1440×900：左栏 649px + 右栏 330px，4 行数据首行高亮，console 4 步日志，timeline 4 项，统计 3 格
+
 ### Fixed
+
+- **Tavily MCP 配了 API key 却拉不到工具（启动静默跳过）**：
+  - **现象**：`config.yaml` 里 `tavily` 写的是 `url: https://mcp.tavily.com/mcp/?tavilyApiKey=tvly-${TVLY_API_KEY}`，启动不报错，但 AI 可用的工具里没有 `mcp_tavily_*`
+  - **根因**：`internal/mcpclient` 只在发请求时对 **headers 的值**做 `os.ExpandEnv`（`client.go:194`），url 原样交给 `http.NewRequestWithContext`（`client.go:180`），config 加载阶段也没有展开逻辑；`${TVLY_API_KEY}` 被当字面量发出去（`{`/`}` 序列化成 `%7B`/`%7D`），Tavily 判为无效 key，`initMCPTools` 对「非缺 name/url」的错误只 `slog.Warn` 后 `continue`（`internal/server/aitools_mcp.go:60`），于是工具静默消失
+  - **修复**：Tavily 远端 MCP 除 `?tavilyApiKey=` 外也支持 `Authorization: Bearer <key>`（官方文档「you can also authenticate with your API key in the URL or the `Authorization` header」），改为 `url: https://mcp.tavily.com/mcp/` + `headers.Authorization: "Bearer ${TVLY_API_KEY}"`，直接复用既有 header 展开路径，**代码零改动**；附带好处是 key 不再进 URL，避免 Go `url.Error` 把明文 key 打进错误日志
+  - 校验：`config.yaml` 经 yaml 解析确认 `tavily` 项为 `url=mcp/` + `headers.Authorization="Bearer ${TVLY_API_KEY}"`；对 `https://mcp.tavily.com/mcp/` 实发 `initialize` / `tools/list` 均 200（无 session 也通，与该客户端无状态假设一致）；`tools/call tavily_map` 用无效 Bearer 时传输层 200、工具内返回 `401 missing or invalid API key`，而不带任何认证时传输层直接 401 —— 说明 header 认证被服务端识别，而非被忽略。**未做真实 key 端到端验证**（本机无 `TVLY_API_KEY`），需在部署环境 `export TVLY_API_KEY=tvly-...` 后确认 `mcp server tools loaded` 日志
+
+- **AI 对话流式生成时消息区完全无法上滑**：`useStickyScroll.ts` 用「程序拉底后 120ms 内忽略 scroll 事件」区分程序滚动与用户滚动，但 `useAIChat.ts` 的 `sc()` 在每个 SSE 增量都会调 `scrollToBottom()` 并刷新 `lastProgScroll`；增量间隔通常小于 120ms，窗口一直开着，用户上滚的 scroll 事件被全部吞掉，`stickBottom` 始终为 `true`，下一个增量立刻把列表拉回底部。改为按滚动方向判定、彻底去掉时间窗口：贴底（`距底 < 40px`）恢复跟随；仅当 `scrollTop` 减小（用户主动向上离开底部）或首帧就不在底部时暂停跟随；程序拉底是 `scrollTop` 增大、内容增长是 `scrollTop` 不变，两者都不会误判为「用户离开」。`lastTop` 用 `null` 作未初始化哨兵，避免首次滚动因基准为 0 而失效。PC 面板 `AiChat.vue` 与移动端 `MAI.vue` 共用该 composable，一并修复
+  - 校验：`vue-tsc --noEmit`、`vite build`
+
+- **长会话压缩接口偶发 502 `compact returned empty summary`（26s 后返回）**：全局 `config.yaml` 开了 `thinking: true`，`aiChatRound` 会给所有请求（含 compact）加 `chat_template_kwargs.thinking`；而 `aiCompactMaxTokens` 只有 1200，推理模型先耗在思考上，配额用尽时 `finish_reason=length`、正文 `content` 为空。`streamAIReader` 把 `reasoning_content` 单独存 `res.Reasoning` 不并入 `Content`，`aiChatRound` 因 finish_reason 非空不报错，最终 `aicompact.go` 只取空的 `msg.Content` → 502。日志里同一 session 的 compact 200/502 交替，正是思考长度不稳定所致；前端 `compactSessionOnce` 虽 catch 降级不阻塞提问，但水位 `summaryUpto` 不推进，导致每轮提问都重试压缩、白等 26s 并反复计费。按源头修（不加运行时兜底）：
+  - **提高输出上限**：`aiCompactMaxTokens` 1200 → 4000，摘要要求不超过 600 字，这里留出思考开销
+  - **压缩请求关掉推理**：新增内部覆盖键 `_thinking`（`aiChatRound` 消费后立即 `delete`，不把非 OpenAI 字段转发给上游），compact 传 `false`；`_thinking` 未传时行为完全不变，定时任务/编排 llm/邮件排版不受影响
+  - **空摘要错误带诊断**：`aiChatCompletionWith` 返回的 `finish` 不再丢弃，错误信息改为 `compact returned empty summary (finish=%s, reasoning=%d chars)`，可直接区分「思考耗光配额」与「上游真的没回内容」
+  - **回归测试** `TestHandleAISessionCompactEmptySummary`：mock 只回 `reasoning_content` + `finish_reason=length`，断言 502 错误含 `finish`/`reasoning`、上游 payload 里无 `_thinking` 与 `chat_template_kwargs`（全局 thinking 开启时）、`max_tokens` 等于新常量
+  - 校验：`go build ./...`、`CGO_ENABLED=1 go test -tags sqlite_fts5 ./... -count=1`（全量通过；不带 `sqlite_fts5` 标签会因 `no such module: fts5` 失败，见 Makefile）
+
+- **控制台 `Unknown property 'line-clamp'` 警告**：`AiRailPanel.vue` 的 `.ai-toc-summary` 同时写了 `-webkit-line-clamp: 2` 与 `line-clamp: 2`，Chrome 尚不支持标准属性，后者被丢弃并报警告，两行截断实由前者生效。删掉冗余的 `line-clamp: 2`
+  - 校验：`vue-tsc --noEmit`
+
+- **浅色主题下 AI 剧场模式内容几乎不可见：白底白字、输入框变成黑块、背景骨架消失**：对齐原型 screen 12 时把暗色版 `desktop-ui.html` 的硬编码颜色直接写进了 `.ai-panel.theater` 覆盖，未做明暗适配——消息正文写死 `rgba(238,241,255,.86)`（浅色 `#ffffff` 面板上白字）、输入框写死 `rgba(9,11,19,.9)` 黑底、`.ai-stage-bg` 骨架写死 `rgba(255,255,255,.07)` 白条（浅色底上不可见），而浅色原型 `desktop-ui-light.html` 对应值分别是 `rgba(16,21,40,.86)` / `rgba(255,255,255,.96)` / `rgba(20,28,54,...)`。改为：
+  - 新增主题变量 `--dw-ai-input-bg`、`--dw-ai-input-shadow`（浅/深两套值直接取原型两版），theater 输入卡改用变量
+  - theater 消息正文从写死白字改为 `var(--dw-text)`（浅 `#101528` / 暗 `#eef1ff`）
+  - `.ai-stage-bg` 骨架改用 `rgba(var(--dw-w), a)`——`--dw-w` 浅色为深墨 `20,28,54`、暗色为 `255,255,255`，一处自动切换；删掉 desktop.css 里无条件覆盖成白色的 4 条规则
+  - theater 面板大阴影改用主题变量 `--dw-shadow-panel`，去掉浅色下过重的 `rgba(0,0,0,.42)` 黑影
+  - 校验：`vue-tsc --noEmit`、`vite build`
+
+- **退出剧场模式后 AI 会话侧栏未隐藏，且缺少手动开关**：`toggleTheater` 只在进入剧场时 `railOpen = true`，退出时保留；对齐原型时又删掉了头部侧栏开关按钮，导致非剧场态常驻 212px 侧栏且无法收起。改为进入剧场自动展开、退出自动收起；仅在剧场态显示一个侧栏切换按钮（orb 左侧，非剧场态不渲染，与原型头部一致）
+  - 校验：`vue-tsc --noEmit`、`vite build`
+
+- **AI 定时任务列表与原型不一致：网格列宽、图标尺寸、行间距、开关样式、顶栏高度等均偏离原型**：实现用 `1fr` 给首列（任务名+描述），原型用 `1.6fr`，首列偏窄；图标 28px/8px 圆角 vs 原型 30px/9px；行用 `border-bottom` vs 原型 `border-top`（首行无线）；开关 28×16 vs 原型 30×17 且启用态用纯色而非渐变+发光；顶栏高度与 padding 也不一致。改为按原型对齐：网格 `minmax(0, 1.6fr) 88px 96px 84px 44px`、行 `padding: 13px 20px` + `border-top`、图标 30px/9px 圆角/默认青色底、开关 30×17 渐变+box-shadow、顶栏 60px/`padding: 0 26px`、列表头 `padding: 18px 20px 14px`
+  - 校验：`vue-tsc --noEmit`、`vite build`，无头 Chrome 1440×900 明暗双主题：5 行数据，网格 `593px 88px 96px 84px 44px`，首列含图标(30×30)+任务名+描述，各列内容完整渲染
+
+- **AI 会话的上下文摘要按纯文本显示，markdown 标记原样露出**：摘要由模型按 markdown 生成（`## 摘要`、`**功能**`、列表项里的 `frame.go`、`### RAG 使用规范`），`AiSummary.vue` 直接 `{{ summary }}` 输出，展开后是一整段带星号/反引号/井号的纯文本，与消息正文的格式完全割裂。改为复用消息同一套 `renderMarkdown()` + `.ai-md` 样式渲染；`ai-chat.css` 去掉 `white-space: pre-wrap`（块级标签之间会多出空行）并把摘要正文字号补到 12px。移动端摘要条位于消息滚动区之外，展开后限高 `34vh` 自身滚动，避免长摘要把消息区挤没
+  - 校验：`npx vue-tsc --noEmit`、`npx vite build`
+
+- **移动端 AI 对话页与原型不一致：助手回复没有气泡卡、正文直接压在极光背景上，超宽代码块还会横向溢出到消息区外**：全局 `ai-chat.css` 里 assistant 本就是「无底色正文流」，移动端沿用后在深色极光底上既没有层级也不好读；消息列与 `pre` 没有溢出兜底，长代码行被裁剩行首字符贴在屏幕右侧。改为（`views/mobile/MAI.vue`）：
+  - 助手消息整列包一张玻璃卡（`rgba(255,255,255,.06)` + 1px 描边 + 18px 圆角），元信息行（操作/引用/token）加分隔线作为卡内页脚
+  - 移动端隐藏两侧头像（原型无头像）；用户气泡限宽 `max-width: 80%`，保持右对齐渐变胶囊
+  - 溢出兜底：消息列 `overflow: hidden`、`.mai-list` 加 `overflow-x: hidden`、`pre`/`table` 限 `max-width: 100%`；长代码在卡内横向滚动，滚动条改细并使用半透明深色滑块
+  - `mark` 高亮改为深色友好的暖黄底，避免浅黄底 + 浅色字
+  - 校验：`npx vue-tsc --noEmit`、`npx vite build`，并用无头 Chrome 按真实 DOM 结构与 scoped 选择器渲染长代码/表格核对卡片层级与溢出
+
+- **移动端深色皮肤下文件预览与弹窗不可读**：换肤只覆盖了 `.m-app` 内的令牌，两处漏在外层——① 全局 `.markdown-body` 与 highlight.js 是浅色硬编码（正文 `#24292f`、表头 `#f5f5f5`、github 亮色语法主题），文件预览在深色底上正文与代码几乎看不见；② `ModalShell` 用 `<Teleport to="body">`，任务详情等弹窗脱离 `.m-app` 后仍按浅色令牌渲染成白底。改为：
+  - `styles/mobile.css`：令牌宿主扩为 `.m-app, .aurora-theme`，并显式补 `color: var(--text)`（`body` 的 `color` 在根节点已按浅色 `--text` 解析，不重设会让未设色文本继承 `#333`）
+  - 同文件按 `:is(.m-app, .aurora-theme)` 补深色 Markdown 覆盖（正文/标题分隔线/引用块/链接/表格斑马纹与 sticky 表头）与一套 hljs 深色语法配色；PC 端选择器不命中
+  - `components/ui/ModalShell.vue`：≤900px 时给遮罩加 `aurora-theme` 类，弹窗与外壳同色；`views/mobile/MFileView.vue` 给预览容器加深色底，避免极光背景透上来影响阅读
+  - 校验：`npx vue-tsc --noEmit`、`npx vite build`，并用无头 Chrome 渲染 Markdown/弹窗结构核对对比度
 
 - **移动端（iOS）聚焦输入框时页面被顶偏、底部导航悬空、中间留白**：iOS 弹键盘只压缩视觉视口（`visualViewport`），布局视口与 `100vh`/`100dvh` 都不变，`.m-app` 仍按整屏高度排版；Safari 又会为露出输入框滚动布局视口，于是整屏外壳被顶飞、内联底部导航停在半空。叠加输入框字号 14px 触发聚焦自动放大，观感就是「整页缩放 + 错位」。改为：
   - `frontend/src/views/mobile/MobileLayout.vue`：应用壳改 `position: fixed` 脱离文档流，挂载时监听 `visualViewport` 的 `resize`/`scroll`（rAF 合并高频回调），用内联 `height = vv.height`、`top = vv.offsetTop` 把外壳钉在当前可视区；键盘收起自动还原，`vv.scale > 1.05`（双指缩放）不介入，无 `visualViewport` 的老 WebView 回落到 CSS `height: 100%`
@@ -78,7 +583,32 @@
 
 ### Changed
 
-- **移动端 UI 换肤为「Aurora Glass」**：按已确认的原型重做视觉层，页面逻辑与接口不动（原型留存 `frontend/prototype/mobile-ui.html`）：
+- **移动端布局与交互对齐浅色原型（`frontend/prototype/mobile-ui-light.html`），并把原型有、应用缺的模块以真实数据或占位补齐**：原移动端只做了功能收敛，信息层级与原型差距明显（首页无通知入口与最近文件、文件页无面包屑与分组、待办无分段筛选且详情是全屏弹窗、我的页没有概览与账户分区、AI 页摘要条混在消息流里、分享页没有只读提示）。按原型逐页重排：
+  - 首页（`MHome.vue`）：问候区补通知铃铛（当前无通知中心，点击提示「暂无新通知」占位）；Hero 标签显示 AI 模型与在线状态（`getAIStatus`）；快捷入口描述改为实际计数（文件数 / 进行中任务数 / 已启用定时任务数）；新增「最近文件」区块（根目录前 3 个文件，点击进预览）与「全部 N →」入口
+  - 文件（`MFiles.vue`）：顶栏固定为「返回 + 文件 + 刷新」；补面包屑（根目录 → 逐级可点）；目录与文件拆成两张卡，带 `目录 · N` / `文件 · N` 计数头；文件行改用类型徽标（GO/MD/YML…）+ 大小；移除 `..` 上级行
+  - 待办（`MTodo.vue`）：列表改为「概览卡 + 三态分段筛选（进行中/待办/已完成，各带计数）」，任务行补优先级色条、负责人首字母与友好截止时间（今天/明天/周X/逾期 N 天）；详情从全屏弹窗改为底部抽屉（`ModalShell` 新增 `sheet` 形态，仅 ≤900px 生效），含三态切换、markdown 正文、计划/截止 kv、关联文件胶囊
+  - 我的（`MProfile.vue`）：补概览统计（文件 / AI 会话 / 任务，均为现有接口真实数据）与「账户」「组织」分区；账号行补说明副标题，邮箱编辑改为行内单行（输入框 + 取消/保存）；组织列表常显并标注各组织角色，当前组织打勾
+  - AI（`MAI.vue`）：上下文摘要与对话共用同一个滚动容器，摘要是 `.mai-list` 内首个 `position: sticky; top: 0` 元素，圆角 20px 20px 14px 14px（上圆角跟随容器）；消息区 `padding-top: 0`、20px 圆角，去掉会把内容盒顶边上移的负 top / 负 margin 方案；表头下沿补 14px 白色→透明渐变遮罩（挂在 `summary::after`，不会被 `<details>` 收起隐藏，`[open]` 时隐藏以免盖住浮层），消息滚到 sticky 表头下时淡出而不是硬切出半行字，高度与列表 flex gap 的首条消息留白一致；无摘要时首条消息用 `margin-top: 14px` 留白；顶栏下内边距 10→4px；展开的摘要正文改为绝对定位浮层（`top: 100%`、`max-height: 34vh` 内滚、投影托起），不参与布局，展开时消息区高度不变、不被挤压；展开态表头去掉下边框与下圆角、上圆角保持 20px，由浮层补下圆角；模型胶囊补状态点；顶栏、消息区、输入区左右留白统一为 18px
+  - 引用文件（`FilePickerModal.vue`）：原来是一个「工具行 + 直角方框树 + 底部按钮」的方框弹窗，与任务详情抽屉不是一套语言。改为与任务详情相同的底部抽屉：把手 + 15px 粗标题 + 右上关闭；分区卡片式排版——当前目录路径 + 「上传到当前目录」胶囊按钮，目录树收进 14px 圆角白卡（行 10px 内圆角、文件夹/文件图标、选中态浅钢蓝底），文件右侧改为圆形勾选圈；底部「已选 N 个」+ 取消 / 确定（石墨底主按钮）。PC 端保持普通弹窗形态、只把方框换成同一套卡片与按钮
+  - 预览排版（`styles/mobile.css`）：文件预览的 Markdown 与 AI 对话正文统一到同一套口径（`ai-chat.css` 的 `.ai-md`）——正文 13px/1.65、h1–h4 14px/600、行内码与代码块 12px、表格 12px、引用块只留 3px 左竖线；预览卡改为助手消息卡同款（18px 圆角、13×15px 内边距、1px 描边 + 轻投影），此前 12px 正文 / 18px h1 / 10.5px 代码的「文档口径」与对话不一致；手机隐藏常驻目录栏与文档元信息行（没有横向空间，原型也只有正文）
+  - 分享（`MShareView.vue`）：补「只读分享 · 有效期内可查看」提示条（公开接口不返回到期时间，文案为占位）；目录/文件分组卡片与类型徽标；取消密码弹窗后保留页内密码卡，可直接输入重试
+  - 公共层（`styles/mobile.css`）：顶栏去掉分隔线并统一 18px 内边距，返回键/图标键改为 32/34px 圆角块，新增区块标题、卡片列表、行、类型徽标等共享类；新增 `views/mobile/fileTile.ts` 统一文件类型徽标映射
+  - 顶栏底色（`styles/mobile.css`、`MAI.vue`）：原顶栏带 `rgba(243,244,247,.88)` + 毛玻璃，会把顶部极光压成一条近乎纯白的横带，与下方蓝色调背景出现硬分界（原型顶栏直接透出极光）。改为透明、取消 sticky（各页正文均在自己的滚动容器里），页面顶部恢复原型那种连续冷蓝渐变
+  - 版心宽度（`MobileLayout.vue`）：移动端版式原来在 ≤900px 的宽屏下会一路拉宽到 640px（平板/桌面预览时卡片与 12–19px 的固定字号比例明显偏离 390px 原型，统计卡被拉成扁长条）。改为正文列 `max-width: 430px`、底部导航 `max-width: 402px` 居中，宽屏下保持手机版尺，真机（≤430px）仍按全宽自适应
+  - 顶部留白（`MobileLayout.vue`、`MProfile.vue`）：原型状态栏 48px、内容从其下方开始；应用只写了 `env(safe-area-inset-top)`，桌面预览/安卓上该值为 0，正文直接贴住视口顶端，比原型高出一整条状态栏。外壳顶部改为 `max(env(safe-area-inset-top), 48px)`（刘海机取系统安全区，其余兜底 48px），「我的」正文上内边距 4→10px，卡片距顶 58px 与原型对齐
+  - 校验：`npx vue-tsc --noEmit`、`npx vite build`（未启动服务，按 `?solo=N` 单帧对照原型核对结构）
+- **移动端 UI 由深色极光改为浅色 Aurora Glass（严格换色，布局与交互不变）**：深色版在内容页上颜色过重——导航中央的紫青发光球、Hero 卡的紫青渐变与粉青光斑把注意力从正文上拉走。按已确认的浅色原型（`frontend/prototype/mobile-ui-light.html`）只替换配色，DOM 结构、尺寸、间距、圆角、字号与交互逻辑一律不动；PC 端选择器不命中，观感不变：
+  - 令牌（`styles/mobile.css`）：`--bg #f3f4f7`、`--glass #ffffff`、`--sidebar-bg #f7f8fa`、`--text #16181f`、`--text-dim/-muted` 改为深色低透明、`--accent/--selected #4f6785`（钢蓝）、`--border rgba(22,25,34,.10)`、`--code-bg #f6f7fa`、`--grad` 改为钢蓝→灰青
+  - 背景（`MobileLayout.vue`）：紫/青/粉三团光斑改为冷灰蓝(.42) + 灰青(.30) 两团，另两团隐藏，暗部回归接近白
+  - 底部导航：深色玻璃改白色玻璃（`rgba(255,255,255,.88)` + 深色 8% 描边 + 浅投影）；AI 球由渐变发光改为深石墨球 + 白色 5px 抠边，选中态加 2px 灰青内描边；当前 tab 不再用白色文字，改 `--text`，取消紫色 drop-shadow
+  - 首页（`MHome.vue`）：Hero 渐变改「灰蓝 → 白」，主按钮改深石墨底白字，光球改银灰金属球，功能图标底色降饱和（灰青/钢蓝/中性灰），未读点改灰青
+  - AI 对话（`MAI.vue`）：顶栏/输入区改白玻璃与浅色渐变遮罩、发送键改深石墨圆钮；用户气泡由渐变胶囊改浅灰蓝底深字；助手消息卡改纯白 + 1px 描边；代码滚动条与卡内分隔线改深色低透明；`mark` 改浅黄底深字；抽屉改 `--sidebar-bg` + 白卡片
+  - 我的（`MProfile.vue`）：身份卡改「灰蓝 → 白」浅渐变，头像改浅银灰，角色胶囊改中性；输入框/组织项改白底，选中组织与主按钮改钢蓝/深石墨，退出登录改淡玫瑰底
+  - 待办（`MTodo.vue`）：完成度圆环渐变改钢蓝→灰青，优先级三色（高/中/低）与详情状态按钮降饱和，复选框描边改深色 20%
+  - 文件预览（`MFileView.vue`）与 Markdown/hljs（`mobile.css`）：预览底色改浅色，正文/表头/斑马纹/链接/语法高亮全部换深色端配色，避免浅字压浅底
+  - 校验：`npx vue-tsc --noEmit`、`npx vite build`；浅色原型逐帧截图核对，并脚本比对两版原型的布局属性（padding/margin/宽高/gap/flex/圆角/字号/定位）差异为 0、DOM 结构一致
+
+- **移动端 UI 换肤为「Aurora Glass」**：按已确认的原型重做视觉层，页面逻辑与接口不动（原型留存 `frontend/prototype/mobile-ui.html`；配色已于后续改为浅色，见本分节首条）：
   - 主题令牌：`.m-app` 内覆盖全局浅色变量（`--bg/--text/--border/--accent/--code-bg` 等）为深色极光配色，新增 `--grad`（紫青渐变）与 `--glass`（玻璃底）；`MobileLayout` 增加 `.m-aurora` 光斑背景层，各页沿用原变量即自动跟随，PC 端不受影响
   - 底部导航：整条改悬浮玻璃胶囊（圆角 24 + 背景模糊），AI 拆出做成居中悬浮球（紫青渐变 + 光晕），其余 4 项左右各 2，安全区用 `margin-bottom: calc(12px + env(safe-area-inset-bottom))`
   - 首页：问候区 + AI Hero 卡（渐变底 + 光球 + 白色 CTA「开始对话」）+ 功能宫格（文件/待办各占半栏，AI 定时任务整行宽）；移除原纵向大列表
@@ -374,6 +904,75 @@
 - **`ai` 配置结构嵌套化（破坏性变更）**：聊天配置收进 `ai.chat` 子段（`ai.base_url/api_key/model/tools` → `ai.chat.*`），与 `ai.embedding` 子段对称——两者常指向不同服务。旧平铺写法不再识别，存量 config.yaml 需手动迁移；环境变量（`AI_BASE_URL`/`AI_API_KEY`/`AI_MODEL`/`AI_TOOLS`）不受影响
 
 ### Added
+
+- **桌面端视觉体系落地（第一批：主题层 + 外壳 + 登录 / 首页 / 账号弹窗）**：按 `prototype/desktop-ui.html`（深色）与 `prototype/desktop-ui-light.html`（白天色）两版原型适配真实界面，颜色 / 布局 / 交互与原型对齐，且**跟随系统外观**（`prefers-color-scheme`）
+  - 新增 `frontend/src/styles/desktop.css`：`--dw-*` 令牌两套（浅色为默认，`prefers-color-scheme: dark` 覆盖），并把旧组件令牌（`--bg/--text/--border/--accent/--code-bg/...`）在同一作用域重映射，未改写的桌面组件也自动跟随明暗；中性叠色统一 `rgba(var(--dw-w), a)`（浅色 `20,28,54` / 深色 `255,255,255`），避免两份硬编码
+  - 与移动端隔离：移动端令牌仍由 `styles/mobile.css` 的 `.m-app / .aurora-theme` 作用域提供，本文件一行未改 `mobile.css` 与 `views/mobile/**`；`color-scheme` 只挂 `.d-shell` / 弹窗卡片，不污染 `:root`
+  - 外壳（`layouts/DefaultLayout.vue`）：新增窗口栏（窗控圆点 + `workbench.app / <route>` 路径 + 连接状态）、`#app` 内改 `.d-shell > .d-body` 两段结构；Activity Bar 换成原型 Rail（76px 宽、36px 渐变 Logo、54×52 圆角入口、常显文字标签、激活态左侧渐变光条）；侧栏/折叠手柄按新玻璃层级重排
+  - 登录页（`views/LoginView.vue`）：改为原型的分屏极光 + 玻璃表单（左侧品牌叙事与能力点、右侧 372px 卡片、密码可见性切换、错误条），≤900px 自动收成单列卡片，不新增移动端专属页面
+  - 首页（`views/HomeView.vue`）：按原型 Hero + 入口宫格 + 最近文件 / 进行中任务双面板重排；接真实接口（`getTree('/')`、`getTasks()`），搜索框进文件页、Hero 输入框唤起 AI 面板、文件行直接带 hash 打开、任务面板跳看板
+  - 账号弹窗（03 屏）：会话卡头部文案、46px 渐变头像、组织单选行（打勾态）、`User ID / Org ID / Role` 键值列表与「退出登录 / 关闭」底栏；桌面弹窗外壳统一为 20px 圆角玻璃卡（移动端 `aurora-theme` 弹窗不受影响），按钮尺寸统一为原型 34px / 圆角 10
+  - 校验：`npx vue-tsc --noEmit`、`npx vite build` 通过；无头 Chromium 以 1440×900 分别用 `colorScheme: light|dark` 截图核对登录、首页、账号弹窗与未改版文件页外壳，控制台无报错
+
+- **桌面端视觉体系落地（第二批：04 文件浏览器 / 05 Markdown 预览）**：按同一套原型把文件页与文档预览的密度、层级对齐，仍未触碰移动端样式与页面
+  - 文件树（`components/sidebar/TreeNode.vue`）：行高 30px、圆角 9px、激活行渐变底 + 右侧发光点；箭头（折叠态旋转 90°）、文件夹描边图标、扩展名徽标（GO/MD/YML/IMG/PDF/… 各自配色）、符号链接 `↗` 角标，缩进 `8 + depth*14`；删掉旧的整块 SVG 图标表
+  - 侧栏（`ExplorerSidebar.vue` + `DefaultLayout.vue`）：上传 / 刷新收进侧栏头部的图标按钮（`Teleport defer` 注入 `#sidebar-head-actions`，避免侧栏比头部后挂载导致目标不存在），根节点徽标显示根目录条目数，底部 `side-foot` 提示右键可分享 / 重命名 / 删除（仅文件树侧栏出现，不参与滚动）
+  - 标签栏（`TabBar.vue`）：44px 高、文件类型小徽标、`只读` 状态胶囊与右侧操作区
+  - 编辑器（`EditorArea.vue`）：面包屑（`workbench / 目录 / 文件` + 语言胶囊）与底部状态栏（根路径、语言、编码、只读预览、大小）；代码预览改用 52px 行号槽与 11.5/22px 等宽正文，hljs 按原型 `.c-*` 重配色
+  - Markdown 预览（`MarkdownPreview.vue` / `MarkdownToc.vue` / `FileViewer.vue`）：桌面改为 `.md-split` 两栏——正文 730px 居中 + 232px 常驻目录栏（`On this page`，滚动高亮当前章节，跳过文档主标题，点击平滑定位）；正文顶部补类型 / 大小 / 字数药丸；正文排版按原型 `.doc`（25px 标题、15.5px 带分隔线小标题、11.8/1.95 正文、代码与引用块配色）。`MarkdownToc` 增加 `variant` 参数，窄屏（≤900px，移动端 `MFileView` 复用同一预览）仍走原来的悬浮目录，不出现侧边栏
+  - 校验：`npx vue-tsc --noEmit`、`npx vite build` 通过；无头 Chromium 1440×900 以 `colorScheme: light|dark` 截图核对文件页、Markdown 双栏与目录高亮，控制台无报错
+
+- **桌面端视觉体系落地（第三批：06 我的分享 + 创建分享 / 07 只读访问页）**：分享管理列表、创建弹窗与分享落地页按原型重排；创建流程走真实接口验证过一遍
+  - 分享列表（`components/sidebar/SharesSidebar.vue`）：改为原型 `.share-sitem` 卡片——等宽字体路径、备注、`密码 / 无密码`、有效期（`N 天后过期` / `今天过期` / `永久有效`）、`12 / 50 次` 访问量药丸；用尽或已过期时整体降到 60% 并改挂 `次数已用尽` 红药丸、不再显示有效期；操作为「复制链接 / 撤销」，撤销仍二次确认
+  - 创建分享弹窗（`components/modal/ShareModal.vue`）：桌面按原型 06 dialog 重排——标题 + 「创建后自动复制…」副标题、`Resource path` 只读框 + Type 提示、Max access 与访问密码两列、备注、生效 / 过期时间两列、`需要密码访问` 开关（与原密码输入联动，关闭即清空密码）；时间输入改普通文本框（`2026-12-04 23:59` 与 ISO 均可解析，留空表示立即 / 永久）。**≤900px 保留原 Element Plus 表单**，移动端不受改版影响
+  - 侧栏底注（`layouts/DefaultLayout.vue`）：按 Tab 切换文案——explorer 为右键菜单提示、My Shares 为密码限流 / 撤销说明、分享页为「只读访问 · 不含上传 / 右键 / AI」
+  - 只读访问页（`views/IndexView.vue`、`stores/indexStore.ts`、`composables/useIndexApp.ts`、`api/share.ts`）：新增分享元信息 `shareMeta`（取自 `/api/share/{token}` 已有但前端未声明的 `accessCount/maxAccessCount/expiresAt/hasPassword/remark`），在标签栏上方渲染原型 `share-hero`（对象图标、名称、`N 个文件 · 只读`、`密码已验证` / `无需登录` 药丸）与 `share-banner`（锁定图标、有效期文案、访问次数）；窗口栏路径改为 `workbench.app / s / <token 缩略>`、连接状态显示「只读访问」、侧栏标题旁挂「只读」徽标
+  - 顺带修复：分享页打开文件时 `EditorArea` 会请求 `/api/tasks/by-file`（需鉴权），401 触发全局跳登录，导致分享链接直接落到登录页。分享模式跳过该请求并隐藏「关联任务」条；状态栏左侧文案在分享模式下为「只读访问」
+  - 校验：`npx vue-tsc --noEmit`、`npx vite build` 通过；无头 Chromium 1440×900 以 `colorScheme: light|dark` 截图核对分享列表、创建弹窗、只读访问页（含打开 Markdown 的双栏）与状态栏；创建分享端到端跑通（填密码 / 备注 / 过期时间 → 创建 → toast + 自动复制 → 列表出现卡片 → 撤销），临时分享与测试数据已清理，控制台无报错
+
+- **桌面端视觉体系落地（第四批：08 Todo 四象限 / 09 看板 / 10 日历甘特）**：Todo 三视图按原型重排，视图切换、新建入口与拖拽都走原有数据链路
+  - 顶栏（`views/TodoView.vue`）：旧的 `📋 待办事项看板` 标题栏 + 状态药丸行 + 独立 Tab 行，合并为原型 `topbar`——标题随视图变化（`Todo 四象限 / 看板 / 日历`）、右侧范围文案、导入 / 清空 / 导出三个图标按钮、`四象限 / 看板 / 日历` 分段控件、`＋ 新建任务`；视图选择从 board 模块的局部 `ref` 提到 `stores/todoStore.ts` 的 `todoView`，顶栏与侧栏共用
+  - 进度摘要（`summary`）：环形完成率（渐变描边、`stroke-dashoffset` 按完成率计算）+ 进行中 / 待办 / 已完成 / 逾期四项计数 + 右侧完成度条；日历视图不显示
+  - 四象限（`-08`）：2×2 等高格子（q1 粉 / q2 紫 / q3 琥珀 / q4 灰渐变边框），格头圆点 + 名称 + 计数 + `＋`（按象限预设优先级直接新建）；任务卡改为紧凑行——勾选框（点击即完成 / 取消完成）、标题、优先级药丸、到期文案（今天 / 逾期 N 天 / M/D）、责任人首字母头像，整行点击进编辑弹窗
+  - 看板（`-09`）：三列等高泳道，列头圆点 + 状态名 + 计数 + 新建；卡片按原型 `.tcard`（进行中紫调、逾期粉调、已完成划线 + 绿色勾选药丸、进度条、责任人页脚），保留 HTML5 拖拽改状态；列底为虚线「＋ 添加任务」
+  - 日历（`-10`）：左侧标题改为「周标题 + 本周 N 项任务 · M 项逾期 · 拖拽任务条可调整日期」，翻周 / 本周按钮靠右；甘特改为铺满内容高度的 7 列网格，今天列高亮，任务条按状态着色并保留进度环与逾期标记
+  - 侧栏（`components/sidebar/TodoSidebar.vue`）：从「按状态分组的任务列表」改为原型导航——`视图`（三视图 + 计数，当前项高亮）、`成员`（头像 + 任务数 / 只读标记，点击切换查看他人日程）、`提醒`（今天到期 / 逾期）、`状态`（待办 / 进行中 / 已完成），底部 `＋ 新建任务` 渐变 CTA（经 `createSignal` 通知主区打开创建弹窗，不依赖事件总线）
+  - 新建任务：编辑器域新增通用 `createTask(status, priority)`，`addTask` 复用它；顶栏、象限加号、看板列头、侧栏 CTA 四处入口统一走空表单创建
+  - 校验：`npx vue-tsc --noEmit`、`npx vite build` 通过；无头 Chromium 1440×900 以 `colorScheme: light|dark` 截图核对三视图与侧栏；点击顶栏 / 象限 ＋ 均能打开空表单创建弹窗，控制台无报错
+  - 说明：原型的顶栏搜索图标与侧栏筛选图标未做——应用暂无任务搜索 / 筛选后端，避免放无行为的按钮
+
+- **桌面端视觉体系落地（第五批：11 任务编辑弹窗）**：弹窗按原型 `.task-dialog` 改为 940×638、296px 表单列 + Markdown 列的两栏布局
+  - 头部（`views/TodoView.vue`）：标题 + 副标题（草稿自动保存 / 关联文件数）、右侧状态药丸与独立关闭按钮；表单列按原型排为「任务标题 / 状态 + 优先级 / 进度 / 计划开始 + 截止 / 责任人 / 关联文件 + 双向关联提示」
+  - 日期控件：原单一 `datetimerange` 拆为并排两个 `datetime` 输入框（显示 `MM-DD HH:mm`、存储 `YYYY-MM-DD HH:mm`），`onDatePart` 仍走编辑域的 `onEditingDateRangeChange` 解析时刻字段；日期必填，清空一侧时用另一侧补齐保证校验可通过
+  - 进度五档按钮、关联文件 chips、输入 / select / Element Plus 日期框按原型紧凑令牌重绘，深色下延期提示条改为琥珀描边（原先是白底）
+  - 创建表单修复：标题输入框不再 `disabled`（第四批的 ＋ 入口因此无法填写标题），状态在创建时也可直接选择
+  - Markdown 列（`components/todo/MarkdownEditor.vue`）：新增可选 `initialMode` prop（默认仍为原分屏，桌面弹窗传入 `edit` 与原型一致）；原型式工具条（24px 按钮）、无边框编辑区和底栏（字符数 / ⌘S 保存 / 自动保存草稿）
+  - 校验：`npx vue-tsc --noEmit`、`npx vite build` 通过；无头 Chromium 1440×900 以 `colorScheme: light|dark` 截图核对弹窗实测 940×638，编辑已有任务回显标题 / 状态 / 进度 / 日期，日期输入改值后另一侧保持不变，控制台无报错
+
+- **桌面端视觉体系落地（第六批：12 AI 对话剧场模式）**：剧场态按原型 `.ap` 重排为 1040×724、212px 会话栏 + 消息列；普通浮动面板与移动端对话页不变
+  - `components/ai/AiChat.vue`：进入剧场自动展开会话栏并加载会话 / 索引状态；头部补渐变球、模型副标题（`gpt-4o · Agent 工具已开启 · 后台运行可恢复`）、流式状态药丸与 `×` 关闭按钮（退出剧场/浮动态仍用原按钮）
+  - `components/ai/AiRailPanel.vue`：新增 `theater` prop，剧场会话栏底部常驻原型式索引摘要卡（已索引文件 / 失败跳过 / 文本块，取真实 `indexData.summary`）
+  - `styles/desktop.css`：剧场面板尺寸 / 圆角 / 阴影、头部与胶囊式三 tab、紧凑会话行与索引卡、消息列 11.5px 正文与渐变用户气泡、输入区留白；全部只在 `.ai-panel.theater` 下生效
+  - 顺带修复：`layouts/DefaultLayout.vue` 的 AI 入口此前完全不渲染——`AiChat` 在布局挂载前就 Teleport 到同组件内的 `#fab-dock`，目标节点当时尚未插入文档（控制台报 `Failed to locate Teleport target`）。改为 `onMounted` 后再挂载 `AiChat`，fab 与剧场入口恢复可用
+  - 校验：`npx vue-tsc --noEmit`、`npx vite build` 通过；无头 Chromium 1440×900 以 `colorScheme: light|dark` 实测面板 1040×724、会话栏与索引卡正常，进入 / 退出剧场无报错
+
+- **桌面端视觉体系落地（第七批：13–15 定时任务列表 / 详情 / DAG）**：定时任务三屏按原型重排，空态改为任务列表表格、详情页 topbar 化、流程图 / Inspector / 执行记录 / 控制台按原型紧凑卡片重绘
+  - 列表（`views/AiJobsView.vue`）：空态引导改为原型 `jobs-panel`——顶栏（标题 / 副标题 / 新建按钮）+ 卡片（表头行 + 任务行：图标 / 名称 + prompt 摘要 / cron / 最近执行时间 / 状态药丸 / 开关），底部统计行；点击行进详情页
+  - 详情页：head 改为原型 `topbar` 风格（标题 + 最近执行 / 下次执行 + 操作按钮：立即执行 / 停用 / 删除 / 保存）；表单 / 流程图 / Inspector / 控制台 / 执行记录卡片按原型圆角 14px + `--dw-card` 底色重绘，输入框紧凑 30px、label 改 9.5px 大写
+  - 侧栏（`components/sidebar/AiJobsSidebar.vue`）：标题栏改为原型 `side-head` 风格——去底色 + 计数徽标（`data-count` 属性 + CSS `::after`），任务行改为紧凑行（9px cron / 状态点带辉光）
+  - `styles/desktop.css`：新增 `.aj-*` 列表样式（行 grid 5 列、开关 `.aj-switch`、状态药丸）+ 详情页 `.aijobs-head` / `.aijobs-card` / `.pipe-board` / `.pipe-inspector` / `.pipe-console` / `.aijob-run` 的 `--dw-*` 令牌覆盖
+  - 校验：`npx vue-tsc --noEmit`、`npx vite build` 通过；无头 Chromium 1440×900 以 `colorScheme: light|dark` 截图核对列表（5 行任务）与详情页（表单 6 行 + 流程图 + Inspector + 2 条执行记录），控制台无报错
+
+- **桌面端视觉体系落地（第八批：16–17 用户管理）**：管理页按原型 `admin-board` 重排——新增 topbar、看板卡片化、侧栏带头像
+  - `views/AdminView.vue`：新增原型 `topbar`（标题 / 组织·成员数 / New User 按钮），空态与看板向下移入滚动区；弹窗保留原逻辑
+  - `components/sidebar/AdminSidebar.vue`：用户列表行补首字母头像（按角色分色：admin 紫渐变 / org_admin 琥珀 / user 粉），行布局改为 avatar + info 两列
+  - `styles/desktop.css`：新增 `.adm-topbar` + 看板卡片圆角 14px / `--dw-card` 底色、统计卡 / 详情卡 / 功能开关面板 / 开关 / 弹窗 / 侧栏的 `--dw-*` 令牌覆盖；角色标签改为原型药丸风格（admin 粉 / org_admin 琥珀 / user 灰）
+  - 校验：`npx vue-tsc --noEmit`、`npx vite build` 通过；无头 Chromium 1440×900 以 `colorScheme: light|dark` 截图核对——topbar、2 个用户列表项（带头像）、选中后看板（4 统计卡 + 4 功能开关），控制台无报错
+
+- **桌面端视觉体系落地（修复：10 Todo 日历甘特重写）**：此前日历仅做了颜色覆盖，DOM 结构仍是旧 `.week-view` flat grid + `.gantt-grid-area` + absolute `.gantt-bar` + SVG 进度环，与原型 `.gantt` 卡片容器 / `.g-head` + `.g-day` / `.g-body` + `.g-row` + `.g-cell` + `.g-bar` 完全不同
+  - `views/TodoView.vue`：日历模板重写为原型结构——`.gantt` 圆角卡片容器 + `.g-head`（7 个 `.g-day` 日期头，今天高亮、周末弱化）+ `.g-body`（`.g-row` 每行一个轨道，内含 7 个 `.g-cell` 背景格 + absolute 定位的 `.g-bar` 任务条）；任务条用 `.pct` 显示百分比/逾期/待开始文字，去掉旧的 SVG progress-ring 和 `.bar-status`
+  - `styles/desktop.css`：删除旧 `.week-view` / `.gantt-header-cell` / `.gantt-grid-area` / `.gantt-bar .progress-ring` 样式；新增 `.gantt`（flex 卡片 + 圆角 16px）、`.g-head` / `.g-day`（圆角日期格、今天紫色高亮）、`.g-body` / `.g-row`（flex:1 等高行）/ `.g-cell`（背景网格、今天微紫）、`.g-bar`（absolute 定位 + 渐变背景 + 状态色：todo 灰 / done 绿划线 / overdue 粉 / 默认紫青渐变）+ `.pct` 百分比文字；`.calendar-scroll-wrapper` 改 `overflow: hidden` + flex 布局让 gantt 撑满高度；`.tab-content:has(.gantt)` 关闭滚动
+  - 校验：`npx vue-tsc --noEmit`、`npx vite build` 通过；无头 Chromium 1440×900 以 `colorScheme: light|dark` 实测——`.gantt` 1051×707 撑满、7 日期头、6 行 42 背景格、10 任务条（含百分比文字），控制台无报错
 
 - **编排 DAG 运行态可视化：执行过程中在流程图上显示运行动效**：此前运行中只有顶部「正在执行…」一行字，节点上 `running` 没有任何样式，且「还没跑」与「已跳过」都渲染成 `skipped`（同为淡出），看不出跑到了哪一步
   - 状态语义：Runner 初始状态由 `skipped` 改为 `pending`，`when` 不满足时显式写 `skipped`，失败即停后剩余的 `pending` 在收尾统一回落为 `skipped`（最终结果不会残留 pending）；`server/pipeline.go` 的进度快照同步改 `pending`，前端 `PipelineStepResult.status` 扩展为 `pending | running | ok | failed | skipped`

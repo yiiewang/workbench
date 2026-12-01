@@ -65,6 +65,88 @@ func (d *DB) ScanTimeReminders(ctx context.Context, today, hhmm string) ([]TimeR
 }
 
 // ============================================================
+// 自定义多重提醒（reminders：相对计划开始时刻提前 N 分钟）
+// ============================================================
+
+// CustomReminderRow 自定义提醒命中行
+type CustomReminderRow struct {
+	Task   TaskItem
+	UserID int64
+	OrgID  int64
+	// Offset 命中的提前分钟数（0 = 准时）
+	Offset int
+}
+
+// reminderBase 计算提醒基准时刻：scheduled + scheduled_time；无精确时刻按当天 09:00
+// （与 iOS 日历「全天任务默认 9 点提醒」一致）。loc 取扫描时的本地时区。
+func reminderBase(date, hhmm string, loc *time.Location) (time.Time, bool) {
+	if date == "" {
+		return time.Time{}, false
+	}
+	if hhmm == "" {
+		hhmm = "09:00"
+	}
+	t, err := time.ParseInLocation("2006-01-02 15:04", date+" "+hhmm, loc)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+// ScanCustomReminders 查询命中当前分钟的自定义提醒。
+// candidates：未完成、带 reminders 且 scheduled 在 [今天, 今天+31 天] 的任务；
+// 命中判断在 Go 侧做（JSON 数组无法直接做 SQL 时间运算）。
+func (d *DB) ScanCustomReminders(ctx context.Context, now time.Time) ([]CustomReminderRow, error) {
+	today := now.Format("2006-01-02")
+	limit := now.AddDate(0, 0, 31).Format("2006-01-02")
+	rows, err := d.conn.QueryContext(ctx, `
+		SELECT t.id, t.title, t.content, t.status, t.priority, t.scheduled, t.due,
+		       t.scheduled_time, t.due_time, t.progress, t.assignee, t.postponed_count,
+		       t.auto_postponed, t.sort_order, t.files, t.tags, t.reminders, t.user_id, t.org_id
+		FROM tasks t
+		JOIN users u ON u.id = t.user_id
+		WHERE t.status != 'done'
+		  AND COALESCE(t.reminders, '') NOT IN ('', '[]')
+		  AND t.scheduled >= ? AND t.scheduled <= ?
+	`, today, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	nowMinute := now.Format("2006-01-02 15:04")
+	var out []CustomReminderRow
+	for rows.Next() {
+		var r CustomReminderRow
+		var autoP int
+		var filesJSON, tagsJSON, remindersJSON string
+		if err := rows.Scan(&r.Task.ID, &r.Task.Title, &r.Task.Content, &r.Task.Status, &r.Task.Priority,
+			&r.Task.Scheduled, &r.Task.Due, &r.Task.ScheduledTime, &r.Task.DueTime, &r.Task.Progress,
+			&r.Task.Assignee, &r.Task.PostponedCount, &autoP, &r.Task.SortOrder,
+			&filesJSON, &tagsJSON, &remindersJSON, &r.UserID, &r.OrgID); err != nil {
+			return nil, err
+		}
+		r.Task.AutoPostponed = autoP == 1
+		r.Task.Files = decodeTaskFiles(filesJSON)
+		r.Task.Tags = decodeTaskTags(tagsJSON)
+		r.Task.Reminders = decodeTaskReminders(remindersJSON)
+
+		base, ok := reminderBase(r.Task.Scheduled, r.Task.ScheduledTime, now.Location())
+		if !ok {
+			continue
+		}
+		for _, off := range r.Task.Reminders {
+			if base.Add(-time.Duration(off)*time.Minute).Format("2006-01-02 15:04") == nowMinute {
+				hit := r
+				hit.Offset = off
+				out = append(out, hit)
+			}
+		}
+	}
+	return out, rows.Err()
+}
+
+// ============================================================
 // AI 定时任务（jobs）：用户自建"到点让 AI 执行 prompt"
 // ============================================================
 
@@ -91,14 +173,20 @@ type AIJob struct {
 
 // aiJobSelectCols 统一列序，与 scanAIJobRow 一一对应；调度字段用子查询取
 // 该任务最近一条 job 规则。表别名固定为 j。
+// 最近执行（last_run_at / last_status）以 job_runs 为准：手动「立即执行」与
+// cron 触发都会落一条 job_runs（execAIJob），而手动执行不占用调度租约、不会
+// 回写 schedule_triggers；只读触发器会出现「刚跑成功但显示未执行」。
+// 没有执行记录时才回落到触发器（覆盖「已触发但 job_runs 写入失败」的极端情况）。
 const aiJobSelectCols = `j.id, j.name, j.prompt,
 	COALESCE(j.target_type,'ai'), COALESCE(j.target_json,''), COALESCE(j.allow_write,'[]'),
 	COALESCE(j.context_json,'{}'), COALESCE(j.notify_json,'{}'), COALESCE(j.retry,0), COALESCE(j.created_at,''),
 	j.user_id, j.org_id,
 	COALESCE((SELECT cron_expr FROM schedule_triggers WHERE target_type='job' AND target_id=j.id ORDER BY id LIMIT 1),''),
 	COALESCE((SELECT enabled FROM schedule_triggers WHERE target_type='job' AND target_id=j.id ORDER BY id LIMIT 1),0),
-	COALESCE((SELECT last_run_at FROM schedule_triggers WHERE target_type='job' AND target_id=j.id ORDER BY id LIMIT 1),''),
-	COALESCE((SELECT last_status FROM schedule_triggers WHERE target_type='job' AND target_id=j.id ORDER BY id LIMIT 1),'')`
+	COALESCE((SELECT ran_at FROM job_runs WHERE job_id=j.id ORDER BY id DESC LIMIT 1),
+		COALESCE((SELECT last_run_at FROM schedule_triggers WHERE target_type='job' AND target_id=j.id ORDER BY id LIMIT 1),'')),
+	COALESCE((SELECT status FROM job_runs WHERE job_id=j.id ORDER BY id DESC LIMIT 1),
+		COALESCE((SELECT last_status FROM schedule_triggers WHERE target_type='job' AND target_id=j.id ORDER BY id LIMIT 1),''))`
 
 // scanAIJobRow 按 aiJobSelectCols 扫描；JSON 列解析失败不阻塞读取（按空处理）。
 func scanAIJobRow(scan func(dest ...any) error) (AIJobWithOwner, error) {

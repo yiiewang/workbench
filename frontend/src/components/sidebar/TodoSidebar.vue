@@ -1,69 +1,152 @@
 <script setup>
-// Todo 侧栏：按状态分组的任务列表，保持与文件树一致的外观风格
+// Todo 侧栏（原型 08/09/10）：视图切换 + 成员日程 + 提醒 + 新建任务 CTA
 import { computed, watch, onUnmounted } from 'vue'
-import { tasks, activeTaskId, viewingMember, syncStatus } from '../../stores/todoStore'
+import { tasks, todoView, viewingMember, orgMembers, syncStatus, createSignal, hiddenTags } from '../../stores/todoStore'
+import { currentUser } from '../../stores/auth'
+import { isOverdue } from '../../lib/todoUtils'
+import { collectTags } from '../../lib/todoTags'
 import { injectSidebarHeader } from '../../composables/useSidebarHeader'
 
-const priorityMap = { high: '高', medium: '中', low: '低' }
-
-// 向 layout 的 sidebar-header 注入同步状态 badge（⏳/⚠️）
+// 向 layout 的 sidebar-header 注入徽标：同步异常优先，否则显示任务总数
 const header = injectSidebarHeader()
-watch(syncStatus, (s) => {
-  if (!header) return
-  header.badge = s === 'syncing' ? '⏳' : s === 'error' ? '⚠️' : ''
-}, { immediate: true })
+const badge = computed(() => {
+  if (syncStatus.value === 'syncing') return '⏳'
+  if (syncStatus.value === 'error') return '⚠️'
+  return tasks.value.length ? String(tasks.value.length) : ''
+})
+watch(badge, (v) => { if (header) header.badge = v }, { immediate: true })
 onUnmounted(() => { if (header) header.badge = '' })
 
-function isOverdue(task) {
-  if (!task.due) return false
-  const today = new Date().toISOString().slice(0, 10)
-  return task.due < today && task.status !== 'done'
+const todoCount = computed(() => tasks.value.filter(t => t.status === 'todo').length)
+const progressCount = computed(() => tasks.value.filter(t => t.status === 'progress').length)
+const doneCount = computed(() => tasks.value.filter(t => t.status === 'done').length)
+const overdueCount = computed(() => tasks.value.filter(t => t.status !== 'done' && isOverdue(t)).length)
+
+// 标签分区（对应 iOS 日历的多日历）：按任务真实 tags 汇总，颜色与卡片 pill 同源
+const tagCounts = computed(() => collectTags(tasks.value))
+const filtering = computed(() => hiddenTags.value.length > 0)
+
+/** 勾选/取消标签：取消勾选即隐藏该分类的任务（视图取数统一走 isTaskVisible） */
+function toggleTag(name) {
+  hiddenTags.value = hiddenTags.value.includes(name)
+    ? hiddenTags.value.filter(n => n !== name)
+    : [...hiddenTags.value, name]
 }
 
-const displayTasks = computed(() => {
-  if (viewingMember.value) return tasks.value.filter(t => t.assignee === viewingMember.value)
-  return tasks.value
+function showAllTags() {
+  hiddenTags.value = []
+}
+
+// 今天到期：due 恰为今天且未完成
+const todayDueCount = computed(() => {
+  const d = new Date()
+  const pad = (n) => String(n).padStart(2, '0')
+  const today = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  return tasks.value.filter(t => t.status !== 'done' && t.due === today).length
 })
 
-// 按 due 倒序排序（无 due 的放最后，按 createdAt 降序兜底）
-function sortByDueDesc(items) {
-  return [...items].sort((a, b) => {
-    // 有 due 优先于无 due
-    if (a.due && !b.due) return -1
-    if (!a.due && b.due) return 1
-    if (a.due && b.due) return a.due < b.due ? 1 : (a.due > b.due ? -1 : 0)
-    // 都没有 due，按 id 倒序（id 通常随时间递增，等价于按时间倒序）
-    return a.id < b.id ? 1 : (a.id > b.id ? -1 : 0)
-  })
+// 成员：当前用户在前，其余按成员列表；任务数只有当前账号的准确值
+const members = computed(() => {
+  const self = currentUser.value
+  const list = orgMembers.value.map((m, i) => ({
+    id: String(m.id),
+    name: m.name || String(m.id),
+    initial: (m.name || '?').charAt(0).toUpperCase(),
+    tone: ['', 'amber', 'pink'][i % 3],
+    isSelf: self ? String(m.id) === String(self.userId) : false,
+  }))
+  return list.sort((a, b) => Number(b.isSelf) - Number(a.isSelf))
+})
+
+function pickMember(m) {
+  if (m.isSelf) {
+    viewingMember.value = null
+    return
+  }
+  viewingMember.value = viewingMember.value === m.id ? null : m.id
 }
 
-const groupedTasks = computed(() => [
-  { key: 'todo',     label: '待办',   items: sortByDueDesc(displayTasks.value.filter(t => t.status === 'todo')) },
-  { key: 'progress', label: '进行中', items: sortByDueDesc(displayTasks.value.filter(t => t.status === 'progress')) },
-  { key: 'done',     label: '已完成', items: sortByDueDesc(displayTasks.value.filter(t => t.status === 'done')) },
-])
+function setView(v) {
+  todoView.value = v
+}
+
+function requestCreate() {
+  createSignal.value++
+}
 </script>
 
 <template>
-  <div class="todo-sidebar">
-    <div v-if="displayTasks.length === 0" class="empty-hint">No tasks</div>
-    <template v-for="group in groupedTasks" :key="group.key">
-      <div class="task-group" v-if="group.items.length > 0">
-        <div class="group-label">{{ group.label }} ({{ group.items.length }})</div>
-        <div
-          v-for="task in group.items"
-          :key="task.id"
-          class="task-row"
-          :class="{ active: task.id === activeTaskId, overdue: isOverdue(task), done: task.status === 'done' }"
-          @click="activeTaskId = task.id"
-        >
-          <span class="task-priority" :class="'p-' + task.priority">{{ priorityMap[task.priority] || task.priority }}</span>
-          <span class="task-name">{{ task.title }}</span>
-          <span v-if="task.due" class="task-due">{{ task.due }}</span>
-        </div>
+  <div class="td-side">
+    <div class="side-label"><span>视图</span></div>
+    <div class="td-side-nav">
+      <button class="td-nav-item" :class="{ active: todoView === 'quadrant' }" type="button" @click="setView('quadrant')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>
+          <rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+        </svg>
+        四象限<span class="n">{{ tasks.length }}</span>
+      </button>
+      <button class="td-nav-item" :class="{ active: todoView === 'board' }" type="button" @click="setView('board')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18M9 10v10"/>
+        </svg>
+        看板<span class="n">{{ tasks.length }}</span>
+      </button>
+      <button class="td-nav-item" :class="{ active: todoView === 'calendar' }" type="button" @click="setView('calendar')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 11h18"/>
+        </svg>
+        日历<span class="n">{{ tasks.length }}</span>
+      </button>
+    </div>
+
+    <div class="side-label"><span>成员</span><span>{{ members.length }}</span></div>
+    <div class="td-side-nav">
+      <button
+        v-for="m in members"
+        :key="m.id"
+        class="td-nav-item"
+        :class="{ active: m.isSelf ? !viewingMember : viewingMember === m.id }"
+        type="button"
+        @click="pickMember(m)"
+      >
+        <span class="avatar sm" :class="m.tone">{{ m.initial }}</span>
+        {{ m.name }}
+        <span class="n">{{ m.isSelf ? tasks.length : '只读' }}</span>
+      </button>
+      <div v-if="!members.length" class="td-nav-empty">仅本人</div>
+    </div>
+
+    <div class="side-label"><span>提醒</span></div>
+    <div class="td-side-nav">
+      <div class="td-nav-item">
+        <span class="key pink"></span>今天到期<span class="n" :class="{ hot: todayDueCount > 0 }">{{ todayDueCount }}</span>
       </div>
-    </template>
+      <div class="td-nav-item">
+        <span class="key amber"></span>逾期<span class="n" :class="{ hot: overdueCount > 0 }">{{ overdueCount }}</span>
+      </div>
+    </div>
+
+    <div class="side-label"><span>状态</span></div>
+    <div class="td-side-nav">
+      <div class="td-nav-item"><span class="key mute"></span>待办<span class="n">{{ todoCount }}</span></div>
+      <div class="td-nav-item"><span class="key violet"></span>进行中<span class="n">{{ progressCount }}</span></div>
+      <div class="td-nav-item"><span class="key ok"></span>已完成<span class="n">{{ doneCount }}</span></div>
+    </div>
+
+    <div class="side-label"><span>标签 · 日历</span><span v-if="filtering">{{ hiddenTags.length }} 隐藏</span></div>
+    <div class="td-side-nav">
+      <button v-for="t in tagCounts" :key="t.name" class="td-nav-item td-tag-item"
+        :class="{ muted: hiddenTags.includes(t.name) }" type="button"
+        :title="hiddenTags.includes(t.name) ? '点击显示该分类' : '点击隐藏该分类'"
+        @click="toggleTag(t.name)">
+        <span class="cal-check" :style="hiddenTags.includes(t.name) ? {} : { background: t.color, borderColor: t.color, boxShadow: '0 0 8px ' + t.color }"></span>{{ t.name }}<span class="n">{{ t.count }}</span>
+      </button>
+      <div v-if="!tagCounts.length" class="td-nav-empty">暂无标签</div>
+      <button v-if="filtering" class="td-nav-item" type="button" @click="showAllTags">显示全部</button>
+    </div>
+  </div>
+  <div class="side-foot">
+    <button class="side-cta" type="button" :disabled="!!viewingMember" @click="requestCreate">＋ 新建任务</button>
   </div>
 </template>
-
-<!-- todo sidebar 样式已统一在 src/styles/todo.css（.todo-sidebar 前缀全局样式） -->

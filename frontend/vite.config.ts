@@ -6,7 +6,7 @@ import { resolve } from 'path'
 //   - 入口 index.html → 主界面（Vue Router 接管所有路由）
 //   - 产物输出到 dist，由 Go 端 //go:embed 嵌入二进制
 // base: '/' 让产物以绝对路径 /assets/... 引用，Go 端 isUIAsset 放行 assets/ 前缀
-const API_TARGET = process.env.VITE_API_TARGET || 'http://localhost:80'
+const API_TARGET = process.env.VITE_API_TARGET || 'http://localhost:8001'
 
 export default defineConfig({
   plugins: [vue()],

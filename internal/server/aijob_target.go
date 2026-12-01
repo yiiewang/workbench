@@ -11,7 +11,7 @@ package server
 // 校验先走编排既有 Definition.Validate，再补调度专用规则：
 //   - 递归/自修改黑名单（禁止再起对话、改任务配置、触发编排）
 //   - allowWrite 静态预授权预检（与执行期共用同一判定）
-//   - 外部 MCP 工具 P0 不放开（NeedApproval 且不在 allowWrite 时自然失败）
+//   - 外部 MCP 工具不设审批，无需登记进 allowWrite 即可作为任务步骤
 
 import (
 	"context"

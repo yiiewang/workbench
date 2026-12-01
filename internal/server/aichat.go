@@ -59,6 +59,8 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 		serverError(ctx, "create ai run failed", err)
 		return
 	}
+	// 审计：对话请求（网关 / 消息条数 / run id），内容不落库
+	s.auditAIChat(ctx, run.id, req.Gateway, len(req.Messages))
 	// 任一路径退出都落库最终状态；正常结束时在 [DONE] 前改为 done。
 	runStatus, runErrMsg := "failed", ""
 	// trace 每轮上游调用的轨迹：收尾时并入 events（失败的运行也保留已跑过的轮次）

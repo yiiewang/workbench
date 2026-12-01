@@ -58,13 +58,29 @@ async function onDeleteShare(id: string) {
   }
 }
 
-function tagText(s: ShareItem): string {
-  const parts = [s.resourceType === 'dir' ? 'Folder' : 'File']
-  if (s.hasPassword) parts.push('Password')
-  if (s.maxAccessCount > 0) parts.push(`Access ${s.accessCount}/${s.maxAccessCount}`)
-  else parts.push(`Access ${s.accessCount}/∞`)
-  if (s.expiresAt) parts.push(s.expiresAt.slice(0, 10))
-  return parts.join(' · ')
+// ---- 卡片信息（原型 .share-sitem）：有效期 / 访问量 / 是否用尽 ----
+function expired(s: ShareItem): boolean {
+  if (!s.expiresAt) return false
+  const t = new Date(s.expiresAt).getTime()
+  return !!t && t < Date.now()
+}
+
+function expiryText(s: ShareItem): string {
+  if (!s.expiresAt) return '永久有效'
+  const t = new Date(s.expiresAt).getTime()
+  if (!t) return '永久有效'
+  const days = Math.ceil((t - Date.now()) / 86400000)
+  if (days < 0) return '已过期'
+  if (days === 0) return '今天过期'
+  return `${days} 天后过期`
+}
+
+function exhausted(s: ShareItem): boolean {
+  return (s.maxAccessCount > 0 && s.accessCount >= s.maxAccessCount) || expired(s)
+}
+
+function accessText(s: ShareItem): string {
+  return s.maxAccessCount > 0 ? `${s.accessCount} / ${s.maxAccessCount} 次` : `${s.accessCount} 次访问`
 }
 
 onMounted(() => {
@@ -77,18 +93,25 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="!shares.length" class="share-panel-empty">No shares yet</div>
+  <div v-if="!shares.length" class="share-empty">还没有分享链接</div>
   <div
     v-for="s in shares"
     :key="s.id"
-    class="share-item"
+    class="share-sitem"
+    :class="{ exhausted: exhausted(s) }"
   >
-    <div class="share-item-path" :title="s.resourcePath">{{ s.resourcePath }}</div>
-    <div v-if="s.remark" class="share-item-remark" :title="s.remark">{{ s.remark }}</div>
-    <div class="share-item-meta">{{ tagText(s) }}</div>
-    <div class="share-item-actions">
-      <button class="btn btn-sm" @click="onCopyShare(s.token, s.remark)">Copy</button>
-      <button class="btn btn-sm btn-danger" @click="onDeleteShare(s.id)">Revoke</button>
+    <div class="p" :title="s.resourcePath">{{ s.resourcePath }}</div>
+    <div v-if="s.remark" class="rm" :title="s.remark">{{ s.remark }}</div>
+    <div class="m">
+      <span class="pill" :class="{ cool: s.hasPassword }">{{ s.hasPassword ? '密码' : '无密码' }}</span>
+      <span v-if="!exhausted(s)" class="pill">{{ expiryText(s) }}</span>
+      <span class="pill" :class="{ hot: exhausted(s) }">
+        {{ exhausted(s) ? '次数已用尽' : accessText(s) }}
+      </span>
+    </div>
+    <div class="acts">
+      <button class="act" type="button" @click="onCopyShare(s.token, s.remark)">复制链接</button>
+      <button class="act warn" type="button" @click="onDeleteShare(s.id)">撤销</button>
     </div>
   </div>
 </template>

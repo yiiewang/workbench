@@ -8,5 +8,7 @@ import './styles/style.css'
 import './styles/todo.css'
 import './styles/ai-chat.css'
 import './styles/mobile.css'
+// 桌面主题层必须最后引入：它重映射通用令牌（--bg/--text/...）并叠加桌面外壳样式
+import './styles/desktop.css'
 
 createApp(App).use(ElementPlus).use(router).mount('#app')

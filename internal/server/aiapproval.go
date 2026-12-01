@@ -20,7 +20,7 @@ package server
 //   - 一次性：resolve 后立即删除，重复提交同一 id 返回失败；
 //   - 等待方超时/断开时由 remove 作废，channel 接收方始终只有 create 的调用方；
 //   - 会话级放行（「本会话内允许该工具」）只记在内存里，按用户 + 前端会话 ID
-//     分桶，有效期 aiApprovalAllowTTL；删除类与 MCP 工具永不放行（见
+//     分桶，有效期 aiApprovalAllowTTL；删除类工具永不放行（见
 //     aiTool.AlwaysConfirm）。
 
 import (

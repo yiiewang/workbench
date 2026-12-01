@@ -42,15 +42,18 @@ type TaskReminderEvent struct {
 	UserID int64
 	OrgID  int64
 	Task   db.TaskItem
-	// Kind 提醒类型：start（计划开始时刻到）| due（截止时刻到且未完成）
+	// Kind 提醒类型：start（计划开始时刻到）| due（截止时刻到且未完成）| custom（多重提醒）
 	Kind string
 	// At 命中时刻 HH:mm
 	At string
+	// Offset 自定义提醒的提前分钟数（Kind=custom 时有意义，0 = 准时）
+	Offset int
 }
 
 // TimeReminderQuerier 时间提醒 job 依赖的数据访问子集
 type TimeReminderQuerier interface {
 	ScanTimeReminders(ctx context.Context, today, hhmm string) ([]db.TimeReminderRow, error)
+	ScanCustomReminders(ctx context.Context, now time.Time) ([]db.CustomReminderRow, error)
 	MarkNotified(ctx context.Context, topic, dedupKey, notifyDate string) (bool, error)
 }
 
@@ -103,6 +106,44 @@ func runTimeReminderScan(ctx context.Context, fireAt time.Time, q TimeReminderQu
 	}
 	if len(rows) > 0 {
 		slog.Info("time reminder scan published", "hits", len(rows), "at", hhmm)
+	}
+	runCustomReminderScan(ctx, local, q, bus)
+}
+
+// runCustomReminderScan 多重提醒扫描：reminders 里每个偏移分钟数到点各发一次
+// （与 start/due 到点提醒并存）。去重键含 offset，避免同分钟多条提醒互相吞掉。
+func runCustomReminderScan(ctx context.Context, local time.Time, q TimeReminderQuerier, bus *EventBus) {
+	rows, err := q.ScanCustomReminders(ctx, local)
+	if err != nil {
+		slog.Error("custom reminder scan failed", "err", err)
+		return
+	}
+	hhmm := local.Format("15:04")
+	today := local.Format("2006-01-02")
+	for _, r := range rows {
+		key := fmt.Sprintf("%s:custom:%d:%s", string(r.Task.ID), r.Offset, hhmm)
+		ok, err := q.MarkNotified(ctx, TopicTaskReminder, key, today)
+		if err != nil {
+			slog.Error("custom reminder mark failed", "task", r.Task.ID, "err", err)
+			continue
+		}
+		if !ok {
+			continue
+		}
+		bus.Publish(ctx, Event{
+			Topic: TopicTaskReminder,
+			Payload: TaskReminderEvent{
+				UserID: r.UserID,
+				OrgID:  r.OrgID,
+				Task:   r.Task,
+				Kind:   "custom",
+				At:     hhmm,
+				Offset: r.Offset,
+			},
+		})
+	}
+	if len(rows) > 0 {
+		slog.Info("custom reminder scan published", "hits", len(rows), "at", hhmm)
 	}
 }
 

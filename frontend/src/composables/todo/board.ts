@@ -2,19 +2,24 @@
 // 列表快速添加。从 useTodoApp 抽出并类型化；共享状态经 context 注入。
 import { ref, reactive, computed, type Ref } from 'vue'
 import { formatDate, isOverdue, newTaskId, getStatusLabel } from '../../lib/todoUtils'
+import { isTaskVisible } from '../../lib/todoTags'
+import { todoView } from '../../stores/todoStore'
 
 export interface TodoBoardContext {
   tasks: Ref<any[]>
   currentUser: Ref<any>
   /** 只读模式（查看他人日程） */
   viewingMember: Ref<string | null>
+  /** 侧栏标签显隐筛选（被取消勾选的标签不参与视图取数） */
+  hiddenTags: Ref<string[]>
   showToast: (msg: string, type?: string) => void
   applyMutation: (method: 'PATCH' | 'POST' | 'DELETE', task: any, changedFields: string[]) => Promise<boolean>
 }
 
 export function createTodoBoard(ctx: TodoBoardContext) {
   // --- 视图状态 ---
-  const activeTab = ref<string>('quadrant')
+  // 视图选择放在 store：侧栏「视图」与顶栏分段控件都要能切换
+  const activeTab = todoView
   const draggingTaskId = ref<string | number | null>(null)
   const listNewTitle = ref('')
   const listViewMode = ref<'status' | 'quadrant'>('status')
@@ -24,21 +29,25 @@ export function createTodoBoard(ctx: TodoBoardContext) {
   })
 
   // ========== computed ==========
+  /** 视图取数统一入口：应用侧栏标签显隐筛选（写操作仍走 ctx.tasks） */
+  const visibleTasks = computed(() =>
+    ctx.tasks.value.filter(t => isTaskVisible(t, ctx.hiddenTags.value)))
+
   const todayStr = computed(() => formatDate(new Date()))
   const donePercent = computed(() => {
-    if (ctx.tasks.value.length === 0) return 0
-    return Math.round(ctx.tasks.value.filter(t => t.status === 'done').length / ctx.tasks.value.length * 100)
+    if (visibleTasks.value.length === 0) return 0
+    return Math.round(visibleTasks.value.filter(t => t.status === 'done').length / visibleTasks.value.length * 100)
   })
   const overdueCount = computed(() =>
-    ctx.tasks.value.filter(t => t.status !== 'done' && isOverdue(t)).length)
+    visibleTasks.value.filter(t => t.status !== 'done' && isOverdue(t)).length)
   const postponedCount = computed(() =>
-    ctx.tasks.value.filter(t => (t.postponedCount || 0) > 0 && t.status !== 'done').length)
+    visibleTasks.value.filter(t => (t.postponedCount || 0) > 0 && t.status !== 'done').length)
 
   /** 日程拥挤检测：单日任务数超阈值（10）的日期 */
   const conflictDates = computed(() => {
     const THRESHOLD = 10
     const daily: Record<string, any[]> = {}
-    for (const t of ctx.tasks.value) {
+    for (const t of visibleTasks.value) {
       if (t.scheduled) {
         (daily[t.scheduled] ||= []).push(t)
       }
@@ -58,7 +67,7 @@ export function createTodoBoard(ctx: TodoBoardContext) {
       { key: 'progress', label: '🔄 进行中', items: [] as any[] },
       { key: 'done', label: '✅ 已完成', items: [] as any[] },
     ]
-    for (const task of ctx.tasks.value) {
+    for (const task of visibleTasks.value) {
       const g = groups.find(g => g.key === task.status)
       if (g) g.items.push(task)
     }
@@ -73,7 +82,7 @@ export function createTodoBoard(ctx: TodoBoardContext) {
       { key: 'q3', icon: '⚡', label: '紧急不重要', items: [] as any[] },
       { key: 'q4', icon: '🌱', label: '不重要不紧急', items: [] as any[] },
     ]
-    for (const task of ctx.tasks.value) {
+    for (const task of visibleTasks.value) {
       if (task.status === 'done') continue
       const important = task.priority === 'high'
       let urgent = false
@@ -93,15 +102,24 @@ export function createTodoBoard(ctx: TodoBoardContext) {
   })
 
   // ========== getters ==========
+  /** 看板列取数：标签筛选后按创建时间倒序（最新创建的在最上面；
+   *  缺少 createdAt 的本地新任务回落到 sortOrder 倒序） */
   function getTasksByStatus(status: string): any[] {
-    return ctx.tasks.value.filter(t => t.status === status)
+    return visibleTasks.value
+      .filter(t => t.status === status)
+      .sort((a, b) => {
+        const ca = String(a.createdAt || '')
+        const cb = String(b.createdAt || '')
+        if (ca !== cb) return cb.localeCompare(ca)
+        return (b.sortOrder ?? 0) - (a.sortOrder ?? 0)
+      })
   }
   function countByStatus(status: string): number {
-    return ctx.tasks.value.filter(t => t.status === status).length
+    return visibleTasks.value.filter(t => t.status === status).length
   }
 
   // ========== 交互 ==========
-  function switchTab(tab: string) {
+  function switchTab(tab: 'quadrant' | 'board' | 'calendar') {
     activeTab.value = tab
   }
 

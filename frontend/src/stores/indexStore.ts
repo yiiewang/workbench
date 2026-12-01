@@ -83,6 +83,20 @@ export const dsPathPrefix = ref('')
 // 避免和浏览器模式的 '/' 冲突，确保侧栏只显示分享根范围内的内容
 export const shareRootPath = ref('')
 
+// 只读分享页顶部信息条（原型 07 share-hero / share-banner）：来自 /api/share/{token} 的元信息。
+// 目录内子路径访问不覆盖，只保留分享根那一次的结果。
+export interface ShareMeta {
+  name: string
+  isDir: boolean
+  itemCount: number
+  hasPassword: boolean
+  accessCount: number
+  maxAccessCount: number
+  expiresAt: string
+  remark: string
+}
+export const shareMeta = ref<ShareMeta | null>(null)
+
 // dsListDir 加载目录列表：
 //   - 浏览器模式：调 /api/tree?path=<p>
 //   - 分享模式：token 已唯一确定 share.ResourcePath，

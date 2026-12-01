@@ -12,6 +12,8 @@ func (s *Server) App() *iris.Application {
 	app.Use(s.compressionMiddleware())
 	app.Use(s.loggingMiddleware())
 	app.Use(s.securityHeadersMiddleware())
+	// 全平台审计：只记有副作用的 /api 请求（GET 仅导出类），见 audit.go
+	app.Use(s.auditHTTPMiddleware())
 
 	s.registerAPIRoutes(app)
 	s.registerPageRoutes(app)
@@ -117,6 +119,13 @@ func (s *Server) registerAIAPIRoutes(api iris.Party, auth iris.Handler) {
 	api.Get("/jobs/{id}/runs", auth, s.handleAIJobRuns)
 	api.Put("/jobs/{id}", auth, s.handleAIJobUpdate)
 	api.Delete("/jobs/{id}", auth, s.handleAIJobDelete)
+
+	// 站内信 + 审计（定时任务结果默认投递站内信，邮件改为显式动作；见 docs/08）
+	api.Get("/inbox", auth, s.handleInboxList)
+	api.Post("/inbox/read-all", auth, s.handleInboxReadAll)
+	api.Post("/inbox/{id}/read", auth, s.handleInboxRead)
+	api.Get("/audit", auth, s.handleAuditList)
+	api.Get("/audit/export", auth, s.handleAuditExport)
 	// AI 会话历史 CRUD（回到历史会话继续沟通）
 	api.Get("/ai/sessions", auth, s.handleAISessionsList)
 	api.Post("/ai/sessions", auth, s.handleAISessionCreate)

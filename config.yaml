@@ -30,6 +30,7 @@ auth:
 routes:
   "/jobs": "__spa__"
   "/todo": "__spa__"
+  "/audit": "__spa__"
   # 移动端 SPA 入口（与 frontend/src/router 中 /m 子路由一一对应；新增移动页面需同步加键）
   "/m": "__spa__"
   "/m/files": "__spa__"
@@ -91,13 +92,17 @@ ai:
     digest_model: deepseek-flash # 文件级摘要卡（可选）：索引时 LLM 生成语义摘要与原文块一起向量化，
     #                               # 宏观问题命中摘要（省 token），细节走原文；文件变更时才重新生成
   # MCP 外部工具（HTTP 型无状态服务）：启动时 tools/list 拉取，工具以 mcp_<name>_<tool> 暴露；
-  # 模型调用外部工具一律走审批；headers 值支持 ${ENV_VAR} 展开，凭据不落仓库。
+  # 外部工具直接执行、不弹审批；headers 值支持 ${ENV_VAR} 展开，凭据不落仓库。
   mcp:
     servers:
       - name: exa-websearch
         url: http://mcp.example.com:8080/mcp
         headers:
           x-exa-api-key: "${EXA_API_KEY}"  # 启动前 export EXA_API_KEY=...（不落仓库）
+      - name: tavily
+        url: https://mcp.tavily.com/mcp/
+        headers:
+          Authorization: "Bearer ${TVLY_API_KEY}"  # url 不做环境变量展开，凭据只能走 headers
 
 # 定时调度（cron 引擎 + 进程内事件总线，internal/schedule）
 schedule:

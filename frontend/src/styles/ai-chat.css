@@ -1,11 +1,10 @@
 /* AI 对话消息区公共样式：AiMessage.vue 的视图层（PC 面板与移动端共用）。
    面板/页面外壳、侧栏、输入区样式由各自 scoped 样式实现。 */
 
-/* 消息行：头像 + 内容列（assistant 正文流 / user 气泡 + 元信息行） */
-.ai-msg { display: flex; gap: 8px; align-items: flex-start; position: relative; }
-.ai-msg.user { flex-direction: row-reverse; }
+/* 消息行：无头像，内容列独占（原型 .ap-msg / .ap-msg-user） */
+.ai-msg { display: flex; align-items: flex-start; position: relative; }
+.ai-msg.user { justify-content: flex-end; }
 .ai-msg-col {
-  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -14,9 +13,25 @@
   color: var(--text);
   word-break: break-word;
 }
-.ai-msg.user .ai-msg-col { align-items: flex-end; }
+.ai-msg.assistant .ai-msg-col { max-width: 88%; }
+.ai-msg.user .ai-msg-col { max-width: 72%; }
 
-/* 元信息行：操作 / 引用来源 / token 消耗统一为一条轻量行 */
+/* AI 元信息行（原型 .who）：思考耗时 + 读取文件数 */
+.ai-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+.ai-who .dot {
+  width: 5px; height: 5px; border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+/* 元信息行：操作 / token 消耗统一为一条轻量行（引用来源已独立成行） */
 .ai-meta {
   display: flex;
   flex-wrap: wrap;
@@ -28,11 +43,9 @@
   color: var(--text-dim);
 }
 .ai-msg.user .ai-meta { justify-content: flex-end; }
+.ai-msg.user .ai-msg-actions { justify-content: flex-end; }
 .ai-msg-actions { display: flex; gap: 2px; opacity: 0; transition: opacity .15s; }
 .ai-msg:hover .ai-msg-actions { opacity: 1; }
-/* 引用来源组件融入元信息行：toggle 作为行内一项，展开的列表独占一行 */
-.ai-msg .ai-meta .rag-cites { display: contents; }
-.ai-msg .ai-meta .rag-cites-body { flex: 1 1 100%; }
 .ai-usage {
   margin-left: auto;
   font-size: 10px;
@@ -40,17 +53,19 @@
   opacity: .8;
   user-select: none;
 }
-/* 调用轨迹：默认收起的单行摘要，展开为紧凑表格（轮 / 首字 / 耗时 / 输入输出 / 工具） */
+/* 调用轨迹：原型 .ap-trace 单行卡片常显摘要，点击展开每轮明细 */
 .ai-trace {
-  margin-top: 4px;
+  margin-top: 10px;
   font-size: 10px;
   color: var(--text-dim);
 }
 .ai-trace > summary {
-  cursor: pointer;
-  opacity: .8;
-  user-select: none;
+  display: flex; align-items: center; gap: 7px;
+  padding: 7px 9px; border-radius: 8px;
+  background: var(--code-bg); border: 1px solid var(--border);
+  cursor: pointer; opacity: .8; user-select: none; list-style: none;
 }
+.ai-trace > summary::-webkit-details-marker { display: none; }
 .ai-trace > summary:hover { opacity: 1; }
 .ai-trace-table {
   margin-top: 4px;
@@ -78,12 +93,16 @@
   color: var(--text-dim);
 }
 .ai-summary > summary { cursor: pointer; user-select: none; }
+/* 摘要正文是 markdown（与消息共用 .ai-md 渲染层），这里只补容器间距；
+   不能保留 pre-wrap——块级标签之间会多出空行 */
 .ai-summary-body {
   margin-top: 6px;
-  white-space: pre-wrap;
-  line-height: 1.6;
+  font-size: 12px;
+  line-height: 1.65;
   color: var(--text);
 }
+.ai-summary-body > :first-child { margin-top: 0; }
+.ai-summary-body > :last-child { margin-bottom: 0; }
 /* 加载更早消息（长会话渲染窗口） */
 .ai-load-more {
   align-self: center;
@@ -116,28 +135,11 @@
 .ai-act:hover { color: var(--accent); background: var(--code-bg); }
 .ai-act svg { width: 12px; height: 12px; }
 
-/* 头像 */
-.ai-avatar {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: 600;
-}
-.ai-avatar.user { background: var(--accent); color: #fff; }
-.ai-avatar.assistant { background: linear-gradient(135deg, #6f5fd3, #4d8de0); color: #fff; }
-.ai-avatar.assistant svg { width: 13px; height: 13px; }
-
 /* user 气泡：右对齐色块；assistant 无气泡底色，正文直接铺在内容列 */
 .ai-bubble.user {
   max-width: 100%;
-  padding: 8px 12px;
-  border-radius: 12px;
-  border-top-right-radius: 4px;
+  padding: 10px 13px;
+  border-radius: 14px 14px 4px 14px;
   background: var(--accent);
   color: #fff;
   white-space: pre-wrap;

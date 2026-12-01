@@ -2,13 +2,14 @@
 // 左栏：会话 / 索引状态 / 消息目录并排展示，不覆盖消息区。
 // 会话数据与操作来自父级 provide 的 chat 实例（同一份状态），
 // 索引面板的数据加载与分组留在 AiChat（切 tab 时由父级触发刷新）。
-import { inject } from 'vue'
+import { computed, inject } from 'vue'
 import type { AIIndexStatus } from '../../api/ai'
 import { aiChatKey } from '../../composables/useAIChat'
 import { RAIL_TABS, type IndexGroup, type RailTab } from './rail'
 
-defineProps<{
+const props = defineProps<{
   tab: RailTab
+  theater: boolean
   activeToc: number
   indexData: AIIndexStatus | null
   indexLoading: boolean
@@ -27,6 +28,29 @@ const {
   sessions, sessionsLoading, dbSessionId, streamingSessions, visibleMessages,
   loadSessions, loadSession, removeSession, timeAgo,
 } = chat
+
+// 原型索引卡第三行「上次重建」：取文件级 indexedAt 的最近一次，不编造全量重建时间
+const lastRebuilt = computed(() => {
+  const times = (props.indexData?.items || []).map(it => it.indexedAt).filter(Boolean).sort()
+  return times.length ? timeAgo(times[times.length - 1]) : '—'
+})
+
+// 会话按日期分组（原型 .lbl "今天" / "更早"）
+const sessionGroups = computed(() => {
+  const now = new Date()
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const groups: { label: string; items: typeof sessions.value }[] = []
+  let todayItems: typeof sessions.value = []
+  let earlierItems: typeof sessions.value = []
+  for (const s of sessions.value) {
+    const t = new Date(s.updatedAt).getTime()
+    if (t >= today) todayItems.push(s)
+    else earlierItems.push(s)
+  }
+  if (todayItems.length) groups.push({ label: '今天', items: todayItems })
+  if (earlierItems.length) groups.push({ label: '更早', items: earlierItems })
+  return groups
+})
 
 function tocSummary(m: { role: string; content: string; toolCalls?: readonly unknown[] }): string {
   if (m.toolCalls?.length && !m.content) return `[工具调用 ×${m.toolCalls.length}]`
@@ -59,24 +83,37 @@ function tocSummary(m: { role: string; content: string; toolCalls?: readonly unk
         <div class="ai-sessions-list">
           <div v-if="sessionsLoading && !sessions.length" class="ai-sessions-empty">加载中…</div>
           <div v-else-if="!sessions.length" class="ai-sessions-empty">暂无历史会话</div>
-          <div
-            v-for="s in sessions"
-            :key="s.id"
-            class="ai-session-item"
-            :class="{ current: s.id === dbSessionId }"
-            :title="s.title"
-            @click="loadSession(s.id)"
-          >
-            <div class="ai-session-title">{{ s.title || '新对话' }}</div>
-            <div class="ai-session-meta">
-              <span>{{ timeAgo(s.updatedAt) }}</span>
-              <span v-if="s.id === dbSessionId" class="ai-session-current-tag">当前</span>
-              <span v-if="streamingSessions.has(s.id)" class="ai-session-generating"><i></i>生成中</span>
-              <button class="ai-session-del" title="删除会话" @click="removeSession(s.id, $event)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></svg>
-              </button>
+          <template v-for="g in sessionGroups" :key="g.label">
+            <div class="ai-sessions-lbl">{{ g.label }}</div>
+            <div
+              v-for="s in g.items"
+              :key="s.id"
+              class="ai-session-item"
+              :class="{ current: s.id === dbSessionId }"
+              :title="s.title"
+              @click="loadSession(s.id)"
+            >
+              <svg class="ai-session-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+              <div class="ai-session-info">
+                <div class="ai-session-title">{{ s.title || '新对话' }}</div>
+                <div class="ai-session-meta">
+                  <span>{{ timeAgo(s.updatedAt) }}</span>
+                  <span v-if="s.id === dbSessionId" class="ai-session-current-tag">当前</span>
+                  <span v-if="streamingSessions.has(s.id)" class="ai-session-generating"><i></i>生成中</span>
+                  <button class="ai-session-del" title="删除会话" @click="removeSession(s.id, $event)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></svg>
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
+          </template>
+        </div>
+        <!-- 剧场态：会话栏底部常驻索引摘要（原型 .ap-index） -->
+        <div v-if="theater && indexData" class="ai-index-card">
+          <div class="ai-index-card-title">索引状态</div>
+          <div class="ai-index-card-row"><span>已索引文件</span><b>{{ indexData.summary.files }}</b></div>
+          <div class="ai-index-card-row"><span>失败 / 跳过</span><b class="bad">{{ indexData.summary.errors }}</b></div>
+          <div class="ai-index-card-row"><span>上次重建</span><b>{{ lastRebuilt }}</b></div>
         </div>
       </template>
 
@@ -247,7 +284,6 @@ function tocSummary(m: { role: string; content: string; toolCalls?: readonly unk
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 2;
-  line-clamp: 2;
   -webkit-box-orient: vertical;
 }
 
@@ -337,7 +373,19 @@ function tocSummary(m: { role: string; content: string; toolCalls?: readonly unk
   font-size: 12px;
   margin-top: 24px;
 }
+/* 日期分组标签（原型 .lbl） */
+.ai-sessions-lbl {
+  font-size: 8px;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding: 6px 6px 4px;
+  flex: none;
+}
 .ai-session-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -347,6 +395,17 @@ function tocSummary(m: { role: string; content: string; toolCalls?: readonly unk
 }
 .ai-session-item:hover { border-color: var(--accent); }
 .ai-session-item.current { border-color: var(--accent); background: var(--active, #e4e6f1); }
+.ai-session-icon {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-dim);
+}
+.ai-session-info {
+  flex: 1;
+  min-width: 0;
+}
 .ai-session-title {
   font-size: 12px;
   color: var(--text);

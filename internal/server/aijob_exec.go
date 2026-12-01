@@ -20,8 +20,10 @@ import (
 type aiJobRunResult struct {
 	Output        string
 	PipelineRunID string
-	Steps         []pipeline.StepResult
-	DurationMs    int64
+	// RunRowID job_runs 行号（站内信 source_id 回指这条执行记录）
+	RunRowID   int64
+	Steps      []pipeline.StepResult
+	DurationMs int64
 	// Retryable 无写步骤才允许 job 级重试（重跑写操作可能重复副作用）。
 	Retryable bool
 }
@@ -29,7 +31,8 @@ type aiJobRunResult struct {
 // execAIJob 单次定时任务的执行入口。
 // 执行前先落一条 running 的 job_runs（带 pipeline_run_id），结束更新为终态：
 // 任务详情页在运行中就能看到这条记录并拉取 pipeline_runs 的逐步快照。
-func (s *Server) execAIJob(ctx context.Context, job db.AIJobWithOwner) (res aiJobRunResult, err error) {
+// trigger 为触发来源（cron / manual），只进审计，不参与执行逻辑。
+func (s *Server) execAIJob(ctx context.Context, job db.AIJobWithOwner, trigger string) (res aiJobRunResult, err error) {
 	start := time.Now()
 	runID := uuid.NewString()
 	var runRowID int64
@@ -37,6 +40,21 @@ func (s *Server) execAIJob(ctx context.Context, job db.AIJobWithOwner) (res aiJo
 		runRowID, _ = s.db.InsertAIJobRun(ctx, job.ID, db.AIJobRun{
 			Status: "running", TargetType: job.TargetType, PipelineRunID: runID,
 		})
+		res.RunRowID = runRowID
+	}
+	// 审计：每次尝试一条 start（重试会各留一条），finish 由 runAIJobOnce 在最终结果上写一次
+	if runRowID != 0 {
+		if trigger == "" {
+			trigger = "unknown"
+		}
+		detail, _ := json.Marshal(map[string]any{"job": job.Name, "pipelineRunId": runID, "runRowId": runRowID})
+		if aerr := s.db.InsertAuditLog(ctx, db.AuditLog{
+			OrgID: job.OrgID, UserID: job.UserID, Action: "job.run.start",
+			TargetType: "job", TargetID: fmt.Sprint(job.ID), Trigger: trigger,
+			Status: "running", Detail: string(detail),
+		}); aerr != nil {
+			slog.Warn("audit job run start failed", "job", job.ID, "err", aerr)
+		}
 	}
 	defer func() {
 		res.PipelineRunID = runID

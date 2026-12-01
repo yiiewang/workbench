@@ -5,6 +5,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -24,7 +25,7 @@ func (s *Server) triggerJob(ctx context.Context, t db.CronTriggerWithOwner) erro
 		return fmt.Errorf("job %d not found", t.TargetID)
 	}
 	if !job.IsGlobal {
-		return s.runAIJobOnce(ctx, *job)
+		return s.runAIJobOnce(ctx, *job, "cron")
 	}
 	// 全局公共任务：按有邮箱的用户逐个以本人身份执行，各自留痕与通知。
 	targets, err := s.db.ListUsersWithEmail(ctx)
@@ -36,7 +37,7 @@ func (s *Server) triggerJob(ctx context.Context, t db.CronTriggerWithOwner) erro
 		perUser := *job
 		perUser.UserID = u.UserID
 		perUser.OrgID = u.OrgID
-		if err := s.runAIJobOnce(ctx, perUser); err != nil && firstErr == nil {
+		if err := s.runAIJobOnce(ctx, perUser, "cron"); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
@@ -54,7 +55,7 @@ func (s *Server) RunJobNow(ctx context.Context, orgID, userID, jobID int64) erro
 		return err
 	}
 	if job != nil {
-		return s.runAIJobOnce(ctx, db.AIJobWithOwner{AIJob: *job, OrgID: orgID, UserID: userID})
+		return s.runAIJobOnce(ctx, db.AIJobWithOwner{AIJob: *job, OrgID: orgID, UserID: userID}, "manual")
 	}
 	// 全局公共任务（user_id IS NULL）GetAIJob 查不到：按调用者身份跑一次
 	anyJob, err := s.db.GetAIJobAny(ctx, jobID)
@@ -67,12 +68,15 @@ func (s *Server) RunJobNow(ctx context.Context, orgID, userID, jobID int64) erro
 	perUser := *anyJob
 	perUser.OrgID = orgID
 	perUser.UserID = userID
-	return s.runAIJobOnce(ctx, perUser)
+	return s.runAIJobOnce(ctx, perUser, "manual")
 }
 
-// runAIJobOnce 执行一次任务并投递结果邮件；返回执行错误供规则状态回写。
-func (s *Server) runAIJobOnce(ctx context.Context, job db.AIJobWithOwner) error {
-	res, err := s.execAIJob(ctx, job)
+// runAIJobOnce 执行一次任务并投递结果；返回执行错误供规则状态回写。
+// 投递策略（docs/08）：默认只写站内信 + 审计，不发邮件；邮件必须显式开启
+// （任务 notify.email=true，或流程内 tool/send_email 步骤自行发布通知事件）。
+func (s *Server) runAIJobOnce(ctx context.Context, job db.AIJobWithOwner, trigger string) error {
+	res, err := s.execAIJob(ctx, job, trigger)
+	attempts := 1
 	// 仅无写操作时按 job.Retry 重试；写操作重跑可能重复副作用。
 	for attempt := 1; err != nil && res.Retryable && attempt <= job.Retry; attempt++ {
 		select {
@@ -81,10 +85,27 @@ func (s *Server) runAIJobOnce(ctx context.Context, job db.AIJobWithOwner) error 
 			return ctx.Err()
 		}
 		slog.Warn("retry scheduled job", "job", job.ID, "attempt", attempt)
-		res, err = s.execAIJob(ctx, job)
+		res, err = s.execAIJob(ctx, job, trigger)
+		attempts++
 	}
 	subject, body := s.renderAIJobNotify(job, res, err)
-	if s.bus != nil {
+	// 站内信：默认渠道，主题用任务名（失败加前缀），正文与邮件同源
+	inboxSubject := job.Name
+	if err != nil {
+		inboxSubject = "失败 · " + job.Name
+	}
+	channels := "inbox"
+	if s.db != nil {
+		if _, ierr := s.db.InsertInboxMessage(context.Background(), db.InboxMessage{
+			OrgID: job.OrgID, UserID: job.UserID, Source: "job_run",
+			SourceID: fmt.Sprint(res.RunRowID), Subject: inboxSubject, Body: body,
+			Link: "/jobs?id=" + fmt.Sprint(job.ID),
+		}); ierr != nil {
+			slog.Warn("inbox write failed", "job", job.ID, "user", job.UserID, "err", ierr)
+		}
+	}
+	if jobEmailNotifyEnabled(job.Notify) && s.bus != nil {
+		channels = "inbox,email"
 		userName := ""
 		if s.db != nil {
 			if _, name, e := s.db.GetUserNames(context.Background(), job.OrgID, job.UserID); e == nil {
@@ -100,7 +121,44 @@ func (s *Server) runAIJobOnce(ctx context.Context, job db.AIJobWithOwner) error 
 			},
 		})
 	}
+	// 审计：一次执行一条 finish，记录最终状态与实际投递渠道
+	status := "ok"
+	if err != nil {
+		status = "error: " + err.Error()
+	}
+	finishDetail, _ := json.Marshal(map[string]any{
+		"job": job.Name, "pipelineRunId": res.PipelineRunID, "runRowId": res.RunRowID,
+		"attempts": attempts, "error": errMsgOf(err),
+	})
+	_ = s.db.InsertAuditLog(context.Background(), db.AuditLog{
+		OrgID: job.OrgID, UserID: job.UserID, Action: "job.run.finish",
+		TargetType: "job", TargetID: fmt.Sprint(job.ID), Trigger: trigger,
+		Status: status, DurationMs: res.DurationMs, Channels: channels, Detail: string(finishDetail),
+	})
 	return err
+}
+
+// errMsgOf 审计 detail 里的错误文本（无错误时为空串）
+func errMsgOf(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// jobEmailNotifyEnabled 任务是否显式开启邮件投递（notify_json 的 email 字段）。
+// 默认 false：执行结果只进站内信；未显式开启时任何路径都不发邮件。
+func jobEmailNotifyEnabled(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var cfg struct {
+		Email bool `json:"email"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return false
+	}
+	return cfg.Email
 }
 
 // renderAIJobNotify 按 target 类型组织邮件主题与正文。

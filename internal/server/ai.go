@@ -81,6 +81,8 @@ func (r *aiRunState) flush(s *Server, status, errMsg string) {
 	}); err != nil {
 		slog.Warn("ai run flush failed", "run", r.id, "err", err)
 	}
+	// 审计：终态（done/failed）一条，running 快照不记
+	s.auditRunFinish(r, status, errMsg)
 }
 
 // maybeFlush 流式期间按间隔落一次 running 快照，让刷新恢复能持续读到新文本。
@@ -1051,6 +1053,7 @@ func (s *Server) handleAIApproval(ctx iris.Context) {
 	}
 	slog.Info("ai approval resolved", "user", currentUserID(ctx), "id", req.ID,
 		"approved", req.Approved, "allowSession", req.AllowSession, "remembered", remembered)
+	s.auditApproval(ctx, req.ID, req.Approved, req.AllowSession, remembered)
 	writeOK(ctx, map[string]any{"status": "ok", "remembered": remembered})
 }
 

@@ -46,7 +46,7 @@ type aiTool struct {
 	// NeedApproval 写类工具标记：执行前需经用户确认（见 aiapproval.go），
 	// 审批不通过时模型收到的结果是拒绝说明，由模型向用户解释。
 	NeedApproval bool
-	// AlwaysConfirm 即使本会话已放行该工具也要逐次确认（删除类、外部 MCP 工具）：
+	// AlwaysConfirm 即使本会话已放行该工具也要逐次确认（删除类）：
 	// 一次「本会话内允许」不应覆盖破坏性或越出本系统范围的操作。
 	AlwaysConfirm bool
 	Exec          func(s *Server, ctx iris.Context, args map[string]any) any
@@ -119,7 +119,7 @@ var aiTools = []aiTool{
 	},
 	{
 		Name: "create_task",
-		Desc: "为当前用户创建一条 Todo 任务（状态为待办）；scheduled 为计划开始日，due 为截止日，均可省略",
+		Desc: "为当前用户创建一条 Todo 任务（状态为待办）；scheduled 为计划开始日，due 为截止日，均可省略。日期与时刻一律按系统提示中的当前时间换算为真实值，不要凭空猜测",
 		Params: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -138,19 +138,19 @@ var aiTools = []aiTool{
 				},
 				"scheduled": map[string]any{
 					"type":        "string",
-					"description": "计划开始日期 YYYY-MM-DD（默认与 due 相同）",
+					"description": "计划开始日期 YYYY-MM-DD（默认与 due 相同）；「明天/下周五」等相对表述按当前时间换算",
 				},
 				"due": map[string]any{
 					"type":        "string",
-					"description": "截止日期 YYYY-MM-DD（默认当天）",
+					"description": "截止日期 YYYY-MM-DD（默认当天）；「明天/下周五」等相对表述按当前时间换算",
 				},
 				"scheduledTime": map[string]any{
 					"type":        "string",
-					"description": "计划开始时刻 HH:mm，到点自动邮件提醒，可选",
+					"description": "计划开始时刻 HH:mm，到点自动邮件提醒。用户给出明确时刻（如「下午3点」「晚上8点前」）时必须换算为 24 小时制传入；未提及时刻时省略本字段，不要传 00:00",
 				},
 				"dueTime": map[string]any{
 					"type":        "string",
-					"description": "截止时刻 HH:mm，到点自动邮件提醒，可选",
+					"description": "截止时刻 HH:mm，到点自动邮件提醒。用户给出明确时刻（如「下午3点」「晚上8点前」）时必须换算为 24 小时制传入；未提及时刻时省略本字段，不要传 00:00",
 				},
 			},
 			"required": []string{"title"},
@@ -191,10 +191,10 @@ var aiTools = []aiTool{
 				"content":       map[string]any{"type": "string", "description": "新详细说明"},
 				"status":        map[string]any{"type": "string", "enum": []string{"todo", "progress", "done"}, "description": "新状态"},
 				"priority":      map[string]any{"type": "string", "enum": []string{"high", "medium", "low"}, "description": "新优先级"},
-				"scheduled":     map[string]any{"type": "string", "description": "新计划开始日期 YYYY-MM-DD"},
-				"due":           map[string]any{"type": "string", "description": "新截止日期 YYYY-MM-DD"},
-				"dueTime":       map[string]any{"type": "string", "description": "截止时刻 HH:mm，到点自动邮件提醒；传空串清除"},
-				"scheduledTime": map[string]any{"type": "string", "description": "计划开始时刻 HH:mm，到点自动邮件提醒；传空串清除"},
+				"scheduled":     map[string]any{"type": "string", "description": "新计划开始日期 YYYY-MM-DD；「明天/下周五」等相对表述按当前时间换算"},
+				"due":           map[string]any{"type": "string", "description": "新截止日期 YYYY-MM-DD；「明天/下周五」等相对表述按当前时间换算"},
+				"dueTime":       map[string]any{"type": "string", "description": "截止时刻 HH:mm，到点自动邮件提醒；用户给出明确时刻时换算为 24 小时制传入，未提及时刻省略本字段（勿默认 00:00）；传空串清除"},
+				"scheduledTime": map[string]any{"type": "string", "description": "计划开始时刻 HH:mm，到点自动邮件提醒；用户给出明确时刻时换算为 24 小时制传入，未提及时刻省略本字段（勿默认 00:00）；传空串清除"},
 				"progress":      map[string]any{"type": "integer", "description": "进度百分比 0-100"},
 			},
 			"required": []string{"taskId"},
@@ -317,6 +317,30 @@ var aiTools = []aiTool{
 		},
 		NeedApproval: true,
 		Exec:         execNotifyUser,
+	},
+	{
+		Name: "send_email",
+		Desc: "把正文以邮件发给当前用户（默认本人邮箱；发往其他地址需在静态预授权列出 email:<地址>）。定时任务默认不发邮件，只有在流程里显式加入本步骤并在静态预授权列出 send_email 时才会发送；执行前需要用户在界面上确认",
+		Params: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"subject": map[string]any{
+					"type":        "string",
+					"description": "邮件主题，必填",
+				},
+				"body": map[string]any{
+					"type":        "string",
+					"description": "邮件正文（纯文本 / Markdown），必填",
+				},
+				"to": map[string]any{
+					"type":        "string",
+					"description": "收件人；缺省为本人邮箱，其他地址需静态预授权 email:<地址>",
+				},
+			},
+			"required": []string{"subject", "body"},
+		},
+		NeedApproval: true,
+		Exec:         execSendEmail,
 	},
 	{
 		Name: "reindex_files",
@@ -504,13 +528,15 @@ func (s *Server) execAITool(ctx iris.Context, call aiToolCall) (result any) {
 	// 读类/检索类调用高频且无副作用，降为 Debug；写操作与编排保留 Info，
 	// 避免定时任务每轮检索刷屏（一次补跑可产生数十条）。
 	level := slog.LevelDebug
-	if tool.NeedApproval && !strings.HasPrefix(tool.Name, "mcp_") {
+	if tool.NeedApproval {
 		level = slog.LevelInfo
 	}
 	slog.Log(ctx, level, "ai tool call", "org", currentOrgID(ctx), "user", currentUserID(ctx),
 		"tool", tool.Name, "args", summarizeToolArgs(call.Function.Arguments))
 
+	start := time.Now()
 	result = tool.Exec(s, ctx, args)
+	s.auditToolCall(ctx, tool.Name, args, result, start)
 	if b, err := json.Marshal(result); err == nil && len(b) > aiToolMaxResult {
 		return map[string]any{
 			"error":     "tool result too large, please narrow the query",
@@ -974,11 +1000,103 @@ func execNotifyUser(s *Server, ctx iris.Context, args map[string]any) any {
 		},
 	})
 	slog.Info("ai tool publish user.notify", "user", currentUserID(ctx), "subject", subject)
+	// 站内信同步落库：通知不再依赖邮件渠道（docs/08：默认站内信，邮件显式）
+	if s.db != nil {
+		uid, oid := currentUserID(ctx), currentOrgID(ctx)
+		if _, ierr := s.db.InsertInboxMessage(context.Background(), db.InboxMessage{
+			OrgID: oid, UserID: uid, Source: "notify_user",
+			Subject: subject, Body: body, Link: "/todo",
+		}); ierr != nil {
+			slog.Warn("inbox write failed (notify_user)", "user", uid, "err", ierr)
+		}
+		_ = s.db.InsertAuditLog(context.Background(), db.AuditLog{
+			OrgID: oid, UserID: uid, Action: "notify.inbox",
+			TargetType: "user", TargetID: fmt.Sprint(uid), Status: "ok", Channels: "inbox",
+			Detail: `{"subject":` + strconv.Quote(subject) + `}`,
+		})
+	}
 	return map[string]any{
 		"ok":    true,
 		"topic": schedule.TopicUserNotify,
 		"note":  "事件已发布，投递异步进行（用户未配置邮箱时跳过）",
 	}
+}
+
+// send_email 显式发邮件工具：定时任务默认不发邮件（docs/08），
+// 只有在流程里写了 tool/send_email 并把 send_email 列入静态预授权才会走到这里。
+// 收件人默认本人邮箱；发往他人需在 allowWrite 里精确列出 email:<地址>（参数级预授权）。
+func execSendEmail(s *Server, ctx iris.Context, args map[string]any) any {
+	if s.bus == nil {
+		return map[string]any{"error": "event bus not available"}
+	}
+	subject, _ := args["subject"].(string)
+	body, _ := args["body"].(string)
+	subject = strings.TrimSpace(subject)
+	if subject == "" {
+		return map[string]any{"error": "subject is required"}
+	}
+	if len(body) > 64*1024 {
+		return map[string]any{"error": "body too large (max 64KB)"}
+	}
+	uid, oid := currentUserID(ctx), currentOrgID(ctx)
+	if s.db == nil {
+		return map[string]any{"error": "database not available"}
+	}
+	own, err := s.db.GetUserEmail(ctx, uid)
+	if err != nil {
+		return map[string]any{"error": "get user email failed: " + err.Error()}
+	}
+	var allowWrite []string
+	if v, ok := ctx.Values().Get("jobAllowWrite").([]string); ok {
+		allowWrite = v
+	}
+	to, _ := args["to"].(string)
+	to = strings.TrimSpace(to)
+	if own == "" && to == "" {
+		return map[string]any{"error": "当前用户未配置邮箱，无法发送邮件"}
+	}
+	if rerr := emailRecipientAllowed(to, own, allowWrite); rerr != nil {
+		return map[string]any{"error": rerr.Error()}
+	}
+	recipient := own
+	if to != "" {
+		recipient = to
+	}
+	s.bus.Publish(context.Background(), schedule.Event{
+		Topic: schedule.TopicUserNotify,
+		Payload: schedule.UserNotifyEvent{
+			UserID: uid, OrgID: oid, Subject: subject, Body: body,
+		},
+	})
+	detail, _ := json.Marshal(map[string]any{"subject": subject, "to": recipient})
+	_ = s.db.InsertAuditLog(context.Background(), db.AuditLog{
+		OrgID: oid, UserID: uid, Action: "notify.email",
+		TargetType: "user", TargetID: fmt.Sprint(uid), Status: "ok", Channels: "email",
+		Detail: string(detail),
+	})
+	slog.Info("ai tool send_email", "user", uid, "to", recipient, "subject", subject)
+	return map[string]any{"ok": true, "to": recipient, "note": "邮件已入队（SMTP 异步投递）"}
+}
+
+// emailRecipientAllowed 参数级收件人预授权：空地址或本人邮箱直接放行；
+// 其他地址必须在 allowWrite 中精确列出 email:<地址>（大小写不敏感）。
+func emailRecipientAllowed(to, own string, allowWrite []string) error {
+	to = strings.TrimSpace(to)
+	if to == "" || strings.EqualFold(to, own) {
+		return nil
+	}
+	if !strings.Contains(to, "@") {
+		return fmt.Errorf("invalid email address %q", to)
+	}
+	for _, w := range allowWrite {
+		w = strings.TrimSpace(w)
+		const prefix = "email:"
+		if len(w) > len(prefix) && strings.EqualFold(w[:len(prefix)], prefix) &&
+			strings.EqualFold(strings.TrimSpace(w[len(prefix):]), to) {
+			return nil
+		}
+	}
+	return fmt.Errorf("recipient %q not allowed: add email:%s to allowWrite", to, to)
 }
 
 // 索引重建工具：reindex_status 只读；reindex_files 为写类，经审批后才到达这里。

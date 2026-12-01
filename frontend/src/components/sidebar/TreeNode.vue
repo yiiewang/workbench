@@ -17,46 +17,33 @@ function isExpanded(itemPath: string): boolean {
   return treeStore.expanded.has(itemPath)
 }
 
-const ICONS: Record<string, string> = {
-  folder: `<svg viewBox="0 0 16 16"><path d="M1.5 3h4l1 1h7v9h-12V3z" fill="currentColor"/></svg>`,
-  folderOpen: `<svg viewBox="0 0 16 16"><path d="M1.5 3h4l1 1h7v2h-12V3z"/><path d="M1.5 6h12l-1 7h-10l-1-7z"/></svg>`,
-  html: `<svg viewBox="0 0 16 16"><path d="M2 1h12l-1 13-5 2-5-2L2 1z" fill="currentColor"/><text x="4.5" y="11" font-size="6" fill="#fff" font-weight="bold">&lt;/&gt;</text></svg>`,
-  css:  `<svg viewBox="0 0 16 16"><rect x="2" y="1" width="12" height="14" rx="1" fill="currentColor"/><text x="4" y="12" font-size="7" fill="#fff" font-weight="bold">#</text></svg>`,
-  js:   `<svg viewBox="0 0 16 16"><rect x="2" y="1" width="12" height="14" rx="1" fill="currentColor"/><text x="3.5" y="11.5" font-size="5" fill="#fff" font-weight="bold">JS</text></svg>`,
-  ts:   `<svg viewBox="0 0 16 16"><rect x="2" y="1" width="12" height="14" rx="1" fill="currentColor"/><text x="3.5" y="11.5" font-size="5" fill="#fff" font-weight="bold">TS</text></svg>`,
-  json: `<svg viewBox="0 0 16 16"><rect x="2" y="1" width="12" height="14" rx="1" fill="currentColor"/><text x="3.5" y="11.5" font-size="5" fill="#fff" font-weight="bold">{}</text></svg>`,
-  md:   `<svg viewBox="0 0 16 16"><rect x="2" y="1" width="12" height="14" rx="1" fill="currentColor"/><text x="3.5" y="11" font-size="6" fill="#fff" font-weight="bold">M</text></svg>`,
-  py:   `<svg viewBox="0 0 16 16"><rect x="2" y="1" width="12" height="14" rx="1" fill="currentColor"/><text x="3.5" y="11.5" font-size="5" fill="#fff" font-weight="bold">PY</text></svg>`,
-  go:   `<svg viewBox="0 0 16 16"><rect x="2" y="1" width="12" height="14" rx="1" fill="currentColor"/><text x="3.5" y="11.5" font-size="5" fill="#fff" font-weight="bold">Go</text></svg>`,
-  yaml: `<svg viewBox="0 0 16 16"><rect x="2" y="1" width="12" height="14" rx="1" fill="currentColor"/><text x="3" y="11" font-size="5" fill="#fff" font-weight="bold">YML</text></svg>`,
-  image:`<svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="1" fill="currentColor"/><circle cx="6" cy="6" r="1.5" fill="#fff"/><path d="M2 11l3-3 2 2 3-4 4 5H2z" fill="#fff"/></svg>`,
-  pdf:  `<svg viewBox="0 0 16 16"><rect x="2" y="1" width="12" height="14" rx="1" fill="currentColor"/><text x="3.5" y="11.5" font-size="5" fill="#fff" font-weight="bold">PDF</text></svg>`,
-  zip:  `<svg viewBox="0 0 16 16"><rect x="2" y="1" width="12" height="14" rx="1" fill="currentColor"/><path d="M7 4h2v2H7zM7 7h2v2H7z" fill="#fff"/></svg>`,
-  video:`<svg viewBox="0 0 16 16"><rect x="2" y="1" width="12" height="14" rx="1" fill="currentColor"/><polygon points="7,5 11,8 7,11" fill="#fff"/></svg>`,
-  audio:`<svg viewBox="0 0 16 16"><rect x="2" y="1" width="12" height="14" rx="1" fill="currentColor"/><circle cx="8" cy="8" r="3" fill="#fff"/></svg>`,
-  sh:   `<svg viewBox="0 0 16 16"><rect x="2" y="1" width="12" height="14" rx="1" fill="currentColor"/><text x="3.5" y="11" font-size="6" fill="#fff" font-weight="bold">$</text></svg>`,
-  db:   `<svg viewBox="0 0 16 16"><ellipse cx="8" cy="3" rx="5" ry="2" fill="currentColor"/><path d="M3 3v4c0 1.1 2.2 2 5 2s5-.9 5-2V3" fill="none" stroke="currentColor" stroke-width="1"/><path d="M3 7v4c0 1.1 2.2 2 5 2s5-.9 5-2V7" fill="none" stroke="currentColor" stroke-width="1"/></svg>`,
-  _file: `<svg viewBox="0 0 16 16"><path d="M3 1h6l5 5v9H3V1z" fill="none" stroke="currentColor" stroke-width="1"/><path d="M9 1v5h5" fill="none" stroke="currentColor" stroke-width="1"/></svg>`,
-  _lock: `<svg viewBox="0 0 16 16"><rect x="2" y="1" width="12" height="14" rx="1" fill="currentColor"/><path d="M6 6V4a2 2 0 114 0v2" fill="none" stroke="#fff" stroke-width="1.2"/><circle cx="8" cy="9" r="1.5" fill="#fff"/></svg>`,
-}
-
-const EXT_SVG_KEYS = new Set(['html','htm','css','js','ts','json','md','markdown','py','go','yml','yaml','sh','bash','zsh','png','jpg','jpeg','gif','svg','webp','ico','pdf','zip','tar','gz','tgz','rar','7z','bz2','xz','mp4','mov','avi','mkv','mp3','wav','flac','db','sqlite'])
-
 function getExt(name: string) { return ((name || '').split('.').pop() || '').toLowerCase() }
 
-// 符号链接徽章：accent 圆底 + 白色外链箭头，叠加在图标右下角。
-// 尺寸/定位/颜色全部内联：全局 .tree-icon svg{16px} 与 .dir svg path{颜色覆盖} 会被内联样式压过。
-const LINK_BADGE = `<svg viewBox="0 0 16 16" style="width:8px;height:8px;position:absolute;right:-3px;bottom:-2px;"><circle cx="8" cy="8" r="8" style="fill:var(--accent,#007acc)"/><path d="M5 11l6-6M7 4.8h4.6v4.6" style="stroke:#fff;stroke-width:2.2;fill:none;stroke-linecap:round;stroke-linejoin:round"/></svg>`
-
-function fileIcon(ext: string, name: string): string {
-  if (EXT_SVG_KEYS.has(ext)) return (ICONS[ext] || ICONS._file)
-  if (name.startsWith('.')) return ICONS._lock
-  return ICONS._file
+// 文件类型徽标（原型 .ftype）：短标签 + 配色，替代原来的整块 SVG 图标
+const EXT_BADGE: Record<string, string> = {
+  go: 'GO', md: 'MD', markdown: 'MD', yml: 'YML', yaml: 'YML', json: 'JSON', toml: 'CFG',
+  ts: 'TS', tsx: 'TS', js: 'JS', jsx: 'JS', py: 'PY', sh: 'SH', bash: 'SH',
+  css: 'CSS', html: 'HTML', htm: 'HTML', sql: 'SQL',
+  png: 'IMG', jpg: 'IMG', jpeg: 'IMG', gif: 'IMG', svg: 'IMG', webp: 'IMG', ico: 'IMG',
+  pdf: 'PDF', zip: 'ZIP', '7z': 'ZIP', rar: 'ZIP', gz: 'ZIP', tar: 'ZIP', tgz: 'ZIP',
+  mp4: 'VID', mov: 'VID', mkv: 'VID', avi: 'VID', webm: 'VID',
+  mp3: 'AUD', wav: 'AUD', flac: 'AUD', db: 'DB', sqlite: 'DB',
 }
 
-function iconHtml(item: TreeItem): string {
-  if (item.isDir) return isExpanded(childPath(item.name)) ? ICONS.folderOpen : ICONS.folder
-  return fileIcon(getExt(item.name), item.name)
+function badge(name: string): string {
+  const ext = getExt(name)
+  if (EXT_BADGE[ext]) return EXT_BADGE[ext]
+  if (name.startsWith('.')) return 'DOT'
+  return (ext || 'FILE').slice(0, 3).toUpperCase()
+}
+
+function ftypeClass(name: string): string {
+  const ext = getExt(name)
+  if (ext === 'go') return 'ft-go'
+  if (['md', 'markdown'].includes(ext)) return 'ft-md'
+  if (['yml', 'yaml', 'json', 'toml'].includes(ext)) return 'ft-yml'
+  if (['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'mp4', 'mov', 'mkv', 'avi', 'webm', 'mp3', 'wav', 'flac'].includes(ext)) return 'ft-img'
+  return 'ft-other'
 }
 
 function childPath(name: string): string {
@@ -97,23 +84,28 @@ function onContextmenu(path: string, item: TreeItem, e: MouseEvent) {
     <div
       class="tree-row"
       :class="{ active: treeStore.activePath.value === childPath(item.name) }"
-      :style="{ paddingLeft: `${depth * 16}px` }"
+      :style="{ paddingLeft: `${8 + depth * 14}px` }"
       @click="item.isDir ? onDirClick(childPath(item.name)) : onFileClick(childPath(item.name), item)"
       @contextmenu.prevent="onContextmenu(childPath(item.name), item, $event)"
     >
       <span
         v-if="item.isDir"
-        class="tree-icon expand"
+        class="tw"
         :class="{ open: isExpanded(childPath(item.name)) }"
         v-html="treeStore.loading.has(childPath(item.name)) ? spHtml : expIcon"
       ></span>
-      <span v-else class="tree-icon"></span>
-      <span
-        class="tree-icon"
-        :class="[item.isDir ? 'dir' : 'file', { link: item.isLink }]"
-        v-html="item.isLink ? iconHtml(item) + LINK_BADGE : iconHtml(item)"
-      ></span>
-      <span class="tree-name" :title="item.isLink ? `${item.name} (symlink)` : item.name">{{ item.name }}</span>
+      <span v-else class="tw"></span>
+      <span class="ftype" :class="item.isDir ? 'ft-dir' : ftypeClass(item.name)">
+        <svg
+          v-if="item.isDir"
+          class="ft-folder"
+          viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"
+        ><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <template v-else>{{ badge(item.name) }}</template>
+      </span>
+      <span class="nm" :title="item.isLink ? `${item.name} (symlink)` : item.name">{{ item.name }}</span>
+      <span v-if="item.isLink" class="ft-link" title="符号链接">↗</span>
+      <span v-if="treeStore.activePath.value === childPath(item.name)" class="dot-live"></span>
     </div>
 
     <div v-if="item.isDir && isExpanded(childPath(item.name))" class="tree-children open">
@@ -123,7 +115,3 @@ function onContextmenu(path: string, item: TreeItem, e: MouseEvent) {
   </template>
 </template>
 
-<style scoped>
-/* 符号链接徽章（LINK_BADGE SVG）绝对定位的基准 */
-.tree-icon { position: relative; }
-</style>

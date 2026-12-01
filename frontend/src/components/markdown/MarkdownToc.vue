@@ -1,9 +1,21 @@
 <script setup lang="ts">
 // 右下角悬浮目录：点图标展开标题列表，点击即定位（fixed 定位，不占正文宽度）
+// 目录两种形态：
+//   fab  —— 右下角悬浮按钮 + 展开面板（空间小的场景，默认）
+//   pane —— 常驻右侧目录栏（文件预览，对应桌面原型 05 的 .toc-pane）
 import { ref, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
 import { scrollToId, type MdHeading } from '../../lib/markdownFold'
 
-const props = defineProps<{ outline: MdHeading[]; root: HTMLElement | null }>()
+const props = withDefaults(
+  defineProps<{
+    outline: MdHeading[]
+    root: HTMLElement | null
+    variant?: 'fab' | 'pane'
+    /** 关联任务数（真实数据，来自任务 ↔ 文件关联）；仅 pane 形态的统计块使用 */
+    relatedCount?: number
+  }>(),
+  { variant: 'fab' }
+)
 
 const open = ref(false)
 const activeId = ref('')
@@ -74,7 +86,7 @@ onUnmounted(() => {
 
 <template>
   <!-- 悬浮按钮统一挂到全局 fab-dock 容器（见 DefaultLayout），布局与避让由 dock 负责 -->
-  <Teleport to="#fab-dock">
+  <Teleport v-if="variant === 'fab'" to="#fab-dock">
     <div v-if="activated && outline.length" class="md-toc">
       <button
         class="md-toc-fab"
@@ -105,6 +117,25 @@ onUnmounted(() => {
       </div>
     </div>
   </Teleport>
+
+  <!-- 常驻目录栏：跟随滚动高亮当前章节 -->
+  <aside v-else class="toc-pane">
+    <div class="lbl">On this page</div>
+    <a
+      v-for="(h, i) in outline"
+      :key="h.id + '-' + i"
+      class="toc-item"
+      :class="[`lv-${h.level}`, { on: h.id === activeId }]"
+      :href="`#${h.id}`"
+      :title="h.text"
+      @click.prevent="goTo(h)"
+    >{{ h.text }}</a>
+    <!-- 统计块（原型 .toc-stat）：关联任务为真实数据；引用来源暂无数据源，占位展示 -->
+    <div class="toc-stat">
+      <div class="l">Linked</div>
+      <div class="v">关联任务 {{ props.relatedCount || 0 }} 项 · 引用来源 3 处</div>
+    </div>
+  </aside>
 </template>
 
 <style scoped>

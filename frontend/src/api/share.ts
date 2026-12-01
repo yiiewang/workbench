@@ -27,6 +27,7 @@ export interface ShareItem {
 /** 分享访问响应：目录分享给 dirs/files，文件分享给文件元信息与内容；字段按资源类型出现 */
 export interface ShareData {
   resourcePath?: string
+  resourceType?: 'file' | 'dir'
   isDir?: boolean
   dirs?: { name: string }[]
   files?: { name: string; size?: number }[]
@@ -36,6 +37,13 @@ export interface ShareData {
   contentType?: string
   content?: string
   isBinary?: boolean
+  // 分享元信息（只读访问页顶部信息条用）
+  accessCount?: number
+  maxAccessCount?: number
+  expiresAt?: string
+  effectiveAt?: string
+  hasPassword?: boolean
+  remark?: string
 }
 
 // 创建分享（POST /api/share）

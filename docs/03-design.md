@@ -296,7 +296,8 @@ Scheduler（整分钟 ticker，Vixie cron bitset 匹配）
          （同分钟不重跑；超过 1 分钟的长任务租约未过期不会被重复触发）
        → handlers[target_type]（15min 独立 runCtx，状态回写用独立 ctx）
             job               → triggerJob：读 jobs → ResolveTarget/Validate
-                                → runPipeline → MarkAIJobRunDetail → user.notify
+                                → runPipeline → job_runs + 站内信 + 审计
+                                →（仅 notify.email=true 时）user.notify
        → MarkCronTriggerRun(ok / "error: ...", nowKey)（同时清租约）
 
 EventBus.Publish → 每 handler 独立 goroutine（panic recover）
@@ -306,7 +307,11 @@ EventBus.Publish → 每 handler 独立 goroutine（panic recover）
   → GetUserEmail（空跳过）→ SMTP STARTTLS → multipart/alternative（text + html）
 ```
 
+结果投递策略（`docs/08`）：任务执行结束默认只写 `inbox_messages`(source=`job_run`) + `audit_logs`（`job.run.start` / `job.run.finish`），不发布 `user.notify`；邮件必须显式——任务 `notify_json.email=true`，或 Definition 里含 `tool/send_email` 步骤（该步自行发布 `user.notify`）。`send_email` 收件人默认本人邮箱，其他地址需在 `allow_write` 列出 `email:<地址>`（`execPipelineTool` 把 allowWrite 放进工具上下文，`emailRecipientAllowed` 校验）。
+
 `KnownTopics`：`task.due`、`task.reminder`、`user.notify`（仅 `user.notify` 允许 AI 发布）。全局公共任务（`user_id IS NULL`）的 job 规则用 `org_id=0 / user_id=0` 标记，`triggerJob` 内按 `ListUsersWithEmail` 展开为每用户独立执行与投递；规则行的 `last_run_at` 记录本次触发。`cron_triggers_runner` 不走事件总线：只按 `target_type` 调装配层 `TriggerHandler`，未注册类型或非法 cron 记 `error: ...` 状态并跳过，不影响其他规则。
+
+**全平台审计**：`auditHTTPMiddleware` 在全局中间件链里（压缩/访问日志/安全头之后、路由之前），鉴权后记录所有 `POST/PUT/PATCH/DELETE`；GET 只记 `export` 类，审计自身的查询、站内信已读、`/api/ai/chat`、`/api/ai/approval` 不重复记。分类由路径首段映射，`detail` 只放路由模板/方法/状态/耗时/JSON 顶层字段名，IP 只存网段；AI 侧 `handleAIChat` 记 `ai.chat`、`aiRunState.flush` 终态记 `ai.run.finish`、`execAITool` 记 `tool.<name>`、`handleAIApproval` 记 `ai.approval`。保留 180 天：启动清理一次 + 每日 04:30（`schedule.NewAuditRetentionJob`）。
 
 ### 5.9 声明式编排与定时触发
 
@@ -396,7 +401,7 @@ triggerJob（定时任务：读 jobs.target_json 里的内联 Definition，
 
 000020 是 SQLite 无 `DROP COLUMN` 时的标准重建写法；其 `.down.sql` 建回 `pipeline_templates_legacy`，按 `target_type='pipeline_template'` 从 `schedule_triggers` 取最近一条反向回填调度列。`000018`–`000026` 的历史脚本保留不动以维持新建库迁移链，`000027` 在运行时删表；其 `.down.sql` 只重建空表，模板数据不可恢复。
 
-### 6.2 现行表清单（23 项，含虚拟表与框架表）
+### 6.2 现行表清单（25 项，含虚拟表与框架表）
 
 | 组 | 表 | 关键列 / 约束 |
 |---|---|---|
@@ -406,6 +411,8 @@ triggerJob（定时任务：读 jobs.target_json 里的内联 Definition，
 | **后台运行** | `ai_runs` | `id TEXT PK`、org/user、`qa_id`/`session_id`、`status running/done/failed`、`events JSON`、`result`、`err_msg`、时间戳；索引 `(org_id,user_id,started_at DESC)` |
 | **编排运行** | `pipeline_runs` | `id TEXT PK`、org/user、`name`、`definition JSON`、`status`、`steps JSON`、`err_msg`、时间戳；同款 owner 索引；Definition 由任务 `target_json` 内联提供 |
 | **通用触发规则** | `schedule_triggers` | `id`、org/user、`target_type`（当前仅 `job`）、`target_id`、`cron_expr`、`enabled`、`last_run_at`/`last_status`、`lease_until`、时间戳；索引含 owner、enabled 与 `(target_type,target_id)` |
+| **站内信** | `inbox_messages` | `id`、org/user、`source`（`job_run`/`notify_user`/`system`）、`source_id`、`subject`、`body`(Markdown)、`link`、`read_at`、`created_at`；索引 `(user_id,id DESC)` 与 `(user_id,read_at)`；写入后按用户裁剪到最近 200 条 |
+| **审计** | `audit_logs` | 只追加：`ts`、org/user、`category`（auth/user/file/task/share/ai/job/system）、`action`（`job.run.*` / `tool.<name>` / `ai.approval` / `http.<m> <route>`）、`target_type`/`target_id`、`trigger`（http/ai/cron/manual）、`status`、`duration_ms`、`channels`、`ip`（脱敏网段）、`detail` JSON（≤4KB，不含请求体原文）；索引 `(target_type,target_id,id DESC)`、`(org_id,user_id,id DESC)`、`(org_id,category,id DESC)`；保留 180 天 |
 | RAG | `file_index_state`、`file_chunks`、`rag_meta`、`file_chunk_fts`、`file_chunk_vec` | `file_chunks.chunk_index=-1` 为摘要卡；FTS5 `tokenize=trigram`，`rowid = file_chunks.id`；vec0 的 `owner = "orgID:userID"` 为分区键，**运行时由 `EnsureVecIndex` 创建，不在迁移脚本中** |
 | 框架 | `schema_migrations` | golang-migrate 维护 |
 
@@ -420,6 +427,8 @@ orgs ─< user_orgs >─ users ─< tasks / ai_sessions / jobs / shares
 user_orgs ─< user_org_feature
 jobs ─< job_runs
 jobs ─< schedule_triggers（target_type='job' + target_id；逻辑关联，无外键）
+users ─< inbox_messages（org_id + user_id 隔离；source_id 回指 job_runs / pipeline_run）
+orgs ─< audit_logs（org_id + user_id 隔离，只追加，无更新/删除接口）
 RAG 五表 ← 按 (org_id,user_id) 分区，vec0 用 owner PARTITION KEY
 ```
 

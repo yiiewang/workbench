@@ -55,7 +55,7 @@ function onContentClick(e: MouseEvent) {
     <button class="m-back-btn" title="返回" @click="router.back()">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
     </button>
-    <div class="m-page-title" :title="filePath">{{ fileName }}</div>
+    <div class="m-page-title sm" :title="filePath">{{ fileName }}</div>
   </header>
 
   <div class="mv-body" @click="onContentClick">
@@ -72,5 +72,7 @@ function onContentClick(e: MouseEvent) {
   flex: 1;
   min-height: 0;
   overflow: hidden; /* FileViewer 内部自行滚动 */
+  /* 长文/代码预览需要稳定底色，否则极光背景透上来会影响阅读 */
+  background: rgba(243, 244, 247, .92);
 }
 </style>

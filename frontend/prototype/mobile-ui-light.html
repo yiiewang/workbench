@@ -1,0 +1,752 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Workbench 移动端原型 · Aurora Glass Light</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  :root {
+    /* 底层 */
+    --l0: #f3f4f7;
+    --l1: #ffffff;                     /* 卡片：列表 / 内容块 */
+    --l2: #ffffff;                     /* 强调卡：概览 / 摘要 */
+    --l3: #ffffff;                     /* 悬浮层：输入框 / 导航 / 抽屉 */
+    --line: rgba(22, 25, 34, .10);
+    --line-soft: rgba(22, 25, 34, .06);
+    --text: #16181f;
+    --dim: rgba(22, 25, 34, .66);
+    --mute: rgba(22, 25, 34, .46);
+    --v: #5c7597;
+    --c: #4f7f78;
+    --p: #8a6a74;
+    --grad: linear-gradient(135deg, #55708f, #4f7f78);
+    --sh1: 0 2px 10px rgba(22, 25, 34, .07);
+    --sh2: 0 14px 36px rgba(22, 25, 34, .14);
+    --glow: 0 0 28px rgba(92, 117, 151, .12);
+  }
+  body {
+    background:
+      radial-gradient(900px 520px at 12% -8%, rgba(140, 160, 190, .22), transparent 62%),
+      radial-gradient(760px 500px at 88% 8%, rgba(130, 165, 158, .14), transparent 60%),
+      var(--l0);
+    color: var(--text);
+    font-family: -apple-system, "SF Pro Text", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+    padding: 52px 56px 64px;
+    min-height: 100vh;
+  }
+  .canvas-head { max-width: 1600px; margin: 0 auto 34px; }
+  .canvas-head h1 { font-size: 22px; letter-spacing: .2px; }
+  .canvas-head h1 span { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .canvas-head p { margin-top: 8px; font-size: 13px; color: var(--dim); }
+  .legend { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; font-size: 11px; color: var(--dim); }
+  .lg { padding: 5px 11px; border-radius: 10px; background: var(--l1); border: 1px solid var(--line-soft); }
+  .lg.hi { background: var(--l2); border-color: var(--line); box-shadow: var(--sh1); }
+  .lg.fl { background: #ffffff; border-color: var(--line); box-shadow: var(--sh2); }
+  .board { display: flex; gap: 44px; flex-wrap: wrap; align-items: flex-start; }
+
+  .phone-wrap figcaption {
+    font-size: 11px; letter-spacing: .14em; text-transform: uppercase;
+    color: var(--mute); margin-bottom: 12px; padding-left: 6px;
+  }
+  .phone-wrap figcaption b { color: var(--text); font-weight: 700; margin-right: 6px; }
+
+  .phone {
+    position: relative; width: 390px; height: 844px; border-radius: 46px; overflow: hidden;
+    background: var(--l0);
+    box-shadow: 0 30px 70px rgba(22, 25, 34, .18), 0 0 0 1px rgba(22, 25, 34, .08);
+  }
+  .island { position: absolute; top: 13px; left: 50%; transform: translateX(-50%); width: 100px; height: 27px; border-radius: 16px; background: #000; z-index: 6; }
+  .aurora { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+  .aurora i { position: absolute; display: block; border-radius: 50%; filter: blur(64px); }
+  .aurora i:nth-child(1) { width: 360px; height: 360px; top: -100px; left: -100px; background: #aebfd8; opacity: .42; }
+  .aurora i:nth-child(2) { width: 320px; height: 320px; bottom: 30px; right: -120px; background: #a7c4bf; opacity: .30; }
+  .aurora i:nth-child(3), .aurora i:nth-child(4) { display: none; }
+
+  .screen { position: relative; z-index: 1; height: 100%; display: flex; flex-direction: column; }
+  .statusbar { height: 48px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 26px; font-size: 13px; font-weight: 600; }
+  .sb-icons { display: flex; align-items: center; gap: 5px; }
+  .bars { display: flex; align-items: flex-end; gap: 2px; }
+  .bars i { width: 3px; border-radius: 1px; background: var(--text); display: block; }
+  .bars i:nth-child(1) { height: 4px; } .bars i:nth-child(2) { height: 6px; }
+  .bars i:nth-child(3) { height: 8px; } .bars i:nth-child(4) { height: 10px; }
+  .batt { width: 22px; height: 11px; border: 1px solid rgba(22, 25, 34, .45); border-radius: 3px; position: relative; }
+  .batt::before { content: ""; position: absolute; inset: 2px; width: 70%; border-radius: 1px; background: var(--text); }
+  .batt::after { content: ""; position: absolute; right: -3px; top: 3px; width: 2px; height: 5px; border-radius: 0 1px 1px 0; background: rgba(22, 25, 34, .45); }
+
+  .content { flex: 1; min-height: 0; overflow: hidden; padding: 4px 18px 0; display: flex; flex-direction: column; }
+  .scroll { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 14px; padding-bottom: 10px; }
+
+  /* 层级 1：卡片 */
+  .card { background: var(--l1); border: 1px solid var(--line-soft); border-radius: 20px; }
+  .card.hi { background: var(--l2); border-color: var(--line); box-shadow: var(--sh1); }
+  /* 层级 2：悬浮层（导航 / 输入 / 抽屉） */
+  .float { background: rgba(255, 255, 255, .84); border: 1px solid var(--line); -webkit-backdrop-filter: blur(26px) saturate(150%); backdrop-filter: blur(26px) saturate(150%); box-shadow: var(--sh2); }
+
+  /* 区块标题：小标签 + 计数，拉开信息层级 */
+  .sec { display: flex; align-items: center; gap: 8px; margin: 4px 2px -4px; }
+  .sec .t { font-size: 12px; font-weight: 700; letter-spacing: .06em; color: var(--dim); text-transform: uppercase; }
+  .sec .n { font-size: 10px; color: var(--mute); border: 1px solid var(--line); border-radius: 8px; padding: 0 6px; }
+  .sec .more { margin-left: auto; font-size: 11px; color: var(--mute); }
+
+  .pill { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 11px; font-size: 10.5px; color: var(--dim); border: 1px solid var(--line); background: rgba(22, 25, 34, .03); white-space: nowrap; }
+  .pill.cool { color: #3f6486; border-color: rgba(92, 117, 151, .30); background: rgba(92, 117, 151, .09); }
+  .pill.hot { color: #7d5560; border-color: rgba(138, 106, 116, .28); background: rgba(138, 106, 116, .09); }
+  .pill.warm { color: #75603f; border-color: rgba(150, 124, 86, .28); background: rgba(150, 124, 86, .09); }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: #6d7f99; }
+
+  /* 顶栏 */
+  .head { display: flex; align-items: center; gap: 10px; padding: 6px 2px 12px; flex: none; }
+  .head .back { width: 32px; height: 32px; border-radius: 11px; display: flex; align-items: center; justify-content: center; color: var(--accent, #4f6785); background: var(--l1); border: 1px solid var(--line-soft); flex: none; }
+  .head .title { font-size: 19px; font-weight: 700; letter-spacing: .2px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .head .title.sm { font-size: 15px; }
+  .icon-btn { width: 34px; height: 34px; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: var(--l1); border: 1px solid var(--line-soft); color: var(--dim); flex: none; }
+
+  /* 底部导航 */
+  .tabbar { flex: none; margin: 0 14px 12px; height: 66px; border-radius: 24px; display: flex; align-items: center; justify-content: space-around; padding: 0 4px; background: rgba(255, 255, 255, .88); border: 1px solid rgba(22, 25, 34, .08); -webkit-backdrop-filter: blur(26px) saturate(150%); backdrop-filter: blur(26px) saturate(150%); box-shadow: 0 10px 30px rgba(22, 25, 34, .12), inset 0 1px 0 rgba(255, 255, 255, .9); }
+  .tab { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 9.5px; color: rgba(22, 25, 34, .52); }
+  .tab .ic { width: 21px; height: 21px; }
+  .tab.on { color: var(--text); }
+  
+  .tab-ai { flex: none; width: 56px; height: 56px; margin-top: -24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; background: #1b1f28; border: 1px solid rgba(22, 25, 34, .10); box-shadow: 0 10px 24px rgba(22, 25, 34, .22), 0 0 0 5px rgba(255, 255, 255, .92); }
+  .tab-ai svg { width: 26px; height: 26px; }
+  .tab-ai.on { background: #12151b; box-shadow: 0 10px 24px rgba(22, 25, 34, .28), 0 0 0 5px rgba(255, 255, 255, .92), inset 0 0 0 2px rgba(127, 168, 164, .60); }
+
+  /* 通用列表行 */
+  .rows { padding: 2px 0; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 11px 14px; }
+  .row + .row { border-top: 1px solid var(--line-soft); }
+  .tile { width: 32px; height: 32px; border-radius: 10px; flex: none; display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 700; letter-spacing: .3px; }
+  .tile.v { background: rgba(92, 117, 151, .12); color: #4f6785; }
+  .tile.c { background: rgba(79, 127, 120, .12); color: #3f6b64; }
+  .tile.p { background: rgba(22, 25, 34, .05); color: #5d6473; }
+  .tile.y { background: rgba(22, 25, 34, .05); color: #5d6473; }
+  .row .meta { flex: 1; min-width: 0; }
+  .row .nm { font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .sub { font-size: 10.5px; color: var(--mute); margin-top: 3px; }
+  .arrow { width: 14px; height: 14px; color: var(--mute); flex: none; }
+
+  /* ===== 01 首页 ===== */
+  .greet { display: flex; align-items: center; gap: 12px; padding: 2px 2px 16px; flex: none; }
+  .ava { width: 46px; height: 46px; border-radius: 16px; flex: none; display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 700; background: linear-gradient(150deg, #5d6a80, #39424f); box-shadow: 0 6px 16px rgba(22, 25, 34, .22), inset 0 1px 0 rgba(255, 255, 255, .16); }
+  .greet .hi { font-size: 17px; font-weight: 600; }
+  .greet .org { font-size: 11.5px; color: var(--dim); margin-top: 3px; }
+  .bell { margin-left: auto; width: 36px; height: 36px; border-radius: 12px; position: relative; display: flex; align-items: center; justify-content: center; background: var(--l1); border: 1px solid var(--line-soft); color: var(--dim); flex: none; }
+  .bell i { position: absolute; top: 8px; right: 9px; width: 6px; height: 6px; border-radius: 50%; background: #ad6579; }
+
+  .hero { position: relative; overflow: hidden; padding: 17px 18px 16px; border-radius: 24px; background: linear-gradient(160deg, rgba(120, 140, 175, .20), #ffffff 64%); border: 1px solid rgba(22, 25, 34, .07); box-shadow: 0 18px 40px rgba(22, 25, 34, .08); flex: none; }
+  .hero .tag { display: inline-flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--dim); }
+  .hero h2 { font-size: 21px; font-weight: 700; margin: 11px 0 6px; letter-spacing: .2px; }
+  .hero p { font-size: 11.5px; color: var(--dim); line-height: 1.55; max-width: 240px; }
+  .cta { display: inline-flex; align-items: center; gap: 6px; margin-top: 14px; height: 34px; padding: 0 15px; border-radius: 17px; font-size: 12px; font-weight: 700; color: #fff; background: #1b1f28; box-shadow: 0 8px 20px rgba(22, 25, 34, .18); }
+  .orb { position: absolute; right: 16px; bottom: 14px; width: 62px; height: 62px; border-radius: 50%; background: radial-gradient(circle at 34% 30%, #ffffff, #d3dae5 52%, #93a1b6); box-shadow: 0 10px 26px rgba(22, 25, 34, .18); opacity: 1; }
+
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .cell { padding: 13px; border-radius: 18px; background: var(--l1); border: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 9px; }
+  .cell.wide { grid-column: span 2; flex-direction: row; align-items: center; gap: 12px; }
+  .cell .t { font-size: 13px; font-weight: 600; }
+  .cell .s { font-size: 10.5px; color: var(--mute); margin-top: 3px; }
+  .cell .tile { width: 32px; height: 32px; border-radius: 11px; }
+
+  /* ===== 02 文件 ===== */
+  .search { display: flex; align-items: center; gap: 9px; height: 38px; padding: 0 13px; border-radius: 14px; background: var(--l1); border: 1px solid var(--line-soft); color: var(--mute); font-size: 12px; flex: none; }
+  .crumbs { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--mute); flex: none; }
+  .crumbs b { color: var(--dim); font-weight: 500; }
+  .dir-head { display: flex; align-items: center; gap: 6px; padding: 9px 14px 5px; font-size: 10.5px; letter-spacing: .08em; color: var(--mute); text-transform: uppercase; }
+
+  /* ===== 03 预览 ===== */
+  .doc { flex: 1; min-height: 0; border-radius: 20px; background: #ffffff; border: 1px solid var(--line-soft); padding: 16px 16px 20px; overflow: hidden; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .70); }
+  .doc h1 { font-size: 18px; line-height: 1.45; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line-soft); }
+  .doc h3 { font-size: 14px; margin: 14px 0 6px; }
+  .doc p { font-size: 12px; line-height: 1.75; color: var(--dim); margin-bottom: 10px; }
+  .doc blockquote { border-left: 3px solid rgba(92, 117, 151, .70); background: rgba(92, 117, 151, .06); border-radius: 0 10px 10px 0; padding: 8px 12px; font-size: 11.5px; color: var(--dim); margin-bottom: 10px; }
+  .doc .code { background: #f6f7fa; border: 1px solid var(--line-soft); border-radius: 10px; padding: 10px 12px; font-family: ui-monospace, Menlo, monospace; font-size: 10.5px; line-height: 1.7; color: #2b3040; }
+  .doc .code .k { color: #6f53a0; } .doc .code .s { color: #3f7a56; } .doc .code .c { color: #868da0; }
+  .doc .table { border: 1px solid var(--line-soft); border-radius: 10px; overflow: hidden; font-size: 11px; }
+  .doc .trow { display: flex; border-bottom: 1px solid var(--line-soft); }
+  .doc .trow:last-child { border-bottom: none; }
+  .doc .trow.head { background: rgba(22, 25, 34, .04); font-weight: 600; }
+  .doc .tc { flex: 1; padding: 6px 10px; }
+
+  /* ===== 04 AI ===== */
+  .summary { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 14px; background: var(--l2); border: 1px solid var(--line); font-size: 10.5px; color: var(--dim); flex: none; }
+  .msg-user { align-self: flex-end; max-width: 80%; padding: 10px 14px; border-radius: 18px 18px 6px 18px; font-size: 12.5px; line-height: 1.55; color: #16181f; background: #e4e9f0; box-shadow: none; }
+  .msg-ai { border-radius: 18px; background: var(--l1); border: 1px solid var(--line-soft); padding: 12px 14px; box-shadow: var(--sh1); }
+  .msg-ai .hd { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--mute); margin-bottom: 8px; }
+  .msg-ai p { font-size: 12.5px; line-height: 1.65; color: rgba(22, 25, 34, .88); margin-bottom: 8px; }
+  .msg-ai p:last-child { margin-bottom: 0; }
+  .msg-ai b { color: var(--text); }
+  .tool { border: 1px solid var(--line-soft); border-radius: 12px; padding: 8px 10px; margin-bottom: 8px; background: #f6f7fa; }
+  .tool-hd { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--dim); }
+  .tool-hd .ok { color: #3f7a56; }
+  .tool-body { margin-top: 6px; font-size: 10.5px; color: var(--mute); font-family: ui-monospace, Menlo, monospace; }
+  .code-inline { background: #f6f7fa; border: 1px solid var(--line-soft); border-radius: 10px; padding: 9px 11px; font-family: ui-monospace, Menlo, monospace; font-size: 10.5px; line-height: 1.7; color: #2b3040; overflow: hidden; }
+  .meta-row { display: flex; align-items: center; gap: 6px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line-soft); font-size: 10px; color: var(--mute); }
+  .meta-row .grow { margin-left: auto; }
+
+  .composer { flex: none; margin: 0 -18px; padding: 10px 30px 26px; background: linear-gradient(to top, rgba(243, 244, 247, .97) 58%, rgba(243, 244, 247, 0)); }
+  .comp { border-radius: 22px; padding: 10px 12px; background: rgba(255, 255, 255, .92); border: 1px solid var(--line); box-shadow: 0 12px 30px rgba(22, 25, 34, .10); -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px); }
+  .chips { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+  .comp-row { display: flex; align-items: flex-end; gap: 10px; }
+  .comp-row .ph { flex: 1; font-size: 12.5px; color: var(--mute); padding: 8px 0 6px; }
+  .send { width: 36px; height: 36px; border-radius: 50%; flex: none; color: #fff; display: flex; align-items: center; justify-content: center; background: #1b1f28; }
+
+  /* ===== 05 抽屉 ===== */
+  .mask { position: absolute; inset: 0; background: rgba(22, 25, 34, .30); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); z-index: 7; }
+  .drawer { position: absolute; left: 0; top: 0; bottom: 0; width: 300px; z-index: 8; display: flex; flex-direction: column; padding: 52px 0 16px; background: #f7f8fa; border-right: 1px solid var(--line); box-shadow: 16px 0 40px rgba(22, 25, 34, .16); }
+  .drawer .d-head { display: flex; align-items: center; gap: 8px; padding: 0 16px 12px; font-size: 13px; font-weight: 700; }
+  .drawer .d-head .acts { margin-left: auto; display: flex; gap: 6px; color: var(--mute); }
+  .sess { margin: 0 12px 8px; padding: 10px 12px; border-radius: 14px; background: var(--l1); border: 1px solid var(--line-soft); }
+  .sess.on { border-color: rgba(92, 117, 151, .40); background: rgba(92, 117, 151, .08); }
+  .sess .st { font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sess .sm { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 10px; color: var(--mute); }
+
+  /* ===== 06 待办 ===== */
+  .sum { display: flex; align-items: center; gap: 16px; padding: 15px; border-radius: 22px; background: var(--l2); border: 1px solid var(--line); box-shadow: var(--sh1); flex: none; }
+  .ring { width: 82px; height: 82px; flex: none; position: relative; }
+  .ring svg { transform: rotate(-90deg); }
+  .ring .num { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .ring .num b { font-size: 19px; font-weight: 700; }
+  .ring .num span { font-size: 9px; color: var(--mute); }
+  .sum-meta { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+  .sum-line { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--dim); }
+  .sum-line i { width: 7px; height: 7px; border-radius: 50%; }
+  .sum-line b { margin-left: auto; font-size: 12.5px; }
+  .seg { display: flex; gap: 4px; padding: 4px; border-radius: 14px; background: rgba(22, 25, 34, .04); border: 1px solid transparent; flex: none; }
+  .seg span { flex: 1; text-align: center; font-size: 11px; padding: 7px 0; border-radius: 10px; color: var(--mute); }
+  .seg span.on { color: var(--text); background: #ffffff; box-shadow: 0 1px 4px rgba(22, 25, 34, .14); }
+  .task { display: flex; gap: 11px; padding: 12px 14px; align-items: flex-start; border-radius: 16px; background: var(--l1); border: 1px solid var(--line-soft); }
+  .task .bar { width: 3px; border-radius: 2px; align-self: stretch; flex: none; }
+  .task .meta { flex: 1; min-width: 0; }
+  .task .nm { font-size: 12.5px; font-weight: 500; line-height: 1.45; }
+  .task .sub { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 10.5px; color: var(--mute); }
+  .av { width: 16px; height: 16px; border-radius: 50%; font-size: 8px; font-weight: 700; color: #16181f; display: flex; align-items: center; justify-content: center; background: linear-gradient(140deg, #dfe4ec, #b9c6c3); }
+  .check { width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(22, 25, 34, .20); flex: none; margin-top: 1px; }
+  .check.on { background: var(--grad); border-color: transparent; }
+
+  /* ===== 07 弹层 ===== */
+  .sheet-mask { position: absolute; inset: 0; background: rgba(22, 25, 34, .32); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); z-index: 7; }
+  .sheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 8; max-height: calc(100% - 92px); border-radius: 26px 26px 0 0; background: #ffffff; border: 1px solid var(--line); border-bottom: none; box-shadow: 0 -14px 40px rgba(22, 25, 34, .18); display: flex; flex-direction: column; }
+  .handle { width: 38px; height: 4px; border-radius: 2px; background: rgba(22, 25, 34, .18); margin: 10px auto 2px; }
+  .sheet-head { display: flex; align-items: flex-start; gap: 10px; padding: 8px 16px 12px; border-bottom: 1px solid var(--line-soft); }
+  .sheet-head .h { flex: 1; font-size: 15px; font-weight: 700; line-height: 1.45; }
+  .sheet-body { flex: 1; min-height: 0; overflow: hidden; padding: 14px 16px 28px; display: flex; flex-direction: column; gap: 12px; }
+  .stat3 { display: flex; gap: 8px; }
+  .stat3 span { flex: 1; text-align: center; font-size: 12px; padding: 8px 0; border-radius: 12px; border: 1px solid var(--line); background: var(--l1); color: var(--dim); }
+  .stat3 span.on-prog { border-color: rgba(150, 124, 86, .45); color: #75603f; background: rgba(150, 124, 86, .10); }
+  .md-box { font-size: 12px; line-height: 1.75; color: var(--dim); }
+  .md-box .li { display: flex; gap: 8px; margin-bottom: 6px; }
+  .md-box .box { width: 13px; height: 13px; border-radius: 4px; border: 1px solid rgba(22, 25, 34, .26); flex: none; margin-top: 3px; }
+  .md-box b { color: var(--text); }
+  .kv { border: 1px solid var(--line-soft); border-radius: 14px; padding: 2px 12px; background: var(--l1); }
+  .kv .r { display: flex; justify-content: space-between; padding: 7px 0; font-size: 12px; color: var(--mute); border-bottom: 1px solid var(--line-soft); }
+  .kv .r:last-child { border-bottom: none; }
+  .kv .r b { color: var(--text); font-weight: 500; }
+
+  /* ===== 08 我的 ===== */
+  .profile { position: relative; overflow: hidden; padding: 18px; border-radius: 24px; background: linear-gradient(150deg, rgba(120, 140, 175, .20), #ffffff 62%); border: 1px solid rgba(22, 25, 34, .07); box-shadow: 0 10px 30px rgba(22, 25, 34, .08); flex: none; }
+  .p-row { display: flex; align-items: center; gap: 12px; }
+  .p-ava { width: 52px; height: 52px; border-radius: 18px; flex: none; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 700; color: #16181f; background: radial-gradient(circle at 30% 25%, #ffffff, #dde3ec 55%, #b3bfd0); }
+  .p-name { font-size: 17px; font-weight: 700; }
+  .p-org { font-size: 11px; color: var(--dim); margin: 4px 0 7px; }
+  .stats { display: flex; gap: 8px; margin-top: 10px; }
+  .stat { flex: 1; padding: 9px 10px; border-radius: 14px; background: rgba(255, 255, 255, .70); border: 1px solid rgba(22, 25, 34, .05); }
+  .stat b { display: block; font-size: 15px; }
+  .stat span { font-size: 9.5px; color: var(--mute); }
+  .set-row { display: flex; align-items: center; gap: 12px; padding: 11px 14px; }
+  .set-row + .set-row { border-top: 1px solid var(--line-soft); }
+  .set-row .tx { flex: 1; font-size: 12.5px; }
+  .set-row .tx small { display: block; font-size: 10.5px; color: var(--mute); margin-top: 3px; }
+  .set-row .val { font-size: 11px; color: var(--mute); }
+  .logout { margin-top: 2px; height: 42px; border-radius: 16px; display: flex; align-items: center; justify-content: center; font-size: 12.5px; color: #8a4f5f; border: 1px solid rgba(138, 106, 116, .34); background: rgba(138, 106, 116, .10); flex: none; }
+  .inline-edit { display: flex; align-items: center; gap: 8px; padding: 0 14px 13px; }
+  .inline-edit .box { flex: 1; min-width: 0; height: 38px; border-radius: 12px; border: 1px solid rgba(92, 117, 151, .35); background: #ffffff; display: flex; align-items: center; padding: 0 12px; font-size: 12.5px; color: var(--dim); }
+  .inline-edit .btns { display: flex; gap: 6px; }
+  .btn-s { font-size: 11.5px; padding: 6px 14px; border-radius: 10px; border: 1px solid var(--line); background: #ffffff; color: var(--dim); }
+  .btn-s.pri { background: #1b1f28; color: #ffffff; border-color: transparent; }
+
+  /* ===== 09 分享 ===== */
+  .notice { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 14px; background: rgba(79, 127, 120, .07); border: 1px solid rgba(79, 127, 120, .22); font-size: 10.5px; color: #3f6b64; flex: none; }
+  .pw { display: flex; flex-direction: column; gap: 10px; padding: 18px; border-radius: 20px; background: var(--l1); border: 1px solid var(--line-soft); }
+  .pw input { height: 38px; border-radius: 12px; border: 1px solid rgba(22, 25, 34, .12); background: #ffffff; color: var(--dim); font-size: 12.5px; padding: 0 12px; }
+
+  /* ===== 10 登录 ===== */
+  .login-wrap { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 0 26px 60px; gap: 0; }
+  .logo { width: 54px; height: 54px; border-radius: 18px; background: linear-gradient(150deg, #333b47, #1b1f28); box-shadow: 0 12px 26px rgba(22, 25, 34, .22); display: flex; align-items: center; justify-content: center; margin-bottom: 18px; }
+  .login-wrap h1 { font-size: 22px; font-weight: 700; letter-spacing: .3px; }
+  .login-wrap .sub { font-size: 12px; color: var(--mute); margin: 8px 0 26px; }
+  .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+  .field label { font-size: 11px; color: var(--mute); }
+  .field .in { height: 46px; border-radius: 14px; border: 1px solid var(--line); background: #ffffff; display: flex; align-items: center; padding: 0 14px; font-size: 13px; color: var(--dim); }
+  .field .in.on { border-color: rgba(92, 117, 151, .55); box-shadow: 0 0 0 3px rgba(92, 117, 151, .12); }
+  .login-btn { height: 46px; border-radius: 14px; background: #1b1f28; color: #ffffff; font-size: 14px; font-weight: 600; display: flex; align-items: center; justify-content: center; margin-top: 6px; box-shadow: 0 12px 26px rgba(22, 25, 34, .20); }
+  .login-foot { margin-top: 16px; text-align: center; font-size: 11px; color: var(--mute); }
+
+  .solo { padding: 20px; }
+  .solo .board { gap: 24px; }
+</style>
+</head>
+<body>
+<div class="canvas-head">
+  <h1>Workbench 移动端 · <span>Aurora Glass Light</span></h1>
+  <p>按现有功能补全：首页 / 文件 / 预览 / AI（含会话抽屉）/ 待办（含详情弹层）/ 我的（含邮箱编辑）/ 分享 / 登录。层次分四级，信息按「背景 → 卡片 → 悬浮层 → 弹层」递进。</p>
+  <div class="legend">
+    <span class="lg">L0 背景 · 极光</span>
+    <span class="lg">L1 卡片 · 列表 / 内容块</span>
+    <span class="lg hi">L2 强调卡 · 概览 / 摘要</span>
+    <span class="lg fl">L3 悬浮层 · 输入 / 导航 / 抽屉</span>
+  </div>
+</div>
+
+<div class="board">
+
+  <!-- 01 首页 -->
+  <figure class="phone-wrap">
+    <figcaption><b>01</b>首页</figcaption>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="aurora"><i></i><i></i><i></i><i></i></div>
+      <div class="screen">
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="content">
+          <div class="greet">
+            <div class="ava">Y</div>
+            <div><div class="hi">晚上好，Yiie</div><div class="org">蓝鲸科技 · 研发中心</div></div>
+            <div class="bell"><i></i><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg></div>
+          </div>
+          <div class="scroll">
+            <div class="hero">
+              <span class="tag"><span class="dot" style="background:#4f7f78"></span>AI 助手 · gpt-4o 在线</span>
+              <h2>让 AI 读你的代码</h2>
+              <p>对话、@ 引用文件、定时任务</p>
+              <span class="cta">开始对话 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+              <div class="orb"></div>
+            </div>
+            <div class="sec"><span class="t">快捷入口</span><span class="n">3</span></div>
+            <div class="grid">
+              <div class="cell"><span class="tile c"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span><div><div class="t">文件</div><div class="s">128 个文件</div></div></div>
+              <div class="cell"><span class="tile v"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span><div><div class="t">待办</div><div class="s">3 项进行中</div></div></div>
+              <div class="cell wide"><span class="tile y"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></span><div><div class="t">AI 定时任务</div><div class="s">下次 15:10 · A股收盘总结</div></div><svg class="arrow" style="margin-left:auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+            </div>
+            <div class="sec"><span class="t">最近文件</span><span class="more">全部 128 →</span></div>
+            <div class="card rows">
+              <div class="row"><span class="tile c">GO</span><div class="meta"><div class="nm">internal/pipeline/runner.go</div><div class="sub">2 分钟前 · 12.4 KB</div></div><svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+              <div class="row"><span class="tile v">MD</span><div class="meta"><div class="nm">docs/03-design.md</div><div class="sub">1 小时前 · 8.1 KB</div></div><svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+              <div class="row"><span class="tile y">YML</span><div class="meta"><div class="nm">config.yaml</div><div class="sub">昨天 · 1.2 KB</div></div><svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+            </div>
+          </div>
+        </div>
+        <nav class="tabbar">
+          <span class="tab on"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>首页</span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>文件</span>
+          <span class="tab-ai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg></span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>待办</span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>我的</span>
+        </nav>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 02 文件 -->
+  <figure class="phone-wrap">
+    <figcaption><b>02</b>文件</figcaption>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="aurora"><i></i><i></i><i></i><i></i></div>
+      <div class="screen">
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="content">
+          <div class="head">
+            <div class="back"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></div>
+            <div class="title">文件</div>
+            <div class="icon-btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></div>
+          </div>
+          <div class="crumbs">workbench <span>/</span> <b>internal</b> <span>/</span> <b>pipeline</b></div>
+          <div class="scroll" style="margin-top:10px">
+            <div class="card">
+              <div class="dir-head">目录 · 2</div>
+              <div class="row"><span class="tile p"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><div class="meta"><div class="nm">runner</div><div class="sub">12 个文件</div></div><span class="pill cool">运行中</span><svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+              <div class="row"><span class="tile p"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><div class="meta"><div class="nm">steps</div><div class="sub">5 个文件</div></div><svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+            </div>
+            <div class="card">
+              <div class="dir-head">文件 · 4</div>
+              <div class="row"><span class="tile c">GO</span><div class="meta"><div class="nm">runner.go</div><div class="sub">10.2 KB · 3 分钟前</div></div><svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+              <div class="row"><span class="tile c">GO</span><div class="meta"><div class="nm">runner_test.go</div><div class="sub">14.1 KB · 2 天前</div></div><svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+              <div class="row"><span class="tile v">MD</span><div class="meta"><div class="nm">README.md</div><div class="sub">2.4 KB · 上周</div></div><svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+              <div class="row"><span class="tile y">YML</span><div class="meta"><div class="nm">config.yaml</div><div class="sub">1.2 KB · 上周</div></div><svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+            </div>
+          </div>
+        </div>
+        <nav class="tabbar">
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>首页</span>
+          <span class="tab on"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>文件</span>
+          <span class="tab-ai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg></span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>待办</span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>我的</span>
+        </nav>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 03 文件预览 -->
+  <figure class="phone-wrap">
+    <figcaption><b>03</b>文件预览</figcaption>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="aurora"><i></i><i></i><i></i><i></i></div>
+      <div class="screen">
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="content">
+          <div class="head">
+            <div class="back"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></div>
+            <div class="title sm">integration_test_guide.md</div>
+          </div>
+          <div class="doc">
+            <h1>长安链集成测试全生命周期流程与 Skill 能力覆盖指南</h1>
+            <p>本文档合并了两个文档的内容：</p>
+            <blockquote>集成测试全生命周期流程（步骤、对象流转、决策点）；Skill 能力覆盖矩阵与调整清单。</blockquote>
+            <h3>一、流程总览</h3>
+            <p>1.1 步骤流程图：</p>
+            <div class="code"><span class="c"># flowchart</span><br>A[需求输入] --&gt; B[Step 1: 生成集成用例]<br>B --&gt; B1{多模型挑战检查}<br>B1 --&gt;|通过| C[Step 2: 输出设计文档]</div>
+            <h3>二、覆盖矩阵</h3>
+            <div class="table">
+              <div class="trow head"><div class="tc">阶段</div><div class="tc">覆盖</div><div class="tc">缺口</div></div>
+              <div class="trow"><div class="tc">Step 1</div><div class="tc">92%</div><div class="tc">多模型</div></div>
+              <div class="trow"><div class="tc">Step 2</div><div class="tc">78%</div><div class="tc">评审</div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 04 AI -->
+  <figure class="phone-wrap">
+    <figcaption><b>04</b>AI 对话</figcaption>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="aurora"><i></i><i></i><i></i><i></i></div>
+      <div class="screen">
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="content">
+          <div class="head">
+            <div class="title">AI 助手</div>
+            <span class="pill cool"><span class="dot" style="background:#6d7f99"></span>gpt-4o</span>
+            <div class="icon-btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+            <div class="icon-btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></div>
+          </div>
+          <div class="summary"><span class="dot"></span>上下文摘要 · 已替代 12 条旧消息<svg class="arrow" style="margin-left:auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></div>
+          <div class="scroll" style="margin-top:12px;justify-content:flex-end">
+            <div class="msg-user">Runner 的步骤超时是写死的吗？想给某个 llm 步单独放宽。</div>
+            <div class="msg-ai">
+              <div class="hd"><span class="dot"></span>引用了 2 个文件</div>
+              <p>不是写死的：<b>Runner</b> 有 <b>LLMStepTimeout</b> 字段，默认 10min；普通步骤走 <b>StepTimeout</b>（5min）。按 kind 分派即可：</p>
+              <div class="code-inline"><span style="color:#6f53a0">func</span> (r *Runner) exec(ctx context.Context, s Step) {<br>&nbsp;&nbsp;to := r.StepTimeout<br>&nbsp;&nbsp;<span style="color:#6f53a0">if</span> s.Kind == <span style="color:#3f7a56">"llm"</span> { to = r.LLMStepTimeout }<br>}</div>
+              <div class="tool" style="margin-top:8px">
+                <div class="tool-hd"><span class="ok">✓</span>search_files · 命中 3 处 · 128ms</div>
+                <div class="tool-body">internal/pipeline/runner.go:88</div>
+              </div>
+              <div class="meta-row">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span class="grow">prompt 16K · completion 318</span>
+              </div>
+              <div style="margin-top:8px;font-size:10px;color:var(--mute)">▶ 调用轨迹 · 1 轮</div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="comp">
+              <div class="chips"><span class="pill">@ 引用文件</span><span class="pill cool">runner.go ×</span></div>
+              <div class="comp-row"><div class="ph">发送消息，输入 @ 引用文件</div><div class="send"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></div></div>
+            </div>
+          </div>
+        </div>
+        <nav class="tabbar">
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>首页</span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>文件</span>
+          <span class="tab-ai on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg></span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>待办</span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>我的</span>
+        </nav>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 05 AI 抽屉 -->
+  <figure class="phone-wrap">
+    <figcaption><b>05</b>AI 历史会话抽屉</figcaption>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="aurora"><i></i><i></i><i></i><i></i></div>
+      <div class="screen">
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="content">
+          <div class="head">
+            <div class="title">AI 助手</div>
+            <span class="pill cool">gpt-4o</span>
+            <div class="icon-btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+          </div>
+          <div class="scroll">
+            <div class="msg-user" style="opacity:.35">Runner 的步骤超时是写死的吗？</div>
+            <div class="msg-ai" style="opacity:.35"><div class="hd">引用了 2 个文件</div><p>不是写死的：Runner 有 LLMStepTimeout 字段…</p></div>
+          </div>
+        </div>
+        <nav class="tabbar">
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>首页</span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>文件</span>
+          <span class="tab-ai on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg></span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>待办</span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>我的</span>
+        </nav>
+        <div class="mask"></div>
+        <aside class="drawer">
+          <div class="d-head">历史会话
+            <span class="acts">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </span>
+          </div>
+          <div class="sess on"><div class="st">Runner 超时与编排日志</div><div class="sm"><span>2 分钟前</span><span class="pill cool" style="height:18px">当前</span></div></div>
+          <div class="sess"><div class="st">移动端软键盘适配排查</div><div class="sm"><span>昨天</span><span class="pill" style="height:18px;color:#3f6b64;border-color:rgba(79,127,120,.35)"><span class="dot" style="background:#4f7f78"></span>生成中</span></div></div>
+          <div class="sess"><div class="st">会话压缩策略讨论</div><div class="sm"><span>3 天前</span></div></div>
+          <div class="sess"><div class="st">A股收盘总结邮件排版</div><div class="sm"><span>上周</span></div></div>
+          <div class="sess"><div class="st">pipeline 输出格式收敛</div><div class="sm"><span>上周</span></div></div>
+        </aside>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 06 待办 -->
+  <figure class="phone-wrap">
+    <figcaption><b>06</b>待办</figcaption>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="aurora"><i></i><i></i><i></i><i></i></div>
+      <div class="screen">
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="content">
+          <div class="head">
+            <div class="title">待办任务</div>
+            <div class="icon-btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></div>
+          </div>
+          <div class="scroll">
+            <div class="sum">
+              <div class="ring">
+                <svg width="82" height="82" viewBox="0 0 82 82">
+                  <defs><linearGradient id="rg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#5c7597"/><stop offset="100%" stop-color="#4f7f78"/></linearGradient></defs>
+                  <circle cx="41" cy="41" r="33" fill="none" stroke="rgba(22,25,34,.10)" stroke-width="8"/>
+                  <circle cx="41" cy="41" r="33" fill="none" stroke="url(#rg1)" stroke-width="8" stroke-linecap="round" stroke-dasharray="207.3" stroke-dashoffset="66.3"/>
+                </svg>
+                <div class="num"><b>68%</b><span>已完成</span></div>
+              </div>
+              <div class="sum-meta">
+                <div class="sum-line"><i style="background:#a8774f"></i>进行中<b>3</b></div>
+                <div class="sum-line"><i style="background:#8f93a8"></i>待办<b>5</b></div>
+                <div class="sum-line"><i style="background:#4f7f78"></i>已完成<b>12</b></div>
+              </div>
+            </div>
+            <div class="seg"><span class="on">进行中 3</span><span>待办 5</span><span>已完成 12</span></div>
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <div class="task"><span class="check"></span><span class="bar" style="background:linear-gradient(#a8774f,#8a6a74)"></span><div class="meta"><div class="nm">补齐 Runner 的 LLM 步超时单测</div><div class="sub"><span class="av">Y</span>今天 18:00<span class="pill hot" style="height:18px">高</span></div></div></div>
+              <div class="task"><span class="check"></span><span class="bar" style="background:linear-gradient(#5c7597,#4f7f78)"></span><div class="meta"><div class="nm">移动端软键盘适配回归</div><div class="sub"><span class="av">L</span>明天<span class="pill warm" style="height:18px">中</span><span style="margin-left:auto">📎 2</span></div></div></div>
+              <div class="task"><span class="check on"></span><span class="bar" style="background:linear-gradient(#4f7f78,#5d8b7b)"></span><div class="meta"><div class="nm" style="text-decoration:line-through;color:var(--mute)">A股收盘总结邮件排版检查</div><div class="sub"><span class="av">W</span>周五<span class="pill" style="height:18px">中</span></div></div></div>
+              <div class="task"><span class="check"></span><span class="bar" style="background:linear-gradient(#5a5f74,#2f3444)"></span><div class="meta"><div class="nm">pipeline 输出格式规则收敛</div><div class="sub"><span class="av">Y</span>本周<span class="pill" style="height:18px">低</span></div></div></div>
+            </div>
+          </div>
+        </div>
+        <nav class="tabbar">
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>首页</span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>文件</span>
+          <span class="tab-ai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg></span>
+          <span class="tab on"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>待办</span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>我的</span>
+        </nav>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 07 待办详情弹层 -->
+  <figure class="phone-wrap">
+    <figcaption><b>07</b>待办详情（弹层）</figcaption>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="aurora"><i></i><i></i><i></i><i></i></div>
+      <div class="screen">
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="content">
+          <div class="head"><div class="title">待办任务</div><div class="icon-btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></div></div>
+          <div class="scroll">
+            <div class="sum" style="opacity:.4">
+              <div class="ring"><svg width="82" height="82" viewBox="0 0 82 82"><circle cx="41" cy="41" r="33" fill="none" stroke="rgba(22,25,34,.10)" stroke-width="8"/></svg><div class="num"><b>68%</b><span>已完成</span></div></div>
+              <div class="sum-meta"><div class="sum-line"><i style="background:#a8774f"></i>进行中<b>3</b></div><div class="sum-line"><i style="background:#8f93a8"></i>待办<b>5</b></div><div class="sum-line"><i style="background:#4f7f78"></i>已完成<b>12</b></div></div>
+            </div>
+            <div class="task" style="opacity:.4"><span class="check"></span><span class="bar" style="background:linear-gradient(#a8774f,#8a6a74)"></span><div class="meta"><div class="nm">补齐 Runner 的 LLM 步超时单测</div><div class="sub"><span class="av">Y</span>今天 18:00</div></div></div>
+          </div>
+        </div>
+        <nav class="tabbar" style="opacity:.4">
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>首页</span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>文件</span>
+          <span class="tab-ai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg></span>
+          <span class="tab on"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>待办</span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>我的</span>
+        </nav>
+        <div class="sheet-mask"></div>
+        <div class="sheet">
+          <div class="handle"></div>
+          <div class="sheet-head">
+            <div class="h">store-leveldb 分层污染解决方案：pinned key 从内置改为用户指定</div>
+            <div class="icon-btn" style="width:30px;height:30px;border-radius:10px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></div>
+          </div>
+          <div class="sheet-body">
+            <div class="stat3"><span>待办</span><span class="on-prog">进行中</span><span>已完成</span></div>
+            <div class="md-box">
+              <div class="li"><span class="box"></span><span>删除 pinKeys 方案，允许未定义规则 key 走兜底方案</span></div>
+              <div class="li"><span class="box"></span><span>验证兜底方案 default 的性能</span></div>
+              <div class="li"><span class="box"></span><span>支持用户自己注册策略，保证 store-leveldb 通用性</span></div>
+              <p style="margin-top:10px"><b>背景与目标</b></p>
+              <p>builtinPinnedKeys 硬编码 store 侧 9 个保存点 key，属于业务层语义泄漏到通用基础层。目标：集合由调用方通过配置指定。</p>
+            </div>
+            <div class="kv">
+              <div class="r"><span>优先级</span><b>高</b></div>
+              <div class="r"><span>计划</span><b>2026-11-27</b></div>
+              <div class="r"><span>截止</span><b>2026-11-30</b></div>
+            </div>
+            <div>
+              <div style="font-size:10.5px;color:var(--mute);margin-bottom:6px">关联文件</div>
+              <span class="pill cool">store-leveldb.go</span>
+              <span class="pill">pinned_test.go</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 08 我的 -->
+  <figure class="phone-wrap">
+    <figcaption><b>08</b>我的</figcaption>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="aurora"><i></i><i></i><i></i><i></i></div>
+      <div class="screen">
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="content">
+          <div class="scroll" style="padding-top:6px">
+            <div class="profile">
+              <div class="p-row">
+                <div class="p-ava">Y</div>
+                <div><div class="p-name">Yiie Wang</div><div class="p-org">蓝鲸科技 · 研发中心</div><span class="pill" style="background:rgba(255,255,255,.1)">管理员</span></div>
+              </div>
+              <div class="stats">
+                <div class="stat"><b>128</b><span>文件</span></div>
+                <div class="stat"><b>36</b><span>AI 会话</span></div>
+                <div class="stat"><b>20</b><span>任务</span></div>
+              </div>
+            </div>
+            <div class="sec"><span class="t">账户</span></div>
+            <div class="card">
+              <div class="set-row"><div class="tx">用户 ID<small>用于接口鉴权与日志</small></div><span class="val">1024</span></div>
+              <div class="set-row"><div class="tx">组织 ID<small>当前组织</small></div><span class="val">7</span></div>
+              <div class="set-row"><div class="tx">通知邮箱<small>任务到期提醒投递到此</small></div><span class="val">yiie@…</span></div>
+              <div class="inline-edit">
+                <div class="box">yiie@example.com</div>
+                <div class="btns"><span class="btn-s">取消</span><span class="btn-s pri">保存</span></div>
+              </div>
+            </div>
+            <div class="sec"><span class="t">组织</span><span class="n">2</span></div>
+            <div class="card">
+              <div class="set-row"><div class="tx">蓝鲸科技<small>研发中心 · 管理员</small></div><span class="val" style="color:#4f6785">✓</span></div>
+              <div class="set-row"><div class="tx">星海实验室<small>成员</small></div><span class="val">›</span></div>
+            </div>
+            <div class="logout">退出登录</div>
+          </div>
+        </div>
+        <nav class="tabbar">
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>首页</span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>文件</span>
+          <span class="tab-ai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg></span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>待办</span>
+          <span class="tab on"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>我的</span>
+        </nav>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 09 分享 -->
+  <figure class="phone-wrap">
+    <figcaption><b>09</b>分享访问（公开）</figcaption>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="aurora"><i></i><i></i><i></i><i></i></div>
+      <div class="screen">
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="content">
+          <div class="head">
+            <div class="back"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></div>
+            <div class="title sm">Yiie 分享的 docs</div>
+          </div>
+          <div class="notice"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>只读分享 · 有效至 2026-12-31</div>
+          <div class="scroll" style="margin-top:10px">
+            <div class="card">
+              <div class="dir-head">目录 · 1</div>
+              <div class="row"><span class="tile p"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><div class="meta"><div class="nm">images</div><div class="sub">8 个文件</div></div><svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+            </div>
+            <div class="card">
+              <div class="dir-head">文件 · 3</div>
+              <div class="row"><span class="tile v">MD</span><div class="meta"><div class="nm">03-design.md</div><div class="sub">8.1 KB</div></div><svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+              <div class="row"><span class="tile v">MD</span><div class="meta"><div class="nm">02-functional-guide.md</div><div class="sub">12.4 KB</div></div><svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+              <div class="row"><span class="tile c">PDF</span><div class="meta"><div class="nm">benchmark.pdf</div><div class="sub">2.1 MB</div></div><svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+            </div>
+            <div class="card" style="padding:14px">
+              <div style="font-size:10.5px;color:var(--mute);margin-bottom:8px">需要密码</div>
+              <div class="pw" style="padding:0;border:none;background:none">
+                <input value="••••••" readonly>
+                <div style="display:flex;gap:8px;justify-content:flex-end"><span class="btn-s pri">进入</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <nav class="tabbar">
+          <button class="tab" style="border:none;background:none;color:var(--dim)">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg>登录
+          </button>
+        </nav>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 10 登录 -->
+  <figure class="phone-wrap">
+    <figcaption><b>10</b>登录（移动端）</figcaption>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="aurora"><i></i><i></i><i></i><i></i></div>
+      <div class="screen">
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="login-wrap">
+          <div class="logo"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg></div>
+          <h1>Workbench</h1>
+          <div class="sub">登录后访问文件、AI 助手与任务</div>
+          <div class="field"><label>用户名</label><div class="in on">yiie</div></div>
+          <div class="field"><label>密码</label><div class="in">••••••••</div></div>
+          <div class="login-btn">登录</div>
+          <div class="login-foot">忘了密码请联系管理员</div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+</div>
+
+<script>
+  // 单帧查看：?solo=1  或 ?solo=3,4
+  const solo = new URLSearchParams(location.search).get('solo')
+  if (solo) {
+    const keep = solo.split(',').map(Number)
+    document.body.classList.add('solo')
+    document.querySelectorAll('.phone-wrap').forEach((el, i) => {
+      if (!keep.includes(i + 1)) el.remove()
+    })
+  }
+</script>
+</body>
+</html>

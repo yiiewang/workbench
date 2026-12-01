@@ -5,7 +5,7 @@ import { watch, onMounted, onActivated, onDeactivated } from 'vue'
 import {
     tasks, showModal, isCreating, editingTask, editingDateRange,
     viewingMember, orgMembers, syncStatus, lastSyncError,
-    activeTaskId, conflictCard,
+    activeTaskId, conflictCard, hiddenTags,
 } from '../stores/todoStore'
 import { authToken, currentUser, checkAuth } from '../stores/auth'
 import { registerTodoAppReset } from '../stores/identityReset'
@@ -101,11 +101,11 @@ export function setupTodoApp() {
     // ========== 三域模块 ==========
     // 先建看板（draggingTaskId 归它），日历复用该 ref 做拖放复位
     const board = createTodoBoard({
-        tasks, currentUser, viewingMember,
+        tasks, currentUser, viewingMember, hiddenTags,
         showToast, applyMutation,
     })
     const calendar = createTodoCalendar({
-        tasks, currentUser, viewingMember,
+        tasks, currentUser, viewingMember, hiddenTags,
         draggingTaskId: board.draggingTaskId,
         showToast, applyMutation,
     })

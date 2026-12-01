@@ -16,14 +16,23 @@ const props = withDefaults(defineProps<{
   maskClose?: boolean
   /** ESC 关闭（默认 true） */
   escClose?: boolean
+  /** 移动端底部抽屉形态（贴底、上圆角、自适应高度）；PC 端不受影响 */
+  sheet?: boolean
 }>(), {
   width: '400px',
   layer: 'modal',
   maskClose: true,
   escClose: true,
+  sheet: false,
 })
 
 const emit = defineEmits<{ close: [] }>()
+
+// 移动端（≤900px，与全局断点一致）：弹窗 Teleport 到 body，脱离了 .m-app 的深色令牌作用域，
+// 这里补上 aurora-theme 类，让弹窗内容与移动端外壳保持同一套配色。
+const isMobile = typeof window !== 'undefined'
+  && typeof window.matchMedia === 'function'
+  && window.matchMedia('(max-width: 900px)').matches
 
 // ---- ESC 层叠栈：只响应栈顶弹窗 ----
 const escId = Symbol('modal-esc')
@@ -52,7 +61,11 @@ function onMaskClick() {
 <template>
   <Teleport to="body">
     <!-- 复用全局 .modal-mask（style.css，层级 --z-modal）；top 层级单独提升 -->
-    <div class="modal-mask" :class="{ 'modal-mask-top': layer === 'top' }" @click.self="onMaskClick">
+    <div
+      class="modal-mask"
+      :class="{ 'modal-mask-top': layer === 'top', 'modal-sheet': sheet, 'aurora-theme': isMobile }"
+      @click.self="onMaskClick"
+    >
       <div class="modal-shell" :style="{ width, maxWidth: '92vw' }">
         <div v-if="title || $slots.header" class="modal-header">
           <slot name="header">{{ title }}</slot>
@@ -101,5 +114,19 @@ function onMaskClick() {
     border-radius: 0;
     border: none;
   }
+
+  /* 底部抽屉：贴底、上圆角、高度随内容（上限留出顶部状态栏空间） */
+  .modal-mask.modal-sheet { align-items: flex-end; }
+  .modal-mask.modal-sheet .modal-shell {
+    height: auto;
+    max-height: calc(100% - 92px);
+    border-radius: 26px 26px 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-bottom: none;
+    box-shadow: 0 -14px 40px rgba(22, 25, 34, .18);
+  }
+  .modal-mask.modal-sheet .modal-shell-body { padding: 0; }
 }
 </style>

@@ -12,7 +12,6 @@ const props = defineProps<{ message: ChatMessage; index: number }>()
 
 const chat = inject(aiChatKey)!
 const streaming = chat.streaming
-const userInitial = chat.userInitial
 
 const segments = computed(() => chat.messageSegments(props.message))
 const isLast = computed(() => props.index === chat.visibleMessages.value.length - 1)
@@ -25,6 +24,25 @@ const traceLastCtx = computed(() => {
   return rows.length ? rows[rows.length - 1].ctxParts : ''
 })
 const cited = computed(() => chat.hasCitedRefs(props.message))
+
+// .who 元信息行：思考耗时 + 读取文件数（原型 .ap-msg .who）
+const whoText = computed(() => {
+  const m = props.message
+  if (m.role !== 'assistant') return ''
+  const parts: string[] = ['AI']
+  // 思考耗时：取 trace 首轮首字延迟（最接近"思考时间"的指标）
+  const trace = m.trace || []
+  if (trace.length) {
+    const thinkMs = trace[0].ttftMs
+    if (thinkMs > 0) {
+      parts.push(thinkMs < 1000 ? `思考 ${thinkMs}ms` : `思考 ${(thinkMs / 1000).toFixed(0)}s`)
+    }
+  }
+  // 读取文件数：RAG 命中数
+  const fileCount = m.ragHits?.length || 0
+  if (fileCount > 0) parts.push(`读取了 ${fileCount} 个文件`)
+  return parts.join(' · ')
+})
 
 // 过程块折叠状态：组件对应单条消息，key 只需段 idx。
 // 流式尾消息默认展开（看得见执行中），手动切换覆盖默认值。
@@ -52,14 +70,10 @@ function processTitle(seg: MsgSegment, si: number): string {
 
 <template>
   <div class="ai-msg" :class="message.role" :data-idx="index">
-    <div class="ai-avatar" :class="message.role">
-      <template v-if="message.role === 'user'">{{ userInitial }}</template>
-      <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>
-      </svg>
-    </div>
-
     <div class="ai-msg-col">
+      <!-- AI 元信息行：思考耗时 + 读取文件数（原型 .who） -->
+      <div v-if="whoText" class="ai-who"><span class="dot"></span>{{ whoText }}</div>
+
       <template v-if="message.role === 'assistant'">
         <template v-for="(seg, si) in segments" :key="si">
           <div v-if="seg.kind === 'process'" class="ai-process">
@@ -110,13 +124,15 @@ function processTitle(seg: MsgSegment, si: number): string {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
           </button>
         </div>
-        <RagCitations v-if="cited" :hits="message.ragHits" />
         <span v-if="usage" class="ai-usage">{{ usage }}</span>
       </div>
 
-      <!-- 调用轨迹：每轮上游调用的首字延迟、耗时与 token（默认收起） -->
+      <!-- 引用来源 chips：常显一行（原型 .rag-row），不再折叠 -->
+      <RagCitations v-if="cited" :hits="message.ragHits" />
+
+      <!-- 调用轨迹：原型 .ap-trace 单行摘要，点击可展开每轮明细 -->
       <details v-if="traceRows.length" class="ai-trace">
-        <summary>调用轨迹 · {{ traceRows.length }} 轮</summary>
+        <summary>▸ 调用轨迹 · {{ traceRows.length }} 轮 · 首字 {{ traceRows[0].ttft }}</summary>
         <table class="ai-trace-table">
           <thead>
             <tr><th>轮</th><th>首字</th><th>耗时</th><th>输入</th><th>输出</th><th>上下文</th><th>工具</th></tr>

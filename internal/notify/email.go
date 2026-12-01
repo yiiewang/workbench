@@ -190,12 +190,34 @@ func (n *EmailNotifier) onTaskReminder(ctx context.Context, evt schedule.Event) 
 	slog.Info("email notify: sent (task.reminder)", "to", to, "kind", ev.Kind, "task", string(ev.Task.ID))
 }
 
+// reminderOffsetLabel 提前量的人话（0 = 准时，60 = 提前 1 小时，1440 = 提前 1 天）
+func reminderOffsetLabel(min int) string {
+	switch {
+	case min == 0:
+		return "准时"
+	case min%1440 == 0:
+		return fmt.Sprintf("提前 %d 天", min/1440)
+	case min%60 == 0:
+		return fmt.Sprintf("提前 %d 小时", min/60)
+	default:
+		return fmt.Sprintf("提前 %d 分钟", min)
+	}
+}
+
 // reminderMailContent 组装精确时间提醒：主题 + 纯文本 + HTML（简约模板）
 func reminderMailContent(ev schedule.TaskReminderEvent, siteURL string) (subject, text, html string) {
 	var head, action string
-	if ev.Kind == "start" {
+	switch ev.Kind {
+	case "start":
 		head, action = "计划开始", "计划开始时间已到"
-	} else {
+	case "custom":
+		head = "任务提醒"
+		if ev.Offset == 0 {
+			action = "提醒时间已到（准时）"
+		} else {
+			action = reminderOffsetLabel(ev.Offset) + "提醒"
+		}
+	default:
 		head, action = "即将截止", "截止时间已到"
 	}
 	subject = fmt.Sprintf("%s提醒：%s（%s）", head, ev.Task.Title, ev.At)

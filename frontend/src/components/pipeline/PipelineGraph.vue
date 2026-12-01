@@ -3,7 +3,7 @@
 // 分层规则复刻 internal/pipeline 的 needs 语义：
 //   缺省 = 依赖数组前一步（顺序）、[] = 无依赖可并行、id 列表 = 菱形 DAG。
 // steps 传入时叠加运行状态；点击节点 emit select，详情由父级 Inspector 展示。
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { PipelineGraphStep, PipelineStepResult } from '../../api/pipelines'
 import { formatElapsed, formatDuration } from '../../lib/common'
 import { useNow } from '../../composables/useNow'
@@ -40,6 +40,19 @@ const props = defineProps<{
 const emit = defineEmits<{
   select: [payload: { step: PipelineGraphStep; result?: PipelineStepResult } | null]
 }>()
+
+// 窄屏（≤900px，与全局断点一致）改用纵向步骤列表：横向 DAG 按 208px 节点 +
+// 96px 间距铺开，4 层就是 1176px，塞进 300px 的板子里只能露出第一列，横向
+// 纵向都得滚。列表保留同样的层序、状态徽标、依赖与选中联动，一屏读完。
+const narrow = ref(false)
+let mq: MediaQueryList | null = null
+const syncNarrow = (e: { matches: boolean }) => { narrow.value = e.matches }
+onMounted(() => {
+  mq = window.matchMedia('(max-width: 900px)')
+  syncNarrow(mq)
+  mq.addEventListener('change', syncNarrow)
+})
+onBeforeUnmount(() => { mq?.removeEventListener('change', syncNarrow) })
 
 const NODE_W = 208
 const NODE_H = 76
@@ -202,6 +215,14 @@ function chips(n: LayoutNode): string[] {
   return out
 }
 
+// 列表模式用文字表达连线语义：缺省 = 承接上一步、[] = 无依赖、id 列表 = 依赖
+function needsText(n: LayoutNode): string {
+  const nd = n.step.needs
+  if (nd === undefined) return '承接上一步'
+  if (!nd.length) return '无依赖'
+  return '← ' + nd.join('、')
+}
+
 function toggle(n: LayoutNode) {
   selectedId.value = selectedId.value === n.step.id ? '' : n.step.id
   emit('select', selectedId.value ? { step: n.step, result: n.result } : null)
@@ -222,6 +243,27 @@ watch([() => props.definition, () => props.steps], () => {
 <template>
 <div class="pg-wrap">
   <div v-if="layout.error" class="pg-error">{{ layout.error }}</div>
+  <div v-else-if="narrow" class="pg-list">
+    <button
+      v-for="n in layout.nodes"
+      :key="n.step.id"
+      type="button"
+      class="pg-item"
+      :class="[n.kind, n.status, { active: selectedId === n.step.id }]"
+      @click="toggle(n)"
+    >
+      <span class="pg-item-bar"></span>
+      <span class="pg-item-top">
+        <code class="pg-id">{{ n.step.id }}</code>
+        <span class="pg-item-uses">{{ n.step.uses }}</span>
+        <span v-if="n.status && n.status !== 'pending'" class="pg-badge" :class="n.status">{{ statusMark(n.status) }}</span>
+      </span>
+      <span class="pg-chips">
+        <span class="pg-chip pg-chip-need">{{ needsText(n) }}</span>
+        <span v-for="c in chips(n)" :key="c" class="pg-chip">{{ c }}</span>
+      </span>
+    </button>
+  </div>
   <div v-else class="pg-scroll">
     <div class="pg-canvas" :style="{ width: layout.width + 'px', height: layout.height + 'px' }">
       <svg class="pg-edges" :width="layout.width" :height="layout.height" aria-hidden="true">
@@ -268,6 +310,39 @@ watch([() => props.definition, () => props.steps], () => {
 
 <style scoped>
 .pg-wrap { min-width: 0; width: 100%; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* 窄屏纵向列表：按层序一条条读，不依赖画布横向/纵向滚动 */
+.pg-list {
+  flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column;
+  gap: 8px; padding: 10px; background: var(--bg);
+}
+.pg-item {
+  position: relative; width: 100%; box-sizing: border-box; text-align: left;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--bg);
+  padding: 9px 12px 8px 15px; display: flex; flex-direction: column; gap: 5px;
+  cursor: pointer; font: inherit; color: inherit;
+}
+.pg-item.active { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pg-item.pending { opacity: .72; border-style: dashed; }
+.pg-item.skipped { opacity: .45; }
+.pg-item.running { border-color: var(--accent); }
+.pg-item.failed { border-color: #cf222e; }
+.pg-item-bar {
+  position: absolute; left: 0; top: 10px; bottom: 10px; width: 4px;
+  border-radius: 0 4px 4px 0; background: var(--accent);
+}
+.pg-item.tool .pg-item-bar { background: #3b82f6; }
+.pg-item.api .pg-item-bar { background: #8b5cf6; }
+.pg-item.llm .pg-item-bar { background: #10a37f; }
+.pg-item.failed .pg-item-bar { background: #cf222e; }
+.pg-item-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pg-item-top .pg-id { min-width: 0; }
+.pg-item-uses {
+  min-width: 0; font-size: 11px; color: var(--text-dim); font-family: var(--mono, monospace);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 列表里依赖与状态 chip 允许换行，不再按单行裁切 */
+.pg-item .pg-chips { flex-wrap: wrap; overflow: visible; margin-top: 0; }
+.pg-chip-need { color: var(--text-muted); }
 .pg-error {
   font-size: 12px; color: #c62828; background: var(--code-bg);
   border-radius: 10px; padding: 14px; line-height: 1.6;

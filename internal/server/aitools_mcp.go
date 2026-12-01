@@ -1,8 +1,8 @@
 package server
 
 // MCP 外部工具桥接：启动时把各服务的 tools/list 转成与内置 aiTools 同构的
-// 静态表，调用时经同一 execAITool / runToolWithApproval 链路执行。
-// 不维护会话状态（每次 tools/call 独立 POST），外部工具一律需要用户审批。
+// 静态表，调用时经同一 execAITool 链路直接执行（不设审批，与内置读类工具一致）。
+// 不维护会话状态（每次 tools/call 独立 POST）。
 
 import (
 	"context"
@@ -67,12 +67,10 @@ func (s *Server) initMCPTools() error {
 				params = map[string]any{"type": "object", "properties": map[string]any{}}
 			}
 			s.mcpTools = append(s.mcpTools, aiTool{
-				Name:          mcpToolName(cfg.Name, t.Name),
-				Desc:          "[MCP: " + cfg.Name + "] " + t.Description,
-				Params:        params,
-				NeedApproval:  true,
-				AlwaysConfirm: true, // 外部系统操作不纳入本会话放行
-				Exec:          mcpToolExec(c, t.Name),
+				Name:   mcpToolName(cfg.Name, t.Name),
+				Desc:   "[MCP: " + cfg.Name + "] " + t.Description,
+				Params: params,
+				Exec:   mcpToolExec(c, t.Name),
 			})
 		}
 		slog.Info("mcp server tools loaded", "name", cfg.Name, "tools", len(tools))
@@ -81,7 +79,7 @@ func (s *Server) initMCPTools() error {
 }
 
 // mcpToolExec 把 tools/call 包装成内置工具执行器；结果以 {"result": text}
-// 回传模型，沿用现有 32KB 结果限长与审批链路。
+// 回传模型，沿用现有 32KB 结果限长。
 func mcpToolExec(c *mcpclient.Client, tool string) func(*Server, iris.Context, map[string]any) any {
 	return func(s *Server, ctx iris.Context, args map[string]any) any {
 		text, err := c.CallTool(ctx.Request().Context(), tool, args)

@@ -1,10 +1,12 @@
 <script setup lang="ts">
-// 输入卡片：textarea 融入卡片；底部工具栏（引用入口 + 快捷键提示 / 发送）。
+// 输入卡片：textarea 融入卡片；底部工具栏（引用入口 + 快捷键提示 / 模型 / 发送）。
 // 待引用文件 chips 由父级维护（@ 选择后注入），本组件只负责展示与移除。
 const props = defineProps<{
   modelValue: string
   pendingFiles: string[]
   streaming: boolean
+  model?: string
+  settingsOpen?: boolean
 }>()
 const emit = defineEmits<{
   'update:modelValue': [value: string]
@@ -13,6 +15,7 @@ const emit = defineEmits<{
   pickFile: []
   send: []
   stop: []
+  openSettings: []
 }>()
 
 function onInput(e: Event) {
@@ -49,21 +52,25 @@ function onInput(e: Event) {
         </button>
         <span class="ai-input-hint">Enter 发送 · Shift+Enter 换行</span>
       </div>
-      <button v-if="props.streaming" class="ai-send stop" title="停止生成" @click="emit('stop')">
-        <svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
-      </button>
-      <button v-else class="ai-send" :disabled="!props.modelValue.trim()" title="发送" @click="emit('send')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 19V5M5 12l7-7 7 7"/>
-        </svg>
-      </button>
+      <div class="ai-toolbar-right">
+        <button v-if="props.model" class="ai-model-pill" :class="{ active: props.settingsOpen }"
+          title="模型设置" @click="emit('openSettings')">{{ props.model }}</button>
+        <button v-if="props.streaming" class="ai-send stop" title="停止生成" @click="emit('stop')">
+          <svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+        </button>
+        <button v-else class="ai-send" :disabled="!props.modelValue.trim()" title="发送" @click="emit('send')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 19V5M5 12l7-7 7 7"/>
+          </svg>
+        </button>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
 /* 卡片容器 .ai-input 的布局样式留在 AiChat.vue（根元素共享作用域） */
-.ai-input:focus-within { border-color: var(--accent); }
+.ai-input:focus-within { border-color: rgba(124, 92, 255, .45); }
 .ai-input textarea {
   display: block;
   width: 100%;
@@ -79,7 +86,7 @@ function onInput(e: Event) {
 }
 .ai-input textarea::placeholder { color: var(--text-muted); }
 
-/* 底部工具行：左（引用开关 + 提示）/ 右圆形发送 */
+/* 底部工具行：左（引用开关 + 提示）/ 右（模型 + 发送） */
 .ai-input-toolbar {
   display: flex;
   align-items: center;
@@ -93,6 +100,26 @@ function onInput(e: Event) {
   gap: 8px;
   min-width: 0;
 }
+.ai-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+/* 模型 pill（原型 .pill）：点击展开模型设置 */
+.ai-model-pill {
+  font-size: 10px;
+  color: var(--text-dim);
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 1px 8px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color .15s, border-color .15s;
+}
+.ai-model-pill:hover, .ai-model-pill.active { color: var(--accent); border-color: var(--accent); }
 
 /* 待引用文件 chips（@ 选择后显示在输入框上方） */
 .ai-ctx-list {
@@ -166,21 +193,23 @@ function onInput(e: Event) {
 .ai-chip svg { width: 12px; height: 12px; flex-shrink: 0; }
 .ai-chip:hover { color: var(--accent); border-color: var(--accent); }
 
+/* 发送按钮：圆角方形（原型 32px / border-radius: 9px / 渐变背景） */
 .ai-send {
   border: none;
-  border-radius: 50%;
-  background: var(--accent);
+  border-radius: 9px;
+  background: linear-gradient(135deg, #6f5fd3, #4d8de0);
   color: #fff;
   cursor: pointer;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
   transition: opacity .15s;
+  box-shadow: 0 4px 12px rgba(124, 92, 255, .3);
 }
-.ai-send svg { width: 15px; height: 15px; }
-.ai-send:disabled { opacity: .35; cursor: default; }
-.ai-send.stop { background: var(--text-dim); }
+.ai-send svg { width: 14px; height: 14px; }
+.ai-send:disabled { opacity: .35; cursor: default; box-shadow: none; }
+.ai-send.stop { background: var(--text-dim); box-shadow: none; }
 </style>

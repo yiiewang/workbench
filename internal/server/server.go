@@ -78,6 +78,9 @@ func New(database *db.DB, cfg *config.Config, tokenSecret []byte, logFile string
 	// 阶段 2：存量 ai/tool/interface 任务统一转 pipeline（幂等，失败不影响启动）
 	srv.normalizeLegacyTargets(context.Background())
 
+	// 审计保留：启动清理一次（调度器关闭时也有兜底），调度开启后每天 04:30 再清
+	srv.purgeAuditLogs(auditRetentionDays)
+
 	// MCP 外部工具：启动时拉取各服务 tools/list（配置错误 fail fast，服务不可达跳过）
 	if err := srv.initMCPTools(); err != nil {
 		return nil, err
@@ -116,6 +119,12 @@ func New(database *db.DB, cfg *config.Config, tokenSecret []byte, logFile string
 			return nil, fmt.Errorf("init cron triggers job: %w", tjerr)
 		}
 		sched.AddJob(triggersJob)
+		// 审计保留：每天 04:30 清理 auditRetentionDays 天前的记录
+		if arJob, aerr := schedule.NewAuditRetentionJob(database, auditRetentionDays); aerr == nil {
+			sched.AddJob(arJob)
+		} else {
+			slog.Warn("init audit retention job failed", "err", aerr)
+		}
 		sched.Start(context.Background())
 		srv.scheduler = sched
 		slog.Info("scheduler started", "timezone", loc.String(), "jobs", sched.Jobs(),
@@ -563,11 +572,15 @@ func (s *Server) patchTask(ctx iris.Context) {
 	// 缺失字段回填服务端现值（任务不存在时保持空值，UpdateTask 自然失败）：
 	//   - content：列表瘦身（不传全文）后快捷修改路径无此字段
 	//   - scheduledTime/dueTime：omitempty 序列化，空值省略——快捷修改同样会缺失
-	// 显式传值（含空串 = 用户主动清空）按传入值更新。
+	//   - tags：omitempty 序列化，未打标签的任务该字段整体省略
+	// 显式传值（含空串/空数组 = 用户主动清空）按传入值更新。
 	hasContent := probe.Task["content"] != nil
 	hasSTime := probe.Task["scheduledTime"] != nil
 	hasDTime := probe.Task["dueTime"] != nil
-	if !hasContent || !hasSTime || !hasDTime {
+	hasTags := probe.Task["tags"] != nil
+	hasReminders := probe.Task["reminders"] != nil
+	hasRepeat := probe.Task["repeat"] != nil
+	if !hasContent || !hasSTime || !hasDTime || !hasTags || !hasReminders || !hasRepeat {
 		if cur, exists, err := s.db.GetTaskByID(rctx, orgID, userID, taskID); err == nil && exists {
 			if !hasContent {
 				req.Task.Content = cur.Content
@@ -577,6 +590,15 @@ func (s *Server) patchTask(ctx iris.Context) {
 			}
 			if !hasDTime {
 				req.Task.DueTime = cur.DueTime
+			}
+			if !hasTags {
+				req.Task.Tags = cur.Tags
+			}
+			if !hasReminders {
+				req.Task.Reminders = cur.Reminders
+			}
+			if !hasRepeat {
+				req.Task.Repeat = cur.Repeat
 			}
 		}
 	}

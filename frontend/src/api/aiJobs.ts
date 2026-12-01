@@ -28,6 +28,8 @@ export interface AIJob {
   target?: AIJobTarget
   allowWrite?: string[]
   retry?: number
+  /** 投递配置：默认投站内信；email=true 才同时发邮件（docs/08） */
+  notify?: { email?: boolean }
   lastRunAt?: string
   lastStatus?: string
   createdAt?: string

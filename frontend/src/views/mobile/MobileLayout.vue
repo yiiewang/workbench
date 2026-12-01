@@ -140,12 +140,15 @@ function doLogout() {
   right: 0;
   top: 0;
   height: 100%;
-  padding-top: env(safe-area-inset-top, 0px);
+  /* 顶部留出状态栏高度：原型状态栏 24px，内容从其下方开始。
+     有刘海/灵动岛时取系统安全区（可能更高），桌面预览与安卓（env=0）兜底 48px，
+     否则页面会直接贴着视口顶部，和原型差一整条状态栏。 */
+  padding-top: max(env(safe-area-inset-top, 0px), 24px);
   display: flex;
   flex-direction: column;
   background: var(--bg);
 }
-/* 极光背景层：紫/青/粉三团模糊光斑，给玻璃卡片提供色彩底 */
+/* 背景层：两团极淡的冷色光斑，给白色玻璃卡片提供一层冷暖过渡 */
 .m-aurora {
   position: absolute;
   inset: 0;
@@ -159,10 +162,9 @@ function doLogout() {
   border-radius: 50%;
   filter: blur(64px);
 }
-.m-aurora i:nth-child(1) { width: 360px; height: 360px; top: -90px; left: -90px; background: #6d4dff; opacity: .5; }
-.m-aurora i:nth-child(2) { width: 320px; height: 320px; bottom: 40px; right: -110px; background: #1fb6d8; opacity: .3; }
-.m-aurora i:nth-child(3) { width: 300px; height: 300px; bottom: -110px; left: -40px; background: #ff4d9d; opacity: .22; }
-.m-aurora i:nth-child(4) { width: 220px; height: 220px; top: 240px; right: -60px; background: #7c5cff; opacity: .2; }
+.m-aurora i:nth-child(1) { width: 360px; height: 360px; top: -90px; left: -90px; background: #aebfd8; opacity: .42; }
+.m-aurora i:nth-child(2) { width: 320px; height: 320px; bottom: 40px; right: -110px; background: #a7c4bf; opacity: .30; }
+.m-aurora i:nth-child(3), .m-aurora i:nth-child(4) { display: none; }
 
 .m-main {
   position: relative;
@@ -171,6 +173,11 @@ function doLogout() {
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  /* 移动端是手机版式：宽屏（平板/桌面预览）下标尺不跟着拉宽，居中收在手机宽度内，
+     否则卡片与固定字号的文字比例会与原型明显不同 */
+  width: 100%;
+  max-width: 430px;
+  margin: 0 auto;
 }
 /* 底部导航：悬浮玻璃胶囊（AI 居中悬浮球），留出安全区 */
 .m-tabbar {
@@ -181,14 +188,16 @@ function doLogout() {
   align-items: center;
   justify-content: space-around;
   height: 66px;
-  margin: 0 14px calc(12px + env(safe-area-inset-bottom, 0px));
+  width: calc(100% - 28px);
+  max-width: 402px;
+  margin: 0 auto calc(12px + env(safe-area-inset-bottom, 0px));
   padding: 0 4px;
   border-radius: 24px;
-  background: rgba(16, 18, 30, .72);
-  border: 1px solid rgba(255, 255, 255, .1);
+  background: rgba(255, 255, 255, .88);
+  border: 1px solid rgba(22, 25, 34, .08);
   -webkit-backdrop-filter: blur(26px) saturate(150%);
   backdrop-filter: blur(26px) saturate(150%);
-  box-shadow: 0 14px 34px rgba(0, 0, 0, .5), 0 0 24px rgba(124, 92, 255, .12);
+  box-shadow: 0 10px 30px rgba(22, 25, 34, .12), inset 0 1px 0 rgba(255, 255, 255, .9);
 }
 .m-tabbar.solo { justify-content: center; }
 .m-tabbar.solo .m-tab { flex: none; padding: 0 20px; }
@@ -201,7 +210,7 @@ function doLogout() {
   justify-content: center;
   gap: 3px;
   height: 100%;
-  color: var(--text-muted);
+  color: rgba(22, 25, 34, .52);
   text-decoration: none;
   font-size: 9.5px;
   border: none;
@@ -210,8 +219,7 @@ function doLogout() {
   padding: 0;
 }
 .m-tab svg { width: 21px; height: 21px; }
-.m-tab.active { color: #fff; }
-.m-tab.active svg { filter: drop-shadow(0 0 9px rgba(124, 92, 255, .85)); }
+.m-tab.active { color: var(--text); }
 .m-tab-ai {
   flex: none;
   width: 56px;
@@ -222,11 +230,12 @@ function doLogout() {
   align-items: center;
   justify-content: center;
   color: #fff;
-  background: var(--grad);
-  box-shadow: 0 10px 26px rgba(124, 92, 255, .55), 0 0 0 5px rgba(10, 11, 19, .9);
+  background: #1b1f28;
+  box-shadow: 0 10px 24px rgba(22, 25, 34, .22), 0 0 0 5px rgba(255, 255, 255, .92);
 }
 .m-tab-ai svg { width: 26px; height: 26px; }
 .m-tab-ai.active {
-  box-shadow: 0 10px 26px rgba(124, 92, 255, .7), 0 0 0 5px rgba(10, 11, 19, .9), 0 0 34px rgba(34, 211, 238, .5);
+  background: #12151b;
+  box-shadow: 0 10px 24px rgba(22, 25, 34, .28), 0 0 0 5px rgba(255, 255, 255, .92), inset 0 0 0 2px rgba(127, 168, 164, .60);
 }
 </style>

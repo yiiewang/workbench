@@ -90,6 +90,9 @@ func (s *Server) execPipelineTool(ctx context.Context, name string, args map[str
 		Function: aiToolCallFunction{Name: name, Arguments: string(argsJSON)},
 	}
 	result := s.withToolContext(ctx, rctx.OrgID, rctx.UserID, func(ictx iris.Context) any {
+		// 参数级预授权：把本次流程的 allowWrite 带进工具上下文，
+		// send_email 用它校验「发往本人以外地址」是否有 email:<地址> 授权。
+		ictx.Values().Set("jobAllowWrite", def.AllowWrite)
 		return s.execAITool(ictx, call)
 	})
 	if m, ok := result.(map[string]any); ok {

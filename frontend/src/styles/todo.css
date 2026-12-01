@@ -368,6 +368,13 @@
 #todo-app .priority-medium { background: rgba(255,152,0,.12); color: #e65100; }
 #todo-app .priority-low    { background: rgba(76,175,80,.12); color: #2e7d32; }
 
+/* 标签 pill（占位数据，颜色由 --tag-color 注入） */
+#todo-app .task-item-tag {
+    padding: 1px 5px; border-radius: 3px; font-size: 10px; font-weight: 500;
+    color: var(--tag-color); background: color-mix(in srgb, var(--tag-color) 12%, transparent);
+    white-space: nowrap;
+}
+
 /* checkbox（list 变体独有） */
 #todo-app .task-item-checkbox {
     position: relative; display: flex; align-items: center; justify-content: center;

@@ -22,7 +22,8 @@ export interface TodoEditorContext {
 
 /** 编辑保存时的同步字段集（冲突对比卡按此全量展示） */
 const EDIT_FIELDS = ['title', 'content', 'status', 'priority', 'scheduled', 'due',
-  'progress', 'assignee', 'postponedCount', 'autoPostponed', 'sortOrder', 'files']
+  'scheduledTime', 'dueTime', 'progress', 'assignee', 'postponedCount', 'autoPostponed',
+  'sortOrder', 'files', 'tags', 'reminders', 'repeat']
 
 export function createTodoEditor(ctx: TodoEditorContext) {
   const router = useRouter()
@@ -40,31 +41,43 @@ export function createTodoEditor(ctx: TodoEditorContext) {
   const editingMaxDate = computed(() => formatDate(new Date()))
 
   // ========== 打开/关闭 ==========
-  /** 从状态列顶部输入创建：预填标题后打开弹窗（confirmCreate 落库） */
-  function addTask(status: string) {
+  /** 新建任务：顶栏 / 侧栏 CTA / 象限加号共用，打开空表单（confirmCreate 落库） */
+  function createTask(status = 'todo', priority = 'medium'): boolean {
     if (!ctx.currentUser.value) {
       ctx.showToast('请先填写用户信息', 'error')
-      return
+      return false
     }
-    const title = (newTaskTitle.value[status] || '').trim()
-    if (!title) return
     const today = formatDate(new Date())
     ctx.isCreating.value = true
     ctx.editingTask.value = {
       id: null, // 创建时 id 为 null，confirmCreate 中分配
-      title,
+      title: '',
       content: '',
       status,
-      priority: 'medium',
+      priority,
       progress: 0,
       scheduled: today,
       due: today,
+      scheduledTime: '',
+      dueTime: '',
       assignee: String(ctx.currentUser.value.userId),
       postponedCount: 0,
       autoPostponed: false,
+      tags: [],
+      reminders: [],
+      repeat: null,
     }
     ctx.editingDateRange.value = [today + ' 00:00', today + ' 00:00']
     ctx.showModal.value = true
+    return true
+  }
+
+  /** 从状态列输入框创建：预填标题后打开弹窗 */
+  function addTask(status: string) {
+    const title = (newTaskTitle.value[status] || '').trim()
+    if (!title) return
+    if (!createTask(status)) return
+    ctx.editingTask.value = { ...ctx.editingTask.value, title }
   }
 
   /** 编辑已有任务：先拉详情（content 不随列表下发），成功后再弹窗；
@@ -164,6 +177,12 @@ export function createTodoEditor(ctx: TodoEditorContext) {
       assignee: ctx.editingTask.value.assignee || String(ctx.currentUser.value.userId),
       due: ctx.editingTask.value.due,
       scheduled: ctx.editingTask.value.scheduled,
+      // 精确时刻/标签/多重提醒必须随创建一起下发，否则新建任务会丢失表单里填的值
+      scheduledTime: ctx.editingTask.value.scheduledTime || '',
+      dueTime: ctx.editingTask.value.dueTime || '',
+      tags: ctx.editingTask.value.tags || [],
+      reminders: ctx.editingTask.value.reminders || [],
+      repeat: ctx.editingTask.value.repeat || null,
       createdAt: formatDate(new Date()),
       confirmedDate: null,
       postponedFrom: null,
@@ -215,7 +234,7 @@ export function createTodoEditor(ctx: TodoEditorContext) {
     const idx = ctx.tasks.value.findIndex(t => t.id === updatedTask.id)
     if (idx !== -1) {
       ctx.tasks.value.splice(idx, 1, updatedTask)
-      ctx.applyMutation('PATCH', updatedTask, ['status', 'scheduled', 'due', 'progress'])
+      ctx.applyMutation('PATCH', updatedTask, EDIT_FIELDS)
       ctx.showToast('任务已保存', 'success')
     }
   }
@@ -284,7 +303,7 @@ export function createTodoEditor(ctx: TodoEditorContext) {
     // computed
     editingTaskContent, editingMaxDate,
     // 打开/关闭
-    addTask, editTask, closeModal,
+    addTask, createTask, editTask, closeModal,
     // 日期与进度联动
     onEditingDateRangeChange, setEditingProgress,
     // 保存

@@ -26,7 +26,8 @@ workbench/
     ├── 04-build-and-release.md     # 04 构建与发布
     ├── 05-operations.md            # 05 配置与运维
     ├── 06-schedule-executable-design.md  # 06 定时任务可执行对象设计
-    └── 07-ai-capability-benchmark.md # 07 AI 助手能力对标与演进路线
+    ├── 07-ai-capability-benchmark.md # 07 AI 助手能力对标与演进路线
+    └── 08-aijob-notify-audit-design.md # 08 定时任务结果投递与审计设计
 ```
 
 | 序号 | 文档 | 读者 | 内容 | 何时读 |
@@ -39,6 +40,7 @@ workbench/
 | 05 | [`05-operations.md`](05-operations.md) | 运维、开发者 | 配置与合并语义、启用矩阵、**RAG 索引运维**、备份、迁移、日志、故障排查 | 配置、升级、索引清理、线上排查 |
 | 06 | [`06-schedule-executable-design.md`](06-schedule-executable-design.md) | 开发者 | 设计决策记录：定时任务四种执行对象、target 归一化、调度收敛、静态预授权、迁移 000022–000027；顶部标注现行状态 | 评审调度方案、追溯 P0/P1/P2 决策 |
 | 07 | [`07-ai-capability-benchmark.md`](07-ai-capability-benchmark.md) | 开发者 | 对标 CodeBuddy 5.0：六项演进候选（会话轨迹、用量分项、长会话压缩、对话级权限档、Fork、全文检索）、现状核对、优先级、不采纳清单、待确认项 | 规划 AI 助手演进、评估是否引入某项能力 |
+| 08 | [`08-aijob-notify-audit-design.md`](08-aijob-notify-audit-design.md) | 开发者 | 定时任务结果投递：默认站内信 + 审计日志、邮件仅在流程定义 `tool/send_email` 或任务显式开启时发送；数据模型、执行链路改动、接口、前端入口、分期与验收 | 评审通知/审计方案、实现 P0–P2 |
 
 | 状态 | 含义 | 处理 |
 |---|---|---|

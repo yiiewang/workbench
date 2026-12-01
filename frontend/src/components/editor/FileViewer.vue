@@ -1,10 +1,12 @@
 <script setup lang="ts">
 // File viewer component — replaces renderToContainer / showWelcome innerHTML manipulation
-import { ref, watch, onUnmounted } from 'vue'
+import { ref, computed, watch, onUnmounted } from 'vue'
 import { dataSource } from '../../composables/useEditor'
+import { dsMode } from '../../stores/indexStore'
 import { isBinaryExt, isImageExt, isVideoExt, isAudioExt, mediaMime, looksBinary, formatSize, showToast, API_CODE } from '../../lib/common'
 import { isCodeExt } from '../../lib/highlighter'
-import { showSharePasswordModal } from '../../composables/useShare'
+import { showSharePasswordModal, sharesRevision } from '../../composables/useShare'
+import { listShares, type ShareItem } from '../../api/share'
 import JsonViewer from './JsonViewer.vue'
 import XmlViewer from './XmlViewer.vue'
 import CodePreview, { type LocateTarget } from './CodePreview.vue'
@@ -36,7 +38,7 @@ function withAnchorHook(html: string): string {
   return i === -1 ? html + ANCHOR_HOOK : html.slice(0, i) + ANCHOR_HOOK + html.slice(i)
 }
 
-const props = defineProps<{ path: string; name: string; ext: string; size: number; locate?: LocateTarget | null }>()
+const props = defineProps<{ path: string; name: string; ext: string; size: number; locate?: LocateTarget | null; relatedCount?: number }>()
 
 const loading = ref(true)
 const error = ref('')
@@ -60,6 +62,20 @@ const mediaSize = ref(0)
 onUnmounted(() => {
   if (blobUrl.value) URL.revokeObjectURL(blobUrl.value)
 })
+
+// Markdown 元信息药丸：去除空白后的字符数（中英文混排下比单词数更直观）
+const charCount = computed(() => textContent.value.replace(/\s/g, '').length)
+
+// 已分享徽标（真实数据）：当前文件在本人分享列表里即显示；分享只读模式没有本人分享上下文，不拉取
+const allShares = ref<ShareItem[]>([])
+watch([sharesRevision, () => props.path], async () => {
+  if (!props.path || dsMode.value === 'share') return
+  try {
+    const data = await listShares()
+    allShares.value = data?.shares || []
+  } catch { allShares.value = [] }
+}, { immediate: true })
+const shared = computed(() => allShares.value.some(s => s.resourcePath === props.path))
 
 watch(() => props.path, loadFile, { immediate: true })
 
@@ -221,7 +237,17 @@ async function loadFile() {
     <XmlViewer v-else-if="['xml'].includes(fileExt)" :text="xmlText" />
 
     <!-- Markdown -->
-    <MarkdownPreview v-else-if="['md','markdown'].includes(fileExt)" :content="textContent" toc />
+    <MarkdownPreview v-else-if="['md','markdown'].includes(fileExt)" :content="textContent" toc :related-count="relatedCount">
+      <template #meta>
+        <!-- 徽标行（原型 doc-meta）：已分享/大小为真实数据；AI 摘要已生成暂无状态数据源，占位展示 -->
+        <span v-if="shared" class="pill cool">已分享</span>
+        <span v-if="relatedCount" class="pill">关联任务 {{ relatedCount }}</span>
+        <span class="pill">AI 摘要已生成</span>
+        <span class="pill">{{ fileExt.toUpperCase() }}</span>
+        <span class="pill">{{ formatSize(fileSize || size || 0) }}</span>
+        <span class="pill">{{ charCount }} 字</span>
+      </template>
+    </MarkdownPreview>
 
     <!-- Code：行号 + 语法高亮 + 折叠（超大文件在组件内降级为纯文本） -->
     <CodePreview v-else-if="isCodeExt(fileExt)" :text="textContent" :ext="fileExt" :locate="locate" />

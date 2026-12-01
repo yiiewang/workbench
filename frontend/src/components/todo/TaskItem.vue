@@ -4,6 +4,8 @@
 //   variant='card'：卡片竖排，显示备注摘要，用于看板列
 // 颜色/状态/优先级等视觉方案完全统一，不区分 variant。
 // 保留 $parent 依赖（普通 script + setup 模式下 $parent 仍指向父组件实例）。
+import { tagOfTask } from '../../lib/todoTags'
+
 export default {
   props: {
     task: { type: Object, required: true },
@@ -12,7 +14,9 @@ export default {
   },
   computed: {
     isOverdue() { return this.$parent.isOverdue(this.task) && this.task.status !== 'done' },
-    overdueDays() { return this.$parent.overdueDays ? this.$parent.overdueDays(this.task) : 0 }
+    overdueDays() { return this.$parent.overdueDays ? this.$parent.overdueDays(this.task) : 0 },
+    // 任务首个标签（后端 tags 字段；未打标签为 null，pill 不渲染）
+    tag() { return tagOfTask(this.task) }
   },
   methods: {
     onDragStartHandler(e) {
@@ -65,6 +69,9 @@ export default {
         <span class="task-priority" :class="'priority-' + task.priority">
           {{ $parent.priorityLabel(task.priority) }}
         </span>
+
+        <!-- 标签 pill（后端 tags 字段，颜色随标签名） -->
+        <span v-if="tag" class="task-item-tag" :style="{ '--tag-color': tag.color }">{{ tag.name }}</span>
 
         <!-- 截止日期 + 逾期徽标 -->
         <span v-if="task.due" class="due-wrap">

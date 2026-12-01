@@ -52,6 +52,14 @@ func (s *Server) aiChatRound(ctx context.Context, gw config.ChatGateway, payload
 	if gw.Thinking != nil {
 		thinking = *gw.Thinking
 	}
+	// 内部覆盖键：会话压缩这类纯整理任务显式关掉 thinking。
+	// 消费后必须删除，不能把非 OpenAI 字段转发给上游。
+	if v, ok := payload["_thinking"]; ok {
+		if b, ok := v.(bool); ok {
+			thinking = b
+		}
+		delete(payload, "_thinking")
+	}
 	if thinking {
 		payload["chat_template_kwargs"] = map[string]any{"thinking": true}
 	}

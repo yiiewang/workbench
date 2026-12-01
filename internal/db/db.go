@@ -84,6 +84,24 @@ type TaskItem struct {
 	// Files 关联的文件路径（相对用户根目录），todo ↔ file 联动用。
 	// omitempty + 读出归一为 nil：保证无关联任务的 md5 与旧版一致（recomputeVersion 兼容）
 	Files []string `json:"files,omitempty"`
+	// Tags 任务标签（对应 iOS 日历的「日历分类」，如 pipeline / 移动端）。
+	// 同 Files：omitempty + 读出归一为 nil。
+	Tags []string `json:"tags,omitempty"`
+	// Reminders 多重提醒：相对计划开始时刻提前的分钟数（0 = 准时），如 [0,15,1440]。
+	// 与 scheduled_time/due_time 的到点提醒并存，属额外提醒。
+	Reminders []int `json:"reminders,omitempty"`
+	// Repeat 重复规则（视图展开语义：不生成实例行，日历按规则展开虚拟实例）
+	Repeat *RepeatRule `json:"repeat,omitempty"`
+	// CreatedAt 创建时间（YYYY-MM-DD HH:MM:SS，库默认值）；只读，前端展示用
+	CreatedAt string `json:"createdAt,omitempty"`
+}
+
+// RepeatRule 重复规则。Freq 取值：daily | weekdays | weekly | monthly | yearly；
+// Interval 为间隔倍数（默认 1）；Until 为截止日期（含当天），空 = 不设上限。
+type RepeatRule struct {
+	Freq     string `json:"freq"`
+	Interval int    `json:"interval,omitempty"`
+	Until    string `json:"until,omitempty"`
 }
 
 // sqliteBusyTimeoutMs SQLite busy 超时（毫秒）

@@ -1,11 +1,17 @@
 <script>
-import { ref, watch, nextTick } from 'vue'
+import { ref, computed, watch, nextTick, reactive } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { setupTodoApp } from '../composables/useTodoApp'
+import { getTaskDetail } from '../api/tasks'
+import { CAL_WEEKDAYS } from '../composables/todo/calendar'
+import { createSignal } from '../stores/todoStore'
 import TaskItem from '../components/todo/TaskItem.vue'
 import MarkdownEditor from '../components/todo/MarkdownEditor.vue'
 import FilePickerModal from '../components/modal/FilePickerModal.vue'
 import TaskConflictCard from '../components/todo/TaskConflictCard.vue'
+import PageTopbar from '../components/shell/PageTopbar.vue'
+import { collectTags, tagOfTask, tagsOfTask } from '../lib/todoTags'
+import { REPEAT_OPTIONS } from '../lib/repeat'
 
 // 进度档位：0/25/50/75/100 五档，对应业务状态
 const progressOptions = [
@@ -21,7 +27,7 @@ function progressLabel(p) {
 }
 
 export default {
-  components: { TaskItem, MarkdownEditor, FilePickerModal, TaskConflictCard },
+  components: { TaskItem, MarkdownEditor, FilePickerModal, TaskConflictCard, PageTopbar },
   setup() {
     const todoApp = setupTodoApp()
     const modalRef = ref(null)
@@ -63,40 +69,227 @@ export default {
       }
     })
 
-    return { ...todoApp, progressOptions, progressLabel, modalRef }
+    // 侧栏「＋ 新建任务」：侧栏没有编辑器上下文，通过 store 计数触发
+    watch(createSignal, () => { todoApp.createTask() })
+
+    // ---- 原型顶栏 / 摘要 / 象限 的展示辅助 ----
+    const viewTitle = computed(() => ({
+      quadrant: 'Todo 四象限',
+      board: 'Todo 看板',
+      calendar: 'Todo 日历',
+    }[todoApp.activeTab.value] || 'Todo'))
+
+    // 日历视图的范围文案由日历域给出（周/月/列表各自取标题），其余视图显示任务总数
+    const crumbText = computed(() => {
+      if (todoApp.activeTab.value === 'calendar') return todoApp.calRangeTitle.value
+      return `本周 · ${todoApp.tasks.value.length} 项任务`
+    })
+
+    // 环形进度：r=34 → 周长 213.6
+    const ringOffset = computed(() => 213.6 * (1 - (todoApp.donePercent.value || 0) / 100))
+
+    function priorityPill(p) {
+      return p === 'high' ? 'hot' : ''
+    }
+
+    function dueText(task) {
+      if (todoApp.isOverdue(task) && task.status !== 'done') return `逾期 ${todoApp.overdueDays(task)} 天`
+      if (!task.due) return '未排期'
+      const d = new Date()
+      const pad = (n) => String(n).padStart(2, '0')
+      const today = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+      if (task.due === today) return '今天'
+      return todoApp.formatDateShort(task.due)
+    }
+
+    function assigneeInitial(task) {
+      const name = todoApp.memberName(task.assignee)
+      return name ? name.charAt(0).toUpperCase() : ''
+    }
+
+    // ---- 编辑弹窗（原型 .task-dialog）----
+    const statusTextMap = { todo: '待办', progress: '进行中', done: '已完成' }
+    function statusText(s) { return statusTextMap[s] || '待办' }
+    const dlgSub = computed(() => {
+      const count = (todoApp.editingTask.value.files || []).length
+      const parts = [todoApp.isCreating.value ? '新建任务 · 自动保存草稿' : 'Markdown 描述 · 自动保存草稿']
+      if (count) parts.push(`关联 ${count} 个文件`)
+      return parts.join(' · ')
+    })
+    // 原型将计划/截止拆成两个日期框，仍复用编辑域的区间解析逻辑；
+    // 日期必填，清空一侧时用另一侧补齐，避免保存校验失败。
+    function onDatePart(index, value) {
+      const range = [...(todoApp.editingDateRange.value || [])]
+      while (range.length < 2) range.push(range[0] || '')
+      range[index] = value || ''
+      if (!range[0]) range[0] = range[1]
+      if (!range[1]) range[1] = range[0]
+      todoApp.editingDateRange.value = range
+      todoApp.onEditingDateRangeChange(range)
+    }
+
+    // 象限内的 ＋：按象限预设优先级（重要=高）
+    function createInQuadrant(key) {
+      const priority = key === 'q1' || key === 'q2' ? 'high' : key === 'q3' ? 'medium' : 'low'
+      todoApp.createTask('todo', priority)
+    }
+
+    // 看板列头 ＋：直接在对应状态列新建
+    function createInStatus(status) {
+      todoApp.createTask(status)
+    }
+
+    // ---- 日历视图切换（日/周/月/列表共用一套 ‹ › / 今天按钮）----
+    const calTodayLabel = computed(() => ({
+      day: '今天', week: '本周', month: '本月', list: '今天',
+    }[todoApp.calView.value] || '今天'))
+    function calPrev() {
+      const v = todoApp.calView.value
+      if (v === 'day') todoApp.changeDay(-1)
+      else if (v === 'month') todoApp.changeMonth(-1)
+      else todoApp.changeWeek(-1)
+    }
+    function calNext() {
+      const v = todoApp.calView.value
+      if (v === 'day') todoApp.changeDay(1)
+      else if (v === 'month') todoApp.changeMonth(1)
+      else todoApp.changeWeek(1)
+    }
+    function calToday() {
+      const v = todoApp.calView.value
+      if (v === 'day') todoApp.goToToday()
+      else if (v === 'month') todoApp.goToThisMonth()
+      else todoApp.goToThisWeek()
+    }
+    // 日视图时间轴默认滚到 07:00（24 行 × 34px）
+    const dayScrollRef = ref(null)
+    watch(() => todoApp.calView.value, (v) => {
+      if (v === 'day') nextTick(() => { if (dayScrollRef.value) dayScrollRef.value.scrollTop = 7 * 34 })
+    })
+
+    // ---- 标签（日历分类）：卡片 pill 与编辑弹窗共用 ----
+    function taskTag(task) {
+      return tagOfTask(task)
+    }
+    /** 编辑弹窗标签输入：单标签语义（任务数组首项），留空即清除 */
+    const tagDraft = computed({
+      get: () => (todoApp.editingTask.value.tags || [])[0] || '',
+      set: (v) => {
+        const name = String(v || '').trim()
+        todoApp.editingTask.value.tags = name ? [name] : []
+      },
+    })
+    /** 已有标签候选（datalist） */
+    const tagOptions = computed(() => collectTags(todoApp.tasks.value).map(t => t.name))
+
+    // 日视图长事件块的「备注全文」展开：列表只带 contentPreview，展开时按需拉详情
+    const noteExpanded = reactive(new Set())
+    const noteContent = reactive({})
+    async function toggleNote(task) {
+      const id = String(task.id)
+      if (noteExpanded.has(id)) {
+        noteExpanded.delete(id)
+        return
+      }
+      noteExpanded.add(id)
+      if (noteContent[id] == null) {
+        noteContent[id] = ''
+        try {
+          const data = await getTaskDetail(task.id)
+          noteContent[id] = data?.task?.content || ''
+        } catch {
+          noteContent[id] = '加载失败'
+        }
+      }
+    }
+
+    // ---- 多重提醒：相对计划开始时刻的提前量（0 = 准时）----
+    const REMINDER_PRESETS = [
+      { minutes: 0, label: '准时' },
+      { minutes: 15, label: '提前 15 分钟' },
+      { minutes: 60, label: '提前 1 小时' },
+      { minutes: 1440, label: '提前 1 天' },
+    ]
+    function toggleReminder(minutes) {
+      const cur = [...(todoApp.editingTask.value.reminders || [])]
+      const i = cur.indexOf(minutes)
+      if (i >= 0) cur.splice(i, 1)
+      else cur.push(minutes)
+      todoApp.editingTask.value.reminders = cur.sort((a, b) => a - b)
+    }
+
+    // ---- 重复规则：只存规则，日历按视图展开虚拟实例 ----
+    const repeatFreq = computed({
+      get: () => todoApp.editingTask.value.repeat?.freq || '',
+      set: (freq) => {
+        todoApp.editingTask.value.repeat = freq ? { freq, interval: 1 } : null
+      },
+    })
+
+    // 月视图「+N more」：点击展开当日全部任务（含被折叠的跨天条带）浮层
+    const dayPopover = ref(null)
+    function openDayPopover(e, week, day, idx) {
+      const items = []
+      for (const b of week.allBars) {
+        if (b.startIdx <= idx && b.endIdx >= idx) items.push(b.task)
+      }
+      items.push(...day.chips)
+      const rect = (e.currentTarget || e.target).getBoundingClientRect()
+      dayPopover.value = {
+        label: `${Number(day.dateStr.slice(5, 7))} 月 ${day.day} 日 · ${items.length} 项`,
+        items,
+        left: Math.max(8, Math.min(rect.left, window.innerWidth - 288)),
+        top: Math.min(rect.bottom + 6, window.innerHeight - 340),
+      }
+    }
+    function closeDayPopover() {
+      dayPopover.value = null
+    }
+
+    return {
+      ...todoApp, progressOptions, progressLabel, modalRef, CAL_WEEKDAYS,
+      viewTitle, crumbText, ringOffset, priorityPill, dueText, assigneeInitial,
+      createInQuadrant, createInStatus, statusText, dlgSub, onDatePart,
+      calTodayLabel, calPrev, calNext, calToday, dayScrollRef,
+      taskTag, tagsOfTask, tagDraft, tagOptions,
+      noteExpanded, noteContent, toggleNote,
+      REMINDER_PRESETS, toggleReminder, REPEAT_OPTIONS, repeatFreq,
+      dayPopover, openDayPopover, closeDayPopover,
+    }
   }
 }
 </script>
 
 <template>
     <div id="todo-app" v-cloak>
-        <!-- Main Panel: header + stats + conflict + tabs + content as one unified block -->
+        <!-- Main Panel: topbar + summary + conflict + content -->
         <div class="main-panel">
-            <div class="header">
-                <h1>📋 待办事项看板</h1>
-                <div class="header-actions">
-                    <div class="user-info-group">
-                        <template v-if="currentUser">
-                            <span class="user-badge">👤 {{ currentUser.userName }} ({{ currentUser.orgName }})</span>
-                            <!-- 成员切换器 -->
-                            <select v-if="orgMembers.length > 1" v-model="viewingMember" class="member-select">
-                                <option :value="null">📋 我的日程</option>
-                                <option v-for="m in orgMembers" :key="m.id" :value="String(m.id)">{{ m.id === currentUser.userId ? '👤' :
-                                    '👥' }} {{ m.name }}</option>
-                            </select>
-                            <span v-if="syncStatus === 'syncing'" class="user-badge status-syncing">⏳ 同步中...</span>
-                            <span v-if="syncStatus === 'error'" class="user-badge status-error"
-                                :title="lastSyncError">⚠️ 同步失败</span>
-                        </template>
-                    </div>
-                    <!-- 只读模式下隐藏操作按钮 -->
-                    <div v-if="!viewingMember" class="action-buttons">
-                        <button class="btn btn-secondary" @click="importJSON">📂 导入</button>
-                        <button class="btn btn-danger" @click="clearAll">🗑 清空</button>
-                        <button class="btn btn-success" @click="saveToFile">💾 保存</button>
-                    </div>
+            <!-- 顶栏（原型 topbar）：标题 / 范围 / 数据操作 / 视图分段 / 新建 -->
+            <PageTopbar :title="viewTitle" :subtitle="crumbText">
+                <template v-if="!viewingMember">
+                    <button class="icon-btn" title="导入 JSON" @click="importJSON">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 20h16"/>
+                        </svg>
+                    </button>
+                    <button class="icon-btn" title="清空我的任务" @click="clearAll">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>
+                        </svg>
+                    </button>
+                    <button class="icon-btn" title="导出 / 保存" @click="saveToFile">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/>
+                        </svg>
+                    </button>
+                </template>
+                <div class="td-seg">
+                    <button type="button" :class="{ on: activeTab === 'quadrant' }" @click="switchTab('quadrant')">四象限</button>
+                    <button type="button" :class="{ on: activeTab === 'board' }" @click="switchTab('board')">看板</button>
+                    <button type="button" :class="{ on: activeTab === 'calendar' }" @click="switchTab('calendar')">日历</button>
                 </div>
-            </div>
+                <button class="btn btn-primary" :disabled="!!viewingMember" @click="createTask()">＋ 新建任务</button>
+            </PageTopbar>
 
             <!-- 只读模式提示条 -->
             <div class="readonly-banner" v-if="viewingMember">
@@ -106,58 +299,91 @@ export default {
                 <button class="btn-return" @click="viewingMember = null">✕ 返回</button>
             </div>
 
-            <!-- Global Stats Summary -->
-            <div class="progress-section" v-if="tasks.length > 0">
-                <div class="progress-badges">
-                    <span class="progress-badge">📋 共 {{ tasks.length }} 项</span>
-                    <span class="progress-badge todo">待办 {{ countByStatus('todo') }}</span>
-                    <span class="progress-badge progress">进行中 {{ countByStatus('progress') }}</span>
-                    <span class="progress-badge done">完成 {{ countByStatus('done') }}</span>
-                    <span v-if="overdueCount > 0" class="progress-badge overdue">⚠ 逾期 {{ overdueCount }}</span>
-                    <span v-if="conflictDates.length > 0" class="progress-badge conflict">
-                        ⚠ 冲突 {{ conflictDates.length }} 天
-                    </span>
+            <!-- 进度摘要（原型 summary）：环形完成率 + 状态计数 + 完成度条 -->
+            <div class="td-summary" v-if="tasks.length > 0 && activeTab !== 'calendar'">
+                <div class="ring">
+                    <svg viewBox="0 0 84 84">
+                        <defs>
+                            <linearGradient id="tdRingGrad" x1="0" y1="0" x2="1" y2="1">
+                                <stop offset="0%" stop-color="#7c5cff"/><stop offset="100%" stop-color="#22d3ee"/>
+                            </linearGradient>
+                        </defs>
+                        <circle class="ring-bg" cx="42" cy="42" r="34" />
+                        <circle class="ring-fg" cx="42" cy="42" r="34" :stroke-dashoffset="ringOffset" />
+                    </svg>
+                    <div class="num"><b>{{ donePercent }}%</b><span>DONE</span></div>
                 </div>
-                <div class="progress-text">
-                    完成率 <strong>{{ donePercent }}%</strong>
+                <div class="metrics">
+                    <div class="metric"><span class="key" style="background:#ffb020"></span>进行中 <b>{{ countByStatus('progress') }}</b></div>
+                    <div class="metric"><span class="key" style="background:#8f93a8"></span>待办 <b>{{ countByStatus('todo') }}</b></div>
+                    <div class="metric"><span class="key" style="background:#34d399"></span>已完成 <b>{{ countByStatus('done') }}</b></div>
+                    <div class="metric"><span class="key" style="background:#ff4d9d"></span>逾期 <b>{{ overdueCount }}</b></div>
                 </div>
-            </div>
-
-            <div class="tabs">
-                <button class="tab-btn" :class="{ active: activeTab === 'quadrant' }" @click="switchTab('quadrant')">▦
-                    四象限</button>
-                <button class="tab-btn" :class="{ active: activeTab === 'board' }" @click="switchTab('board')">📊
-                    看板</button>
-                <button class="tab-btn" :class="{ active: activeTab === 'calendar' }" @click="switchTab('calendar')">📅
-                    日历</button>
+                <div class="sum-progress">
+                    <div class="lbl">
+                        <span>完成 {{ countByStatus('done') }} / {{ tasks.length }}</span><b>{{ donePercent }}%</b>
+                    </div>
+                    <div class="track"><i :style="{ width: donePercent + '%' }"></i></div>
+                </div>
             </div>
 
             <!-- Board Tab -->
             <div class="tab-content" v-show="activeTab === 'board'">
-                <!-- Kanban Board -->
-                <div class="board">
-                    <div class="column" v-for="col in columns" :key="col.key" :class="'col-' + col.key"
-                        @dragover.prevent @drop="onBoardDrop($event, col.key)">
-                        <div class="column-header">
-                            <span>{{ col.icon }} {{ col.label }}</span>
-                            <span class="column-count">{{ getTasksByStatus(col.key).length }}</span>
+                <!-- 看板（原型 09）：三列泳道 + 卡片 + 拖拽改状态 -->
+                <div class="td-board">
+                    <div
+                        class="td-col"
+                        v-for="col in columns"
+                        :key="col.key"
+                        @dragover.prevent
+                        @drop="onBoardDrop($event, col.key)"
+                    >
+                        <div class="col-head">
+                            <span class="dot2" :class="'dot-' + col.key"></span>
+                            <span class="t">{{ col.label }}</span>
+                            <span class="count">{{ getTasksByStatus(col.key).length }}</span>
+                            <span class="spacer"></span>
+                            <button
+                                class="q-add"
+                                type="button"
+                                title="新建任务"
+                                :disabled="!!viewingMember"
+                                @click="createInStatus(col.key)"
+                            >＋</button>
                         </div>
-                        <div class="tasks-scroll">
-                            <div v-if="getTasksByStatus(col.key).length === 0" class="empty-state">暂无任务</div>
-                            <task-item
+                        <div class="col-body">
+                            <div v-if="!getTasksByStatus(col.key).length" class="col-empty">暂无任务</div>
+                            <div
                                 v-for="task in getTasksByStatus(col.key)"
                                 :key="task.id"
-                                :task="task"
-                                variant="card"
+                                class="td-card"
+                                :class="{
+                                    running: task.status === 'progress',
+                                    done: task.status === 'done',
+                                    overdue: isOverdue(task) && task.status !== 'done',
+                                }"
                                 :draggable="!viewingMember"
-                            />
-                        </div>
-                        <div class="task-input" v-if="col.key !== 'conflict' && !viewingMember">
-                            <div class="input-group">
-                                <input type="text" :placeholder="'添加' + col.label + '任务...'"
-                                    v-model="newTaskTitle[col.key]" @keyup.enter="addTask(col.key)">
-                                <button class="btn btn-primary" @click="addTask(col.key)">+</button>
+                                @dragstart="onDragStart($event, task)"
+                                @click="!viewingMember && editTask(task)"
+                            >
+                                <div class="nm">{{ task.title }}</div>
+                                <div class="meta">
+                                    <span class="pill" :class="priorityPill(task.priority)">{{ priorityLabel(task.priority) }}</span>
+                                    <span v-if="taskTag(task)" class="pill"><span class="dot" :style="{ background: taskTag(task).color }"></span>{{ taskTag(task).name }}</span>
+                                    <span v-if="task.status === 'done'" class="pill ok">✓ 已完成</span>
+                                    <span class="date">{{ dueText(task) }}</span>
+                                </div>
+                                <div class="foot">
+                                    <span v-if="assigneeInitial(task)" class="avatar sm">{{ assigneeInitial(task) }}</span>
+                                    <span v-if="assigneeInitial(task)" class="tag">{{ memberName(task.assignee) }}</span>
+                                    <span class="spacer"></span>
+                                    <span class="tag">{{ task.progress || 0 }}%</span>
+                                </div>
+                                <div v-if="task.status === 'progress'" class="track">
+                                    <i :style="{ width: (task.progress || 0) + '%' }"></i>
+                                </div>
                             </div>
+                            <div v-if="!viewingMember" class="td-card ghost" @click="createInStatus(col.key)">＋ 添加任务</div>
                         </div>
                     </div>
                 </div>
@@ -165,84 +391,239 @@ export default {
 
             <!-- Quadrant Tab: 四象限视图（默认） -->
             <div class="tab-content" v-show="activeTab === 'quadrant'">
-                <div class="todo-list-view">
-                    <div class="list-add-row" v-if="!viewingMember">
-                        <input type="text" class="list-add-input" v-model="listNewTitle" placeholder="输入任务名称..."
-                            @keyup.enter="listAddTask">
-                        <button class="btn btn-primary" @click="listAddTask">添加</button>
-                    </div>
-                    <div v-if="tasks.length === 0" class="empty-list">暂无任务，输入上方添加</div>
-                    <div v-else class="quadrant-grid">
-                        <div v-for="q in quadrantTasks" :key="q.key" class="quadrant-cell" :class="q.key">
-                            <div class="quadrant-header">
-                                <span>{{ q.icon }} {{ q.label }}</span>
-                                <span class="q-count">{{ q.items.length }}</span>
+                <div class="td-quad">
+                    <div v-for="q in quadrantTasks" :key="q.key" class="td-q-cell" :class="q.key">
+                        <div class="q-head">
+                            <span class="dot2" :class="'dot-' + q.key"></span>
+                            <span class="t">{{ q.icon }} {{ q.label }}</span>
+                            <span class="c">{{ q.items.length }}</span>
+                            <span class="spacer"></span>
+                            <button
+                                class="q-add"
+                                type="button"
+                                title="新建任务"
+                                :disabled="!!viewingMember"
+                                @click="createInQuadrant(q.key)"
+                            >＋</button>
+                        </div>
+                        <div class="q-body">
+                            <div
+                                v-for="task in q.items"
+                                :key="task.id"
+                                class="q-task"
+                                @click="!viewingMember && editTask(task)"
+                            >
+                                <span
+                                    class="cb"
+                                    :class="{ done: task.status === 'done' }"
+                                    @click.stop="!viewingMember && toggleTaskDone(task)"
+                                ></span>
+                                <div class="q-main">
+                                    <div class="n">{{ task.title }}</div>
+                                    <div class="m">
+                                        <span class="pill" :class="priorityPill(task.priority)">{{ priorityLabel(task.priority) }}</span>
+                                        <span v-if="taskTag(task)" class="pill"><span class="dot" :style="{ background: taskTag(task).color }"></span>{{ taskTag(task).name }}</span>
+                                        <span>{{ dueText(task) }}</span>
+                                        <template v-if="assigneeInitial(task)">
+                                            <span>·</span>
+                                            <span class="avatar sm">{{ assigneeInitial(task) }}</span>
+                                        </template>
+                                    </div>
+                                </div>
                             </div>
-                            <div class="quadrant-body" v-if="q.items.length > 0">
-                                <task-item :task="task" v-for="task in q.items" :key="task.id"></task-item>
-                            </div>
-                            <div v-else class="quadrant-body quadrant-empty">暂无任务</div>
+                            <div v-if="!q.items.length" class="q-empty">拖动任务可调整优先级与象限</div>
                         </div>
                     </div>
                 </div>
             </div>
 
-            <!-- Calendar Tab - Gantt View -->
+            <!-- Calendar Tab：周甘特 / 月 / 列表（原型 10 / 10b / 10c） -->
             <div class="tab-content" v-show="activeTab === 'calendar'">
                 <div class="calendar-header">
-                    <button class="cal-nav" @click="changeWeek(-1)">‹</button>
-                    <h2>{{ calTitle }}</h2>
-                    <div class="cal-nav-container">
-                        <button class="cal-nav today" @click="goToThisWeek">本周</button>
-                        <button class="cal-nav" @click="changeWeek(1)">›</button>
+                    <div class="cal-title-wrap">
+                        <h2>{{ calRangeTitle }}</h2>
+                        <div class="sub" v-if="calView === 'day'">{{ dayTasks.length }} 项安排 · {{ dayAllDay.length }} 项全天 · 点击任务可编辑</div>
+                        <div class="sub" v-else-if="calView === 'week'">本周 {{ ganttTaskCount }} 项任务 · {{ overdueCount }} 项逾期 · 拖拽任务条可调整日期</div>
+                        <div class="sub" v-else-if="calView === 'month'">本月 {{ calVisibleCount }} 项 · 点击任务可编辑</div>
+                        <div class="sub" v-else>未来 7 天 · {{ calVisibleCount }} 项安排 · 无安排日期自动略过</div>
+                    </div>
+                    <span class="spacer"></span>
+                    <!-- 前后翻页与「今天/本周/本月」成组，统一放在视图分段前面 -->
+                    <div class="cal-nav-container" v-if="calView !== 'list'">
+                        <button class="cal-nav" title="上一个" @click="calPrev">‹</button>
+                        <button class="cal-nav today" @click="calToday">{{ calTodayLabel }}</button>
+                        <button class="cal-nav" title="下一个" @click="calNext">›</button>
+                    </div>
+                    <div class="td-seg td-cal-seg">
+                        <button type="button" :class="{ on: calView === 'day' }" @click="setCalView('day')">日</button>
+                        <button type="button" :class="{ on: calView === 'week' }" @click="setCalView('week')">周</button>
+                        <button type="button" :class="{ on: calView === 'month' }" @click="setCalView('month')">月</button>
+                        <button type="button" :class="{ on: calView === 'list' }" @click="setCalView('list')">列表</button>
                     </div>
                 </div>
                 <div class="calendar-scroll-wrapper">
-                    <div class="week-view">
-                        <!-- Row 1: Date headers (7 columns) -->
-                        <div v-for="(day, i) in weekDays" :key="'h'+i" class="gantt-header-cell"
-                            :class="{ today: day.isToday, weekend: day.isWeekend }">
-                            <span>周{{ day.name }}</span>
-                            <span class="day-num">{{ day.date }}</span>
+                    <!-- 日视图（原型 10a）：全天区 + 24 小时时间轴 -->
+                    <div class="td-dgrid" v-if="calView === 'day'">
+                        <div class="td-allday">
+                            <span class="lbl">全天</span>
+                            <span v-for="t in dayAllDay" :key="t.id" class="td-achip"
+                                :class="[t.status, { overdue: isOverdue(t) && t.status !== 'done' }]"
+                                :title="t.title"
+                                @click="!viewingMember && editTask(t)">{{ t.title }}</span>
+                            <span v-if="!dayAllDay.length" class="td-achip none">无全天任务</span>
                         </div>
-                        <!-- Task tracks: each track = a row, bars in same track are non-overlapping -->
-                        <template v-if="ganttTracks.length > 0">
-                            <div v-for="(track, ti) in ganttTracks" :key="'track'+ti" class="gantt-grid-area">
-                                <div v-for="task in track" :key="task.id" class="gantt-bar"
+                        <div class="td-dscroll" ref="dayScrollRef">
+                            <div class="td-dbody">
+                                <div v-for="h in dayHours" :key="h" class="td-drow">
+                                    <span class="td-dtime">{{ h }}</span>
+                                    <span class="td-dline"></span>
+                                </div>
+                                <div class="td-dev-layer">
+                                    <div v-for="ev in dayTimed" :key="ev.task.id" class="td-dev"
+                                        :class="[ev.task.status, { overdue: isOverdue(ev.task) && ev.task.status !== 'done', 'clip-top': ev.clippedTop, 'clip-bottom': ev.clippedBottom }]"
+                                        :style="{ top: ev.top, height: ev.height, left: ev.left, width: ev.width, zIndex: ev.z }"
+                                        :title="ev.task.title"
+                                        @click="!viewingMember && editTask(ev.task)">
+                                        <b>{{ ev.task.repeat ? '↻ ' : '' }}{{ ev.task.title }}</b>
+                                        <span class="td-dev-time">
+                                            <svg viewBox="0 0 12 12" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.1"><circle cx="6" cy="6" r="4.6"/><path d="M6 3.4V6l1.9 1.2"/></svg>
+                                            {{ ev.label }}
+                                        </span>
+                                        <!-- 高块补充信息：状态 / 优先级 / 进度 / 负责人 / 标签 / 正文摘要 -->
+                                        <template v-if="ev.tall">
+                                            <div class="td-dev-meta">
+                                                <span class="td-dev-chip">{{ statusText(ev.task.status) }}</span>
+                                                <span class="td-dev-chip">{{ priorityLabel(ev.task.priority) }}</span>
+                                                <span v-if="ev.task.progress" class="td-dev-chip">{{ ev.task.progress }}%</span>
+                                                <span v-if="memberName(ev.task.assignee)" class="td-dev-chip">{{ memberName(ev.task.assignee) }}</span>
+                                                <span v-if="ev.task.files && ev.task.files.length" class="td-dev-chip">附件 {{ ev.task.files.length }}</span>
+                                                <span v-if="ev.task.createdAt" class="td-dev-chip">建 {{ ev.task.createdAt.slice(5, 10) }}</span>
+                                            </div>
+                                            <div v-if="ev.task.tags && ev.task.tags.length" class="td-dev-tags">
+                                                <span v-for="tg in tagsOfTask(ev.task)" :key="tg.name" class="td-dev-tag">
+                                                    <i :style="{ background: tg.color }"></i>{{ tg.name }}
+                                                </span>
+                                            </div>
+                                            <!-- 备注：列表只有摘要，点击展开时按需拉全文 -->
+                                            <div v-if="ev.task.contentPreview" class="td-dev-note" @click.stop="toggleNote(ev.task)">
+                                                <div class="td-dev-desc" :class="{ open: noteExpanded.has(String(ev.task.id)) }">{{ noteExpanded.has(String(ev.task.id)) ? (noteContent[ev.task.id] || '…') : ev.task.contentPreview }}</div>
+                                                <span class="td-dev-more">{{ noteExpanded.has(String(ev.task.id)) ? '收起备注' : '展开备注' }}</span>
+                                            </div>
+                                        </template>
+                                    </div>
+                                </div>
+                                <div v-if="!dayTasks.length" class="gantt-empty">当天暂无安排，<a href="#" @click.prevent="switchTab('board')" class="gantt-empty-link">去看板添加</a></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="gantt" v-else-if="calView === 'week'">
+                        <!-- 日期头 -->
+                        <div class="g-head">
+                            <div v-for="(day, i) in weekDays" :key="'h'+i" class="g-day"
+                                :class="{ today: day.isToday, weekend: day.isWeekend }">
+                                <span>周{{ day.name }}</span>
+                                <b>{{ day.date }}</b>
+                            </div>
+                        </div>
+                        <!-- 任务行 -->
+                        <div class="g-body" v-if="ganttTracks.length > 0">
+                            <div v-for="(track, ti) in ganttTracks" :key="'track'+ti" class="g-row">
+                                <span v-for="(day, i) in weekDays" :key="'c'+ti+i" class="g-cell"
+                                    :class="{ today: day.isToday }"></span>
+                                <div v-for="task in track" :key="task.id" class="g-bar"
                                     :class="[task.status, { overdue: isOverdue(task) && task.status !== 'done' }]"
                                     :style="ganttBarStyleV2(task)" :draggable="!viewingMember"
                                     @dragstart="!viewingMember && onDragStart($event, task)"
                                     @click="!viewingMember && editTask(task)">
                                     <span class="bar-title">{{ task.title }}</span>
-                                    <span class="progress-ring" :title="(task.progress || 0) + '% 完成'">
-                                        <svg viewBox="0 0 20 20">
-                                            <circle class="ring-bg" cx="10" cy="10" r="7" stroke-width="2.5" />
-                                            <circle class="ring-fg" cx="10" cy="10" r="7" stroke-dasharray="43.98"
-                                                :stroke-dashoffset="43.98 * (1 - (task.progress || 0) / 100)" />
-                                        </svg>
-                                    </span>
-                                    <span v-if="isOverdue(task)" class="bar-status overdue">逾期</span>
-                                    <span v-else-if="task.status === 'todo'" class="bar-status">待办</span>
-                                    <span v-else-if="task.status === 'progress'" class="bar-status">进行中</span>
-                                    <span v-else-if="task.status === 'done'" class="bar-status">已完成</span>
+                                    <span v-if="isOverdue(task)" class="pct">逾期</span>
+                                    <span v-else-if="task.status === 'done'" class="pct">100%</span>
+                                    <span v-else-if="task.progress" class="pct">{{ task.progress }}%</span>
+                                    <span v-else-if="task.status === 'todo'" class="pct">待开始</span>
                                 </div>
                             </div>
-                        </template>
+                        </div>
                         <!-- Empty state -->
-                        <template v-else>
-                            <div class="gantt-empty">
-                                本周暂无任务，<a href="#" @click.prevent="switchTab('board')" class="gantt-empty-link">去看板添加</a>
+                        <div v-else class="gantt-empty">
+                            本周暂无任务，<a href="#" @click.prevent="switchTab('board')" class="gantt-empty-link">去看板添加</a>
+                        </div>
+                    </div>
+
+                    <!-- 月视图（原型 10b）：按周分行，跨天任务为连续条带（跨周分段） -->
+                    <div class="td-mgrid" v-else-if="calView === 'month'">
+                        <div class="g-head">
+                            <div v-for="w in CAL_WEEKDAYS" :key="w" class="g-day"><span>{{ w }}</span></div>
+                        </div>
+                        <div class="td-mweeks">
+                            <div v-for="(week, wi) in monthWeeks" :key="wi" class="td-mweek"
+                                :style="{ '--band': week.band + 'px' }">
+                                <div v-for="(c, ci) in week.days" :key="ci" class="td-mcell"
+                                    :class="{ dim: !c.inMonth, today: c.isToday && c.inMonth }">
+                                    <span class="td-mday">{{ c.day }}</span>
+                                    <span v-for="t in c.chips.slice(0, 3)" :key="t.id" class="td-mtask"
+                                        :class="[t.status, { overdue: isOverdue(t) && t.status !== 'done' }]"
+                                        :title="t.title"
+                                        @click="!viewingMember && editTask(t)"><span class="txt">{{ t.repeat ? '↻ ' : '' }}{{ t.title }}</span></span>
+                                    <button v-if="c.moreCount > 0" type="button" class="td-mmore"
+                                        @click.stop="openDayPopover($event, week, c, ci)">+{{ c.moreCount }} more</button>
+                                </div>
+                                <!-- 跨天任务条带：绝对定位在「日期数字行」下方，跨周只在实际首尾圆角 -->
+                                <span v-for="b in week.bars" :key="b.key" class="td-mbar"
+                                    :class="[b.task.status, { 'cont-left': b.contLeft, 'cont-right': b.contRight, overdue: isOverdue(b.task) && b.task.status !== 'done' }]"
+                                    :style="{ left: b.left, width: b.width, top: (22 + b.lane * 18) + 'px' }"
+                                    :title="b.task.title"
+                                    @click.stop="!viewingMember && editTask(b.task)"><span class="txt">{{ b.task.repeat ? '↻ ' : '' }}{{ b.task.title }}</span></span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 列表视图（原型 10c）：未来 7 天按日分组，无安排日期略过 -->
+                    <div class="td-list" v-else>
+                        <template v-for="g in listDays" :key="g.dateStr">
+                            <div class="td-lday">
+                                <span class="t">{{ g.label }} · {{ g.monthDay }}</span>
+                                <span class="sub">{{ g.weekday }} · {{ g.items.length }} 项</span>
+                                <span class="line"></span>
+                            </div>
+                            <div v-for="t in g.items" :key="t.id" class="td-litem" @click="!viewingMember && editTask(t)">
+                                <span class="stripe" :class="[t.status, { overdue: isOverdue(t) && t.status !== 'done' }]"></span>
+                                <div class="lbody">
+                                    <div class="nm">{{ t.repeat ? '↻ ' : '' }}{{ t.title }}</div>
+                                    <div class="sub">{{ statusText(t.status) }} · {{ memberName(t.assignee) }}</div>
+                                </div>
+                                <span class="pill" :class="priorityPill(t.priority)">{{ priorityLabel(t.priority) }}</span>
                             </div>
                         </template>
+                        <div v-if="!listDays.length" class="gantt-empty">未来 7 天暂无安排</div>
                     </div>
                 </div>
+
+                <!-- 当日任务浮层：+N more 点击展开（放在视图链之外，避免打断 v-if/v-else） -->
+                <template v-if="dayPopover">
+                    <div class="td-pop-mask" @click="closeDayPopover"></div>
+                    <div class="td-daypop" :style="{ left: dayPopover.left + 'px', top: dayPopover.top + 'px' }" @click.stop>
+                        <div class="td-daypop-hd">{{ dayPopover.label }}</div>
+                        <div v-for="it in dayPopover.items" :key="it.id" class="td-daypop-item"
+                            @click="!viewingMember && editTask(it); closeDayPopover()">
+                            <span class="td-daypop-dot" :class="it.status"></span>
+                            <span class="t">{{ it.repeat ? '↻ ' : '' }}{{ it.title }}</span>
+                            <span class="m">{{ it.scheduledTime || it.dueTime || '' }}</span>
+                        </div>
+                    </div>
+                </template>
             </div>
 
             <!-- Unified Task Modal (Create & Edit) -->
             <div ref="modalRef" class="modal-mask" v-if="showModal" @click.self="closeModal" @keydown="handleModalKeydown" tabindex="-1">
                 <div class="modal-content">
                     <div class="modal-header">
-                        <h3>{{ isCreating ? '创建任务' : '编辑任务' }}</h3>
+                        <div class="dlg-title">
+                            <div class="t">{{ isCreating ? '创建任务' : '编辑任务' }}</div>
+                            <div class="sub">{{ dlgSub }}</div>
+                        </div>
+                        <span class="spacer"></span>
+                        <span v-if="!isCreating" class="pill cool">{{ statusText(editingTask.status) }}</span>
                         <button class="modal-close" @click="closeModal">×</button>
                     </div>
 
@@ -252,23 +633,25 @@ export default {
                         <div class="modal-form-sidebar">
                             <div class="form-field">
                                 <label>任务标题</label>
-                                <input type="text" v-model="editingTask.title" :disabled="isCreating" placeholder="任务标题">
+                                <input type="text" v-model="editingTask.title" placeholder="任务标题">
                             </div>
-                            <div class="form-field" v-if="!isCreating">
-                                <label>状态</label>
-                                <select v-model="editingTask.status" @change="onStatusChange(editingTask, $event.target.value)">
-                                    <option value="todo">待办</option>
-                                    <option value="progress">进行中</option>
-                                    <option value="done">已完成</option>
-                                </select>
-                            </div>
-                            <div class="form-field">
-                                <label>优先级</label>
-                                <select v-model="editingTask.priority">
-                                    <option value="high">高</option>
-                                    <option value="medium">中</option>
-                                    <option value="low">低</option>
-                                </select>
+                            <div class="fld-row">
+                                <div class="form-field">
+                                    <label>状态</label>
+                                    <select v-model="editingTask.status" @change="onStatusChange(editingTask, $event.target.value)">
+                                        <option value="todo">待办</option>
+                                        <option value="progress">进行中</option>
+                                        <option value="done">已完成</option>
+                                    </select>
+                                </div>
+                                <div class="form-field">
+                                    <label>优先级</label>
+                                    <select v-model="editingTask.priority">
+                                        <option value="high">高</option>
+                                        <option value="medium">中</option>
+                                        <option value="low">低</option>
+                                    </select>
+                                </div>
                             </div>
                             <div class="form-field">
                                 <label>进度</label>
@@ -285,19 +668,23 @@ export default {
                                         <div class="seg-bar-fill"
                                             :style="{ width: (editingTask.progress || 0) + '%' }"></div>
                                     </div>
-                                    <div class="seg-status">
-                                        <span class="seg-label">{{ progressLabel(editingTask.progress || 0) }}</span>
-                                        <span class="seg-pct">{{ editingTask.progress || 0 }}%</span>
-                                    </div>
                                 </div>
                             </div>
-                            <div class="form-field">
-                                <label>时间范围 <span class="required">*</span></label>
-                                <el-date-picker v-model="editingDateRange" type="datetimerange"
-                                    range-separator="至" start-placeholder="计划" end-placeholder="截止"
-                                    format="YYYY-MM-DD HH:mm" value-format="YYYY-MM-DD HH:mm" size="default"
-                                    style="width: 100%"
-                                    @change="onEditingDateRangeChange"></el-date-picker>
+                            <div class="fld-row">
+                                <div class="form-field">
+                                    <label>计划开始 <span class="required">*</span></label>
+                                    <el-date-picker :model-value="editingDateRange[0] || ''" type="datetime"
+                                        format="MM-DD HH:mm" value-format="YYYY-MM-DD HH:mm"
+                                        placeholder="计划开始" style="width: 100%"
+                                        @update:model-value="v => onDatePart(0, v)"></el-date-picker>
+                                </div>
+                                <div class="form-field">
+                                    <label>截止 <span class="required">*</span></label>
+                                    <el-date-picker :model-value="editingDateRange[1] || ''" type="datetime"
+                                        format="MM-DD HH:mm" value-format="YYYY-MM-DD HH:mm"
+                                        placeholder="截止" style="width: 100%"
+                                        @update:model-value="v => onDatePart(1, v)"></el-date-picker>
+                                </div>
                             </div>
                             <div class="form-field" v-if="!isCreating">
                                 <label>责任人</label>
@@ -305,6 +692,33 @@ export default {
                                     <option value="" disabled>未分配</option>
                                     <option v-for="m in orgMembers" :key="m.id" :value="String(m.id)">{{ m.name }}</option>
                                 </select>
+                            </div>
+                            <!-- 标签（对应 iOS 日历的「日历」归属）：单标签，可手填或选已有 -->
+                            <div class="form-field">
+                                <label>标签 · 日历</label>
+                                <input v-model="tagDraft" list="td-tag-options" placeholder="如 pipeline / 移动端（留空 = 未分类）">
+                                <datalist id="td-tag-options">
+                                    <option v-for="name in tagOptions" :key="name" :value="name"></option>
+                                </datalist>
+                            </div>
+                            <!-- 重复：只存规则，日历视图展开（不生成任务副本） -->
+                            <div class="form-field">
+                                <label>重复</label>
+                                <select v-model="repeatFreq">
+                                    <option v-for="opt in REPEAT_OPTIONS" :key="opt.freq" :value="opt.freq">{{ opt.label }}</option>
+                                </select>
+                                <div class="fld-hint">日历按规则展开实例（↻），完成状态记在基础任务上。</div>
+                            </div>
+                            <!-- 多重提醒：相对计划开始时刻提前 N 分钟，可与到点提醒并存 -->
+                            <div class="form-field">
+                                <label>提醒</label>
+                                <div class="td-remind-chips">
+                                    <button v-for="opt in REMINDER_PRESETS" :key="opt.minutes" type="button"
+                                        class="td-remind-chip"
+                                        :class="{ on: (editingTask.reminders || []).includes(opt.minutes) }"
+                                        @click="toggleReminder(opt.minutes)">{{ opt.label }}</button>
+                                </div>
+                                <div class="fld-hint">相对计划开始时刻；计划开始无时刻时按当天 09:00 计算。</div>
                             </div>
                             <!-- 关联文件（todo ↔ file 联动）：文件树选择 + chips -->
                             <div class="form-field">
@@ -326,6 +740,7 @@ export default {
                                 <button type="button" v-else class="task-files-empty" @click="openFilePicker">
                                     点击选择要关联的文件
                                 </button>
+                                <div class="fld-hint">文件与任务双向关联，可在文件页反查任务。</div>
                             </div>
                             <!-- Postponed Info -->
                             <div class="postponed-info" v-if="!isCreating && editingTask.postponedCount > 0 && isOverdue(editingTask)"
@@ -336,7 +751,14 @@ export default {
 
                         <!-- Right: Markdown Editor Area -->
                         <div class="md-area">
-                            <markdown-editor v-model="editingTaskContent" />
+                            <markdown-editor v-model="editingTaskContent" initial-mode="edit" />
+                            <div class="md-foot">
+                                <span>Markdown</span>
+                                <span>{{ (editingTaskContent || '').length }} 字符</span>
+                                <span>⌘S 保存</span>
+                                <span class="spacer"></span>
+                                <span>自动保存草稿</span>
+                            </div>
                         </div>
                     </div>
 

@@ -26,7 +26,9 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | Todo 看板 | `/todo` / `/m/todo` | 四象限/看板/日历甘特、任务↔文件关联、多设备同步 |
 | AI 对话 | 右下浮动面板 / `/m/ai` | 流式对话、推理展示、`@` 引用、Agent 工具与审批、RAG 引用、会话历史、**断连后后台跑完并恢复** |
 | 声明式编排 | `/jobs`（任务类型选「编排流程」）；AI 对话内 `run_pipeline` | 把工具/站内 API/LLM 调用编成 DAG 步骤；Definition 内联在定时任务里，由 AI 生成或手动编辑，任务详情页用流程图查看每步结果 |
-| AI 定时任务与通知 | `/jobs` / 通过 `/jobs` 访问 | cron 定时执行 AI 提示词 / 工具 / 站内接口 / 编排，执行历史联动 `pipeline_runs`，邮件日报与任务提醒 |
+| AI 定时任务与通知 | `/jobs` / 通过 `/jobs` 访问 | cron 定时执行 AI 提示词 / 工具 / 站内接口 / 编排，执行历史联动 `pipeline_runs`；结果默认投站内信 + 审计，邮件需显式开启或流程内 `send_email` |
+| 站内信 | 首页顶栏铃铛 / 不提供 | 未读数、最近 20 条、点条目跳转并标已读；每用户保留最近 200 条 |
+| 审计日志 | `/audit`（仅桌面） / 不提供 | 只读查询任务执行与通知投递记录，支持按类型/目标过滤与 CSV 导出；管理员可查全组织 |
 | 用户与组织管理 | `/admin`（仅管理员） / 不提供 | 用户增删改、重置密码、角色、按用户×组织的功能开关 |
 | 账号 | Account 弹窗 / `/m/profile` | 通知邮箱、组织切换、登出 |
 
@@ -312,11 +314,34 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 
 **全局公共任务**：`jobs.user_id IS NULL`（预置「每日工作总结」`0 18 * * *`）所有用户可见但只读，执行时对所有**已配置邮箱且关系 active** 的用户逐个以本人身份展开（各自任务数据、各自投递）；触发规则用 `org_id=0 / user_id=0` 标记；执行历史对全局任务所有用户可查，私有任务仅归属人可查；`job_runs.output` 只留输出前 4 KB。
 
-**通知链路**：`schedule.enabled` 开启后 `cron_triggers_runner` 每分钟扫描 `schedule_triggers`；命中任务经事件总线 `user.notify`（成功/失败）或 `task.due` / `task.reminder` 分发，邮件订阅者用 SMTP 587 STARTTLS 投递给任务归属用户邮箱。收件邮箱在 `/admin` 填写，或移动端「我的」页自助修改（空串 = 不再接收）；`EMAIL_PASS` 提供授权码。
+**通知链路**：`schedule.enabled` 开启后 `cron_triggers_runner` 每分钟扫描 `schedule_triggers`；命中任务执行结束后写 `job_runs` + 站内信 + 审计（见 §10.1–10.2，设计见 `docs/08`），**默认不发邮件**。仅当任务 `notify.email=true`（任务详情「开启邮件投递」）或流程里含 `tool/send_email` 步骤时才发布 `user.notify` 事件，由邮件订阅者用 SMTP 587 STARTTLS 投递；`task.due` / `task.reminder` 提醒链路不变。收件邮箱在 `/admin` 填写，或移动端「我的」页自助修改（空串 = 不再接收）；`EMAIL_PASS` 提供授权码。
 
-**结果邮件排版**：定时任务结果（`user.notify` 且带 `JobName`）的正文可能是 HTML 片段、工具输出、JSON 或纯文本，投递前由 `aiChatCompletion` 按排版提示词整理成语义化 HTML 片段，经 `sanitizeAIHTML` 白名单消毒后嵌入**信件式模板**（品牌标识 / `{{.UserName}}` 问候 / 正文 / 落款 / 页脚）。信件外框与样式由代码固定，模型只负责正文版式；纯文本部分由 `htmlToPlainText` 从同一份 HTML 提取。`notify_user` 短通知、任务到期/时刻提醒，以及排版失败或未配置 AI 时的降级邮件，仍用卡片式模板 + `mdToHTML`。原型稿见 `docs/email-template-preview.html`。
+**结果邮件排版**（仅走显式邮件路径时）：定时任务结果（`user.notify` 且带 `JobName`）的正文可能是 HTML 片段、工具输出、JSON 或纯文本，投递前由 `aiChatCompletion` 按排版提示词整理成语义化 HTML 片段，经 `sanitizeAIHTML` 白名单消毒后嵌入**信件式模板**（品牌标识 / `{{.UserName}}` 问候 / 正文 / 落款 / 页脚）。信件外框与样式由代码固定，模型只负责正文版式；纯文本部分由 `htmlToPlainText` 从同一份 HTML 提取。`notify_user` 短通知、任务到期/时刻提醒，以及排版失败或未配置 AI 时的降级邮件，仍用卡片式模板 + `mdToHTML`。原型稿见 `docs/email-template-preview.html`。
 
-**限制**：`notify.email.enabled` 必须配合 `schedule.enabled`，且 `host`/`user` 必填（缺失启动即失败）；未配置 `site_url` 时邮件不含跳转链接，AI 也不会生成站内链接；去重发生在发布事件之前，`task.due`/`task.reminder` 当天只投一次且 **SMTP 失败不重投**；`user.notify` 不去重；定时任务总超时 15 分钟（单步 5 分钟），prompt 最多附带 50 条任务；`params` / `query` / `body` 支持 `{{run.date}}`、`{{run.datetime}}`、`{{params.*}}` 展开。AI 排版单次超时 60 秒，失败降级为卡片式模板（邮件照发）；消毒层只放行语义标签、丢弃 `style`/`class`/脚本/图片/表单，链接仅允许 `site_url` 同域（外链降级为纯文字）；定时任务结果邮件消耗 2 次 LLM 调用（内容生成 + 排版）。
+**限制**：`notify.email.enabled` 必须配合 `schedule.enabled`，且 `host`/`user` 必填（缺失启动即失败）；未配置 `site_url` 时邮件不含跳转链接，AI 也不会生成站内链接；去重发生在发布事件之前，`task.due`/`task.reminder` 当天只投一次且 **SMTP 失败不重投**；`user.notify` 不去重；定时任务总超时 15 分钟（单步 5 分钟），prompt 最多附带 50 条任务；`params` / `query` / `body` 支持 `{{run.date}}`、`{{run.datetime}}`、`{{params.*}}` 展开。AI 排版单次超时 60 秒，失败降级为卡片式模板（邮件照发）；消毒层只放行语义标签、丢弃 `style`/`class`/脚本/图片/表单，链接仅允许 `site_url` 同域（外链降级为纯文字）；走邮件时结果邮件额外消耗 1 次 LLM 调用（排版），默认站内信不排版。
+
+### 10.1 站内信
+
+- **写入**：每次任务执行结束都写一条（成功/失败都写，`source=job_run`，`source_id=job_runs.id`，`link=/jobs?id=<任务 id>`）；失败主题加「失败 · 」前缀，正文与邮件同源；`notify_user` 工具也会写一条（`source=notify_user`）。
+- **读取**：`GET /api/inbox?limit=&before=` → `{messages, unread}`（倒序、`before` 为上一页最后一条 id）；`POST /api/inbox/{id}/read`、`POST /api/inbox/read-all`。
+- **前端**：首页顶栏铃铛未读 badge（>99 显示 99+），浮层列最近 20 条（标题/时间/两行摘要/未读点），点条目标已读并跳 `link`，支持「全部已读」。
+- **保留**：每用户最近 200 条，超出写入时裁剪最旧；移动端不提供入口。
+
+### 10.2 审计日志（`/audit`）
+
+- **覆盖范围**：全平台写操作。`POST/PUT/PATCH/DELETE` 全部留痕（含登录/改密、用户与组织、文件上传与改名、任务增删改、分享创建与修改、定时任务、模型/密钥等管理操作）；GET 只记导出类（`/api/audit/export`），列表与预览不记；审计自身查询与站内信已读不记。
+- **AI 专项**：`ai.chat` 每次对话请求一条（网关、消息条数、run id，不含对话内容）；`ai.run.finish` 记录后台 run 终态（`done`/`failed`、输出字节数、错误）；`tool.<工具名>` 每次工具调用一条（参数键、结果大小、错误）；`ai.approval` 记录审批决定（`allow` / `allow-session` / `deny`）。
+- **定时任务**：`job.run.start`（每次尝试）、`job.run.finish`（最终状态、attempts、渠道）、`notify.email`、`notify.inbox`。
+- **字段**：时间、分类（`auth`/`user`/`file`/`task`/`share`/`ai`/`job`/`system`）、action、target（`job #id` / `tool #name` / `approval #id` …）、trigger（`http`/`ai`/`cron`/`manual`）、status（HTTP 码 / `ok` / `error: …` / `allow|deny`）、耗时、channels、脱敏 IP、detail JSON。
+- **隐私边界**：不存请求体与响应体原文，`detail` 只放路由模板、方法、状态码、耗时、JSON 顶层字段名与错误文本；IP 只保留网段（IPv4 `/24`、IPv6 `/48`）。
+- **查询/导出**：`GET /api/audit?category=&target=&id=&limit=`、`GET /api/audit/export?...`（CSV、UTF-8 BOM、默认最多 5000 行）；`/audit` 仅桌面。
+- **隔离与保留**：组织管理员可查全组织，普通成员仅自己的记录；保留 **180 天**（启动清理 + 每天 04:30 清理）。
+
+### 10.3 邮件投递（显式）
+
+- **开启方式**：任务详情「结果投递」卡点「开启邮件投递」（写 `notify_json.email=true`）；或 Definition 里加 `tool/send_email` 步骤，并把 `send_email` 列入静态预授权（否则该步失败）。
+- **`send_email` 参数**：`subject` / `body` 必填，`to` 可选；缺省发本人邮箱，其他地址须在 `allowWrite` 精确列出 `email:<地址>`，否则报错。
+- **留痕**：两种路径都写 `notify.email` 审计（detail 含 subject 与实际收件人）；任务 `job.run.finish` 的 channels 会标出 `inbox,email`。
 
 ## 11. 用户与组织管理（`/admin`）
 
@@ -349,6 +374,8 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | 编排流程图 / 节点 Inspector / 运行叠加（`/jobs`） | ✅ 任务详情页 | — 不在 PC→移动映射，窄视口走响应式 PC 布局 |
 | AI 面板左栏三 tab / `AiMessage` 共用消息组件 / 剧场模式 / 宽度拖拽 | ✅ | ✅ 共用 `AiMessage`，左栏形态仅 PC |
 | AI 定时任务 | ✅ `/jobs` | ✅ 首页入口指向 `/jobs` |
+| 站内信（铃铛、未读、已读跳转） | ✅ 首页顶栏 | — |
+| 审计日志（查询 / CSV 导出） | ✅ `/audit` | — |
 | 通知邮箱编辑 | — | ✅「我的」页 |
 | 用户管理 | ✅ | — |
 
@@ -367,7 +394,8 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | 编排 | ≤50 步、每步 5 分钟、`retry` ≤5、同层并发 ≤4；写操作须 `allowWrite` 预授权；任务/规则/运行记录按 org+user 隔离；定时触发依赖 `schedule.enabled` |
 | RAG | 单文件 ≤2 MiB + 24 类白名单、query ≤2000 字、检索 8 秒超时、对话 top-5、索引 5 分钟超时 |
 | 定时任务 | 每分钟扫描（统一 `cron_triggers_runner`）、总超时 15 分钟（单步 5 分钟）、prompt ≤50 条任务、执行记录输出前 4 KB、写操作须 `allowWrite` |
-| 通知 | 587 STARTTLS 强制；`EMAIL_PASS` 必填；投递前去重，SMTP 失败不重投 |
+| 通知 | 587 STARTTLS 强制；`EMAIL_PASS` 必填；投递前去重，SMTP 失败不重投；结果默认只投站内信，邮件需显式开启或在流程内 `send_email` |
+| 站内信 / 审计 | 站内信每用户保留最近 200 条、单条正文 32 KB、浮层一次 20 条；审计覆盖全平台写请求与 AI 工具/审批，只追加，`detail` ≤4 KB、不存原文，IP 存网段，保留 180 天，导出默认最多 5000 行；`/audit` 仅桌面 |
 | 媒体 | ticket 2 小时，绑定用户与路径；分享模式降级整文件 blob |
 | MCP | 仅 stateless HTTP（JSON-RPC 2.0），不支持 stdio / 有状态会话 / 重连 |
 | 存储 | 单 SQLite 文件、WAL、单连接；无进程级 SIGTERM 优雅关闭 |

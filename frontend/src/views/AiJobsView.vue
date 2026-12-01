@@ -6,23 +6,169 @@
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  listAIJobs, createAIJob, updateAIJob, deleteAIJob, runAIJob, type AIJob,
+  listAIJobs, createAIJob, updateAIJob, deleteAIJob, runAIJob, listAIJobRuns,
+  type AIJob, type AIJobRun,
 } from '../api/aiJobs'
 import {
   runPipeline, getPipelineRun, streamPipelineRun,
   type PipelineStepResult, type PipelineGraphStep,
 } from '../api/pipelines'
 import { showToast, errMsg, prettyJson, formatElapsed, formatDuration, copyToClipboard } from '../lib/common'
+import { cronNextLabel } from '../lib/cronNext'
 import { useAIJobForm, emptyAIJobForm, CRON_PRESETS } from '../composables/useAIJobForm'
 import { useJobRuns } from '../composables/useJobRuns'
 import { useNow } from '../composables/useNow'
 import PipelineGraph from '../components/pipeline/PipelineGraph.vue'
+import PageTopbar from '../components/shell/PageTopbar.vue'
 
 const route = useRoute()
 const router = useRouter()
 
 const jobs = ref<AIJob[]>([])
 const saving = ref(false)
+// 列表搜索（原型 13 topbar 搜索框）：按名称 / 指令文本真过滤
+const jobQuery = ref('')
+
+// 列表视图：当前悬停/选中的任务 id（驱动右侧 run-panel）
+const hoverJobId = ref<number | null>(null)
+const hoverRuns = ref<AIJobRun[]>([])
+
+// 列表视图选中的任务对象 + 最近一次运行
+const hoverJob = computed(() => jobs.value.find(j => j.id === hoverJobId.value) || jobs.value[0] || null)
+const latestRun = computed(() => hoverRuns.value[0] || null)
+
+// 列表页 LIVE 日志（原型 13 interact-note）：选中任务运行中时订阅其最近一次 run，
+// 内联 console 与 run-panel timeline 实时跟随；切走 / 结束 / 进详情即停。
+const listLiveRunId = ref<string | null>(null)
+const listLiveSteps = ref<PipelineStepResult[] | null>(null)
+let listStreamAbort: AbortController | null = null
+
+function stopListStream() {
+  listStreamAbort?.abort()
+  listStreamAbort = null
+  listLiveRunId.value = null
+  listLiveSteps.value = null
+}
+
+function followListRun(runId: string) {
+  stopListStream()
+  listLiveRunId.value = runId
+  const ac = new AbortController()
+  listStreamAbort = ac
+  streamPipelineRun(runId, {
+    signal: ac.signal,
+    onProgress: (r) => {
+      if (listLiveRunId.value !== runId) return
+      if (r.steps) listLiveSteps.value = r.steps
+      // 跑完：停订阅并刷新列表与最近运行（状态/耗时回落到归档数据）
+      if (r.status !== 'running') {
+        stopListStream()
+        if (hoverJobId.value !== null) loadHoverRuns(hoverJobId.value)
+        loadJobs()
+      }
+    },
+  })
+    .catch(() => { /* 断流：保留已收到的快照，列表页不做重连兜底 */ })
+    .finally(() => { if (listStreamAbort === ac) listStreamAbort = null })
+}
+
+// 选中任务或进出详情变化时：仅列表态且任务运行中才建立 LIVE 订阅（selected 声明见下方 computed）
+function maybeFollowListRun() {
+  const id = hoverJobId.value
+  stopListStream()
+  if (selected.value !== null || id === null) return
+  const j = jobs.value.find(x => x.id === id)
+  if (!j || j.lastStatus !== 'running') return
+  listAIJobRuns(j.id, 1)
+    .then((data) => {
+      const live = (data?.runs || [])[0]
+      if (live?.status === 'running' && live.pipelineRunId && selected.value === null) followListRun(live.pipelineRunId)
+    })
+    .catch(() => { /* 静默 */ })
+}
+
+// 列表内联 console：LIVE 跟随时取实时快照，否则回放最近运行的归档步骤
+const consoleLines = computed(() => {
+  if (listLiveSteps.value) {
+    return listLiveSteps.value.map((s) => ({
+      id: s.id,
+      uses: s.uses || '',
+      status: s.status || 'unknown',
+      duration: s.durationMs ? formatDuration(s.durationMs) : '',
+    }))
+  }
+  const r = latestRun.value
+  if (!r || !r.stepsSummary) return []
+  try {
+    const steps = JSON.parse(r.stepsSummary)
+    if (!Array.isArray(steps)) return []
+    return steps.map((s: any) => ({
+      id: s.id || '?',
+      uses: s.uses || '',
+      status: s.status || 'unknown',
+      duration: s.durationMs ? formatDuration(s.durationMs) : '',
+    }))
+  } catch { return [] }
+})
+
+// run-panel timeline：LIVE 跟随优先，否则取最近一次运行
+const timelineItems = computed(() => {
+  if (listLiveSteps.value) {
+    return listLiveSteps.value.map((s) => ({
+      id: s.id,
+      uses: s.uses || '',
+      status: s.status || 'unknown',
+      dot: s.status === 'failed' ? 'err' : s.status === 'running' ? 'run' : 'ok',
+    }))
+  }
+  const r = latestRun.value
+  if (!r || !r.stepsSummary) return []
+  try {
+    const steps = JSON.parse(r.stepsSummary)
+    if (!Array.isArray(steps)) return []
+    return steps.map((s: any) => ({
+      id: s.id || '?',
+      uses: s.uses || '',
+      status: s.status || 'unknown',
+      dot: s.status === 'failed' ? 'err' : s.status === 'running' ? 'run' : 'ok',
+    }))
+  } catch { return [] }
+})
+
+// 加载某个任务的执行记录（用于 run-panel）
+async function loadHoverRuns(id: number) {
+  try {
+    const data = await listAIJobRuns(id, 5)
+    hoverRuns.value = data?.runs || []
+  } catch { hoverRuns.value = [] }
+}
+
+// 列表行点击：高亮选中 + 加载运行记录（不跳转详情）
+function selectJobRow(j: AIJob) {
+  hoverJobId.value = j.id
+  loadHoverRuns(j.id)
+}
+
+/** 进入任务详情：运行时由 watch(selected) 自动跟随本次执行 */
+function openJobDetail(id: number) {
+  hoverJobId.value = id
+  router.push({ query: { id: String(id) } })
+}
+
+/** 从列表右栏触发执行：跳详情页并自动跟随本次运行 */
+async function runJobFromList(id: number) {
+  running.value = true
+  try {
+    await runAIJob(id)
+    showToast('已触发，正在跟随本次运行')
+    await loadJobs()
+    openJobDetail(id)
+  } catch (e: any) {
+    showToast('触发失败：' + (errMsg(e, '')))
+  } finally {
+    running.value = false
+  }
+}
 
 // 当前选中：'new' = 新建 | 数字 = 编辑 | null = 未选择
 const selected = computed<number | 'new' | null>(() => {
@@ -34,8 +180,40 @@ const selected = computed<number | 'new' | null>(() => {
 
 const selectedJob = computed(() => (typeof selected.value === 'number' ? jobs.value.find(j => j.id === selected.value) : undefined))
 
+// 列表 LIVE 订阅的触发点：选中行变化或进出详情
+watch([hoverJobId, selected], () => maybeFollowListRun())
+
 const { form, fillForm, validateForm, buildBody } = useAIJobForm()
 const { runs, runsLoading, runsOpen, loadRuns, runStepList, toggleRun, resetRuns } = useJobRuns()
+// 结果投递卡里的静态预授权 chips（原型 tagchip）；无授权时显示 no-write
+const writeChips = computed(() => form.value.allowWrite.split(',').map(x => x.trim()).filter(Boolean))
+
+// 执行记录预览条数（原型 14 屏右栏只列最近 5 条，「查看全部」展开已加载的全量）
+const RUNS_PREVIEW = 5
+const runsAll = ref(false)
+const visibleRuns = computed(() => (runsAll.value ? runs.value : runs.value.slice(0, RUNS_PREVIEW)))
+
+// 投递策略（docs/08）：站内信默认投；邮件只有任务显式开启或在流程里写了 tool/send_email 才发
+const emailNotifyOn = computed(() => selectedJob.value?.notify?.email === true)
+const hasSendEmailStep = computed(() => {
+  try {
+    const def = JSON.parse(form.value.definition)
+    return Array.isArray(def?.steps) && def.steps.some((s: any) => s?.uses === 'tool/send_email')
+  } catch {
+    return false
+  }
+})
+async function toggleEmailNotify() {
+  if (typeof selected.value !== 'number') return
+  const next = !emailNotifyOn.value
+  try {
+    await updateAIJob(selected.value, { ...buildBody(), notify: { email: next } })
+    showToast(next ? '已开启邮件投递' : '已关闭邮件投递')
+    await loadJobs()
+  } catch (e: any) {
+    showToast('设置失败：' + (errMsg(e, '')))
+  }
+}
 
 // 编排可视化：JSON / 流程图切换、节点 Inspector、运行视图。
 // 运行视图 = 一次运行上下文：DAG 叠加状态 + 运行控制台合并日志，
@@ -45,6 +223,26 @@ const activeRunId = ref<string | null>(null)
 const runSteps = ref<PipelineStepResult[] | undefined>(undefined)
 const runStatus = ref<'running' | 'done' | 'failed' | null>(null)
 const running = ref(false)
+// DAG 头部进度：已结束（ok/failed/skipped）的步骤 / 总步骤
+const totalSteps = computed(() => runSteps.value?.length || 0)
+const doneSteps = computed(() =>
+  (runSteps.value || []).filter(s => s.status !== 'pending' && s.status !== 'running').length)
+// 运行视图头部（原型 15 屏）：run 短 ID + 状态文案，topbar 与侧栏摘要共用
+const shortRunId = computed(() => (activeRunId.value || '').slice(0, 8))
+const runStatusLabel = computed(() =>
+  runStatus.value === 'done' ? '已完成' : runStatus.value === 'failed' ? '失败' : '运行中')
+// 侧栏「本次运行」摘要：AiJobsSidebar 订阅 aijobs:run 事件（与 aijobs:changed 同一套轻量事件约定）
+watch([activeRunId, runStatus, doneSteps, totalSteps], () => {
+  window.dispatchEvent(new CustomEvent('aijobs:run', {
+    detail: activeRunId.value
+      ? { runId: activeRunId.value, status: runStatus.value, done: doneSteps.value, total: totalSteps.value }
+      : null,
+  }))
+})
+// 重新订阅当前 run：断流或落后时手动跟上最新快照（原型「跟随最新」）
+function followLatest() {
+  if (activeRunId.value) openRunStream(activeRunId.value, runSteps.value)
+}
 // Inspector 只记录选中节点 id，运行结果按 id 从 runSteps 实时取：
 // 订阅推来新快照时详情面板自动跟着更新，不依赖 select 事件穿透的那份旧快照
 const inspectedStep = ref<PipelineGraphStep | null>(null)
@@ -224,6 +422,9 @@ const inspectedOutputLabel = computed(() => {
 
 function onInspect(payload: { step: PipelineGraphStep; result?: PipelineStepResult } | null) {
   inspectedStep.value = payload?.step ?? null
+  // 点节点联动过滤控制台日志（原型 15「点节点可过滤」）：再次点同一节点或点空白清除
+  const id = payload?.step.id
+  logFilter.value = id ? (logFilter.value === id ? '' : id) : ''
 }
 const needsText = computed(() => {
   const n = inspected.value?.step.needs
@@ -318,6 +519,11 @@ async function loadJobs() {
   try {
     const data = await listAIJobs()
     jobs.value = data?.jobs || []
+    // 自动选中第一个任务，驱动右栏 run-panel
+    if (jobs.value.length && hoverJobId.value === null) {
+      hoverJobId.value = jobs.value[0].id
+      loadHoverRuns(jobs.value[0].id)
+    }
   } catch { /* 静默 */ }
 }
 
@@ -336,9 +542,10 @@ watch(selected, async (sel) => {
     if (j) {
       fillForm(j)
       await loadRuns(sel)
-      // 进详情页先跟上最近一次仍在运行的执行，不必再点「查看」
+      // 进详情页先跟上最近一次仍在运行的执行，不必再点「查看」。
+      // 直接订阅而不 GET：刚触发的 run 落库与详情可读之间有短暂竞态（同 runNow）
       const live = runs.value.find(r => r.status === 'running' && r.pipelineRunId)
-      if (live?.pipelineRunId) await viewRun(live.pipelineRunId)
+      if (live?.pipelineRunId) openRunStream(live.pipelineRunId)
     }
   }
 }, { immediate: true })
@@ -407,48 +614,222 @@ async function remove() {
 function statusText(j: AIJob): string {
   if (!j.lastRunAt) return '未执行'
   if (j.lastStatus === 'ok') return `最近 ${j.lastRunAt} 成功`
+  // 调度器失败状态是自由文本（error: 原因），头部只显示「失败」，完整错误悬停可见
+  if (j.lastStatus === 'failed' || j.lastStatus?.startsWith('error')) return `最近 ${j.lastRunAt} 失败`
   return `最近 ${j.lastRunAt} ${j.lastStatus || ''}`
 }
+
+function jobStatusText(j: AIJob): string {
+  if (j.lastStatus === 'running') return '运行中'
+  if (j.lastStatus === 'ok') return '✓ 成功'
+  if (j.lastStatus === 'failed' || j.lastStatus?.startsWith('error')) return '✕ 失败'
+  return '未执行'
+}
+function jobStatusClass(j: AIJob): string {
+  if (j.lastStatus === 'running') return 'ok'
+  if (j.lastStatus === 'ok') return 'ok'
+  if (j.lastStatus === 'failed' || j.lastStatus?.startsWith('error')) return 'hot'
+  return ''
+}
+function jobIconClass(j: AIJob): string {
+  if (j.lastStatus === 'failed' || j.lastStatus?.startsWith('error')) return 'err'
+  if (j.lastStatus === 'ok') return 'ok'
+  return 'dim'
+}
+
+const filteredJobs = computed(() => {
+  const q = jobQuery.value.trim().toLowerCase()
+  if (!q) return jobs.value
+  return jobs.value.filter(j => j.name.toLowerCase().includes(q) || (j.prompt || '').toLowerCase().includes(q))
+})
+
+// 详情右栏 Next run：按 cron 真值算下一次触发（与列表「下次执行」同一实现）
+const nextRunLabel = computed(() => {
+  const expr = selectedJob.value?.cronExpr || form.value.cronExpr
+  return form.value.enabled && expr ? cronNextLabel(expr) : '—'
+})
+
+// 下次执行列（真值）：按服务器时区 UTC+8 计算下一次 cron 触发（lib/cronNext，语义对照后端 CronSpec.Next）
+function nextRunText(j: AIJob): string {
+  return j.enabled ? cronNextLabel(j.cronExpr) : '—'
+}
+function nextRunNote(j: AIJob): string {
+  if (!j.enabled) return '已停用'
+  if (j.lastStatus === 'running') return '正在执行'
+  return '已启用'
+}
+
+// 详情页头部标题/说明：运行视图、新建、编辑三种形态共用一处
+const headTitle = computed(() =>
+  activeRunId.value ? '编排运行'
+    : selected.value === 'new' ? '新建定时任务'
+      : (form.value.name || '定时任务'))
+const headSubtitle = computed(() => {
+  if (activeRunId.value) {
+    return `${selectedJob.value?.name || form.value.name || '定时任务'} · run #${shortRunId.value} · ${runStatusLabel.value}`
+  }
+  if (running.value) return '正在执行…'
+  if (!selectedJob.value) return ''
+  return statusText(selectedJob.value) + (form.value.enabled ? ` · 下次 ${nextRunLabel.value}` : '')
+})
 </script>
 
 <template>
 <div class="aijobs-page">
-  <!-- 未选择：空态引导 -->
-  <div v-if="selected === null" class="aijobs-empty">
-    <div class="aijobs-empty-icon">⏰</div>
-    <p>从左侧选择一个定时任务，或新建一个。</p>
-    <p class="aijobs-empty-sub">
-      到点后 AI 会带着你的任务数据执行指令，结果邮件送达——
-      比如每天 18:00 自动生成工作日报。
-    </p>
+  <!-- 未选择：任务列表 + 运行侧栏（原型 13 jobs-layout） -->
+  <div v-if="selected === null" class="aj-list">
+    <!-- 顶栏（原型 13 topbar）：标题 / 说明 / 搜索 / 新建 -->
+    <PageTopbar title="AI 定时任务" subtitle="到点自动执行 · 结果邮件送达">
+      <div class="aj-search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <input v-model="jobQuery" placeholder="搜索任务…" />
+      </div>
+      <button class="btn btn-primary" @click="router.push({ query: { id: 'new' } })">＋ 新建任务</button>
+    </PageTopbar>
+    <div class="jobs-layout">
+      <!-- 左栏：任务列表 -->
+      <div class="aj-list-card">
+        <div class="aj-list-head">
+          <div>
+            <div class="t">全部任务</div>
+            <div class="d">按 cron 调度执行 pipeline：拉数据 → LLM 生成 → 渲染邮件 → 投递</div>
+          </div>
+          <span class="spacer"></span>
+          <span class="pill ok"><span class="dot"></span>调度器正常</span>
+        </div>
+        <div class="aj-row aj-row-header">
+          <span>任务</span><span>频率</span><span>下次执行</span><span>最近状态</span><span></span>
+        </div>
+        <div v-for="j in filteredJobs" :key="j.id" class="aj-row" :class="{ active: hoverJobId === j.id }" @click="selectJobRow(j)">
+          <div class="aj-main">
+            <span class="aj-icon" :class="jobIconClass(j)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M21 3v6h-6"/></svg></span>
+            <div style="min-width:0">
+              <div class="nm">{{ j.name }}<span v-if="j.isGlobal" class="aj-tag">公共</span></div>
+              <div class="sub">{{ j.prompt ? j.prompt.slice(0, 50) : '—' }}</div>
+            </div>
+          </div>
+          <span class="aj-cron">{{ j.cronExpr }}</span>
+          <span class="aj-next">{{ nextRunText(j) }}<small>{{ nextRunNote(j) }}</small></span>
+          <span class="aj-status-cell">
+            <button v-if="j.lastStatus === 'running'" class="pill aj-status-live" :class="jobStatusClass(j)"
+              title="查看运行详情" @click.stop="openJobDetail(j.id)">{{ jobStatusText(j) }} ↗</button>
+            <span v-else class="pill" :class="jobStatusClass(j)" :title="j.lastStatus?.startsWith('error') ? j.lastStatus : undefined">{{ jobStatusText(j) }}</span>
+            <small v-if="j.lastRunAt" class="aj-last">最近 {{ j.lastRunAt }}</small>
+          </span>
+          <span class="aj-switch" :class="{ on: j.enabled }"></span>
+        </div>
+        <div v-if="!jobs.length" class="aj-list-empty">
+          暂无定时任务，点击「新建任务」创建第一个
+        </div>
+        <div v-else-if="!filteredJobs.length" class="aj-list-empty">
+          没有匹配「{{ jobQuery.trim() }}」的任务
+        </div>
+        <!-- 内联 console：LIVE 跟随选中任务的运行，否则回放最近运行的归档步骤 -->
+        <div v-if="consoleLines.length || listLiveRunId" class="aj-console">
+          <div class="aj-console-head">
+            <span class="dot" style="width:5px;height:5px"></span>
+            <span>运行日志 · {{ hoverJob?.name || '—' }}</span>
+            <span class="spacer"></span>
+            <span v-if="listLiveRunId" class="pill ok"><span class="dot"></span>LIVE</span>
+            <span v-else-if="latestRun" class="pill" :class="latestRun.status === 'ok' ? 'ok' : latestRun.status.startsWith('error') ? 'hot' : ''">{{ latestRun.status.startsWith('error') ? '失败' : latestRun.status }}</span>
+          </div>
+          <pre><template v-for="(s, i) in consoleLines" :key="i"><span class="ln">{{ s.id }}</span> {{ s.uses }} <span :class="s.status === 'ok' ? 'ok' : s.status === 'failed' ? 'err' : 'warn'">{{ s.status }}</span>{{ s.duration ? ' · ' + s.duration : '' }}
+</template></pre>
+        </div>
+        <div class="aj-list-foot">
+          <span>共 {{ jobs.length }} 个任务 · {{ jobs.filter(j => j.enabled).length }} 个启用</span>
+          <span style="margin-left:auto">cron 表达式按服务器时区（UTC+8）</span>
+        </div>
+      </div>
+
+      <!-- 右栏：run-panel -->
+      <div v-if="hoverJob" class="aj-run-panel">
+        <div class="rp-head">
+          <div class="lbl">Run log</div>
+          <div class="nm">{{ hoverJob.name }}</div>
+          <div class="meta">
+            <span class="pill cool">{{ hoverJob.cronExpr }}</span>
+            <span class="pill">目标 · {{ hoverJob.targetType || 'ai' }}</span>
+            <span class="pill" :class="jobStatusClass(hoverJob)">{{ jobStatusText(hoverJob) }}</span>
+          </div>
+        </div>
+        <div class="rp-body">
+          <!-- 统计 -->
+          <div class="rp-stat">
+            <div class="cell"><b>{{ latestRun ? (latestRun.durationMs ? formatDuration(latestRun.durationMs) : '—') : '—' }}</b><span>本次耗时</span></div>
+            <div class="cell"><b>{{ consoleLines.length }} 步</b><span>步骤进度</span></div>
+            <div class="cell"><b>{{ latestRun?.status === 'ok' ? '✓' : latestRun?.status === 'failed' ? '✕' : '—' }}</b><span>结果</span></div>
+          </div>
+          <!-- Timeline -->
+          <div v-if="timelineItems.length" class="rp-timeline">
+            <div v-for="(t, i) in timelineItems" :key="i" class="tl-item">
+              <span class="tl-dot" :class="t.dot"></span>
+              <div class="tl-main">
+                <div class="line1"><b>{{ t.id }}</b> {{ t.uses }}</div>
+                <div class="line2">{{ t.status }}</div>
+              </div>
+            </div>
+          </div>
+          <div v-else class="rp-empty">暂无运行记录</div>
+          <!-- 结果说明（原型 .run-note）：投递去向与重试策略 -->
+          <div v-if="hoverJob" class="rp-note">
+            执行结果写入「执行记录」，可在详情页展开查看每步输出与日志；失败时自动重试
+            {{ hoverJob.retry ?? 0 }} 次（仅无写操作步骤生效）。
+          </div>
+          <!-- Prompt -->
+          <div v-if="hoverJob.prompt" class="rp-prompt">
+            <div class="lbl">任务指令 · Prompt</div>
+            <div class="txt">{{ hoverJob.prompt.slice(0, 200) }}{{ hoverJob.prompt.length > 200 ? '…' : '' }}</div>
+            <div class="tags">
+              <span class="pill">target: {{ hoverJob.targetType || 'ai' }}</span>
+              <span class="pill">{{ hoverJob.allowWrite?.length ? 'allowWrite' : 'no-write' }}</span>
+              <span class="pill cool">{{ hoverJob.targetType === 'pipeline' ? 'pipeline' : 'llm' }}</span>
+            </div>
+          </div>
+          <!-- 操作 -->
+          <div class="rp-actions">
+            <button v-if="hoverJob.lastStatus === 'running'" class="btn rp-open" @click="openJobDetail(hoverJob.id)">
+              跟进运行 · 查看运行详情
+            </button>
+            <button class="btn" @click="openJobDetail(hoverJob.id)">编辑任务</button>
+            <button class="btn btn-primary" :disabled="running" @click="runJobFromList(hoverJob.id)">{{ running ? '执行中…' : '立即执行' }}</button>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <template v-else>
-    <div class="aijobs-head">
-      <div class="aijobs-head-main">
-        <h2>{{ selected === 'new' ? '新建定时任务' : (form.name || '定时任务') }}</h2>
-        <p v-if="running" class="aijobs-status">正在执行…</p>
-        <p v-else-if="selectedJob" class="aijobs-status">{{ statusText(selectedJob) }}</p>
-      </div>
+    <PageTopbar :title="headTitle" :subtitle="headSubtitle">
       <div class="aijobs-head-actions">
-        <button class="btn" :disabled="running" @click="runNow">
-          {{ running ? '启动中…' : '立即执行' }}
-        </button>
-        <button
-          v-if="selected !== 'new' && !selectedJob?.isGlobal"
-          class="btn" :class="form.enabled ? '' : 'btn-primary'"
-          @click="toggle"
-        >{{ form.enabled ? '停用' : '启用' }}</button>
-        <button v-if="selected !== 'new' && !selectedJob?.isGlobal" class="btn btn-danger-ghost" @click="remove">删除</button>
-        <button class="btn btn-primary" :disabled="saving" @click="save">{{ saving ? '保存中…' : '保存' }}</button>
+        <template v-if="activeRunId">
+          <button class="btn" @click="clearRun">关闭运行视图</button>
+          <button class="btn btn-primary" @click="followLatest">跟随最新</button>
+        </template>
+        <template v-else>
+          <button class="btn" :disabled="running" @click="runNow">
+            {{ running ? '启动中…' : '立即执行' }}
+          </button>
+          <button
+            v-if="selected !== 'new' && !selectedJob?.isGlobal"
+            class="btn" :class="form.enabled ? '' : 'btn-primary'"
+            @click="toggle"
+          >{{ form.enabled ? '停用' : '启用' }}</button>
+          <button v-if="selected !== 'new' && !selectedJob?.isGlobal" class="btn btn-danger-ghost" @click="remove">删除</button>
+          <button class="btn btn-primary" :disabled="saving" @click="save">{{ saving ? '保存中…' : '保存' }}</button>
+        </template>
       </div>
-    </div>
+    </PageTopbar>
 
-    <div class="aijobs-scroll">
+    <div class="aijobs-scroll" :class="{ 'run-view': !!activeRunId }">
       <!-- 任务详情卡片 -->
-      <section class="aijobs-card">
+      <section class="aijobs-card detail-form">
         <div class="aijobs-card-head">
-          <span class="aijobs-card-title">任务详情</span>
+          <div class="ach-left">
+            <span class="aijobs-card-title">任务详情</span>
+            <span class="pill cool">编排流程</span>
+            <span v-if="selectedJob" class="pill" :class="form.enabled ? 'ok' : ''">{{ form.enabled ? '已启用' : '已停用' }}</span>
+          </div>
           <span v-if="selectedJob?.isGlobal" class="aijobs-global-tag">公共 · 系统内置</span>
         </div>
         <div class="aijob-form">
@@ -468,35 +849,47 @@ function statusText(j: AIJob): string {
           </div>
           <div class="form-row">
             <label>Definition（编排流程，由 AI 生成或手动编辑）</label>
-            <p class="form-hint">流程内联在本任务里；可以切换 JSON 编辑或流程图查看节点依赖与运行状态。</p>
+            <textarea v-model="form.definition" class="form-input mono def-textarea" rows="8" spellcheck="false"></textarea>
+            <p class="form-hint">
+              uses 支持 tool/&lt;工具名&gt;、api/&lt;站内路径&gt;、llm；needs 不填 = 依赖前一步，
+              填 [] = 同层并行，填 id 列表 = DAG；when 可选 on_success / on_failure / always，retry 为 0–5；
+              写类工具与非 GET 的 api 步骤须列入静态预授权。运行后可在编排运行视图查看 DAG。
+            </p>
           </div>
 
-          <div class="form-row">
-            <label>静态预授权（逗号分隔，写类工具或非 GET 接口）</label>
-            <input v-model="form.allowWrite" class="form-input mono" placeholder="notify_user, api/tasks" />
-            <p class="form-hint">定时执行无人审批，写操作必须在创建时显式列出；未列出的步骤会失败。</p>
+          <div class="form-row form-row-cols">
+            <div class="form-col">
+              <label>静态预授权</label>
+              <input v-model="form.allowWrite" class="form-input mono" placeholder="notify_user, api/tasks" />
+              <p class="form-hint">未列出的写操作步骤会失败。</p>
+            </div>
+            <div class="form-col form-col-narrow">
+              <label>失败重试（0–3）</label>
+              <input v-model.number="form.retry" type="number" min="0" max="3" class="form-input" />
+              <p class="form-hint">仅无写操作时生效。</p>
+            </div>
           </div>
-          <div class="form-row">
-            <label>失败重试次数（0-3，仅无写操作时生效）</label>
-            <input v-model.number="form.retry" type="number" min="0" max="3" class="form-input" style="max-width: 120px" />
-          </div>
-          <div class="form-row form-row-inline">
-            <label class="switch-label">
+          <div class="switch-row">
+            <div class="switch-meta">
+              <div class="switch-name">启用任务</div>
+              <div class="switch-sub">增删改下一分钟生效，无需重启</div>
+            </div>
+            <label class="switch-ctl">
               <input type="checkbox" v-model="form.enabled" />
-              启用（下一分钟生效）
+              <span class="switch-track"><span class="switch-thumb"></span></span>
             </label>
           </div>
         </div>
       </section>
 
-      <!-- 编排流程图 + 节点 Inspector -->
-      <div class="pipe-main">
+      <!-- 编排流程图 + 节点 Inspector（仅运行视图；详情页编辑 Definition JSON） -->
+      <div v-if="activeRunId" class="pipe-main">
         <section class="pipe-board">
           <div class="pipe-board-head">
             <span class="aijobs-card-title">流程图</span>
             <div class="pipe-board-tools">
-              <span v-if="streaming" class="pipe-live">运行中…</span>
-              <button v-if="activeRunId" class="pipe-tool pipe-tool-on" @click="clearRun">关闭运行视图</button>
+              <span v-if="streaming" class="pill cool"><span class="dot"></span>运行中</span>
+              <span v-if="totalSteps" class="pill">{{ doneSteps }} / {{ totalSteps }} 步完成</span>
               <button class="pipe-tool" :class="{ 'pipe-tool-on': showJson }" @click="showJson = !showJson">
                 {{ showJson ? '返回流程图' : '查看 / 编辑 JSON' }}
               </button>
@@ -564,7 +957,8 @@ function statusText(j: AIJob): string {
             {{ consoleCollapsed ? '▸' : '▾' }}
           </button>
           <button class="pc-title" @click="consoleCollapsed = !consoleCollapsed">运行日志</button>
-          <span class="pc-status" :class="runStatus">{{ runStatus === 'running' ? '运行中' : runStatus === 'done' ? '已完成' : runStatus === 'failed' ? '失败' : '' }}</span>
+          <span v-if="runStatus === 'running'" class="pc-status running">LIVE</span>
+          <span v-else class="pc-status" :class="runStatus">{{ runStatus === 'done' ? '已完成' : runStatus === 'failed' ? '失败' : '' }}</span>
           <template v-if="!consoleCollapsed">
             <select v-if="logStepIds.length > 1" v-model="logFilter" class="pc-filter">
               <option value="">全部步骤</option>
@@ -573,7 +967,6 @@ function statusText(j: AIJob): string {
             <button v-if="inspected" class="pc-btn" @click="logFilter = inspected.step.id">只看 {{ inspected.step.id }}</button>
           </template>
           <button class="pc-btn" :disabled="!logBlocks.length" @click="copyRunLog">复制</button>
-          <button class="pc-btn" @click="clearRun">关闭</button>
         </div>
         <div v-show="!consoleCollapsed" ref="consoleEl" class="pipe-console-body" @scroll="onConsoleScroll">
           <div v-for="(b, i) in logBlocks" :key="`${b.step}-${i}`" class="pc-block">
@@ -586,55 +979,86 @@ function statusText(j: AIJob): string {
         </div>
       </section>
 
-      <!-- 执行记录卡片 -->
-      <section v-if="typeof selected === 'number'" class="aijobs-card">
-        <div class="aijobs-card-head">
-          <span class="aijobs-card-title">执行记录</span>
-          <button class="aijobs-card-refresh" @click="loadRuns(selected)">{{ runsLoading ? '刷新中…' : '刷新' }}</button>
-        </div>
-        <div class="aijobs-card-body">
-          <div v-if="!runs.length && !runsLoading" class="aijob-runs-empty">还没有执行记录<br /><span>到点触发后这里会显示每次的运行结果</span></div>
-          <div v-for="(r, i) in runs" :key="r.id" class="aijob-run" :class="{ 'is-err': r.status !== 'ok' && r.status !== 'running' }">
-            <button class="aijob-run-head" @click="toggleRun(i)">
-              <span class="aijob-run-status" :class="r.status === 'ok' ? 'ok' : r.status === 'running' ? 'running' : 'err'">
-                {{ r.status === 'ok' ? '✓' : r.status === 'running' ? '…' : '✕' }}
-              </span>
-              <span class="aijob-run-time">{{ r.ranAt }}</span>
-              <span v-if="r.status === 'running'" class="aijob-run-live">运行中</span>
-              <span v-if="r.targetType" class="aijob-run-type">{{ r.targetType }}</span>
-              <span class="aijob-run-toggle">{{ runsOpen.has(i) ? '收起' : '查看输出' }}</span>
-            </button>
-            <div v-show="runsOpen.has(i)" class="aijob-run-detail">
-              <div v-if="r.errMsg" class="aijob-run-error">{{ r.errMsg }}</div>
-              <ul v-if="runStepList(r).length" class="aijob-run-steps">
-                <li v-for="s in runStepList(r)" :key="s.id" :class="{ 'is-fail': s.status === 'failed' }">
-                  <span class="s-id">{{ s.id }}</span>
-                  <span class="s-uses">{{ s.uses }}</span>
-                  <span class="s-status">{{ s.status }}</span>
-                  <span v-if="s.durationMs" class="s-dur">{{ formatDuration(s.durationMs) }}</span>
-                  <span v-if="s.error" class="s-err">{{ s.error }}</span>
-                </li>
-              </ul>
-              <pre class="aijob-run-output">{{ r.output || (r.status === 'running' ? '运行中…（在下方运行控制台看实时日志）' : '（无输出）') }}</pre>
-              <button
-                v-if="r.pipelineRunId"
-                class="aijob-run-link"
-                @click="activeRunId === r.pipelineRunId ? clearRun() : viewRun(r.pipelineRunId!)"
-              >
-                {{ activeRunId === r.pipelineRunId ? '正在查看运行日志 · 点击关闭' : r.status === 'running' ? '跟随本次运行' : '查看运行日志' }}
-              </button>
+      <!-- 原型 14 右栏：Next run / 执行记录 / 结果投递 -->
+      <aside class="job-side">
+        <section class="aijobs-card next-card">
+          <div class="aijobs-card-head"><span class="aijobs-card-title">Next run</span></div>
+          <div class="next-body">
+            <div class="next-time">{{ nextRunLabel }}</div>
+            <div class="next-sub">{{ selectedJob?.cronExpr || form.cronExpr || '—' }} · {{ form.enabled ? '已启用 · 按 cron 调度' : '已停用' }} · 最近 {{ selectedJob?.lastRunAt || '尚无执行' }}</div>
+          </div>
+        </section>
+        <section v-if="typeof selected === 'number'" class="aijobs-card runs-card">
+          <div class="aijobs-card-head">
+            <span class="aijobs-card-title">执行记录</span>
+            <div class="ach-actions">
+              <button v-if="runs.length > RUNS_PREVIEW" class="aijobs-card-refresh" @click="runsAll = !runsAll">{{ runsAll ? '收起' : '查看全部' }}</button>
+              <button class="aijobs-card-refresh" @click="loadRuns(selected)">{{ runsLoading ? '刷新中…' : '刷新' }}</button>
             </div>
           </div>
-        </div>
-      </section>
+          <div class="aijobs-card-body">
+            <div v-if="!runs.length && !runsLoading" class="aijob-runs-empty">还没有执行记录<br /><span>到点触发后这里会显示每次的运行结果</span></div>
+            <div v-for="(r, i) in visibleRuns" :key="r.id" class="aijob-run" :class="{ 'is-err': r.status !== 'ok' && r.status !== 'running' }">
+              <button class="aijob-run-head" @click="toggleRun(i)">
+                <span class="aijob-run-status" :class="r.status === 'ok' ? 'ok' : r.status === 'running' ? 'running' : 'err'">
+                  {{ r.status === 'ok' ? '✓' : r.status === 'running' ? '…' : '✕' }}
+                </span>
+                <span class="aijob-run-time">{{ r.ranAt }}</span>
+                <span v-if="r.status === 'running'" class="aijob-run-live">运行中</span>
+                <span v-if="r.targetType" class="aijob-run-type">{{ r.targetType }}</span>
+                <span
+                  v-if="r.pipelineRunId"
+                  class="aijob-run-open"
+                  :title="activeRunId === r.pipelineRunId ? '关闭运行视图' : r.status === 'running' ? '跟随本次运行' : '查看运行日志'"
+                  @click.stop="activeRunId === r.pipelineRunId ? clearRun() : viewRun(r.pipelineRunId!)"
+                >{{ activeRunId === r.pipelineRunId ? '关闭运行视图' : r.status === 'running' ? '跟随本次运行 ↗' : '查看运行 ↗' }}</span>
+                <span class="aijob-run-toggle">{{ runsOpen.has(i) ? '收起' : '查看输出' }}</span>
+              </button>
+              <div v-show="runsOpen.has(i)" class="aijob-run-detail">
+                <div v-if="r.errMsg" class="aijob-run-error">{{ r.errMsg }}</div>
+                <ul v-if="runStepList(r).length" class="aijob-run-steps">
+                  <li v-for="s in runStepList(r)" :key="s.id" :class="{ 'is-fail': s.status === 'failed' }">
+                    <span class="s-id">{{ s.id }}</span>
+                    <span class="s-uses">{{ s.uses }}</span>
+                    <span class="s-status">{{ s.status }}</span>
+                    <span v-if="s.durationMs" class="s-dur">{{ formatDuration(s.durationMs) }}</span>
+                    <span v-if="s.error" class="s-err">{{ s.error }}</span>
+                  </li>
+                </ul>
+                <pre class="aijob-run-output">{{ r.output || (r.status === 'running' ? '运行中…（点行上的「跟随本次运行」看实时日志）' : '（无输出）') }}</pre>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section class="aijobs-card delivery-card">
+          <div class="aijobs-card-head"><span class="aijobs-card-title">结果投递</span></div>
+          <div class="delivery-body">
+            <div class="delivery-tags">
+              <span class="pill ok">站内信 ✓</span>
+              <span class="pill" :class="emailNotifyOn || hasSendEmailStep ? 'ok' : ''">邮件 {{ emailNotifyOn || hasSendEmailStep ? '✓' : '✗' }}</span>
+              <span class="pill cool">target: {{ selectedJob?.targetType || 'ai' }}</span>
+              <span v-for="w in writeChips" :key="w" class="delivery-chip">{{ w }}</span>
+              <span v-if="!writeChips.length" class="delivery-chip muted">no-write</span>
+            </div>
+            <div class="delivery-hint">
+              <template v-if="hasSendEmailStep">流程已定义 <code>tool/send_email</code> 步骤，执行到该步时发邮件。</template>
+              <template v-else-if="emailNotifyOn">已开启邮件投递：执行结束后额外发一封邮件。</template>
+              <template v-else>默认只投站内信；需要邮件请开启，或在流程里加 <code>tool/send_email</code> 步骤。</template>
+            </div>
+            <div class="delivery-hint">失败自动重试 {{ form.retry }} 次 · 仅无写操作步骤生效</div>
+            <button v-if="typeof selected === 'number'" class="delivery-toggle" @click="toggleEmailNotify">
+              {{ emailNotifyOn ? '关闭邮件投递' : '开启邮件投递' }}
+            </button>
+          </div>
+        </section>
+      </aside>
     </div>
   </template>
 </div>
 </template>
 
 <style scoped>
-/* 主区域：标题行固定，内容整体纵向滚动，避免嵌套 flex 高度塌陷 */
-.aijobs-page { padding: 24px 28px; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; min-height: 0; }
+/* 主区域骨架（padding / flex 列）由 styles/desktop.css 的 .d-shell .aijobs-page 统一提供 */
 /* 子项禁止收缩：flex 列默认 shrink=1 会把卡片压扁并裁掉内容，
    超出高度应由外层滚动，而不是压缩单个区块 */
 .aijobs-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding-bottom: 24px; }
@@ -660,17 +1084,16 @@ function statusText(j: AIJob): string {
   color: var(--text-dim); text-transform: uppercase;
 }
 .aijobs-global-tag { font-size: 10px; color: var(--accent); }
+.ach-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ach-actions { display: flex; align-items: center; gap: 2px; }
 .aijobs-card-refresh {
   border: none; background: none; color: var(--text-dim); font-size: 11px;
   cursor: pointer; padding: 2px 6px; border-radius: 4px;
 }
 .aijobs-card-refresh:hover { color: var(--accent); }
 
-/* 顶部标题行 */
-.aijobs-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
-.aijobs-head h2 { font-size: 18px; margin: 0 0 2px; }
-.aijobs-status { font-size: 12px; color: var(--text-dim); margin: 0; }
-.aijobs-head-actions { display: flex; gap: 8px; flex-shrink: 0; }
+/* 顶部操作组（标题/说明在 PageTopbar 里） */
+.aijobs-head-actions { display: flex; gap: 6px; flex-shrink: 0; }
 .aijobs-empty {
   padding: 60px 20px; text-align: center; color: var(--text-dim); font-size: 14px;
   border: 1px dashed var(--border); border-radius: 12px;
@@ -688,6 +1111,8 @@ function statusText(j: AIJob): string {
 .form-input:focus { outline: none; border-color: var(--accent); }
 .form-input.mono { font-family: var(--mono, monospace); }
 textarea.form-input { resize: vertical; line-height: 1.6; }
+/* Definition JSON 编辑面（原型 14 屏 .def-box）：紧凑高度，长流程内部滚动 */
+.def-textarea { min-height: 0; max-height: 220px; font-size: 12px; }
 .cron-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .preset-btn {
   border: 1px solid var(--border); background: none; border-radius: 12px;
@@ -695,7 +1120,35 @@ textarea.form-input { resize: vertical; line-height: 1.6; }
 }
 .preset-btn.active, .preset-btn:hover { color: var(--accent); border-color: var(--accent); }
 .form-hint { font-size: 11px; color: var(--text-muted); margin: 6px 0 0; line-height: 1.5; }
-.form-row-inline .switch-label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); }
+/* 授权 / 重试两列并排（原型 14 屏 .fld-row） */
+.form-row-cols { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 16px; align-items: start; }
+.form-col { min-width: 0; }
+/* 启用任务开关行（原型 14 屏 .switch-row） */
+.switch-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding-top: 12px; border-top: 1px solid var(--border);
+}
+.switch-name { font-size: 13px; font-weight: 600; color: var(--text); }
+.switch-sub { font-size: 11px; color: var(--text-muted); margin-top: 3px; }
+.switch-ctl { position: relative; flex-shrink: 0; cursor: pointer; }
+.switch-ctl input { position: absolute; opacity: 0; pointer-events: none; }
+.switch-track {
+  display: block; position: relative; width: 40px; height: 22px;
+  border-radius: 999px; background: var(--border); transition: background .15s;
+}
+.switch-thumb {
+  position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform .15s;
+}
+.switch-ctl input:checked + .switch-track { background: var(--accent); }
+.switch-ctl input:checked + .switch-track .switch-thumb { transform: translateX(18px); }
+/* 结果投递：邮件开关（docs/08，默认只投站内信） */
+.delivery-toggle {
+  margin-top: 10px; width: 100%; padding: 6px 0; border-radius: 8px;
+  border: 1px solid var(--border); background: none; color: var(--text-dim);
+  font-size: 11px; cursor: pointer;
+}
+.delivery-toggle:hover { color: var(--accent); border-color: var(--accent); }
 
 /* 执行记录 */
 .aijobs-card-body { padding: 12px; }
@@ -716,6 +1169,9 @@ textarea.form-input { resize: vertical; line-height: 1.6; }
 .aijob-run-status.err { background: #cf222e; }
 .aijob-run-time { font-family: var(--mono, monospace); flex: 1; text-align: left; }
 .aijob-run-toggle { color: var(--text-dim); font-size: 11px; flex-shrink: 0; }
+/* 行上直出的运行入口（原型 14 屏）：不必展开记录即可跟随/查看运行 */
+.aijob-run-open { color: var(--accent); font-size: 11px; flex-shrink: 0; cursor: pointer; }
+.aijob-run-open:hover { text-decoration: underline; }
 .aijob-run-output {
   margin: 0; padding: 10px 12px; border-top: 1px solid var(--border);
   font-family: var(--mono, monospace); font-size: 12px; line-height: 1.6;
@@ -743,11 +1199,6 @@ textarea.form-input { resize: vertical; line-height: 1.6; }
 .aijob-run-steps .s-detail { margin-top: 4px; }
 .aijob-run-steps .s-detail summary { cursor: pointer; color: var(--text-muted, #888); }
 .aijob-run-steps .s-detail pre { margin: 4px 0 8px; padding: 8px; background: var(--bg-soft, #f6f8fa); border-radius: 4px; white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; }
-.aijob-run-link {
-  display: inline-block; padding: 6px 12px 10px; font-size: 11px; color: var(--accent);
-  text-decoration: none; border: none; background: none; cursor: pointer;
-}
-.aijob-run-link:hover { text-decoration: underline; }
 
 /* 流程图 + Inspector：默认上下堆叠，只有足够宽的主区域才并排。
    侧栏 + activity bar 会吃掉 ~290px，视口宽度不能代表这里可用宽度。 */

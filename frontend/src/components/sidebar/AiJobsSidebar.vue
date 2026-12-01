@@ -1,14 +1,24 @@
 <script setup lang="ts">
 // 定时任务侧栏：任务列表（名称 + cron + 启用状态点），点击在主区域打开。
-import { ref, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { listAIJobs, type AIJob } from '../../api/aiJobs'
+import { injectSidebarHeader } from '../../composables/useSidebarHeader'
 
 const route = useRoute()
 const router = useRouter()
 
 const jobs = ref<AIJob[]>([])
 const loading = ref(false)
+
+// 侧栏标题（AI JOBS）由 layout 统一渲染，这里只注入任务总数徽标
+const header = injectSidebarHeader()
+watch(jobs, (v) => { if (header) header.badge = v.length ? String(v.length) : '' }, { immediate: true })
+onUnmounted(() => { if (header) header.badge = '' })
+
+// 运行概览只用列表里已有的字段，不冒充原型示例里的「今日执行 / 成功率」
+const enabledCount = computed(() => jobs.value.filter(j => j.enabled).length)
+const okCount = computed(() => jobs.value.filter(j => j.lastStatus === 'ok').length)
 
 const activeId = ref<number | 'new' | null>(null)
 function syncFromRoute() {
@@ -35,16 +45,24 @@ async function load() {
 // 主区域增删改后刷新列表
 function onChanged() { load() }
 window.addEventListener('aijobs:changed', onChanged)
+// 运行视图的「本次运行」摘要：主区域 aijobs:run 事件带 runId/状态/步骤进度，关闭时 detail=null
+interface LiveRun { runId: string; status: string | null; done: number; total: number }
+const liveRun = ref<LiveRun | null>(null)
+function onRunEvent(ev: Event) {
+  liveRun.value = ((ev as CustomEvent).detail as LiveRun | null) ?? null
+}
+window.addEventListener('aijobs:run', onRunEvent)
 // 路由 query 变化时同步高亮（点击列表项只改 query，不重新挂载组件）
 watch(() => route.query.id, syncFromRoute, { immediate: true })
 onMounted(load)
-onUnmounted(() => window.removeEventListener('aijobs:changed', onChanged))
+onUnmounted(() => {
+  window.removeEventListener('aijobs:changed', onChanged)
+  window.removeEventListener('aijobs:run', onRunEvent)
+})
 </script>
 
 <template>
   <div class="aijobs-sidebar">
-    <div class="aijobs-sidebar-head">定时任务</div>
-    <button class="aijobs-new" @click="open('new')">＋ 新建任务</button>
     <div v-if="loading && !jobs.length" class="aijobs-s-empty">加载中…</div>
     <div v-else-if="!jobs.length" class="aijobs-s-empty">暂无任务</div>
     <div
@@ -62,22 +80,56 @@ onUnmounted(() => window.removeEventListener('aijobs:changed', onChanged))
         </div>
         <code class="aijobs-s-cron">{{ j.cronExpr }}</code>
       </div>
+      <span v-if="j.lastStatus === 'running'" class="aijobs-s-live">运行中</span>
     </div>
+
+    <template v-if="liveRun">
+      <div class="aijobs-s-section">本次运行</div>
+      <div class="aijobs-s-note">
+        run #{{ liveRun.runId.slice(0, 8) }} ·
+        {{ liveRun.status === 'running' ? '运行中' : liveRun.status === 'done' ? '已完成' : liveRun.status === 'failed' ? '失败' : '—' }}<br />
+        {{ liveRun.done }} / {{ liveRun.total }} 步 · 订阅 SSE 实时更新
+      </div>
+    </template>
+
+    <div class="aijobs-s-section">运行概览</div>
+    <div class="aijobs-s-stat">
+      <div class="cell"><b>{{ enabledCount }}</b><span>启用任务</span></div>
+      <div class="cell"><b>{{ okCount }}</b><span>最近成功</span></div>
+    </div>
+
+    <button class="aijobs-new aijobs-s-foot" @click="open('new')">＋ 新建任务</button>
   </div>
 </template>
 
 <style scoped>
 .aijobs-sidebar { padding: 12px; display: flex; flex-direction: column; gap: 4px; }
-.aijobs-sidebar-head {
-  padding: 2px 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .8px;
-  color: var(--text-dim); text-transform: uppercase; border-bottom: 1px solid var(--border);
-  margin-bottom: 8px;
-}
 .aijobs-new {
   border: 1px dashed var(--border); background: none; color: var(--accent);
   border-radius: 8px; padding: 8px; font-size: 12px; cursor: pointer; margin-bottom: 6px;
 }
 .aijobs-new:hover { border-color: var(--accent); }
+/* 底部 CTA：内容不足一屏时推到底（原型 side-foot） */
+.aijobs-s-foot { margin-top: auto; }
+.aijobs-s-live {
+  flex-shrink: 0; margin-top: 3px; font-size: 9px; color: var(--accent);
+  border: 1px solid var(--accent); border-radius: 8px; padding: 0 5px;
+}
+.aijobs-s-section {
+  margin-top: 8px; padding: 12px 4px 6px; border-top: 1px solid var(--border);
+  font-size: 9px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-dim);
+}
+/* 本次运行摘要（原型 15 屏 side-note）：run 短 ID / 状态 / 步骤进度 */
+.aijobs-s-note {
+  padding: 0 4px; font-size: 10px; line-height: 1.8; color: var(--text-dim);
+  font-family: var(--mono, monospace); word-break: break-word;
+}
+.aijobs-s-stat { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0 2px; }
+.aijobs-s-stat .cell {
+  padding: 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--code-bg);
+}
+.aijobs-s-stat b { display: block; font-size: 14px; font-weight: 650; color: var(--text); }
+.aijobs-s-stat span { font-size: 9px; color: var(--text-dim); }
 .aijobs-s-empty { font-size: 12px; color: var(--text-dim); text-align: center; padding: 20px 0; }
 .aijobs-s-item {
   display: flex; align-items: flex-start; gap: 8px; padding: 8px;

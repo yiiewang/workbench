@@ -32,6 +32,27 @@ func TestRenderAIJobNotify(t *testing.T) {
 	}
 }
 
+// 投递策略（docs/08）：默认不发邮件，只有 notify.json 显式 email=true 才走邮件。
+func TestJobEmailNotifyEnabled(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{"空配置", "", false},
+		{"空对象", "{}", false},
+		{"默认为假", `{"on":["success","failure"]}`, false},
+		{"显式开启", `{"email":true}`, true},
+		{"显式关闭", `{"email":false}`, false},
+		{"非法 JSON", "not-json", false},
+	}
+	for _, c := range cases {
+		if got := jobEmailNotifyEnabled(json.RawMessage(c.raw)); got != c.want {
+			t.Fatalf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 func TestRenderAIJobPromptHTMLContract(t *testing.T) {
 	s := &Server{}
 	job := db.AIJobWithOwner{AIJob: db.AIJob{

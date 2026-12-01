@@ -93,6 +93,54 @@ func TestHandleAISessionCompact(t *testing.T) {
 	}
 }
 
+// 推理模型把配额耗在思考上、正文为空时：错误信息带 finish/思考字数，
+// 便于区分"配额不足"与"上游没回内容"；同时确认压缩请求不受全局 thinking 影响，
+// 且内部覆盖键不会转发给上游。
+func TestHandleAISessionCompactEmptySummary(t *testing.T) {
+	var got map[string]any
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		writeChatReplySSE(w, map[string]any{
+			"choices": []any{map[string]any{
+				"message":       map[string]any{"role": "assistant", "reasoning_content": "思考了很久"},
+				"finish_reason": "length",
+			}},
+		})
+	}))
+	defer upstream.Close()
+
+	e, d, secret, _ := setupTestServerWith(t, func(cfg *config.Config) {
+		cfg.AI.Chat.Thinking = true
+		cfg.AI.Chat.Gateways = []config.ChatGateway{{ID: "g1", BaseURL: upstream.URL, APIKey: "k", Model: "m1"}}
+	})
+	orgID, userID := createTestOrgUser(t, d)
+	auth := authHeader(GenerateToken(userID, secret, 30))
+	sessID, err := d.CreateAISession(context.Background(), orgID, userID, "t", `[
+		{"clientMsgId":"u1","role":"user","content":"需求一：只改 master"},
+		{"clientMsgId":"a1","role":"assistant","content":"明白"},
+		{"clientMsgId":"u2","role":"user","content":"现在开始实现"},
+		{"clientMsgId":"a2","role":"assistant","content":"好的"}]`)
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	body := readTestBody(t, e.POST(fmt.Sprintf("/api/ai/sessions/%d/compact", sessID)).
+		WithHeader("Authorization", auth).WithJSON(map[string]any{"keepRounds": 1}).
+		Expect().Status(http.StatusBadGateway).Raw())
+	if !strings.Contains(body, "finish=length") || !strings.Contains(body, "reasoning=") {
+		t.Fatalf("empty summary error must expose finish/reasoning: %s", body)
+	}
+	if _, ok := got["_thinking"]; ok {
+		t.Fatalf("internal override key leaked upstream: %v", got)
+	}
+	if _, ok := got["chat_template_kwargs"]; ok {
+		t.Fatalf("compact must disable thinking even when globally enabled: %v", got)
+	}
+	if n, _ := got["max_tokens"].(float64); int(n) != aiCompactMaxTokens {
+		t.Fatalf("max_tokens = %v, want %d", got["max_tokens"], aiCompactMaxTokens)
+	}
+}
+
 // 未知网关直接拒绝，避免把摘要发到未配置的端点
 func TestHandleAISessionCompactUnknownGateway(t *testing.T) {
 	e, d, secret, _ := setupTestServerWith(t, func(cfg *config.Config) {

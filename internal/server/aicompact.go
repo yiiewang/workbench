@@ -9,6 +9,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -29,8 +30,10 @@ const (
 	aiCompactMsgRunes = 2000
 	// aiCompactTimeout 压缩调用的总超时
 	aiCompactTimeout = 90 * time.Second
-	// aiCompactMaxTokens 摘要输出上限
-	aiCompactMaxTokens = 1200
+	// aiCompactMaxTokens 摘要输出上限：推理模型会先消耗一段思考 token，
+	// 配额太小会出现 finish_reason=length 但正文为空。摘要本身要求不超过 600 字，
+	// 这里留出思考开销（也因为 compact 请求显式关掉了 thinking）
+	aiCompactMaxTokens = 4000
 )
 
 // aiCompactPromptLite 摘要指令：只做整理，不改写事实，重点保住约束与结论。
@@ -132,12 +135,14 @@ func (s *Server) handleAISessionCompact(ctx iris.Context) {
 
 	cctx, cancel := context.WithTimeout(aiToolRunCtx(ctx), aiCompactTimeout)
 	defer cancel()
-	msg, _, err := s.aiChatCompletionWith(cctx, gw, map[string]any{
+	msg, finish, err := s.aiChatCompletionWith(cctx, gw, map[string]any{
 		"messages": []aiMessage{
 			{Role: "system", Content: aiCompactPromptLite},
 			{Role: "user", Content: body},
 		},
 		"max_tokens": aiCompactMaxTokens,
+		// 摘要是纯整理任务，不需要推理；全局 thinking:true 会把 token 耗在思考上
+		"_thinking": false,
 	})
 	if err != nil {
 		serverError(ctx, "ai compact failed", err, "session", id)
@@ -145,7 +150,9 @@ func (s *Server) handleAISessionCompact(ctx iris.Context) {
 	}
 	summary := strings.TrimSpace(msg.Content)
 	if summary == "" {
-		writeFailMsg(ctx, iris.StatusBadGateway, CodeInternalError, "compact returned empty summary")
+		// 带上 finish 与思考字数：区分"思考耗光配额"和"上游真的没回内容"
+		writeFailMsg(ctx, iris.StatusBadGateway, CodeInternalError, fmt.Sprintf(
+			"compact returned empty summary (finish=%s, reasoning=%d chars)", finish, runeLen(msg.ReasoningContent)))
 		return
 	}
 	if err := s.db.SaveAISessionSummary(ctx.Request().Context(), orgID, userID, id, summary, upto); err != nil {

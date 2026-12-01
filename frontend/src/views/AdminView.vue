@@ -5,6 +5,7 @@ import { ref, computed, watch } from 'vue'
 import { showToast, errMsg } from '../lib/common'
 import * as adminApi from '../api/admin'
 import type { UserOrgFeature } from '../api/admin'
+import PageTopbar from '../components/shell/PageTopbar.vue'
 import {
   roles,
   users,
@@ -27,6 +28,26 @@ const featureLabels: Record<string, string> = {
   share: 'Share',
   todo: 'Todo Board',
   admin: 'User Management',
+}
+
+// 功能行图标（同原型 16 ufeatures）：彩色圆角块 + 白描线图标
+const featureIcons: Record<string, { bg: string; color: string; svg: string }> = {
+  file: {
+    bg: 'rgba(34,211,238,.16)', color: '#22d3ee',
+    svg: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+  },
+  share: {
+    bg: 'rgba(255,77,157,.14)', color: '#ff4d9d',
+    svg: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/>',
+  },
+  todo: {
+    bg: 'rgba(124,92,255,.16)', color: '#7c5cff',
+    svg: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
+  },
+  admin: {
+    bg: 'rgba(255,176,32,.14)', color: '#ffb020',
+    svg: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  },
 }
 const userFeatures = ref<UserOrgFeature[]>([])
 const featuresLoading = ref(false)
@@ -92,6 +113,27 @@ const doneRate = computed(() => {
   if (!dashboard.value || dashboard.value.totalTasks === 0) return 0
   return Math.round((dashboard.value.doneTasks / dashboard.value.totalTasks) * 100)
 })
+
+// ============ 右栏三卡（对齐原型 16，desktop-ui.html:3463-3483） ============
+// 最近活动：无后端活动流数据源，写死四条假数据（同原型文案），占位待接入
+const recentActivities = [
+  { color: '#34d399', text: '完成「分享密码访问链路自测」', time: '今天 11:20' },
+  { color: '#22d3ee', text: '创建分享链接 /internal/pipeline', time: '今天 09:42' },
+  { color: '#7c5cff', text: '更新任务「定时任务失败重试策略梳理」', time: '昨天 18:40' },
+  { color: 'rgba(255,255,255,.3)', text: '登录设备：Chrome · 上海', time: '2 小时前' },
+]
+
+// 账号状态：通知邮箱为真实数据；「状态」「待处理邀请」无数据源，占位写死
+const accountEmail = computed(() => selectedUser.value?.email || '—')
+
+// 组织概览（对齐原型 17 主区，desktop-ui.html:3527-3532）：Members / Admins 真实统计，
+// Invites / Inactive 无数据源，占位 0
+const orgStats = computed(() => [
+  { num: users.value.length, label: 'Members', fake: false },
+  { num: users.value.filter((u) => u.role === 'admin' || u.role === 'org_admin').length, label: 'Admins', fake: false },
+  { num: 0, label: 'Invites', fake: true },
+  { num: 0, label: 'Inactive', fake: true },
+])
 
 // ============ 新建 ============
 // 打开新建弹窗时初始化表单（org 字段：admin 可跨 org，org_admin 锁定自己 org）
@@ -220,36 +262,46 @@ async function onDelete() {
 
 <template>
   <div class="admin-board">
-    <!-- 空状态 -->
+    <!-- 顶栏（原型 topbar） -->
+    <PageTopbar title="用户管理" :subtitle="`${currentUser?.orgName || '组织'} · ${users.length} 名成员`">
+      <button class="btn btn-primary" @click="openCreate">＋ New User</button>
+    </PageTopbar>
+
+    <!-- 空状态（原型 17 主区：组织概览统计 + 占位提示卡） -->
     <div v-if="!selectedUser" class="empty-state">
-      <div class="empty-icon">👥</div>
-      <div class="empty-title">No user selected</div>
-      <div class="empty-hint">Select a user from the left, or create a new one.</div>
+      <div class="org-stats">
+        <div v-for="s in orgStats" :key="s.label" class="stat-card">
+          <div class="stat-num">{{ s.num }}</div>
+          <div class="stat-label">{{ s.label }}<span v-if="s.fake" class="stat-fake" title="暂无数据源，占位展示">·占位</span></div>
+        </div>
+      </div>
+      <div class="empty-card">Select a member or create a new user</div>
       <button class="btn btn-primary" @click="openCreate">+ New User</button>
     </div>
 
-    <!-- 用户看板：左侧概览 + 操作，右侧统计 + 详情，水平占满主区 -->
+    <!-- 用户看板（原型 16）：左主卡（横排头部 + 统计 + 详情 + 功能开关）+ 右三卡列 -->
     <div v-else class="board">
-      <!-- 左侧：概览 + 操作按钮 -->
-      <div class="board-left">
-        <div class="avatar">{{ selectedUser.name.charAt(0).toUpperCase() }}</div>
-        <div class="overview-meta">
-          <div class="ov-name">
-            {{ selectedUser.name }}
-            <span v-if="selectedUser.id === currentUser?.userId" class="you-tag">you</span>
+      <div class="uboard">
+        <div class="uboard-top">
+          <div class="av">{{ selectedUser.name.charAt(0).toUpperCase() }}</div>
+          <div class="ub-meta">
+            <div class="ub-name">
+              {{ selectedUser.name }}
+              <span v-if="selectedUser.id === currentUser?.userId" class="you-tag">you</span>
+            </div>
+            <div class="ub-org">{{ selectedUser.orgName }}<template v-if="selectedUser.email"> · {{ selectedUser.email }}</template></div>
+            <div class="ub-tags">
+              <span class="role-tag" :class="selectedUser.role">{{ selectedUser.role }}</span>
+            </div>
           </div>
-          <div class="ov-org">{{ selectedUser.orgName }}</div>
-          <span class="role-tag" :class="selectedUser.role">{{ selectedUser.role }}</span>
+          <span class="spacer"></span>
+          <div class="ub-actions">
+            <button class="btn" @click="openEdit">编辑</button>
+            <button class="btn" @click="openPwd">重置密码</button>
+            <button class="btn btn-danger" :disabled="deleting" @click="onDelete">删除</button>
+          </div>
         </div>
-        <div class="overview-actions">
-          <button class="btn btn-primary" @click="openEdit">Edit</button>
-          <button class="btn" @click="openPwd">Reset Pwd</button>
-          <button class="btn btn-danger" :disabled="deleting" @click="onDelete">Delete</button>
-        </div>
-      </div>
 
-      <!-- 右侧：统计 + 详细信息 -->
-      <div class="board-right">
         <div class="stats-grid">
           <div class="stat-card">
             <div class="stat-num">{{ dashboard?.totalTasks ?? '—' }}</div>
@@ -280,11 +332,17 @@ async function onDelete() {
         <div class="features-panel">
           <div class="features-header">
             <span class="features-title">Member Features</span>
-            <span class="features-sub">{{ selectedUser.name }}</span>
+            <span class="features-sub">当前组织内的功能开关 · 仅 owner / admin 可操作</span>
           </div>
           <div v-if="featuresLoading" class="features-empty">Loading…</div>
           <div v-else class="features-list">
             <div v-for="f in userFeatures" :key="f.featureCode" class="feature-item">
+              <span
+                class="feature-icon"
+                :style="{ background: featureIcons[f.featureCode]?.bg, color: featureIcons[f.featureCode]?.color }"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="featureIcons[f.featureCode]?.svg" />
+              </span>
               <div class="feature-info">
                 <div class="feature-name">{{ featureLabels[f.featureCode] || f.featureCode }}</div>
                 <div class="feature-code">{{ f.featureCode }}</div>
@@ -299,6 +357,30 @@ async function onDelete() {
               </label>
             </div>
           </div>
+        </div>
+      </div>
+
+      <!-- 右栏三卡（原型 16）：最近活动（占位）+ 账号状态 + 权限提示 -->
+      <div class="board-aside">
+        <div class="aside-card aside-activity">
+          <div class="aside-head"><span>最近活动</span><span class="aside-more">全部</span></div>
+          <div v-for="(a, i) in recentActivities" :key="i" class="ua-item">
+            <i :style="{ background: a.color }"></i>
+            <div>
+              <div class="ua-text">{{ a.text }}</div>
+              <b class="ua-time">{{ a.time }}</b>
+            </div>
+          </div>
+        </div>
+        <div class="aside-card">
+          <div class="aside-label">账号状态</div>
+          <div class="aside-row"><span>状态</span><b class="aside-active">active</b></div>
+          <div class="aside-row"><span>通知邮箱</span><b class="aside-email" :title="accountEmail">{{ accountEmail }}</b></div>
+          <div class="aside-row"><span>待处理邀请</span><b>0</b></div>
+        </div>
+        <div class="aside-card">
+          <div class="aside-label">权限提示</div>
+          <div class="aside-note">平台 admin 可跨组织管理全部用户；org_admin 仅能管理本组织成员，且不能授予 admin 角色。</div>
         </div>
       </div>
     </div>
@@ -393,12 +475,7 @@ async function onDelete() {
 </template>
 
 <style scoped>
-.admin-board {
-  padding: 12px 16px;
-  height: 100%;
-  overflow: auto;
-  box-sizing: border-box;
-}
+/* 页面骨架（padding / 滚动 / flex 列）由 styles/desktop.css 的 .d-shell .admin-board 统一提供 */
 
 /* 成员功能配置面板 */
 .features-panel {
@@ -429,17 +506,28 @@ async function onDelete() {
 }
 .features-list {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
+  grid-template-columns: 1fr;
+  gap: 10px;
 }
 .feature-item {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 8px 10px;
+  gap: 12px;
+  padding: 10px 14px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 10px;
 }
+.feature-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.feature-icon svg { width: 16px; height: 16px; }
+.feature-info { flex: 1; min-width: 0; }
 .feature-name {
   font-size: 12px;
   font-weight: 500;
@@ -508,51 +596,52 @@ async function onDelete() {
 .empty-title { font-size: 14px; font-weight: 500; color: var(--text-dim); }
 .empty-hint { font-size: 12px; margin-bottom: 8px; }
 
-/* 看板：左侧概览+操作 / 右侧统计+详情，水平占满主区 */
+/* 看板（原型 16）：左主卡 uboard + 右三卡列，gap:0 用 padding+border 分隔 */
 .board {
   display: grid;
-  grid-template-columns: 240px 1fr;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 0;
   width: 100%;
   align-items: start;
 }
 
-/* 左侧：概览 + 操作 */
-.board-left {
+/* 左主卡：横排头部 + 统计 + 详情 + 功能开关，纵向堆叠 */
+.uboard {
   display: flex;
   flex-direction: column;
-  align-items: stretch;
   gap: 12px;
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
+  min-height: 0;
+  min-width: 0;
+  padding-right: 18px;
+  border-right: 1px solid var(--border);
 }
-.avatar {
+.uboard-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 2px 0 4px;
+}
+.av {
   width: 56px;
   height: 56px;
-  border-radius: 50%;
-  background: var(--accent);
-  color: #fff;
+  border-radius: 18px;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 24px;
-  font-weight: 600;
-  margin: 0 auto;
-  flex-shrink: 0;
+  font-size: 22px;
+  font-weight: 700;
+  color: #0d0f18;
+  background: linear-gradient(145deg, #c9bcff, #22d3ee);
+  box-shadow: 0 10px 26px rgba(124, 92, 255, 0.35);
 }
-.overview-meta {
-  text-align: center;
-  min-width: 0;
-}
-.ov-name {
-  font-size: 16px;
-  font-weight: 600;
+.ub-meta { min-width: 0; }
+.ub-name {
+  font-size: 18px;
+  font-weight: 700;
   color: var(--text);
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: baseline;
   gap: 6px;
 }
 .you-tag {
@@ -561,27 +650,20 @@ async function onDelete() {
   font-style: italic;
   font-weight: 400;
 }
-.ov-org {
-  font-size: 12px;
+.ub-org {
+  font-size: 11px;
   color: var(--text-dim);
-  margin: 2px 0 6px;
+  margin-top: 3px;
 }
-.overview-actions {
+.ub-tags {
   display: flex;
-  flex-direction: column;
   gap: 6px;
-  margin-top: 4px;
+  margin-top: 7px;
 }
-.overview-actions .btn {
-  width: 100%;
-}
-
-/* 右侧：统计 + 详情 */
-.board-right {
+.ub-actions {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 /* 角色标签 */
@@ -600,38 +682,117 @@ async function onDelete() {
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 10px;
+  gap: 12px;
 }
 .stat-card {
-  padding: 14px 12px;
+  padding: 16px 18px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 10px;
   background: var(--bg);
-  text-align: center;
+  text-align: left;
 }
 .stat-num {
   font-size: 22px;
   font-weight: 700;
-  color: var(--accent);
+  color: var(--text);
   line-height: 1.2;
 }
 .stat-label {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text-dim);
-  margin-top: 4px;
+  margin-top: 6px;
 }
 
 /* 详细信息 */
 .detail-card {
   border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  padding: 6px 18px;
+}
+
+/* 右栏三卡（最近活动 / 账号状态 / 权限提示） */
+.board-aside {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding-left: 18px;
+}
+.aside-card {
+  border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg);
-  padding: 8px 16px;
+  padding: 12px 14px;
+}
+.aside-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 8px;
+}
+.aside-more { font-size: 11px; font-weight: 400; color: var(--text-muted); }
+.ua-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 0;
+}
+.ua-item i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-top: 5px;
+  flex-shrink: 0;
+}
+.ua-text { font-size: 11.5px; color: var(--text-dim); line-height: 1.4; }
+.ua-time { font-size: 10px; font-weight: 400; color: var(--text-muted); margin-top: 1px; }
+.aside-label {
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+.aside-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  padding: 4px 0;
+}
+.aside-row span { color: var(--text-dim); flex-shrink: 0; }
+.aside-row b { color: var(--text); font-weight: 500; min-width: 0; }
+.aside-active { color: #34d399; }
+.aside-email { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aside-note { font-size: 11px; color: var(--text-muted); line-height: 1.5; }
+
+/* 空状态（组织概览统计 + 占位卡） */
+.org-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  width: min(560px, 100%);
+}
+.stat-fake { color: var(--text-muted); font-size: 9px; margin-left: 2px; }
+.empty-card {
+  width: min(560px, 100%);
+  height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  color: var(--text-muted);
+  font-size: 11.5px;
 }
 .field-row {
   display: flex;
   justify-content: space-between;
-  padding: 6px 0;
+  padding: 9px 0;
   font-size: 12px;
   border-bottom: 1px solid var(--border);
 }
@@ -645,23 +806,24 @@ async function onDelete() {
 /* ===== 移动端（≤900px，与全局断点同步）：看板纵向堆叠，触屏友好 ===== */
 @media (max-width: 900px) {
   .admin-board { padding: 8px; }
-  .board { grid-template-columns: 1fr; gap: 10px; }
-  /* 左侧概览横排：头像 + 信息 + 操作按钮一行 */
-  .board-left { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px; }
-  .avatar { margin: 0; width: 44px; height: 44px; font-size: 18px; }
-  .overview-meta { text-align: left; flex: 1; min-width: 140px; }
-  .ov-name { justify-content: flex-start; font-size: 15px; }
-  .overview-actions { flex-direction: row; margin-top: 0; margin-left: auto; }
-  .overview-actions .btn { width: auto; padding: 5px 12px; font-size: 12px; }
+  .board { grid-template-columns: 1fr; }
+  /* 主卡边界取消，右栏改上下排 */
+  .uboard { padding-right: 0; border-right: none; }
+  .board-aside { padding-left: 0; }
+  /* 头部横排可换行：头像 + 信息 + 操作按钮 */
+  .uboard-top { flex-wrap: wrap; }
+  .ub-actions { margin-left: auto; }
+  .ub-actions .btn { padding: 5px 12px; font-size: 12px; }
   /* 统计 4 → 2 列，功能配置 2 → 1 列 */
   .stats-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
   .stat-num { font-size: 18px; }
   .features-list { grid-template-columns: 1fr; }
+  .org-stats { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 540px) {
   /* 窄屏：操作按钮占满整行 */
-  .overview-actions { width: 100%; margin-left: 0; }
-  .overview-actions .btn { flex: 1; }
+  .ub-actions { width: 100%; margin-left: 0; }
+  .ub-actions .btn { flex: 1; }
   .admin-modal { width: 100vw; max-width: 100vw; }
 }
 .form-row {

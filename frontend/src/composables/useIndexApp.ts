@@ -7,7 +7,7 @@ import { getHashPath, clearHash } from './useHashRouting'
 import { showToast, API_CODE } from '../lib/common'
 import { showSharePasswordModal } from './useShare'
 import {
-  dsMode, dsToken, dsPathPrefix, shareRootPath,
+  dsMode, dsToken, dsPathPrefix, shareRootPath, shareMeta,
   openTabs, activeTabPath,
   setOpenTabFn,
 } from '../stores/indexStore'
@@ -23,6 +23,7 @@ export function exitShareMode() {
   if (dsMode.value !== 'share') return
   dsMode.value = 'browser'
   shareRootPath.value = ''
+  shareMeta.value = null
   dsToken.value = ''
   dsPathPrefix.value = ''
   dataSource.mode = 'browser'
@@ -76,11 +77,25 @@ export function setupIndexApp() {
         dsToken.value = shareInfo.token
         dsPathPrefix.value = shareInfo.subPath || ''
         dataSource.sharePassword = sessionStorage.getItem('workbench-share-pwd') || ''
+        shareMeta.value = null
 
         // Retry loop: if password required, show modal and retry with entered password
         for (let attempt = 0; attempt < 5; attempt++) {
           try {
             const data = await dataSource.listDir(shareInfo.subPath)
+            // 只读访问页顶部信息条（原型 07）：访问量 / 上限 / 过期时间都在响应里
+            const isDirShare = data.isDir !== false
+            const rootName = (data.resourcePath || '').split('/').filter(Boolean).pop()
+            shareMeta.value = {
+              name: isDirShare ? (rootName || '分享内容') : (data.fileName || rootName || '分享文件'),
+              isDir: isDirShare,
+              itemCount: isDirShare ? (data.dirs?.length || 0) + (data.files?.length || 0) : 1,
+              hasPassword: !!data.hasPassword,
+              accessCount: data.accessCount || 0,
+              maxAccessCount: data.maxAccessCount || 0,
+              expiresAt: data.expiresAt || '',
+              remark: data.remark || '',
+            }
             if (data.isDir === false) {
               // 文件分享：后端 share.go 的沙箱只允许访问 share.ResourcePath 本身
               // （即这个文件），不允许访问父目录（path 必须精确匹配文件路径）。

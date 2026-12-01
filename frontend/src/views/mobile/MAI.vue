@@ -45,7 +45,7 @@ onMounted(() => {
     <!-- 顶部 -->
     <header class="mai-header">
       <span class="mai-title">AI 助手</span>
-      <span v-if="aiModel" class="mai-model">{{ aiModel }}</span>
+      <span v-if="aiModel" class="mai-model"><i></i>{{ aiModel }}</span>
       <div class="mai-actions">
         <button class="mai-icon-btn" :class="{ active: sessionsOpen }" title="历史会话" @click="toggleSessions">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
@@ -94,8 +94,10 @@ onMounted(() => {
       </div>
     </aside>
 
-    <!-- 消息列表（消息区结构与样式复用全局 ai-chat.css 类） -->
+    <!-- 消息列表（消息区结构与样式复用全局 ai-chat.css 类；摘要条是列表内的 sticky 首项） -->
     <div ref="listEl" class="mai-list" @scroll.passive="onStickScroll">
+      <AiSummary />
+
       <div v-if="messages.length === 0" class="mai-hello">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>
@@ -106,7 +108,6 @@ onMounted(() => {
       <button v-if="hiddenCount" class="ai-load-more" @click="showMore">
         加载更早的 {{ hiddenCount }} 条消息
       </button>
-      <AiSummary />
       <AiMessage v-for="(m, i) in visibleMessages" :key="i" :message="m" :index="i" />
     </div>
 
@@ -189,28 +190,29 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, .06);
+  padding: 8px 18px 4px;
   flex-shrink: 0;
-  background: rgba(10, 11, 19, .72);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  backdrop-filter: blur(18px) saturate(140%);
   position: relative;
   z-index: 2;
 }
-.mai-title { font-size: 17px; font-weight: 700; color: var(--text); }
+.mai-title { font-size: 19px; font-weight: 700; letter-spacing: .2px; color: var(--text); }
 .mai-model {
-  font-size: 10px;
-  color: #cdf3ff;
-  background: rgba(34, 211, 238, .12);
-  border: 1px solid rgba(34, 211, 238, .3);
-  border-radius: 9px;
-  padding: 1px 8px;
-  max-width: 140px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  font-size: 10.5px;
+  color: #3f6486;
+  background: rgba(92, 117, 151, .09);
+  border: 1px solid rgba(92, 117, 151, .30);
+  border-radius: 11px;
+  max-width: 150px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.mai-model i { width: 6px; height: 6px; border-radius: 50%; background: #6d7f99; flex-shrink: 0; }
 .mai-actions { margin-left: auto; display: flex; gap: 2px; }
 .mai-icon-btn {
   border: none;
@@ -229,7 +231,7 @@ onMounted(() => {
   position: absolute;
   inset: 0;
   z-index: 8;
-  background: rgba(0, 0, 0, .32);
+  background: rgba(22, 25, 34, .28);
 }
 .mai-drawer {
   position: absolute;
@@ -242,7 +244,7 @@ onMounted(() => {
   flex-direction: column;
   background: var(--sidebar-bg);
   border-right: 1px solid var(--border);
-  box-shadow: 6px 0 24px rgba(0, 0, 0, .18);
+  box-shadow: 6px 0 24px rgba(22, 25, 34, .14);
   animation: mai-drawer-in .18s ease-out;
 }
 @keyframes mai-drawer-in {
@@ -273,7 +275,7 @@ onMounted(() => {
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: var(--bg);
+  background: #ffffff;
   cursor: pointer;
 }
 .mai-session-item.current { border-color: var(--accent); background: var(--active, #e4e6f1); }
@@ -332,10 +334,12 @@ onMounted(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 14px;
+  overflow-x: hidden; /* 超宽代码块/表格不得横向溢出消息列 */
+  padding: 0 18px 14px;
   display: flex;
   flex-direction: column;
   gap: 14px;
+  border-radius: 20px;
 }
 .mai-hello {
   color: var(--text-muted);
@@ -349,25 +353,62 @@ onMounted(() => {
 }
 .mai-hello svg { width: 28px; height: 28px; opacity: .5; }
 
+/* 上下文摘要：消息列表内的 sticky 首项，固定在聊天区最上沿，消息从其下滚过。
+   不使用负 top / 负 margin：那会把内容盒顶边上移，滚动时露出消息卡被截断的文字 */
+.m-ai :deep(.ai-summary) {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  /* border-radius: 14px; */
+  background: var(--glass);
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+/* 展开时与下方浮层拼成一张卡：上圆角、去掉接缝，圆角交给浮层底部 */
+.m-ai :deep(.ai-summary[open]) {
+  border-bottom: none;
+  /* border-radius: 14px 14px 0 0; */
+}
+/* 展开内容浮在消息之上，不占列表布局高度（不挤压聊天内容） */
+.m-ai :deep(.ai-summary-body) {
+  position: absolute;
+  top: 100%;
+  left: -1px;
+  right: -1px;
+  margin-top: 0;
+  max-height: 34vh;
+  overflow-y: auto;
+  padding: 10px 13px 14px;
+  border: 1px solid var(--border);
+  border-top: none;
+  /* border-radius: 0 0 14px 14px; */
+  background: var(--glass);
+  box-shadow: 0 18px 34px rgba(22, 25, 34, .16);
+}
+
 /* 输入区：悬浮玻璃输入框，底部渐变遮住消息滚动 */
 .mai-input-wrap {
   flex-shrink: 0;
-  padding: 8px 12px 10px;
-  background: linear-gradient(to top, rgba(10, 11, 19, .94) 55%, rgba(10, 11, 19, 0));
+  padding: 10px 18px 12px;
+  background: linear-gradient(to top, rgba(243, 244, 247, .97) 55%, rgba(243, 244, 247, 0));
 }
 .mai-input {
-  border: 1px solid rgba(124, 92, 255, .35);
+  border: 1px solid rgba(22, 25, 34, .10);
   border-radius: 22px;
   padding: 10px 12px;
-  background: rgba(16, 18, 30, .78);
+  background: rgba(255, 255, 255, .92);
   -webkit-backdrop-filter: blur(22px) saturate(150%);
   backdrop-filter: blur(22px) saturate(150%);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, .45), 0 0 22px rgba(124, 92, 255, .14);
+  box-shadow: 0 12px 30px rgba(22, 25, 34, .10);
   transition: border-color .15s, box-shadow .15s;
 }
 .mai-input:focus-within {
-  border-color: rgba(124, 92, 255, .7);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, .45), 0 0 26px rgba(124, 92, 255, .28);
+  border-color: rgba(92, 117, 151, .55);
+  box-shadow: 0 12px 30px rgba(22, 25, 34, .12), 0 0 0 3px rgba(92, 117, 151, .10);
 }
 .mai-input-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
 .mai-chip {
@@ -434,7 +475,7 @@ onMounted(() => {
 .mai-send {
   border: none;
   border-radius: 50%;
-  background: var(--grad);
+  background: #1b1f28;
   color: #fff;
   cursor: pointer;
   width: 34px;
@@ -443,17 +484,51 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow: 0 8px 20px rgba(124, 92, 255, .45);
+  box-shadow: 0 8px 20px rgba(22, 25, 34, .18);
 }
 .mai-send svg { width: 16px; height: 16px; }
 .mai-send:disabled { opacity: .35; cursor: default; box-shadow: none; }
-.mai-send.stop { background: rgba(255, 255, 255, .16); box-shadow: none; }
+.mai-send.stop { background: rgba(22, 25, 34, .10); box-shadow: none; }
 
-/* 用户气泡：消息气泡样式在全局 ai-chat.css，移动端覆盖成渐变胶囊 */
+/* 消息：与原型一致——不放头像；用户侧渐变胶囊，助手侧整体包一张玻璃卡，
+   元信息（操作/引用/token）作为卡内页脚。样式源在全局 ai-chat.css，这里移动端覆盖。 */
+.m-ai :deep(.ai-avatar) { display: none; }
+.m-ai :deep(.ai-msg.assistant .ai-msg-col) {
+  width: 100%;
+  padding: 13px 15px;
+  border-radius: 18px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 3px rgba(22, 25, 34, .05);
+  overflow: hidden; /* 卡内滚动，超宽代码块/表格不撑破消息列 */
+}
+.m-ai :deep(.ai-msg.assistant .ai-md) { overflow-wrap: anywhere; }
+.m-ai :deep(.ai-msg.assistant .ai-md pre),
+.m-ai :deep(.ai-msg.assistant .ai-md table) { max-width: 100%; }
+/* 长代码横向滚动：细滚动条，避免默认粗条压在卡内 */
+.m-ai :deep(.ai-md pre)::-webkit-scrollbar { height: 6px; }
+.m-ai :deep(.ai-md pre)::-webkit-scrollbar-track { background: transparent; }
+.m-ai :deep(.ai-md pre)::-webkit-scrollbar-thumb {
+  background: rgba(22, 25, 34, .18);
+  border-radius: 3px;
+}
+.m-ai :deep(.ai-msg.assistant .ai-meta) {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(22, 25, 34, .07);
+}
+.m-ai :deep(.ai-msg-actions) { opacity: .5; }
 .m-ai :deep(.ai-bubble.user) {
-  background: var(--grad);
+  max-width: 80%;
+  background: #e4e9f0;
+  color: #16181f;
   border-radius: 18px 18px 6px 18px;
   padding: 10px 14px;
-  box-shadow: 0 10px 24px rgba(124, 92, 255, .3);
+  box-shadow: none;
+}
+/* mark 高亮：浅底上用标准浅黄底 + 深色字 */
+.m-ai :deep(.ai-md mark) {
+  background: rgba(255, 214, 102, .55);
+  color: #16181f;
 }
 </style>

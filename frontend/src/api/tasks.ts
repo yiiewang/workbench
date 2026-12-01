@@ -29,6 +29,14 @@ export interface Task {
   sortOrder: number
   // 关联的文件路径（相对用户根目录，todo ↔ file 联动）
   files?: string[]
+  /** 任务标签（对应 iOS 日历的「日历分类」，如 pipeline / 移动端） */
+  tags?: string[]
+  /** 多重提醒：相对计划开始时刻提前的分钟数（0 = 准时），如 [0, 15, 1440] */
+  reminders?: number[]
+  /** 重复规则（视图展开语义，不生成实例行） */
+  repeat?: { freq: string; interval?: number; until?: string }
+  /** 创建时间（库默认值，只读） */
+  createdAt?: string
 }
 
 // 全量同步：获取所有任务（GET /api/tasks）— 仅返回当前登录用户自己的任务

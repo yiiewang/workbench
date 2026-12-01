@@ -23,6 +23,12 @@ onUnmounted(() => { if (header) header.badge = '' })
 onMounted(() => {
   loadAdminData()
 })
+
+function avatarClass(u: { id: number; role: string }) {
+  if (u.role === 'admin') return 'violet'
+  if (u.role === 'org_admin') return 'amber'
+  return 'pink'
+}
 </script>
 
 <template>
@@ -48,12 +54,15 @@ onMounted(() => {
         :class="{ active: selectedId === u.id }"
         @click="selectUser(u.id)"
       >
-        <div class="user-main">
-          <span class="user-name">{{ u.name }}</span>
-          <span class="role-tag" :class="u.role">{{ u.role }}</span>
-          <span v-if="u.id === currentUser?.userId" class="you-tag">you</span>
+        <span class="user-avatar sm" :class="avatarClass(u)">{{ u.name.charAt(0).toUpperCase() }}</span>
+        <div class="user-info">
+          <div class="user-main">
+            <span class="user-name">{{ u.name }}</span>
+            <span class="role-tag" :class="u.role">{{ u.role }}</span>
+            <span v-if="u.id === currentUser?.userId" class="you-tag">you</span>
+          </div>
+          <div class="user-sub">{{ u.orgName }}</div>
         </div>
-        <div class="user-sub">{{ u.orgName }}</div>
       </div>
     </div>
   </div>
@@ -105,11 +114,23 @@ onMounted(() => {
 }
 
 .user-item {
-  padding: 5px 12px;
+  padding: 8px 12px;
   cursor: pointer;
   border-bottom: 1px solid var(--border);
   transition: background 0.1s;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
+.user-avatar.sm {
+  width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 600; color: #fff;
+  background: linear-gradient(145deg, #c9bcff, #7c5cff);
+}
+.user-avatar.sm.amber { background: linear-gradient(145deg, #ffe0ac, #ffb020); }
+.user-avatar.sm.pink { background: linear-gradient(145deg, #ffd0e4, #ff4d9d); }
+.user-info { min-width: 0; flex: 1; }
 .user-item:hover {
   background: var(--hover);
 }

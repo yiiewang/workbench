@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { activeTabPath as storeActiveTabPath, storeGetTab, locateRequest } from '../../stores/indexStore'
+import { activeTabPath as storeActiveTabPath, storeGetTab, locateRequest, dsMode } from '../../stores/indexStore'
 import { getTasksByFile, getOpenTasks, getTaskRevision, updateTask, type Task } from '../../api/tasks'
-import { showToast } from '../../lib/common'
+import { showToast, formatSize } from '../../lib/common'
 import FileViewer from './FileViewer.vue'
 import TaskPickerModal from '../modal/TaskPickerModal.vue'
 
@@ -12,6 +12,21 @@ const tabInfo = computed(() => {
   if (!path) return null
   return storeGetTab(path) || null
 })
+
+// 面包屑：按路径分段（原型 breadcrumb 的 workbench / a / b 结构）
+const crumbs = computed(() => (storeActiveTabPath.value || '').split('/').filter(Boolean))
+
+const LANG_LABEL: Record<string, string> = {
+  go: 'Go', md: 'Markdown', markdown: 'Markdown', ts: 'TypeScript', tsx: 'TypeScript',
+  js: 'JavaScript', jsx: 'JavaScript', json: 'JSON', yml: 'YAML', yaml: 'YAML',
+  py: 'Python', sh: 'Shell', bash: 'Shell', css: 'CSS', html: 'HTML', htm: 'HTML',
+  xml: 'XML', sql: 'SQL', toml: 'TOML', txt: 'Text',
+}
+const langLabel = computed(() => {
+  const ext = tabInfo.value?.ext || ''
+  return LANG_LABEL[ext] || (ext ? ext.toUpperCase() : 'Text')
+})
+const sizeText = computed(() => formatSize(tabInfo.value?.size || 0))
 
 // 行定位（RAG 引用跳转）：定位请求命中当前 tab 时下发给 FileViewer → CodePreview
 const activeLocate = computed(() => {
@@ -32,7 +47,8 @@ const relatedAutoOpened = ref(false)
 
 watch(storeActiveTabPath, async (path) => {
   relatedTasks.value = []
-  if (!path) return
+  // 只读分享页没有任务上下文，也不该带鉴权请求（会 401 触发全局跳登录）
+  if (!path || dsMode.value === 'share') return
   relatedLoading.value = true
   try {
     const data = await getTasksByFile(path)
@@ -64,7 +80,7 @@ const showTaskPicker = ref(false)
 
 async function refreshRelated() {
   const path = storeActiveTabPath.value
-  if (!path) return
+  if (!path || dsMode.value === 'share') return
   try {
     const data = await getTasksByFile(path)
     relatedTasks.value = (data?.tasks || []) as Task[]
@@ -130,8 +146,19 @@ function onEditorClick(e: MouseEvent) {
 
 <template>
   <div class="editor-area" id="editorArea" @click="onEditorClick">
+    <!-- 面包屑：路径分段 + 文件类型（原型 04 / 05 的 editor 顶栏） -->
+    <div v-if="tabInfo" class="breadcrumb">
+      <span class="crumb-root">workbench</span>
+      <template v-for="(c, i) in crumbs" :key="c + i">
+        <span class="crumb-sep">/</span>
+        <span :class="{ 'crumb-cur': i === crumbs.length - 1 }">{{ c }}</span>
+      </template>
+      <span class="spacer"></span>
+      <span class="crumb-pill">{{ langLabel }}</span>
+    </div>
+
     <!-- 关联任务折叠条：当前文件被哪些 todo 任务引用 + 反向建立关联入口 -->
-    <div v-if="relatedLoading || relatedTasks.length || tabInfo" class="related-tasks" :class="{ open: relatedOpen }">
+    <div v-if="dsMode !== 'share' && (relatedLoading || relatedTasks.length || tabInfo)" class="related-tasks" :class="{ open: relatedOpen }">
       <button class="related-tasks-toggle" @click="relatedOpen = !relatedOpen">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
           <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
@@ -172,10 +199,21 @@ function onEditorClick(e: MouseEvent) {
       :ext="tabInfo.ext"
       :size="tabInfo.size"
       :locate="activeLocate"
+      :related-count="dsMode === 'share' ? undefined : relatedTasks.length"
     />
     <div v-else class="editor-empty">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></svg>
       <span>Select a file from the Explorer to preview</span>
+    </div>
+
+    <!-- 状态栏（原型 statusbar）：预览来源 + 编码 / 体积 -->
+    <div v-if="tabInfo" class="statusbar">
+      <span>{{ dsMode === 'share' ? '只读访问' : '⎇ root' }}</span>
+      <span>{{ langLabel }}</span>
+      <span>UTF-8</span>
+      <span class="spacer"></span>
+      <span class="sb-live"><i></i>只读预览</span>
+      <span>{{ sizeText }}</span>
     </div>
 
     <!-- 挂到任务选择器（反向建立关联） -->

@@ -7,6 +7,7 @@ const props = defineProps({
   modelValue: { type: String, default: '' },
   placeholder: { type: String, default: '支持 Markdown 语法...' },
   showToolbar: { type: Boolean, default: true },
+  initialMode: { type: String, default: 'split' },
 })
 const emit = defineEmits(['update:modelValue'])
 
@@ -16,7 +17,7 @@ const VIEW_MODES = [
   { value: 'edit', label: '仅编辑', title: '仅编辑（点击切换：仅预览）' },
   { value: 'preview', label: '仅预览', title: '仅预览（点击切换：分屏）' },
 ]
-const viewModeIndex = ref(0)
+const viewModeIndex = ref(Math.max(0, VIEW_MODES.findIndex(m => m.value === props.initialMode)))
 function cycleViewMode() {
   viewModeIndex.value = (viewModeIndex.value + 1) % VIEW_MODES.length
 }

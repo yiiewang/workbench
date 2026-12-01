@@ -49,6 +49,7 @@ const isExplorerActive = computed(() =>
 )
 const isTodoActive = computed(() => route.path === '/todo')
 const isJobsActive = computed(() => route.path === '/jobs')
+const isAuditActive = computed(() => route.path === '/audit')
 const isAdminActive = computed(() => route.path === '/admin')
 
 // 首页（/）无侧栏：隐藏 sidebar/resizer/toggle，主区域占满
@@ -57,10 +58,16 @@ const sidebarHidden = computed(() =>
   hideSidebar.value || (dsMode.value === 'share' && !shareRootPath.value)
 )
 
+// 侧栏底部提示：文件树 / 分享列表 / 只读分享三种文案
+const showSideNote = computed(() =>
+  !sidebarHidden.value && (dsMode.value === 'share' || route.path === '/file')
+)
+
 // 折叠按钮 left 位置：activity-bar(48px) + sidebar 宽度 - 按钮一半宽度(6px)。
 // 分享模式无 activity-bar，偏移 0；折叠态 sidebar 宽度算 0。
 // 下限钳制 0：分享模式折叠时算出 -6px，按钮左半边会被视口左缘裁掉。
-const ACTIVITY_BAR_W = 48
+// Rail 宽度与 styles/desktop.css 的 `.d-shell .activity-bar { width: 76px }` 保持一致
+const ACTIVITY_BAR_W = 76
 const TOGGLE_BTN_HALF = 6
 const toggleBtnLeft = computed(() => {
   // 移动端 activity-bar 转底部导航（不占左侧），偏移 0；分享模式同
@@ -81,7 +88,11 @@ let mobileMq: MediaQueryList | null = null
 function onMobileMqChange() {
   isMobileLayout.value = !!mobileMq?.matches
 }
+// AiChat 通过 Teleport 挂到 #fab-dock；该节点由本组件渲染，父级挂载前尚不在文档里，
+// 所以等 onMounted 之后再挂载 AiChat，否则 Teleport 目标解析失败，AI 入口不会出现。
+const dockReady = ref(false)
 onMounted(() => {
+  dockReady.value = true
   if (typeof window.matchMedia === 'function') {
     mobileMq = window.matchMedia('(max-width: 900px)')
     onMobileMqChange()
@@ -107,7 +118,10 @@ function handleHomeClick() { router.push('/') }
 function handleExplorerClick() { router.push('/file'); ensureMobileDrawer() }
 function handleTodoClick() { router.push('/todo'); ensureMobileDrawer() }
 function handleJobsClick() { router.push('/jobs'); ensureMobileDrawer() }
+function handleAuditClick() { router.push('/audit'); ensureMobileDrawer() }
 function handleAdminClick() { router.push('/admin'); ensureMobileDrawer() }
+
+const userInitial = computed(() => (currentUser.value?.userName || '?').charAt(0).toUpperCase())
 
 // 用户信息弹窗显隐
 const showUserMenu = ref(false)
@@ -141,8 +155,11 @@ async function onSwitchOrg(orgId: number) {
 </script>
 
 <template>
+<div class="d-shell">
+  <div class="d-body">
 <!-- Activity Bar（桌面竖条 / 移动端底部导航） -->
 <div v-show="dsMode !== 'share'" class="activity-bar">
+  <div class="rail-logo">W</div>
   <div class="activity-item" :class="{ active: isHomeActive }" title="功能首页" @click="handleHomeClick">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>
     <span class="activity-label">首页</span>
@@ -158,6 +175,10 @@ async function onSwitchOrg(orgId: number) {
   <div v-if="loggedIn" class="activity-item" :class="{ active: isJobsActive }" title="定时任务" @click="handleJobsClick">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
     <span class="activity-label">定时</span>
+  </div>
+  <div v-if="loggedIn" class="activity-item audit-only" :class="{ active: isAuditActive }" title="审计日志" @click="handleAuditClick">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 5h9a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h3"/><path d="M9 3v4"/><path d="M8 12h8M8 16h5"/></svg>
+    <span class="activity-label">审计</span>
   </div>
   <div v-if="canManageUsers" class="activity-item" :class="{ active: isAdminActive }" title="用户管理" @click="handleAdminClick">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
@@ -198,11 +219,21 @@ async function onSwitchOrg(orgId: number) {
   <div class="sidebar-header">
     <span class="sidebar-title">{{ sidebarTitle }}</span>
     <span v-if="header.badge" class="sidebar-badge">{{ header.badge }}</span>
+    <span v-else-if="dsMode === 'share'" class="sidebar-badge">只读</span>
+    <span class="spacer"></span>
+    <!-- 侧栏头部操作区：各侧栏组件通过 Teleport 注入图标按钮（如上传 / 刷新） -->
+    <div id="sidebar-head-actions" class="sidebar-head-actions"></div>
     <!-- 移动端抽屉关闭按钮：桌面隐藏（桌面用悬浮 toggle），仅抽屉展开时显示 -->
     <button class="sidebar-close" title="Close sidebar" @click="toggleSidebar">&times;</button>
   </div>
   <div class="sidebar-body">
     <RouterView name="sidebar" />
+  </div>
+  <!-- 侧栏底部提示（原型 04 / 06 / 07 side-foot）：不参与内容滚动 -->
+  <div v-if="showSideNote" class="side-foot">
+    <div v-if="dsMode === 'share'" class="side-note readonly">只读访问 · 不含上传 / 右键 / AI</div>
+    <div v-else-if="isSharesTab" class="side-note">密码错误 5 次 / 5 分钟限流<br>撤销链接立即失效，不可恢复</div>
+    <div v-else class="side-note">右键文件可 分享 / 重命名 / 删除</div>
   </div>
 </div>
 <div
@@ -238,41 +269,56 @@ async function onSwitchOrg(orgId: number) {
     </KeepAlive>
   </RouterView>
 </div>
+  </div>
 
 <!-- 用户信息弹窗：点击活动栏底部头像弹出，展示账号信息 + 退出登录（外壳统一 ModalShell） -->
-<ModalShell v-if="showUserMenu" title="Account" width="320px" @close="showUserMenu = false">
-  <div class="user-profile">
-    <div class="user-avatar">{{ (currentUser?.userName || '?').charAt(0).toUpperCase() }}</div>
-    <div class="user-meta">
-      <div class="user-name">{{ currentUser?.userName }}</div>
-      <div class="user-org">{{ currentUser?.orgName }}</div>
+<ModalShell v-if="showUserMenu" title="Account" width="380px" @close="showUserMenu = false">
+  <template #header>
+    <div>
+      <div class="acc-h-t">Account</div>
+      <div class="acc-h-s">账号信息、组织切换与退出登录</div>
     </div>
-    <span class="role-tag" :class="currentUser?.role">{{ currentUser?.role }}</span>
+  </template>
+
+  <div class="acc-profile">
+    <div class="acc-avatar">{{ userInitial }}</div>
+    <div class="acc-meta">
+      <div class="acc-name">{{ currentUser?.userName }}</div>
+      <div class="acc-org">{{ currentUser?.orgName || '个人工作区' }}</div>
+    </div>
+    <span class="role" :class="currentUser?.role">{{ currentUser?.role }}</span>
   </div>
 
   <!-- 组织切换器：多组织用户可切换当前组织上下文 -->
-  <div v-if="orgs.length > 1" class="org-switcher">
-    <div class="org-switcher-label">Organizations</div>
-    <div
-      v-for="o in orgs"
-      :key="o.orgId"
-      class="org-item"
-      :class="{ active: o.orgId === currentOrgId }"
-      @click="onSwitchOrg(o.orgId)"
-    >
-      <span class="org-name">{{ o.orgName }}</span>
-      <span class="org-role" :class="o.role">{{ o.role }}</span>
+  <div v-if="orgs.length > 1" class="fld">
+    <label>Organizations · 切换组织</label>
+    <div class="org-list">
+      <div
+        v-for="o in orgs"
+        :key="o.orgId"
+        class="org-row"
+        :class="{ on: o.orgId === currentOrgId }"
+        @click="onSwitchOrg(o.orgId)"
+      >
+        <span class="n">{{ o.orgName }}</span>
+        <span class="r">{{ o.role }}</span>
+        <span class="tick">{{ o.orgId === currentOrgId ? '✓' : '' }}</span>
+      </div>
     </div>
+    <div class="hint">切换组织会重载文件树、Todo 与 AI 会话上下文。</div>
   </div>
 
-  <div class="user-fields">
-    <div class="field-row"><span class="field-label">User ID</span><span class="field-value">{{ currentUser?.userId }}</span></div>
-    <div class="field-row"><span class="field-label">Org ID</span><span class="field-value">{{ currentUser?.orgId }}</span></div>
-    <div class="field-row"><span class="field-label">Role</span><span class="field-value">{{ currentUser?.role }}</span></div>
+  <div class="kv-list">
+    <div class="kv"><span>User ID</span><b>{{ currentUser?.userId }}</b></div>
+    <div class="kv"><span>Org ID</span><b>{{ currentUser?.orgId }}</b></div>
+    <div class="kv"><span>Role</span><b>{{ currentUser?.role }}</b></div>
+    <div class="kv"><span>通知邮箱</span><b>{{ currentUser?.email || '—' }}</b></div>
   </div>
+
   <template #actions>
-    <button class="btn" @click="showUserMenu = false">Close</button>
-    <button class="btn btn-danger" @click="doLogout">Logout</button>
+    <button class="acc-logout" @click="doLogout">退出登录</button>
+    <span class="acc-actions-spacer"></span>
+    <button class="btn" @click="showUserMenu = false">关闭</button>
   </template>
 </ModalShell>
 
@@ -281,7 +327,8 @@ async function onSwitchOrg(orgId: number) {
 <PromptModal />
 
 <!-- 全局 AI 对话面板（分享模式不显示；未配置 ai 段时组件内部自动隐藏） -->
-<AiChat v-if="dsMode !== 'share'" />
+<AiChat v-if="dockReady && dsMode !== 'share'" />
+</div>
 </template>
 
 <style scoped>
@@ -304,6 +351,8 @@ async function onSwitchOrg(orgId: number) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.sidebar-header .spacer { flex: 1; }
+.sidebar-head-actions { display: flex; align-items: center; gap: 2px; }
 .sidebar-badge {
   font-size: 10px;
   font-weight: 400;
@@ -364,42 +413,60 @@ async function onSwitchOrg(orgId: number) {
   .fab-dock { right: 12px; bottom: calc(68px + env(safe-area-inset-bottom, 0px)); }
 }
 
-/* 用户信息弹窗内容 */
-.user-profile { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
-.user-avatar {
-  width: 44px; height: 44px; border-radius: 50%;
-  background: var(--accent); color: #fff;
+/* 用户信息弹窗内容（Account） */
+.acc-h-t { font-size: 15px; font-weight: 650; }
+.acc-h-s { font-size: 10px; color: var(--dw-mute); margin-top: 4px; line-height: 1.6; }
+.acc-profile { display: flex; align-items: center; gap: 12px; }
+.acc-avatar {
+  width: 46px; height: 46px; border-radius: 15px; flex: none;
   display: flex; align-items: center; justify-content: center;
-  font-size: 20px; font-weight: 600; flex-shrink: 0;
+  font-size: 18px; font-weight: 700; color: #0d0f18;
+  background: linear-gradient(145deg, #c9bcff, #22d3ee);
+  box-shadow: 0 8px 20px rgba(124, 92, 255, .35);
 }
-.user-meta { flex: 1; min-width: 0; }
-.user-name { font-size: 15px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.user-org { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+.acc-meta { flex: 1; min-width: 0; }
+.acc-name { font-size: 14px; font-weight: 650; color: var(--dw-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acc-org { font-size: 10.5px; color: var(--dw-mute); margin-top: 3px; }
 
-/* 组织切换器 */
-.org-switcher { margin-bottom: 12px; }
-.org-switcher-label { font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: .5px; margin-bottom: 6px; }
-.org-item {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 6px 8px; border-radius: 6px; cursor: pointer;
-  font-size: 13px; transition: background .15s;
+.role {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 7px;
+  font-size: 9.5px; width: fit-content; flex: none;
 }
-.org-item:hover { background: var(--hover, #f2f3f5); }
-.org-item.active { background: var(--accent-soft, #e8f1fa); }
-.org-item.active .org-name { color: var(--accent); font-weight: 600; }
-.org-name { color: var(--text); }
-.org-role { font-size: 11px; color: var(--text-dim); padding: 1px 6px; border-radius: 3px; background: var(--code-bg); }
-.org-role.owner { color: #b35900; background: #fff4e1; }
-.org-role.admin { color: #b35900; background: #fff4e1; }
+.role.admin { color: var(--dw-err); background: rgba(255, 77, 157, .14); border: 1px solid rgba(255, 77, 157, .26); }
+.role.org_admin { color: var(--dw-warn); background: rgba(255, 176, 32, .12); border: 1px solid rgba(255, 176, 32, .24); }
+.role.user { color: var(--dw-dim); background: rgba(var(--dw-w), .05); border: 1px solid var(--dw-line); }
 
-/* 角色标签 */
-.role-tag { display: inline-block; padding: 1px 8px; border-radius: 3px; font-size: 11px; font-weight: 500; flex-shrink: 0; }
-.role-tag.admin { background: #fde8ea; color: #cf222e; }
-.role-tag.org_admin { background: #fff4e1; color: #b35900; }
-.role-tag.user { background: var(--code-bg); color: var(--text-dim); }
+/* 组织列表 */
+.fld { margin-top: 18px; }
+.fld > label {
+  display: block; font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--dw-mute); margin-bottom: 6px;
+}
+.org-list { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.org-row {
+  display: flex; align-items: center; gap: 9px; padding: 9px 10px; border-radius: 10px;
+  font-size: 11px; color: var(--dw-dim); border: 1px solid transparent; cursor: pointer;
+  transition: background .15s, border-color .15s;
+}
+.org-row:hover { background: rgba(var(--dw-w), .04); }
+.org-row.on { color: var(--dw-text); background: rgba(124, 92, 255, .14); border-color: rgba(124, 92, 255, .3); }
+.org-row .n { flex: 1; }
+.org-row .r { font-size: 8.5px; color: var(--dw-mute); }
+.org-row .tick {
+  width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--dw-line);
+  display: flex; align-items: center; justify-content: center; font-size: 8px; color: #fff;
+}
+.org-row.on .tick { background: var(--dw-grad); border-color: transparent; }
+.fld .hint { font-size: 9.5px; color: var(--dw-mute); line-height: 1.65; margin-top: 6px; }
 
-.user-fields { border-top: 1px solid var(--border); padding-top: 8px; }
-.field-row { display: flex; justify-content: space-between; padding: 4px 0; font-size: 12px; }
-.field-label { color: var(--text-dim); }
-.field-value { color: var(--text); font-family: var(--mono, monospace); }
+.kv-list { border-top: 1px solid var(--dw-line-soft); margin-top: 14px; padding-top: 8px; }
+.kv { display: flex; justify-content: space-between; padding: 5px 0; font-size: 10.5px; }
+.kv span { color: var(--dw-mute); }
+.kv b { color: var(--dw-dim); font-weight: 500; font-family: var(--dw-mono); font-size: 10px; }
+
+.acc-logout {
+  border: none; background: none; padding: 0; cursor: pointer;
+  font-size: 9.5px; color: var(--dw-err);
+}
+.acc-actions-spacer { flex: 1; }
 </style>

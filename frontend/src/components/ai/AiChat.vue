@@ -34,12 +34,13 @@ const {
   maybeRestoreLastSession,
   send, stopStreaming, askWith,
   removeCtxFile, onPickFiles,
-  loadSessions, clearChat,
+  loadSessions, loadSession, clearChat,
   onInputKeydown: onKeydown,
 } = chat
 
 // ---- 侧栏：会话 / 索引状态 / 消息目录三合一 ----
-// 三个入口不再各自覆盖消息区，统一在左栏切 tab；同一 tab 再点即收起。
+// 原型剧场态固定展示 212px 侧栏：tab 只切换内容，不收起（头部已无侧栏开关，
+// 一旦收起就没有入口重新打开）。非剧场态由 toggleTheater 自动隐藏。
 const railOpen = ref(false)
 const railTab = ref<RailTab>('sessions')
 
@@ -49,20 +50,9 @@ function loadRailData(tab: RailTab) {
 }
 
 function openRail(tab: RailTab) {
-  if (railOpen.value && railTab.value === tab) {
-    railOpen.value = false
-    return
-  }
   railTab.value = tab
   railOpen.value = true
   loadRailData(tab)
-}
-
-// 标题栏图标是第二个打开侧栏的入口，之前只切 railOpen 不拉数据，
-// 于是默认「会话」tab 显示 0 个会话，必须手动点刷新。
-function toggleRail() {
-  railOpen.value = !railOpen.value
-  if (railOpen.value) loadRailData(railTab.value)
 }
 
 // 会话首次落库后列表仍是空的（侧栏打开时不会重拉），补一次刷新
@@ -126,6 +116,15 @@ window.addEventListener('resize', onWindowResize)
 
 function toggleTheater() {
   theater.value = !theater.value
+  // 剧场态：自动展开侧栏（会话 + 索引摘要）；退出剧场：自动收起侧栏
+  if (theater.value) {
+    railOpen.value = true
+    railTab.value = 'sessions'
+    loadRailData('sessions')
+    loadIndexStatus()
+  } else {
+    railOpen.value = false
+  }
   scrollToBottom()
 }
 
@@ -172,6 +171,20 @@ function onExternalOpen() {
   scrollToBottom()
 }
 
+// 外部打开指定会话（QuickSearchModal 搜索结果）：打开面板并载入该会话
+async function onExternalOpenSession(e: Event) {
+  const id = (e as CustomEvent).detail?.id
+  if (typeof id !== 'number') return
+  if (!loggedIn.value) return
+  if (!aiEnabled.value) {
+    showToast('AI 未配置，请在服务端设置 ai.api_key')
+    return
+  }
+  railOpen.value = false
+  panelOpen.value = true
+  await loadSession(id)
+}
+
 // ---- 消息目录：左栏列表 + 跳转 + 滚动高亮同步 ----
 const activeToc = ref(0)
 let tocRaf = 0
@@ -203,10 +216,12 @@ function onListScroll() {
 onMounted(() => {
   window.addEventListener('workbench:ai-ask', onExternalAsk as EventListener)
   window.addEventListener('workbench:ai-open', onExternalOpen)
+  window.addEventListener('workbench:ai-open-session', onExternalOpenSession as EventListener)
 })
 onUnmounted(() => {
   window.removeEventListener('workbench:ai-ask', onExternalAsk as EventListener)
   window.removeEventListener('workbench:ai-open', onExternalOpen)
+  window.removeEventListener('workbench:ai-open-session', onExternalOpenSession as EventListener)
   window.removeEventListener('resize', onWindowResize)
   window.removeEventListener('keydown', onEsc)
   if (tocRaf) cancelAnimationFrame(tocRaf)
@@ -240,6 +255,18 @@ function onResizeStart(e: MouseEvent) {
 </script>
 
 <template>
+<!-- 剧场模式背景：模糊的布局骨架，营造面板浮于工作区之上的层次感 -->
+<Teleport v-if="panelOpen && theater" to="body">
+  <div class="ai-stage-bg" aria-hidden="true">
+    <div class="ai-bg-rail"></div>
+    <div class="ai-bg-side">
+      <i style="width:60%"></i><i style="width:80%"></i><i style="width:70%"></i><i style="width:85%"></i><i style="width:55%"></i><i style="width:75%"></i>
+    </div>
+    <div class="ai-bg-main">
+      <i style="width:42%"></i><i style="width:70%"></i><i style="width:64%"></i><i style="width:78%"></i><i style="width:38%"></i>
+    </div>
+  </div>
+</Teleport>
 <!-- 悬浮按钮统一挂到全局 fab-dock 容器（见 DefaultLayout），与 Markdown 目录等互不感知 -->
 <Teleport to="#fab-dock">
   <!-- 未登录 / AI 未配置时不渲染任何入口 -->
@@ -259,15 +286,14 @@ function onResizeStart(e: MouseEvent) {
 
       <div class="ai-header">
         <div class="ai-title-wrap">
-          <button class="ai-icon-btn" :class="{ active: railOpen }" :title="railOpen ? '收起侧栏 (Esc)' : '展开侧栏'" @click="toggleRail">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>
-            </svg>
-          </button>
-          <span class="ai-title">AI 助手</span>
-          <span v-if="currentModel" class="ai-model">{{ currentModel }}</span>
+          <span class="ai-orb"></span>
+          <div class="ai-title-text">
+            <span class="ai-title">AI 助手</span>
+            <span class="ai-subtitle">{{ currentModel || 'gpt-4o' }} · Agent 工具已开启 · 后台运行可恢复</span>
+          </div>
         </div>
         <div class="ai-header-actions">
+          <span class="pill cool ai-theater-status"><span class="dot"></span>{{ streaming ? '流式生成中' : '就绪' }}</span>
           <button v-if="!isMobile" class="ai-icon-btn" :class="{ active: theater }"
             :title="theater ? '退出剧场模式' : '剧场模式'" @click="toggleTheater">
             <svg v-if="!theater" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -277,37 +303,24 @@ function onResizeStart(e: MouseEvent) {
               <path d="M8 3v3a2 2 0 0 1-2 2H3M16 3v3a2 2 0 0 0 2 2h3M16 21v-3a2 2 0 0 1 2-2h3M8 21v-3a2 2 0 0 0-2-2H3"/>
             </svg>
           </button>
-          <button class="ai-icon-btn" :class="{ active: settingsOpen }" data-settings-toggle title="模型设置" @click="settingsOpen = !settingsOpen">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="3"/>
-              <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>
-            </svg>
-          </button>
           <button class="ai-icon-btn" title="新对话" @click="clearChat">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 5v14M5 12h14"/>
             </svg>
           </button>
           <button class="ai-icon-btn" title="收起" @click="panelOpen = false">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
+            <svg v-if="!theater" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
+            <span v-else class="ai-theater-x">×</span>
           </button>
         </div>
-
-        <!-- 模型设置弹层：上下文长度只裁剪前端历史；输出上限/推理强度透传上游 -->
-        <AiSettingsPopover
-          v-if="settingsOpen"
-          :gateways="gateways"
-          :settings="modelSettings"
-          @change="chat.updateModelSettings"
-        />
       </div>
 
       <div class="ai-body">
         <!-- 左栏：会话 / 索引状态 / 消息目录并排展示，不再覆盖消息区 -->
-        <!-- 左栏：会话 / 索引状态 / 消息目录并排展示，不再覆盖消息区 -->
         <AiRailPanel
           v-if="railOpen"
           :tab="railTab"
+          :theater="theater"
           :active-toc="activeToc"
           :index-data="indexData"
           :index-loading="indexLoading"
@@ -319,7 +332,7 @@ function onResizeStart(e: MouseEvent) {
           @jump="jumpTo"
         />
 
-        <!-- 右区：消息流 + 输入（grid 第二列），侧栏打开时始终可见 -->
+        <!-- 右区：消息流（grid 第二列），侧栏打开时始终可见 -->
         <div ref="listEl" class="ai-list" @scroll.passive="onListScroll">
           <button v-if="hiddenCount" class="ai-load-more" @click="showMore">
             加载更早的 {{ hiddenCount }} 条消息
@@ -335,17 +348,29 @@ function onResizeStart(e: MouseEvent) {
           <AiSummary />
           <AiMessage v-for="(m, i) in visibleMessages" :key="i" :message="m" :index="i" />
         </div>
+      </div>
 
-        <!-- 输入卡片：textarea 融入卡片；底部工具栏（引用入口 + 快捷键提示 / 发送） -->
+      <!-- 输入卡片：与 header / body 并列（原型 ap > ap-head + ap-body + ap-input） -->
+      <div class="ai-composer-area">
+        <!-- 模型设置弹层：由输入区模型 pill 触发，向上浮出 -->
+        <AiSettingsPopover
+          v-if="settingsOpen"
+          :gateways="gateways"
+          :settings="modelSettings"
+          @change="chat.updateModelSettings"
+        />
         <AiComposer
           v-model="input"
           :pending-files="pendingCtxFiles"
           :streaming="streaming"
+          :model="currentModel"
+          :settings-open="settingsOpen"
           @keydown="onKeydown"
           @remove-file="removeCtxFile"
           @pick-file="showFilePicker = true"
           @send="send"
           @stop="stopStreaming"
+          @open-settings="settingsOpen = !settingsOpen"
         />
       </div>
     </div>
@@ -369,6 +394,43 @@ function onResizeStart(e: MouseEvent) {
 .ai-dock-item {
   position: relative;
   order: 10;
+}
+
+/* 剧场模式模糊背景（原型 .stage-bg）：布局骨架模糊后营造层次感。
+   --dw-w 浅色为深墨、暗色为白，骨架色随主题一处切换 */
+.ai-stage-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 1499;
+  display: grid;
+  grid-template-columns: 76px 250px minmax(0, 1fr);
+  opacity: .5;
+  filter: blur(2px);
+  pointer-events: none;
+}
+.ai-bg-rail {
+  border-right: 1px solid var(--border);
+  background: rgba(var(--dw-w), .02);
+}
+.ai-bg-side {
+  border-right: 1px solid var(--border);
+  background: rgba(var(--dw-w), .012);
+  padding: 16px 12px;
+}
+.ai-bg-side i {
+  display: block;
+  height: 9px;
+  border-radius: 4px;
+  background: rgba(var(--dw-w), .07);
+  margin: 11px 0;
+}
+.ai-bg-main { padding: 26px; }
+.ai-bg-main i {
+  display: block;
+  height: 11px;
+  border-radius: 5px;
+  background: rgba(var(--dw-w), .055);
+  margin: 12px 0;
 }
 
 /* 浮动按钮（与目录按钮 .md-toc-fab 同尺寸 38px） */
@@ -428,11 +490,10 @@ function onResizeStart(e: MouseEvent) {
   container-type: inline-size;
   display: grid;
   grid-template-columns: auto 1fr;
-  grid-template-rows: minmax(0, 1fr) auto;
 }
 .ai-rail {
   grid-column: 1;
-  grid-row: 1 / 3;
+  grid-row: 1;
   /* 固定 px 宽度：auto 轨道据此定宽，不随内容撑开；窄面板下改覆盖式 */
   width: 216px;
   max-width: 216px;
@@ -482,11 +543,18 @@ function onResizeStart(e: MouseEvent) {
   background: var(--sidebar-bg);
   flex-shrink: 0;
 }
+/* 输入区容器：给模型设置弹层提供定位上下文（相对输入区向上浮出） */
+.ai-composer-area {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+}
 /* 模型设置弹层 */
 .ai-settings {
   position: absolute;
-  top: 46px;
-  right: 10px;
+  bottom: calc(100% + 8px);
+  right: 22px;
   z-index: 30;
   width: 260px;
   padding: 10px;
@@ -495,19 +563,26 @@ function onResizeStart(e: MouseEvent) {
   border: 1px solid var(--border);
   box-shadow: 0 12px 32px rgba(0, 0, 0, .18);
 }
-.ai-title-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ai-title { font-size: 13px; font-weight: 600; color: var(--text); }
-.ai-model {
-  font-size: 10px;
-  color: var(--text-dim);
+.ai-title-wrap { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.ai-title-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ai-title { font-size: 13px; font-weight: 650; color: var(--text); }
+.ai-subtitle {
+  max-width: 340px; font-size: 9px; color: var(--text-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ai-orb {
+  width: 28px; height: 28px; flex: none; border-radius: 50%;
+  background: linear-gradient(135deg, #6f5fd3, #4d8de0);
+  box-shadow: 0 0 0 4px rgba(124, 92, 255, .12), 0 4px 12px rgba(124, 92, 255, .3);
+}
+.ai-theater-status {
+  margin-right: 4px; height: 21px; padding: 0 9px; border-radius: 11px;
+  display: inline-flex; align-items: center; gap: 5px; font-size: 9px;
+  color: var(--text-dim); border: 1px solid var(--border);
   background: var(--code-bg);
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  padding: 1px 8px;
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.ai-theater-status .dot {
+  width: 5px; height: 5px; border-radius: 50%; background: var(--accent);
 }
 .ai-header-actions { display: flex; gap: 2px; }
 .ai-icon-btn {
@@ -523,7 +598,7 @@ function onResizeStart(e: MouseEvent) {
 .ai-icon-btn.active { color: var(--accent); }
 .ai-icon-btn svg { width: 15px; height: 15px; }
 
-/* 消息列表（grid 第二列第一行） */
+/* 消息列表（grid 第二列） */
 .ai-list {
   grid-column: 2;
   grid-row: 1;
@@ -546,14 +621,12 @@ function onResizeStart(e: MouseEvent) {
 }
 .ai-empty svg { width: 28px; height: 28px; opacity: .5; }
 
-/* 输入区：卡片式（无边框 textarea 融入卡片，底部工具行；grid 第二列第二行） */
+/* 输入区：卡片式（无边框 textarea 融入卡片，底部工具行），flex 子元素 */
 .ai-input {
-  grid-column: 2;
-  grid-row: 2;
   margin: 10px 12px 12px;
   padding: 10px 12px 8px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
+  border: 1px solid rgba(124, 92, 255, .2);
+  border-radius: 13px;
   background: var(--bg);
   flex-shrink: 0;
   transition: border-color .15s;

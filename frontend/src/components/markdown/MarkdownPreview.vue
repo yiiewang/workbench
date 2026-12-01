@@ -2,7 +2,7 @@
 // 统一的 Markdown 预览组件：文件预览（FileViewer）与 todo 编辑器预览（MarkdownEditor）共用
 // 渲染链路：marked(npm) → DOMPurify(npm) → v-html
 // v-html 落地后再做两件事：给 table 套滚动容器（sticky 表头 + 边缘滚动提示）、按需渲染 mermaid
-import { ref, watch, nextTick, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { wrapMarkdownTables } from '../../lib/markdownTable'
@@ -18,6 +18,8 @@ const props = withDefaults(
     mermaid?: boolean
     // 右下角悬浮目录（todo 分栏预览空间小，默认不启用）
     toc?: boolean
+    // 关联任务数（真实数据）：透传给 pane 目录栏的统计块
+    relatedCount?: number
   }>(),
   { compact: false, mermaid: true, toc: false }
 )
@@ -26,6 +28,25 @@ const root = ref<HTMLElement | null>(null)
 const html = ref('')
 // 大纲（由 setupHeadingFold 产出）：文件预览用它渲染目录面板
 const outline = ref<MdHeading[]>([])
+
+// 目录栏不重复列出文档主标题（正文顶部已有 <h1>）：只去掉开头连续的 h1
+const tocOutline = computed(() => {
+  const list = outline.value
+  const first = list.findIndex((h) => h.level !== 1)
+  return first > 0 ? list.slice(first) : list
+})
+
+// 移动端文件预览复用本组件（MFileView → FileViewer）：窄屏保持单栏 + 悬浮目录，
+// 桌面才展开右侧常驻目录栏（原型 05）
+const narrow = ref(false)
+let narrowMq: MediaQueryList | null = null
+function onNarrowChange() { narrow.value = !!narrowMq?.matches }
+onMounted(() => {
+  narrowMq = window.matchMedia('(max-width: 900px)')
+  onNarrowChange()
+  narrowMq.addEventListener('change', onNarrowChange)
+})
+const splitMode = computed(() => props.toc && !narrow.value)
 
 // marked 定制（代码高亮 + ==高亮==）带 highlight.js，体积不小；
 // 用动态 import 拆包，只在真正要渲染 markdown 时才加载（首屏不付这个成本）
@@ -96,6 +117,7 @@ function scheduleMermaid() {
 onBeforeUnmount(() => {
   if (mermaidTimer) clearTimeout(mermaidTimer)
   mermaidTimer = null
+  narrowMq?.removeEventListener('change', onNarrowChange)
 })
 
 // v-html patch 之后再增强，否则拿不到真实 DOM
@@ -122,13 +144,25 @@ defineExpose({ el: root, outline })
 </script>
 
 <template>
-  <div
-    ref="root"
-    class="markdown-body"
-    :class="{ 'markdown-body-compact': compact }"
-    v-html="html"
-    @click="onAnchorClick"
-  />
+  <!-- 桌面文件预览：正文 + 常驻目录栏（原型 05 的两栏布局）；窄屏保持单栏 -->
+  <div v-if="splitMode" class="md-split">
+    <div class="doc-scroll">
+      <div class="doc">
+        <div v-if="$slots.meta" class="doc-meta"><slot name="meta" /></div>
+        <div ref="root" class="markdown-body" v-html="html" @click="onAnchorClick" />
+      </div>
+    </div>
+    <MarkdownToc v-if="tocOutline.length" variant="pane" :outline="tocOutline" :root="root" :related-count="relatedCount" />
+  </div>
 
-  <MarkdownToc v-if="toc" :outline="outline" :root="root" />
+  <template v-else>
+    <div
+      ref="root"
+      class="markdown-body"
+      :class="{ 'markdown-body-compact': compact }"
+      v-html="html"
+      @click="onAnchorClick"
+    />
+    <MarkdownToc v-if="toc" :outline="outline" :root="root" />
+  </template>
 </template>

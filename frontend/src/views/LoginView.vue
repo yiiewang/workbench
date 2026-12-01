@@ -4,11 +4,15 @@ import { useRouter, useRoute } from 'vue-router'
 import { setAuth, checkAuth, loggedIn } from '../stores/auth'
 import { resetIdentityScopedState } from '../stores/identityReset'
 import * as authApi from '../api/auth'
+import pkg from '../../package.json'
+
+const appVersion = pkg.version
 
 const router = useRouter()
 const route = useRoute()
 const userId = ref('')
 const password = ref('')
+const showPwd = ref(false)
 const error = ref('')
 const loading = ref(false)
 
@@ -20,8 +24,8 @@ onMounted(() => {
 
 async function doLogin() {
   error.value = ''
-  if (!userId.value.trim()) { error.value = 'User ID required'; return }
-  if (!password.value.trim()) { error.value = 'Password required'; return }
+  if (!userId.value.trim()) { error.value = '请填写 User ID'; return }
+  if (!password.value.trim()) { error.value = '请填写密码'; return }
   loading.value = true
   try {
     const data = await authApi.login(userId.value.trim(), password.value)
@@ -39,7 +43,7 @@ async function doLogin() {
     const redirect = (route.query.redirect as string) || '/'
     router.replace(redirect)
   } catch (err: any) {
-    error.value = err.msg || err.message || 'Login failed'
+    error.value = err.msg || err.message || '登录失败'
   } finally {
     loading.value = false
   }
@@ -48,262 +52,317 @@ async function doLogin() {
 
 <template>
   <div class="login-page">
-    <!-- 背景装饰 -->
-    <div class="bg-decoration">
-      <div class="bg-circle bg-circle-1"></div>
-      <div class="bg-circle bg-circle-2"></div>
-      <div class="bg-circle bg-circle-3"></div>
-    </div>
+    <div class="login-app">
+      <div class="login-bg"><i></i><i></i><i></i></div>
+      <div class="login-orb"></div>
 
-    <div class="login-card">
-      <!-- Logo -->
-      <div class="logo">
-        <svg viewBox="0 0 16 16" width="40" height="40">
-          <rect x="2" y="1" width="12" height="14" rx="1.5" fill="#007acc"/>
-          <path d="M6 4h4l2 2v7H4V4z" fill="#fff" opacity=".85"/>
-        </svg>
-        <h1>Workbench</h1>
-        <p class="subtitle">Sign in to continue</p>
+      <div class="login-grid">
+        <!-- 左侧：品牌 + 能力说明（移动端隐藏） -->
+        <div class="login-left">
+          <div class="brand">
+            <div class="brand-mark">W</div>
+            <div>
+              <div class="brand-name">Workbench</div>
+              <div class="brand-sub">AI Workspace</div>
+            </div>
+          </div>
+
+          <div class="login-copy">
+            <span class="eyebrow"><span class="dot"></span>AI 工作台 · 组织协同</span>
+            <h2>让 AI 读你的代码，<br>把<span>重复劳动</span>交出去</h2>
+            <p>文件浏览、Todo 看板、定时任务与 AI 对话收敛在同一个工作台。引用文件、追问实现、让 AI 到点自动执行并把结果邮件送达。</p>
+            <div class="login-points">
+              <div class="login-point">
+                <span class="pt">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v5h5"/><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2z"/></svg>
+                </span>
+                <span>在文件上下文里对话，@ 引用即刻生效</span>
+              </div>
+              <div class="login-point">
+                <span class="pt">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                </span>
+                <span>定时任务按 cron 自动跑，结果邮件送达</span>
+              </div>
+              <div class="login-point">
+                <span class="pt">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>
+                </span>
+                <span>多组织隔离，成员与权限集中管理</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="login-foot">
+            <span>© {{ new Date().getFullYear() }} Workbench</span>
+            <span>·</span>
+            <span>v{{ appVersion }}</span>
+            <span>·</span>
+            <span>私有部署</span>
+          </div>
+        </div>
+
+        <!-- 右侧：玻璃登录卡片 -->
+        <div class="login-right">
+          <div class="login-card">
+            <h3>欢迎回来</h3>
+            <p class="sub">登录 Workbench 继续你的工作</p>
+
+            <form @submit.prevent="doLogin">
+              <div class="field">
+                <label for="userId">User ID</label>
+                <div class="input" :class="{ focus: true }">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                  <input
+                    v-model="userId"
+                    id="userId"
+                    type="text"
+                    autocomplete="username"
+                    placeholder="输入账号"
+                    autofocus
+                  />
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="password">Password</label>
+                <div class="input">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+                  <input
+                    v-model="password"
+                    id="password"
+                    :type="showPwd ? 'text' : 'password'"
+                    autocomplete="current-password"
+                    placeholder="输入密码"
+                  />
+                  <button
+                    type="button"
+                    class="pwd-toggle"
+                    :title="showPwd ? '隐藏密码' : '显示密码'"
+                    @click="showPwd = !showPwd"
+                  >
+                    <svg v-if="showPwd" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.9 17.9A10.5 10.5 0 0 1 12 20c-7 0-11-8-11-8a19.4 19.4 0 0 1 4.2-5.1"/><path d="M9.9 4.2A10.6 10.6 0 0 1 12 4c7 0 11 8 11 8a19.6 19.6 0 0 1-2.4 3.3"/><path d="M1 1l22 22"/></svg>
+                    <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="2.5"/></svg>
+                  </button>
+                </div>
+              </div>
+
+              <div class="login-row">
+                <span class="check"><i>✓</i>记住此设备</span>
+                <a href="mailto:contact@example.com">忘记密码？</a>
+              </div>
+
+              <transition name="fade">
+                <p v-if="error" class="error">
+                  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5">
+                    <circle cx="7" cy="7" r="6"/>
+                    <path d="M7 4v3M7 9.5v.5"/>
+                  </svg>
+                  {{ error }}
+                </p>
+              </transition>
+
+              <button type="submit" class="login-submit" :disabled="loading">
+                <span v-if="loading" class="spinner"></span>
+                {{ loading ? '登录中…' : '登录' }}
+                <svg v-if="!loading" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+              </button>
+            </form>
+
+            <div class="login-divider">组织账号</div>
+            <div class="login-hint">
+              由组织管理员统一开通 · 支持多组织切换<br>
+              需要账号请联系 <a href="mailto:contact@example.com">contact@example.com</a>
+            </div>
+          </div>
+        </div>
       </div>
-
-      <!-- 表单 -->
-      <form @submit.prevent="doLogin" class="login-form">
-        <div class="field">
-          <input v-model="userId" type="text" placeholder=" " id="userId" autofocus />
-          <label for="userId">User ID</label>
-        </div>
-        <div class="field">
-          <input v-model="password" type="password" placeholder=" " id="password" />
-          <label for="password">Password</label>
-        </div>
-
-        <transition name="fade">
-          <p v-if="error" class="error">
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5">
-              <circle cx="7" cy="7" r="6"/>
-              <path d="M7 4v3M7 9.5v.5"/>
-            </svg>
-            {{ error }}
-          </p>
-        </transition>
-
-        <button type="submit" class="btn-login" :disabled="loading">
-          <span v-if="loading" class="spinner"></span>
-          {{ loading ? 'Signing in...' : 'Sign in' }}
-        </button>
-      </form>
-
-      <!-- 注册提示：不允许自行注册，需邮件联系管理员 -->
-      <p class="register-note">
-        Registration is not allowed. To request an account, please contact
-        <a href="mailto:contact@example.com">contact@example.com</a>.
-      </p>
     </div>
   </div>
 </template>
 
 <style scoped>
-/* 显式覆盖 #app flex 父级的约束 — 让 login-page 占满整个 viewport */
+/* 登录页占满整个视口（脱离 #app 的 flex 约束） */
 .login-page {
   position: fixed;
   inset: 0;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 50%, #007acc 100%);
+  flex-direction: column;
+  background: var(--dw-screen);
+  color: var(--dw-text);
   overflow: hidden;
   z-index: 100;
 }
 
-/* 背景装饰圆 */
-.bg-decoration {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-.bg-circle {
-  position: absolute;
-  border-radius: 50%;
-  opacity: 0.08;
-  background: #fff;
-}
-.bg-circle-1 { width: 600px; height: 600px; top: -200px; right: -150px; }
-.bg-circle-2 { width: 400px; height: 400px; bottom: -100px; left: -100px; }
-.bg-circle-3 { width: 300px; height: 300px; top: 50%; left: 60%; opacity: 0.05; }
+.login-app { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 
-/* 卡片 */
+.login-bg { position: absolute; inset: 0; overflow: hidden; }
+.login-bg i { position: absolute; display: block; border-radius: 50%; filter: blur(80px); }
+.login-bg i:nth-child(1) { width: 620px; height: 620px; top: -240px; left: -160px; background: #6d4dff; opacity: .22; }
+.login-bg i:nth-child(2) { width: 520px; height: 520px; bottom: -220px; right: 4%; background: #1fb6d8; opacity: .18; }
+.login-bg i:nth-child(3) { width: 460px; height: 460px; top: 30%; left: 46%; background: #ff4d9d; opacity: .1; }
+
+.login-orb {
+  position: absolute; right: 34%; top: 42%; width: 190px; height: 190px; border-radius: 50%;
+  background: radial-gradient(circle at 32% 28%, #fff, #a99bff 40%, #22d3ee 100%);
+  box-shadow: 0 0 70px rgba(124, 92, 255, .38); opacity: .9; filter: blur(.4px);
+}
+.login-orb::before, .login-orb::after {
+  content: ""; position: absolute; border-radius: 50%;
+  border: 1px solid rgba(124, 92, 255, .16);
+}
+.login-orb::before { inset: -34px; }
+.login-orb::after { inset: -74px; border-color: rgba(124, 92, 255, .12); }
+
+.login-grid {
+  position: relative; z-index: 1; height: 100%;
+  display: grid; grid-template-columns: 1.15fr .85fr;
+}
+
+/* 左半：品牌叙事 */
+.login-left {
+  padding: 48px 64px;
+  display: flex; flex-direction: column; justify-content: space-between;
+  min-height: 0;
+}
+.brand { display: flex; align-items: center; gap: 11px; }
+.brand-mark {
+  width: 38px; height: 38px; border-radius: 12px; background: var(--dw-grad);
+  display: flex; align-items: center; justify-content: center;
+  color: #0b0c14; font-weight: 800; font-size: 16px;
+  box-shadow: 0 8px 24px rgba(124, 92, 255, .4);
+}
+.brand-name { font-size: 15px; font-weight: 700; letter-spacing: .01em; }
+.brand-sub { font-size: 9.5px; letter-spacing: .18em; text-transform: uppercase; color: var(--dw-mute); margin-top: 2px; }
+
+.login-copy { max-width: 500px; }
+.eyebrow {
+  display: inline-flex; align-items: center; gap: 7px; font-size: 10.5px;
+  color: var(--dw-accent-text);
+  border: 1px solid rgba(124, 92, 255, .3); background: rgba(124, 92, 255, .12);
+  padding: 5px 11px; border-radius: 12px;
+}
+.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dw-grad); box-shadow: 0 0 8px rgba(124, 92, 255, .9); }
+.login-copy h2 { font-size: 38px; line-height: 1.25; font-weight: 700; margin: 20px 0 14px; letter-spacing: .01em; }
+.login-copy h2 span {
+  background: linear-gradient(120deg, #7c5cff, #22d3ee 78%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.login-copy p { font-size: 13px; line-height: 1.75; color: var(--dw-dim); max-width: 420px; }
+.login-points { display: flex; flex-direction: column; gap: 12px; margin-top: 30px; }
+.login-point { display: flex; align-items: center; gap: 11px; font-size: 12px; color: var(--dw-dim); }
+.login-point .pt {
+  width: 26px; height: 26px; border-radius: 9px; flex: none;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(var(--dw-w), .06); border: 1px solid var(--dw-line);
+  color: var(--dw-accent-text);
+}
+.login-point .pt svg { width: 13px; height: 13px; }
+.login-foot { display: flex; align-items: center; gap: 14px; font-size: 10.5px; color: var(--dw-mute); }
+
+/* 右半：表单卡片 */
+.login-right { display: flex; align-items: center; justify-content: center; padding: 40px 56px 40px 20px; }
 .login-card {
-  position: relative;
-  z-index: 1;
-  width: 380px;
-  max-width: 90vw;
-  background: #fff;
-  border-radius: 16px;
-  padding: 40px 36px;
-  box-shadow: 0 20px 60px rgba(0,0,0,0.3), 0 6px 20px rgba(0,0,0,0.15);
-  animation: cardIn 0.4s ease;
+  width: 100%; max-width: 372px; padding: 32px 30px 26px; border-radius: 22px;
+  background: var(--dw-panel);
+  border: 1px solid var(--dw-line);
+  -webkit-backdrop-filter: blur(26px) saturate(150%); backdrop-filter: blur(26px) saturate(150%);
+  box-shadow: var(--dw-shadow-panel), 0 0 40px rgba(124, 92, 255, .1);
+  animation: cardIn .4s ease;
 }
-
 @keyframes cardIn {
-  from { opacity: 0; transform: translateY(20px) scale(0.96); }
-  to   { opacity: 1; transform: translateY(0) scale(1); }
+  from { opacity: 0; transform: translateY(16px) scale(.98); }
+  to { opacity: 1; transform: none; }
 }
+.login-card h3 { font-size: 20px; font-weight: 700; }
+.login-card .sub { font-size: 11.5px; color: var(--dw-mute); margin-top: 6px; }
 
-/* Logo 区 */
-.logo {
-  text-align: center;
-  margin-bottom: 32px;
-}
-.logo svg {
-  margin-bottom: 12px;
-  filter: drop-shadow(0 2px 8px rgba(0,122,204,0.3));
-}
-.logo h1 {
-  margin: 0;
-  font-size: 26px;
-  font-weight: 700;
-  color: #1a1a1a;
-  letter-spacing: -0.5px;
-}
-.logo .subtitle {
-  margin: 6px 0 0;
-  font-size: 14px;
-  color: #999;
-}
-
-/* 表单 — 浮动标签输入框 */
-.login-form { display: flex; flex-direction: column; gap: 16px; }
-
-.field {
-  position: relative;
-}
-.field input {
-  width: 100%;
-  padding: 14px 14px 14px 14px;
-  border: 1.5px solid #e0e0e0;
-  border-radius: 8px;
-  font-size: 14px;
-  color: #333;
-  background: #fafafa;
-  transition: all 0.2s;
-  box-sizing: border-box;
-}
-.field input:hover {
-  border-color: #c0c0c0;
-  background: #fff;
-}
-.field input:focus {
-  outline: none;
-  border-color: #007acc;
-  background: #fff;
-  box-shadow: 0 0 0 3px rgba(0,122,204,0.1);
-}
+.field { margin-top: 18px; }
 .field label {
-  position: absolute;
-  left: 14px;
-  top: 14px;
-  font-size: 14px;
-  color: #aaa;
-  pointer-events: none;
-  transition: all 0.2s;
-  padding: 0 2px;
-  background: transparent;
+  display: block; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--dw-mute); margin-bottom: 7px;
 }
-/* 浮动标签效果 */
-.field input:focus + label,
-.field input:not(:placeholder-shown) + label {
-  top: -8px;
-  left: 10px;
-  font-size: 11px;
-  font-weight: 600;
-  color: #007acc;
-  background: #fff;
+.input {
+  height: 42px; border-radius: 11px; border: 1px solid var(--dw-line);
+  background: rgba(var(--dw-w), .045);
+  display: flex; align-items: center; gap: 9px; padding: 0 12px;
+  transition: border-color .15s, box-shadow .15s;
 }
-.field .optional {
-  font-weight: 400;
-  color: #bbb;
+.input:focus-within {
+  border-color: rgba(124, 92, 255, .55);
+  box-shadow: 0 0 0 3px rgba(124, 92, 255, .12);
 }
+.input > svg { width: 14px; height: 14px; color: var(--dw-mute); flex: none; }
+.input input {
+  flex: 1; min-width: 0; height: 100%;
+  border: none; outline: none; background: transparent;
+  font-size: 12.5px; color: var(--dw-text); font-family: inherit;
+}
+.input input::placeholder { color: var(--dw-mute); }
+.pwd-toggle {
+  border: none; background: none; padding: 0; cursor: pointer;
+  color: var(--dw-mute); display: flex;
+}
+.pwd-toggle:hover { color: var(--dw-text); }
+.pwd-toggle svg { width: 15px; height: 15px; }
 
-/* 错误提示 */
+.login-row {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-top: 14px; font-size: 11px; color: var(--dw-dim);
+}
+.check { display: flex; align-items: center; gap: 7px; }
+.check i {
+  width: 14px; height: 14px; border-radius: 4px;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--dw-grad); color: #fff; font-size: 8px; font-style: normal;
+}
+.login-row a { color: var(--dw-accent-text); text-decoration: none; }
+
 .error {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  padding: 8px 12px;
-  background: #fef0f0;
-  border: 1px solid #fde2e2;
-  border-radius: 6px;
-  color: #d00;
-  font-size: 12px;
+  display: flex; align-items: center; gap: 6px;
+  margin: 14px 0 0; padding: 8px 10px;
+  border-radius: 9px; font-size: 11px;
+  color: var(--dw-err); background: rgba(255, 77, 157, .08);
+  border: 1px solid rgba(255, 77, 157, .22);
 }
 
-/* 登录按钮 */
-.btn-login {
-  position: relative;
-  width: 100%;
-  padding: 12px;
-  border: none;
-  border-radius: 8px;
-  background: linear-gradient(135deg, #007acc 0%, #0060c0 100%);
-  color: #fff;
-  font-size: 15px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 4px;
+.login-submit {
+  margin-top: 20px; height: 44px; border-radius: 12px; width: 100%;
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  font-size: 13px; font-weight: 650; color: #fff; background: var(--dw-grad);
+  border: none; cursor: pointer;
+  box-shadow: 0 12px 28px rgba(124, 92, 255, .38);
+  transition: transform .15s, box-shadow .15s, opacity .15s;
 }
-.btn-login:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(0,122,204,0.3);
-}
-.btn-login:active:not(:disabled) {
-  transform: translateY(0);
-}
-.btn-login:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
+.login-submit:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 16px 32px rgba(124, 92, 255, .46); }
+.login-submit:disabled { opacity: .7; cursor: not-allowed; }
 
-/* Loading spinner */
 .spinner {
-  width: 16px;
-  height: 16px;
-  border: 2px solid rgba(255,255,255,0.3);
-  border-top-color: #fff;
-  border-radius: 50%;
-  animation: spin 0.6s linear infinite;
+  width: 14px; height: 14px; border: 2px solid rgba(255, 255, 255, .35);
+  border-top-color: #fff; border-radius: 50%;
+  animation: spin .6s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* 注册提示 */
-.register-note {
-  margin: 20px 0 0;
-  text-align: center;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #999;
+.login-divider {
+  display: flex; align-items: center; gap: 10px;
+  margin: 20px 0 14px; color: var(--dw-mute); font-size: 9.5px; letter-spacing: .1em;
 }
-.register-note a {
-  color: #007acc;
-  text-decoration: none;
+.login-divider::before, .login-divider::after {
+  content: ""; flex: 1; height: 1px; background: var(--dw-line);
 }
-.register-note a:hover {
-  text-decoration: underline;
-}
+.login-hint { text-align: center; font-size: 10.5px; line-height: 1.7; color: var(--dw-mute); }
+.login-hint a { color: var(--dw-accent-text); text-decoration: none; }
 
-/* 过渡动画 */
-.fade-enter-active, .fade-leave-active { transition: opacity 0.2s, transform 0.2s; }
+.fade-enter-active, .fade-leave-active { transition: opacity .2s, transform .2s; }
 .fade-enter-from, .fade-leave-to { opacity: 0; transform: translateY(-4px); }
 
-/* 响应式 */
-@media (max-width: 480px) {
-  .login-card { padding: 32px 24px; border-radius: 12px; }
-  .logo h1 { font-size: 22px; }
+/* 移动端：收成单列玻璃卡片（不动移动端专属视图，只保证共用登录页可用） */
+@media (max-width: 900px) {
+  .login-left, .login-orb { display: none; }
+  .login-grid { grid-template-columns: 1fr; }
+  .login-right { padding: 24px; }
+  .login-card { max-width: 420px; }
+  .login-bg i:nth-child(1) { opacity: .3; }
 }
 </style>

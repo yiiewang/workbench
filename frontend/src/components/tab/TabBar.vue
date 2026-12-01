@@ -17,6 +17,24 @@ const tabs = computed<[string, { name: string; ext: string; size: number }][]>((
   Array.from(storeOpenTabs.entries())
 )
 
+// tab 前的类型徽标（与侧栏 ftype 同一套短标签）
+const EXT_BADGE: Record<string, string> = {
+  go: 'GO', md: 'MD', markdown: 'MD', yml: 'YML', yaml: 'YML', json: 'JSON', toml: 'CFG',
+  ts: 'TS', tsx: 'TS', js: 'JS', jsx: 'JS', py: 'PY', sh: 'SH', css: 'CSS', html: 'HTML',
+  sql: 'SQL', png: 'IMG', jpg: 'IMG', jpeg: 'IMG', gif: 'IMG', svg: 'IMG', pdf: 'PDF',
+  zip: 'ZIP', mp4: 'VID', mp3: 'AUD',
+}
+function ftBadge(ext: string): string {
+  return EXT_BADGE[ext] || (ext || 'FILE').slice(0, 3).toUpperCase()
+}
+function ftClass(ext: string): string {
+  if (ext === 'go') return 'ft-go'
+  if (['md', 'markdown'].includes(ext)) return 'ft-md'
+  if (['yml', 'yaml', 'json', 'toml'].includes(ext)) return 'ft-yml'
+  if (['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'mp4', 'mov', 'mkv', 'mp3', 'wav'].includes(ext)) return 'ft-img'
+  return 'ft-other'
+}
+
 // 当前激活 tab 是否为 markdown 文件（决定 AI 摘要按钮显隐）
 const isMarkdownActive = computed(() =>
   ['md', 'markdown'].includes(storeGetTab(storeActiveTabPath.value)?.ext || ''),
@@ -90,6 +108,7 @@ async function onDownloadActive() {
         :data-path="path"
         @click="onTabClick(path)"
       >
+        <span class="tab-ftype" :class="ftClass(info.ext)">{{ ftBadge(info.ext) }}</span>
         <span class="tab-name">{{ info.name }}</span>
         <span class="tab-close" title="Close" @click="onTabClose(path, $event)">&times;</span>
       </div>
@@ -97,6 +116,7 @@ async function onDownloadActive() {
 
     <!-- 右上角操作组：flex 右对齐，成员隐藏时剩余按钮自动贴右 -->
     <div class="tab-actions">
+      <span v-if="storeActiveTabPath" class="tab-status"><span class="dot"></span>只读</span>
       <!-- AI 摘要：仅 markdown 文件显示（分享模式隐藏） -->
       <div
         v-show="isMarkdownActive && dsMode !== 'share'"

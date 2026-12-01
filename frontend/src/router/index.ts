@@ -77,6 +77,14 @@ const router = createRouter({
           meta: { sidebarTitle: 'AI JOBS' },
         },
         {
+          path: 'audit',
+          components: {
+            default: () => import('../views/AuditView.vue'),
+            sidebar: () => import('../components/sidebar/AuditSidebar.vue'),
+          },
+          meta: { sidebarTitle: 'AUDIT' },
+        },
+        {
           path: 'admin',
           components: {
             default: () => import('../views/AdminView.vue'),
@@ -117,6 +125,10 @@ const PC_TO_MOBILE: Record<string, string> = {
   '/todo': '/m/todo',
   '/shares': '/m',
   '/admin': '/m',
+  // 定时任务（编排/运行视图）只在 PC 提供：手机端不做半套适配，直接回首页
+  '/jobs': '/m',
+  // 审计页同理，窄屏回移动首页
+  '/audit': '/m',
 }
 // 移动端 → PC 路径映射（桌面打开移动链接时回 PC 对应页）
 const MOBILE_TO_PC: Record<string, string> = {

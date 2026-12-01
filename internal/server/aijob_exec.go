@@ -50,7 +50,7 @@ func (s *Server) execAIJob(ctx context.Context, job db.AIJobWithOwner, trigger s
 		detail, _ := json.Marshal(map[string]any{"job": job.Name, "pipelineRunId": runID, "runRowId": runRowID})
 		if aerr := s.db.InsertAuditLog(ctx, db.AuditLog{
 			OrgID: job.OrgID, UserID: job.UserID, Action: "job.run.start",
-			TargetType: "job", TargetID: fmt.Sprint(job.ID), Trigger: trigger,
+			TargetType: "job", TargetID: fmt.Sprint(job.ID), TargetLabel: job.Name, Trigger: trigger,
 			Status: "running", Detail: string(detail),
 		}); aerr != nil {
 			slog.Warn("audit job run start failed", "job", job.ID, "err", aerr)

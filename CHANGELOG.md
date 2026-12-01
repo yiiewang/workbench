@@ -19,7 +19,82 @@
 
 ### Changed
 
-- **主按钮改纯色（去掉紫青渐变）**：`.btn-primary`（含弹窗变体）、侧栏底部 CTA `.side-cta`、首页 AI 输入框发送键 `.prompt .send`、登录提交 `.login-submit`、AI 悬浮按钮 `.ai-fab` 的背景由 `var(--dw-grad)` 渐变改为 `var(--dw-v)` 纯色紫（hover 仍走 `filter: brightness(1.06)`）；渐变只保留在装饰性元素（品牌标、头像、进度条、环形图、开关/勾选状态、hero 底色）
+- **审计页目标列显示可读名，不再只有 id**：
+  - 根因：`audit_logs` 只存 `target_type` + `target_id`，前端直接拼成 `job #15`、`task #ai-1796100333537-c7ea7cdc`、`ai_run #754dc850-…`，看不出跑的是哪个定时任务、哪篇任务、哪个会话
+  - 迁移 `000013_audit_target_label` 给 `audit_logs` 加 `target_label`（`TEXT NOT NULL DEFAULT ''`，写入时快照、只对新增记录生效、不回填历史）；`db.AuditTargetLabel` 按类型取名并按字截断 80 字：`job`→`jobs.name`、`task`→`tasks.title`、`ai`→`ai_sessions.title`、`user`→`users.name`、`pipeline_run`→`pipeline_runs.name`
+  - 各写入点：`job.run.start`（`aijob_exec.go`）/ `job.run.finish`（`aijob_trigger.go`）直接复用 `job.Name` 不额外查库，`notify.inbox` / `notify.email`（`aitools.go`）查用户名，`http.*`（`audit.go`）按路由参数查；`tool` 的 id 本身就是工具名、`ai_run` 只有前端 uuid，都不做快照
+  - `AuditView.vue` 目标列改为「名字 + 弱化 id」：名字单行省略、`title` 悬停给全量，uuid 类 id 截 8 位，没有快照的老记录退回 `类型 #id`；`GET /api/audit/export` 同步加 `target_label` 列
+  - 顺手修 `http.*` 动作名重复方法：`Route.String()` 自带 `PUT ` 前缀，原逻辑又拼了一次方法名，审计页出现 `PUT PUT /api/ai/sessions/{id}/messages`；现在只留模板路径，`detail.route` 一并归一，历史记录在 `actionLabel` 里展示时也去掉重复前缀（存量行不重写）
+  - 校验：`CGO_ENABLED=1 go test -tags sqlite_fts5 ./internal/db/... ./internal/server/...` 通过（新增 `TestAuditTargetLabelSnapshot`），`vue-tsc --noEmit` 通过；未重编 `build/workbench`
+
+- **深色界面正文也压暗一档（`--dw-text` #eef1ff → #d6d9e2）**：
+  - 上一条只改了文档/代码区；界面本身的标题、行名、按钮文字仍是近纯白，在纯黑底上依旧偏亮
+  - 深色令牌 `--dw-text` 改为 `#d6d9e2`（对齐 VS Code Dark+ 的 `#cccccc` 一档，保留一点冷蓝倾向），`--dw-dim` / `--dw-mute` 不变以维持层级
+  - 浅色模式不受影响；主按钮、`--dw-code` 等强调色未动
+  - 校验：`vue-tsc`、`vite build`、`make build` 通过；dev 复查深色下定时任务列表/详情、文件页、Todo 页可读性与层级正常
+
+- **修复周甘特任务条标题折行**：
+  - `.g-bar .bar-title` 的样式规则在前几次布局调整中整段丢失（只剩 `.pct`），标题失去 `white-space: nowrap`，窄条带时折成两行（截图里的「store-leveldb / pinned key」「【逾期跟进】 / sdk 汇报」）
+  - 恢复 `.g-bar .bar-title, .gantt-bar .bar-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }`，标题单行省略
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过；已重编 `build/workbench`（未提交）
+
+- **深色模式下文档 / 代码配色改为 VS Code Dark+ 色系**：
+  - 原深色前台是霓虹粉彩（标题 `#eef1ff`、正文 `rgba(238,241,255,.58)`、行内代码 `#b8f2ff` 青底青框、语法高亮 `#c9bcff/#8ff0ff/#ffd894/#ffb4d4/#a5ffd8`），在纯黑底上过亮、对比过陡
+  - 新增文档专用令牌 `--dw-doc-text / --dw-doc-head / --dw-doc-code / --dw-doc-code-bg / --dw-doc-pre-bg`（浅色默认继承界面色，深色覆盖）：正文 `#c9c9c9`、标题与粗体 `#d4d4d4`、行内代码 `#d7ba7d` + `rgba(255,255,255,.06)` 底且去掉描边、代码块底色 `#17181c`、正文色 `#d4d4d4`
+  - 语法高亮换成 Dark+ 令牌：关键字 `#569cd6`、函数 `#dcdcaa`、字符串 `#ce9178`、数字 `#b5cea8`、注释 `#6a9955`、类型 `#4ec9b0`
+  - 浅色模式不受影响（新令牌默认指向原 `--dw-dim / --dw-text / --dw-code`）
+  - 校验：`vue-tsc`、`vite build`、`make build` 通过；dev 实测深色文档页 —— 正文 `rgb(201,201,201)`、标题 `rgb(212,212,212)`、行内代码 `rgb(215,186,125)`、注释 `rgb(106,153,85)`、字符串 `rgb(206,145,120)`
+
+- **删除未使用的任务卡片组件与其样式**：
+  - `components/todo/TaskItem.vue` 仅在 `TodoView` 里 import + 注册，模板中从未渲染（Aurora 重写后任务卡片由 `.td-card` 等承担），连同它的 35 条 `.task-item*` 规则一起删除：`todo.css` 485 → 364 行
+  - 删后重跑死类扫描：除动态族（`dot-` / `is-`）与第三方（`hljs-` / `el-`）外没有残留零引用类
+  - 校验：`vue-tsc`、`vite build`、`make build` 通过；dev 复查 Todo 四象限/看板/日历渲染正常
+
+- **修复 AI 对话框关闭按钮不水平对齐**：
+  - 根因：`.ai-header-actions` / `.ai-icon-btn` 从未写过基础样式，按钮走 UA 默认盒模型（内边距、行高不一）；剧场模式的关闭按钮还是文字 `×`（`.ai-theater-x`，19px 文本基线），与旁边 SVG 图标的盒子对不齐
+  - 修复：`desktop.css` 补 `.ai-header-actions { display:flex; align-items:center; gap:6px }` 与 `.ai-icon-btn`（28×28、`inline-flex` 居中、无边框、hover/active 底色）；`AiChat.vue` 剧场模式的 `×` 换成与其它按钮同规格的 SVG 叉号，删除 `.ai-theater-x` 规则
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过；已重编 `build/workbench`（未提交）
+
+- **修复用户消息里的附件图标过大**：
+  - `.ai-msg-file` 的 svg 没有尺寸约束，内联 SVG 按默认可视尺寸（300×150）渲染，紫底气泡里出现一个巨大白色文档图标
+  - `ai-chat.css` 给 `.ai-msg-file svg` 补 `width/height: 12px`、`flex: none`、`opacity: .9`，与输入框引用 chip（`ai-ctx-icon` 11px / `ai-chip svg` 12px）保持同一套细线文档样式
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过；已重编 `build/workbench`（未提交）
+
+- **图标按钮与卡片圆角对齐原型**：
+  - `.icon-btn` 由 26×26 / r8 / 透明改为原型的 32×32 / r10 / 淡底 + 1px 描边（hover 加深描边）；页面头部的导入·清空·导出、首页站内信铃铛等统一到这个尺寸，侧栏头仍是 24px 的紧凑覆盖
+  - 卡片圆角 14 → 18（原型 `.card`）：定时任务列表卡与运行面板、任务详情卡、流程图/Inspector/控制台、用户管理右栏三卡、审计表格卡
+  - 校验：`vue-tsc`、`vite build`、`make build` 通过；dev 抽查 Todo 四象限（头部三个图标按钮 + 卡片）、审计表格页
+
+- **剩余硬编码颜色收进令牌（样式约定 §12.2 落地）**：
+  - `style.css` 的 Markdown 表格与提示文字：表头/单元格底色 `#f5f5f5 → var(--code-bg)`、斑马纹 `#fafafa → rgba(var(--dw-w), .015)`、行 hover `#eff4fa → rgba(124, 92, 255, .06)`、边框 `#ddd / #dcdcdc / #e5e5e5 → var(--border)`、次要文字 `#999 → var(--text-muted)`
+  - `ai-chat.css` 的审批与工具状态：成功 `#2e7d32 → var(--dw-ok)`、失败 `#a04040 → var(--dw-err)`、待审批 `#b8860b → var(--dw-warn)`、高亮 `#fff3a0 → rgba(255, 176, 32, .28)`，同步调整描边与底色为 Aurora 语义色
+  - `todo.css` 延期提示卡：`#fff3e0 / #e65100 → rgba(255, 176, 32, .14) / var(--dw-warn)`，圆角 4 → 8（并入紧凑圆角档）
+  - 校验：`vue-tsc`、`vite build`、`make build` 通过；运行时确认 `--code-bg / --border / --text-muted / --dw-ok / --dw-err / --dw-warn` 全部解析到值
+
+- **样式代码整理：清理死样式 + 落地前端样式约定**：
+  - 用「类名在 `src` 中零引用」扫描（排除 `hljs-*` / `el-*` / `dot-*` / `is-*` 等动态或第三方族）找出 102 个死类，删除对应规则：`todo.css` 835 → 485 行、`style.css` 1065 → 998、`mobile.css` 427 → 370，连同上一轮删掉的 `.admin-modal / .modal-body / .gantt-bar / .column-header / .switch-label / .btn-sm / .share-item-* / .tree-*` 共约 620 行
+  - 清掉的是历史遗留：旧 Todo 看板/甘特/列表/冲突 diff/popover/旧按钮变体、移动端旧列表行样式、旧分享条目样式、私有弹窗壳
+  - `docs/03-design.md` 新增 §12「前端样式约定」：分层（令牌 → 外壳 → 通用控件 → 页面/组件）、颜色只用令牌、尺寸与圆角三档、命名前缀与作用域规则（含「禁止在页面里覆盖全局控件类」「teleport 内容用自有前缀」两条踩坑记录）
+  - 校验：`vue-tsc --noEmit`、`vite build`（无 CSS 语法告警）、`make build` 通过；dev 抽查 Todo 四象限/看板/日历、文件树与分享页、定时任务、审计、用户管理，渲染正常
+
+- **日/周/月视图支持键盘左右键切换**：
+  - `TodoView` 注册全局 `keydown`：仅在 `/todo` 且日历 tab 激活、非列表视图、编辑弹窗关闭、焦点不在输入框/可编辑区时生效；`ArrowLeft` → 上一个、`ArrowRight` → 下一个（跟随当前视图粒度），并 `preventDefault` 阻止页面横向滚动
+  - 与拖拽手势共用 `calPrev/calNext`；`onUnmounted` 移除监听（KeepAlive 场景下不残留）
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过；已重编 `build/workbench`（未提交）
+
+- **任务弹窗尺寸回到原型规格（940×760）+ 原型同步纯色按钮**：
+  - 弹窗此前是 `max-width: 1300px / width: 95% / height: 88vh`（ModalShell 改造后固定 1240px），比原型 11 屏 `.task-dialog`（`940×760`、296px 表单列）大了一圈，留白显得空。现改为 `width="940px"` + `height: 760px`（`max-height: 88vh`），表单列仍是 296px
+  - `frontend/prototype/desktop-ui.html` / `desktop-ui-light.html`：把主按钮、侧栏 CTA、登录提交、两处发送键、开关开启态、组织勾选、任务勾选框、AI 悬浮球共 12 条规则的 `var(--grad)` 渐变同步为 `var(--v)` 纯色，与实现保持一致
+  - 校验：`vue-tsc`、`vite build`、`make build` 通过；dev 打开新建弹窗实测 940×760、296px 表单列，右侧 Markdown 区比例与原型一致
+
+- **日历视图补全悬浮动效**：
+  - 此前月条带、单日 chip、日视图事件、周甘特条、全天 chip 基本没有 hover 反馈
+  - 统一加过渡（`filter / background-color / outline-color` 160ms）与悬浮态：任务本体加亮 + 强调色 `outline`（不覆盖各自的阴影与左侧色条）；日事件/甘特条悬浮时抬升层级
+  - 月视图整格悬浮加淡底（今天格用紫色调）、列表视图行悬浮加强、周视图日期头悬浮加淡底
+  - **跨周条带联动高亮**：跨多天的任务在月视图里每周是一段独立元素，此前只亮鼠标下那一段；新增 `hoverBarKey`（`id@起始日`）在 `pointerenter/leave` 时设置，所有同 key 段加 `.is-hover`（加亮 + 强调色描边）一起高亮
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过；已重编 `build/workbench`（未提交）
+
+- **主按钮改纯色（去掉紫青渐变）**：`.btn-primary`（含弹窗变体）、侧栏底部 CTA `.side-cta`、首页 AI 输入框发送键 `.prompt .send`、登录提交 `.login-submit`、AI 悬浮按钮 `.ai-fab` 的背景由 `var(--dw-grad)` 渐变改为 `var(--dw-v)` 纯色紫（hover 仍走 `filter: brightness(1.06)`）；开关开启态（`.switch.on` / `.aj-switch.on` / `.org-row .tick` / 登录页勾选）与任务完成勾选框 `.cb.done` 同步改为纯色；渐变只保留在装饰性元素（品牌标、头像、进度条、环形图、hero 底色）
 
 - **紧凑控件圆角收口到 8px（`.btn` 10px / `.pill` 全圆）**：
   - 一次性按钮类此前各写一套圆角：`.icon-btn` 7、`.q-add` 6、`.json-btn` 4、`.code-btn` 4/6、`.ai-icon-btn` 4、`.tcc-btn` 6、`.seg-btn` 4、`.btn-return` 4、`.preset-btn` 12、`.fp-btn` 12，与公共 `.btn-sm`（8）不成体系

@@ -80,6 +80,19 @@ function statusClass(s?: string): string {
   return 'err'
 }
 
+// 目标列：优先显示写入时快照的可读名（任务名 / 任务标题 / 会话标题 / 用户名），
+// 后缀弱化 id 便于复制去筛选；000013 之前的老记录没有快照，退回 "type #id"。
+function shortId(id: string): string {
+  // uuid 与任务 id（ai-<时间戳>-<hash>）都靠头尾区分，掐中间比只留前缀更好认
+  if (id.length <= 14) return id
+  return id.slice(0, 8) + '…' + id.slice(-4)
+}
+
+function targetTitle(l: AuditLog): string {
+  const idRef = [l.targetType, l.targetId ? '#' + l.targetId : ''].filter(Boolean).join(' ')
+  return [l.targetLabel, idRef].filter(Boolean).join(' · ')
+}
+
 function actionLabel(l: AuditLog): string {
   switch (l.action) {
     case 'job.run.start': return '任务开始'
@@ -94,7 +107,9 @@ function actionLabel(l: AuditLog): string {
     const rest = l.action.slice(5)
     const sp = rest.indexOf(' ')
     const method = sp > 0 ? rest.slice(0, sp).toUpperCase() : 'HTTP'
-    const path = sp > 0 ? rest.slice(sp + 1) : ''
+    let path = sp > 0 ? rest.slice(sp + 1) : ''
+    // 000013 之前的记录把方法写了两遍（"put PUT /api/..."），展示时去掉重复前缀
+    if (path.toUpperCase().startsWith(method + ' ')) path = path.slice(method.length + 1)
     return method + ' ' + path
   }
   return l.action
@@ -147,7 +162,11 @@ onMounted(reload)
               <td class="mono">{{ l.ts }}</td>
               <td><span class="audit-cat" :class="l.category">{{ categoryLabel(l.category) }}</span></td>
               <td :title="l.action">{{ actionLabel(l) }}</td>
-              <td class="mono">{{ l.targetType || '—' }}<span v-if="l.targetId"> #{{ l.targetId }}</span></td>
+              <td class="audit-target" :title="targetTitle(l)">
+                <span v-if="l.targetLabel" class="audit-target-name">{{ l.targetLabel }}</span>
+                <span v-else class="audit-target-type">{{ l.targetType || '—' }}</span>
+                <span v-if="l.targetId" class="mono audit-target-id">#{{ shortId(l.targetId) }}</span>
+              </td>
               <td>{{ l.trigger || '—' }}</td>
               <td>
                 <span class="audit-status" :class="statusClass(l.status)">{{ l.status || '—' }}</span>
@@ -180,7 +199,7 @@ onMounted(reload)
 .audit-input { min-width: 240px; }
 .audit-count { font-size: 10px; color: var(--dw-mute); }
 .audit-card {
-  flex: 1; min-height: 0; overflow: auto; border-radius: 14px;
+  flex: 1; min-height: 0; overflow: auto; border-radius: 18px;
   border: 1px solid var(--dw-line); background: var(--dw-card);
 }
 .audit-table { width: 100%; border-collapse: collapse; font-size: 11px; }
@@ -202,6 +221,14 @@ onMounted(reload)
   white-space: pre-wrap; word-break: break-all;
 }
 .audit-table .mono { font-family: var(--dw-mono); font-size: 10px; color: var(--dw-dim); }
+/* 目标列：快照名单行省略（会话标题可能整句），id 弱化跟在后面，全量名走 title 悬停 */
+.audit-target { max-width: 280px; }
+.audit-target-name {
+  display: inline-block; max-width: 200px; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; vertical-align: bottom;
+}
+.audit-target-type { font-family: var(--dw-mono); font-size: 10px; color: var(--dw-dim); }
+.audit-target-id { margin-left: 6px; opacity: .7; }
 .audit-status { padding: 1px 7px; border-radius: 8px; border: 1px solid var(--dw-line); font-size: 9.5px; color: var(--dw-mute); }
 .audit-status.ok { color: var(--dw-ok); border-color: rgba(52, 211, 153, .35); }
 .audit-status.run { color: #fbbf24; border-color: rgba(251, 191, 36, .35); }

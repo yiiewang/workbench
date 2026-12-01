@@ -5,7 +5,6 @@ import { setupTodoApp } from '../composables/useTodoApp'
 import { getTaskDetail } from '../api/tasks'
 import { CAL_WEEKDAYS } from '../composables/todo/calendar'
 import { createSignal } from '../stores/todoStore'
-import TaskItem from '../components/todo/TaskItem.vue'
 import MarkdownEditor from '../components/todo/MarkdownEditor.vue'
 import FilePickerModal from '../components/modal/FilePickerModal.vue'
 import TaskConflictCard from '../components/todo/TaskConflictCard.vue'
@@ -28,7 +27,7 @@ function progressLabel(p) {
 }
 
 export default {
-  components: { TaskItem, MarkdownEditor, FilePickerModal, TaskConflictCard, PageTopbar, ModalShell },
+  components: { MarkdownEditor, FilePickerModal, TaskConflictCard, PageTopbar, ModalShell },
   setup() {
     const todoApp = setupTodoApp()
     const route = useRoute()
@@ -292,6 +291,25 @@ export default {
       },
     })
 
+    // ---- 键盘左右键切换日历（日/周/月；列表不参与）----
+    function onCalendarKeydown(e) {
+      if (todoApp.activeTab.value !== 'calendar') return
+      if (!route.path.startsWith('/todo')) return
+      if (todoApp.showModal.value) return
+      if (todoApp.calView.value === 'list') return
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+      const t = e.target
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
+      e.preventDefault()
+      if (e.key === 'ArrowLeft') calPrev()
+      else calNext()
+    }
+    onMounted(() => window.addEventListener('keydown', onCalendarKeydown))
+    onUnmounted(() => window.removeEventListener('keydown', onCalendarKeydown))
+
+    // 月视图跨周条带：同一条任务在每周各是一段，悬浮时按 key 联动高亮所有段
+    const hoverBarKey = ref('')
+
     // 月视图格子固定高度：直接量每格 chips 区的实际高度来算能放几个，
     // 不再用「行高 - 固定偏移」估算（换算偏差会让空的格子仍报 more、或显示数与实际不符）
     const monthWeeksRef = ref(null)
@@ -359,7 +377,7 @@ export default {
       noteExpanded, noteContent, toggleNote,
       REMINDER_PRESETS, toggleReminder, REPEAT_OPTIONS, repeatFreq,
       dayPopover, openDayPopover, closeDayPopover,
-      monthWeeksRef, monthChipCap, monthMoreCount,
+      monthWeeksRef, monthChipCap, monthMoreCount, hoverBarKey,
       onSwipeStart, onSwipeMove, onSwipeEnd, onSwipeCancel, swipeHint,
     }
   }
@@ -695,9 +713,11 @@ export default {
                                 </div>
                                 <!-- 跨天任务条带：绝对定位在「日期数字行」下方，跨周只在实际首尾圆角 -->
                                 <span v-for="b in week.bars" :key="b.key" class="td-mbar"
-                                    :class="[b.task.status, { 'cont-left': b.contLeft, 'cont-right': b.contRight, overdue: isOverdue(b.task) && b.task.status !== 'done' }]"
+                                    :class="[b.task.status, { 'cont-left': b.contLeft, 'cont-right': b.contRight, 'is-hover': hoverBarKey === b.key, overdue: isOverdue(b.task) && b.task.status !== 'done' }]"
                                     :style="{ left: b.left, width: b.width, top: (22 + b.lane * 18) + 'px' }"
                                     :title="b.task.title"
+                                    @pointerenter="hoverBarKey = b.key"
+                                    @pointerleave="hoverBarKey = ''"
                                     @click.stop="!viewingMember && editTask(b.task)"><span class="txt">{{ b.task.repeat ? '↻ ' : '' }}{{ b.task.title }}</span></span>
                             </div>
                         </div>
@@ -740,7 +760,7 @@ export default {
             </div>
 
             <!-- Unified Task Modal (Create & Edit)：外壳统一用 ModalShell -->
-            <ModalShell v-if="showModal" width="1240px" @close="closeModal">
+            <ModalShell v-if="showModal" width="940px" @close="closeModal">
                 <template #header>
                     <div class="tdlg-title">
                         <div class="t">{{ isCreating ? '创建任务' : '编辑任务' }}</div>

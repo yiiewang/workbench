@@ -309,8 +309,13 @@ function onResizeStart(e: MouseEvent) {
             </svg>
           </button>
           <button class="ai-icon-btn" title="收起" @click="panelOpen = false">
-            <svg v-if="!theater" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
-            <span v-else class="ai-theater-x">×</span>
+            <svg v-if="!theater" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <path d="M6 9l6 6 6-6"/>
+            </svg>
+            <!-- 剧场模式用 SVG 叉号：与其它图标按钮同一套盒子，避免文字基线导致不水平对齐 -->
+            <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <path d="M6 6l12 12M18 6L6 18"/>
+            </svg>
           </button>
         </div>
       </div>

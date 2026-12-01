@@ -412,7 +412,7 @@ triggerJob（定时任务：读 jobs.target_json 里的内联 Definition，
 | **编排运行** | `pipeline_runs` | `id TEXT PK`、org/user、`name`、`definition JSON`、`status`、`steps JSON`、`err_msg`、时间戳；同款 owner 索引；Definition 由任务 `target_json` 内联提供 |
 | **通用触发规则** | `schedule_triggers` | `id`、org/user、`target_type`（当前仅 `job`）、`target_id`、`cron_expr`、`enabled`、`last_run_at`/`last_status`、`lease_until`、时间戳；索引含 owner、enabled 与 `(target_type,target_id)` |
 | **站内信** | `inbox_messages` | `id`、org/user、`source`（`job_run`/`notify_user`/`system`）、`source_id`、`subject`、`body`(Markdown)、`link`、`read_at`、`created_at`；索引 `(user_id,id DESC)` 与 `(user_id,read_at)`；写入后按用户裁剪到最近 200 条 |
-| **审计** | `audit_logs` | 只追加：`ts`、org/user、`category`（auth/user/file/task/share/ai/job/system）、`action`（`job.run.*` / `tool.<name>` / `ai.approval` / `http.<m> <route>`）、`target_type`/`target_id`、`trigger`（http/ai/cron/manual）、`status`、`duration_ms`、`channels`、`ip`（脱敏网段）、`detail` JSON（≤4KB，不含请求体原文）；索引 `(target_type,target_id,id DESC)`、`(org_id,user_id,id DESC)`、`(org_id,category,id DESC)`；列表查询 `LEFT JOIN users` 带出 `user_name`；保留 180 天 |
+| **审计** | `audit_logs` | 只追加：`ts`、org/user、`category`（auth/user/file/task/share/ai/job/system）、`action`（`job.run.*` / `tool.<name>` / `ai.approval` / `http.<m> <route>`）、`target_type`/`target_id`/`target_label`（000013：目标当时的可读名快照，job 名 / 任务标题 / 会话标题 / 用户名，≤80 字，不回填历史）、`trigger`（http/ai/cron/manual）、`status`、`duration_ms`、`channels`、`ip`（脱敏网段）、`detail` JSON（≤4KB，不含请求体原文）；索引 `(target_type,target_id,id DESC)`、`(org_id,user_id,id DESC)`、`(org_id,category,id DESC)`；列表查询 `LEFT JOIN users` 带出 `user_name`；保留 180 天 |
 | RAG | `file_index_state`、`file_chunks`、`rag_meta`、`file_chunk_fts`、`file_chunk_vec` | `file_chunks.chunk_index=-1` 为摘要卡；FTS5 `tokenize=trigram`，`rowid = file_chunks.id`；vec0 的 `owner = "orgID:userID"` 为分区键，**运行时由 `EnsureVecIndex` 创建，不在迁移脚本中** |
 | 框架 | `schema_migrations` | golang-migrate 维护 |
 
@@ -609,3 +609,44 @@ RAG 五表 ← 按 (org_id,user_id) 分区，vec0 用 owner PARTITION KEY
 | 调度与通知 | `internal/schedule/*.go`（含 `triggers.go` 的 `NewTriggersJob`/`runCronTriggers`）、`internal/notify/*.go` |
 | 前端 | `frontend/src/router/index.ts`、`lib/common.ts`、`api/ai.ts`、`api/pipelines.ts`、`api/scheduleTriggers.ts`、`composables/useAIChat.ts`、`components/ai/AiMessage.vue`、`components/pipeline/PipelineGraph.vue`、`views/AiJobsView.vue`、`composables/todoSync.ts` |
 | 构建 | `Makefile`、`frontend/vite.config.ts`、`embed.go`（详见 [`04-build-and-release.md`](04-build-and-release.md)） |
+
+## 12. 前端样式约定（Style Guide）
+
+写新页面或改样式时按这套规则，避免再出现「同一个按钮在 A 页是圆角渐变、在 B 页是直角纯色」这类漂移。
+
+### 12.1 分层
+
+| 层 | 位置 | 职责 |
+|---|---|---|
+| 令牌 | `styles/desktop.css` 的 `:root` | 颜色、阴影、页面骨架尺寸（`--dw-*`） |
+| 外壳 | `styles/desktop.css` 的 `.d-shell` | 窗口、左栏、侧栏头、页面骨架（`.page-head`） |
+| 通用控件 | `styles/desktop.css` | `.btn` / `.btn-primary` / `.btn-secondary` / `.btn-danger(-ghost)` / `.pill` / `.icon-btn` / `.form-input` |
+| 页面 / 组件 | 各自 `<style scoped>` 或带前缀的全局块 | 只写本页特有布局与内容 |
+
+顺序固定为 `style.css`（旧基础）→ `todo.css` → `ai-chat.css` → `mobile.css` → `desktop.css`（最后加载，负责令牌重映射与外壳覆盖）。
+
+### 12.2 颜色
+
+- 只用令牌：`var(--dw-text/dim/mute/line/card/v/c/p/y/ok/warn/err/code/…)` 或半透明叠色 `rgba(var(--dw-w), a)`（`--dw-w` 明暗两套，写死 rgb 会在深色模式失效）。
+- 禁止硬编码 hex；语法高亮（`.hljs-*`）与第三方（`element-plus`）除外。
+- 语义固定：错误 = `--dw-err`，成功 = `--dw-ok`，提醒 = `--dw-warn`，链接/强调 = `--dw-v`。
+
+### 12.3 尺寸与形状
+
+- 页面骨架：左右留白 `--dw-page-x`（26px）、主体上下 `--dw-page-y`（22px）、右栏 `--dw-page-rail`（340px）。
+- 控件高度：标准按钮 34、紧凑控件 26、标签 21。
+- 圆角：标准按钮 10、紧凑控件 8、标签全圆（11px 或 50%）。
+- 主按钮纯色 `--dw-v`；渐变只用于装饰（品牌标、头像、进度条、环形图）。
+
+### 12.4 命名与作用域
+
+- kebab-case；页面/组件带前缀：`.aj-`（定时任务）、`.td-`（Todo 页面）、`.tdlg-`（任务弹窗内容）、`.pg-`（编排图）、`.fp-`（文件选择器）。
+- 组件样式一律 `<style scoped>`；**禁止在页面里重定义全局控件类**（历史教训：`#todo-app .btn` 以 1,1,0 压过 `.d-shell .btn`，整页按钮被打回旧皮肤）。
+- 弹窗优先用 `components/ui/ModalShell.vue`；内容若被 teleport 到 body，样式必须用自有前缀（`.tdlg-*`）而不是页面根选择器（`#todo-app`），否则脱离作用域后静默失效。
+- 状态类用后缀：`on` / `active` / `done` / `is-*`；不要为同一状态新造变体类名。
+
+### 12.5 注释与清理
+
+- 每个样式文件开头一段说明职责与加载顺序；规则组用 `/* ---- 分组 ---- */`。
+- 注释写"为什么"（如某条覆盖的来源），不写"是什么"。
+- 删除历史样式时直接删，不留"已废弃"注释；构建校验（`vue-tsc` + `vite build`）必须通过。

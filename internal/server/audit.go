@@ -104,6 +104,12 @@ func (s *Server) writeHTTPAudit(ctx iris.Context, method, path string, fields []
 			tmpl = t
 		}
 	}
+	// Route.String() 自带方法前缀（"PUT /api/..."），只留模板路径，避免动作里出现两个方法名
+	if _, rest, ok := strings.Cut(tmpl, " "); ok {
+		tmpl = rest
+	}
+	// 目标名快照：写入时查一次，之后改名/删目标都不影响这条历史记录
+	targetLabel := s.db.AuditTargetLabel(context.Background(), targetType, targetID)
 	status := ctx.GetStatusCode()
 	detail, _ := json.Marshal(map[string]any{
 		"route": tmpl, "method": method, "status": status,
@@ -112,8 +118,9 @@ func (s *Server) writeHTTPAudit(ctx iris.Context, method, path string, fields []
 	action := "http." + strings.ToLower(method) + " " + tmpl
 	if err := s.db.InsertAuditLog(context.Background(), db.AuditLog{
 		OrgID: currentOrgID(ctx), UserID: currentUserID(ctx), Category: category,
-		Action: action, TargetType: targetType, TargetID: targetID, Trigger: "http",
-		Status: fmt.Sprint(status), DurationMs: time.Since(start).Milliseconds(),
+		Action: action, TargetType: targetType, TargetID: targetID, TargetLabel: targetLabel,
+		Trigger: "http",
+		Status:  fmt.Sprint(status), DurationMs: time.Since(start).Milliseconds(),
 		IP: maskClientIP(ctx), Detail: string(detail),
 	}); err != nil {
 		slog.Warn("audit http write failed", "path", path, "err", err)

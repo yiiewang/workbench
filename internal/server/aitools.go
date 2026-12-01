@@ -1011,7 +1011,9 @@ func execNotifyUser(s *Server, ctx iris.Context, args map[string]any) any {
 		}
 		_ = s.db.InsertAuditLog(context.Background(), db.AuditLog{
 			OrgID: oid, UserID: uid, Action: "notify.inbox",
-			TargetType: "user", TargetID: fmt.Sprint(uid), Status: "ok", Channels: "inbox",
+			TargetType: "user", TargetID: fmt.Sprint(uid),
+			TargetLabel: s.db.AuditTargetLabel(context.Background(), "user", fmt.Sprint(uid)),
+			Status:      "ok", Channels: "inbox",
 			Detail: `{"subject":` + strconv.Quote(subject) + `}`,
 		})
 	}
@@ -1071,7 +1073,9 @@ func execSendEmail(s *Server, ctx iris.Context, args map[string]any) any {
 	detail, _ := json.Marshal(map[string]any{"subject": subject, "to": recipient})
 	_ = s.db.InsertAuditLog(context.Background(), db.AuditLog{
 		OrgID: oid, UserID: uid, Action: "notify.email",
-		TargetType: "user", TargetID: fmt.Sprint(uid), Status: "ok", Channels: "email",
+		TargetType: "user", TargetID: fmt.Sprint(uid),
+		TargetLabel: s.db.AuditTargetLabel(context.Background(), "user", fmt.Sprint(uid)),
+		Status:      "ok", Channels: "email",
 		Detail: string(detail),
 	})
 	slog.Info("ai tool send_email", "user", uid, "to", recipient, "subject", subject)

@@ -196,61 +196,6 @@ body {
   background: var(--active);
 }
 
-.tree-row.active .tree-name {
-  color: var(--text);
-}
-
-.tree-icon {
-  width: 16px;
-  height: 16px;
-  text-align: center;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.tree-icon svg {
-  width: 16px;
-  height: 16px;
-}
-
-.tree-icon.expand {
-  width: 16px;
-  font-size: 10px;
-  color: var(--text-dim);
-  transition: transform 0.15s;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.tree-icon.expand svg {
-  width: 10px;
-  height: 10px;
-}
-
-.tree-icon.expand.open {
-  transform: rotate(90deg);
-}
-
-.tree-icon.dir svg path {
-  fill: var(--dir-color);
-  stroke: var(--dir-color);
-}
-
-.tree-icon.file svg path {
-  fill: var(--file-color);
-  stroke: var(--file-color);
-}
-
-.tree-name {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  line-height: 22px;
-}
-
 .tree-children {
   display: none;
 }
@@ -469,7 +414,7 @@ body {
 }
 
 .json-null {
-  color: #999;
+  color: var(--text-muted);
 }
 
 .json-bracket {
@@ -486,7 +431,7 @@ body {
 }
 
 .json-count {
-  color: #999;
+  color: var(--text-muted);
   font-size: 11px;
   margin-left: 8px;
   font-style: italic;
@@ -570,7 +515,7 @@ body {
   font-size: 1.8em;
   margin: 0 0 16px;
   padding-bottom: 8px;
-  border-bottom: 1px solid #e5e5e5;
+  border-bottom: 1px solid var(--border);
 }
 
 .markdown-body h2 {
@@ -638,7 +583,7 @@ body {
   max-height: 70vh;
   overflow: auto;
   margin: 0 0 16px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--border);
   border-radius: 6px;
   background-color: var(--bg);
   background-image:
@@ -677,8 +622,8 @@ body {
   position: sticky;
   top: 0;
   z-index: 2;
-  background: #f5f5f5;
-  border-bottom: 2px solid #dcdcdc;
+  background: var(--code-bg);
+  border-bottom: 2px solid var(--border);
 }
 
 /* 首列 sticky 常驻（横向滚动时），需不透明背景避免内容透叠 */
@@ -693,27 +638,27 @@ body {
 /* 左上角交叉单元格：层级最高，保留表头底色 */
 .markdown-body .md-table-scroll thead th:first-child {
   z-index: 3;
-  background: #f5f5f5;
+  background: var(--code-bg);
 }
 
 /* 斑马纹 + 行 hover */
 .markdown-body .md-table-scroll tbody tr:nth-child(even) {
-  background: #fafafa;
+  background: rgba(var(--dw-w), .015);
 }
 
 .markdown-body .md-table-scroll tbody tr:hover {
-  background: #eff4fa;
+  background: rgba(124, 92, 255, .06);
 }
 
 /* 首列 sticky 背景需逐态跟随所在行，否则会盖掉斑马纹/hover */
 .markdown-body .md-table-scroll tbody tr:nth-child(even) th:first-child,
 .markdown-body .md-table-scroll tbody tr:nth-child(even) td:first-child {
-  background: #fafafa;
+  background: rgba(var(--dw-w), .015);
 }
 
 .markdown-body .md-table-scroll tbody tr:hover th:first-child,
 .markdown-body .md-table-scroll tbody tr:hover td:first-child {
-  background: #eff4fa;
+  background: rgba(124, 92, 255, .06);
 }
 
 .markdown-body img {
@@ -723,13 +668,13 @@ body {
 
 .markdown-body th,
 .markdown-body td {
-  border: 1px solid #ddd;
+  border: 1px solid var(--border);
   padding: 8px 12px;
   text-align: left;
 }
 
 .markdown-body th {
-  background: #f5f5f5;
+  background: var(--code-bg);
   font-weight: 600;
 }
 
@@ -765,16 +710,6 @@ body {
   height: 100%;
   gap: 16px;
   color: var(--text);
-}
-
-.file-detail .icon-lg {
-  width: 64px;
-  height: 64px;
-}
-
-.file-detail .icon-lg svg {
-  width: 64px;
-  height: 64px;
 }
 
 .file-detail .name {
@@ -846,7 +781,7 @@ body {
 .spinner {
   width: 16px;
   height: 16px;
-  border: 2px solid #ddd;
+  border: 2px solid var(--border);
   border-top-color: var(--accent);
   border-radius: 50%;
   animation: spin 0.6s linear infinite;
@@ -873,24 +808,11 @@ body {
   z-index: var(--z-modal);
 }
 
-.modal-content {
-  background: var(--bg);
-  border-radius: 8px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
-  max-width: 400px;
-  width: 90%;
-  overflow: visible;
-}
-
 .modal-header {
   padding: 16px 24px;
   border-bottom: 1px solid var(--border);
   font-size: 15px;
   font-weight: 600;
-}
-
-.modal-body {
-  padding: 20px 24px;
 }
 
 .modal-actions {
@@ -934,85 +856,6 @@ body {
 .btn-danger:hover {
   background: #b31d2a;
 }
-
-.btn-sm {
-  padding: 4px 10px;
-  font-size: 12px;
-}
-
-/* Share Panel */
-.share-item {
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--border);
-  cursor: default;
-}
-
-.share-item:hover {
-  background: var(--hover);
-}
-
-.share-item-path {
-  font-size: 12px;
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-bottom: 4px;
-}
-
-.share-item-remark {
-  font-size: 11px;
-  color: var(--text-muted);
-  margin-bottom: 4px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.share-item-meta {
-  font-size: 10px;
-  color: var(--text-muted);
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 6px;
-}
-
-.share-item-meta .tag {
-  padding: 1px 6px;
-  border-radius: 3px;
-  background: var(--code-bg);
-}
-
-.share-item-meta .tag.file {
-  color: #0550ae;
-}
-
-.share-item-meta .tag.dir {
-  color: #1a7f37;
-}
-
-.share-item-meta .tag.lock {
-  color: #cf222e;
-}
-
-.share-item-actions {
-  display: flex;
-  gap: 4px;
-}
-
-.share-item-actions .btn-sm {
-  padding: 2px 8px;
-  font-size: 11px;
-}
-
-.share-panel-empty {
-  padding: 40px 20px;
-  text-align: center;
-  color: var(--text-muted);
-  font-size: 13px;
-}
-
 
 /* ============================================================
    移动端适配（≤900px）：定位"友好展示/浏览"，生产力仍在 PC

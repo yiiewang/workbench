@@ -456,7 +456,7 @@ async function onSwitchOrg(orgId: number) {
   width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--dw-line);
   display: flex; align-items: center; justify-content: center; font-size: 8px; color: #fff;
 }
-.org-row.on .tick { background: var(--dw-grad); border-color: transparent; }
+.org-row.on .tick { background: var(--dw-v); border-color: transparent; }
 .fld .hint { font-size: 9.5px; color: var(--dw-mute); line-height: 1.65; margin-top: 6px; }
 
 .kv-list { border-top: 1px solid var(--dw-line-soft); margin-top: 14px; padding-top: 8px; }

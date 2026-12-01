@@ -12,6 +12,8 @@ export interface AuditLog {
   action: string
   targetType?: string
   targetId?: string
+  /** 目标当时的可读名快照（job 名 / 任务标题 / 会话标题 / 用户名），老记录为空 */
+  targetLabel?: string
   trigger?: string
   status?: string
   durationMs?: number

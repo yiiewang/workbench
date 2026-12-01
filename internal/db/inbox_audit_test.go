@@ -1,6 +1,7 @@
 package db
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -46,6 +47,69 @@ func TestInboxInsertAndTrim(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("other user rows = %d, want 1（裁剪不能跨用户）", n)
+	}
+}
+
+// 目标名快照（迁移 000013）：写审计时按 target_type 取产物当时的名字，
+// 取不到（目标已删 / 类型没有名字）返回空串，展示层据此退回 id。
+func TestAuditTargetLabelSnapshot(t *testing.T) {
+	d := newTestDB(t)
+	d.conn.SetMaxOpenConns(1)
+	ctx := ctx()
+
+	orgID, err := d.EnsureOrg(ctx, "org-audit-label")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, err := d.UpsertUser(ctx, orgID, "alice", "h", RoleIDUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobID, err := d.CreateAIJob(ctx, orgID, uid, "每周五个人周报", "0 9 * * 5", "p", true)
+	if err != nil {
+		t.Fatalf("create job: %v", err)
+	}
+	if _, err := d.AddTask(ctx, orgID, uid, TaskItem{ID: "t1", Title: "sdk 官方文档问题", Status: "todo"}); err != nil {
+		t.Fatalf("add task: %v", err)
+	}
+	longTitle := strings.Repeat("总结", 60)
+	sid, err := d.CreateAISession(ctx, orgID, uid, longTitle, "[]")
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	cases := []struct{ typ, id, want string }{
+		{"job", strconv.FormatInt(jobID, 10), "每周五个人周报"},
+		{"task", "t1", "sdk 官方文档问题"},
+		{"job", "999999", ""},     // 目标已删/不存在
+		{"tool", "read_file", ""}, // 工具名本身就是 id，没有可读名
+		{"ai", strconv.Itoa(999999), ""},
+	}
+	for _, c := range cases {
+		if got := d.AuditTargetLabel(ctx, c.typ, c.id); got != c.want {
+			t.Fatalf("AuditTargetLabel(%q,%q) = %q, want %q", c.typ, c.id, got, c.want)
+		}
+	}
+	// 整句会话标题按 80 字截断（加省略号），不把整段提示词塞进表格
+	label := d.AuditTargetLabel(ctx, "ai", strconv.FormatInt(sid, 10))
+	if !strings.HasSuffix(label, "…") || len([]rune(label)) != auditTargetLabelMax+1 {
+		t.Fatalf("session label not truncated: %q", label)
+	}
+
+	// 快照落库后列表查询带得出来
+	jobLabel := d.AuditTargetLabel(ctx, "job", strconv.FormatInt(jobID, 10))
+	if err := d.InsertAuditLog(ctx, AuditLog{
+		OrgID: orgID, UserID: uid, Action: "job.run.start", TargetType: "job",
+		TargetID: strconv.FormatInt(jobID, 10), TargetLabel: jobLabel, Trigger: "manual", Status: "running",
+	}); err != nil {
+		t.Fatalf("insert audit: %v", err)
+	}
+	logs, err := d.ListAuditLogs(ctx, orgID, uid, false, "", "", "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) != 1 || logs[0].TargetLabel != "每周五个人周报" {
+		t.Fatalf("target_label not round-tripped: %+v", logs)
 	}
 }
 

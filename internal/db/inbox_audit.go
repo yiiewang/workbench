@@ -5,7 +5,9 @@ package db
 
 import (
 	"context"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // inboxKeepPerUser 每用户保留的站内信条数，超出时裁剪最旧的
@@ -13,6 +15,9 @@ const inboxKeepPerUser = 200
 
 // auditDetailMax 审计 detail 字段上限（与 job_runs 输出同级别的截断保护）
 const auditDetailMax = 4096
+
+// auditTargetLabelMax 目标名快照上限：会话标题常是整句，超长截断（列表更宽的是动作列）
+const auditTargetLabelMax = 80
 
 // inboxBodyMax 站内信正文上限（与工具结果 32KB 同量级，防单条撑爆页面/库）
 const inboxBodyMax = 32 * 1024
@@ -66,22 +71,25 @@ func (d *DB) InsertInboxMessage(ctx context.Context, m InboxMessage) (int64, err
 
 // AuditLog 审计记录（只追加，不提供更新/删除接口）
 type AuditLog struct {
-	ID         int64  `json:"id"`
-	TS         string `json:"ts,omitempty"`
-	OrgID      int64  `json:"orgId,omitempty"`
-	UserID     int64  `json:"userId,omitempty"`
+	ID     int64  `json:"id"`
+	TS     string `json:"ts,omitempty"`
+	OrgID  int64  `json:"orgId,omitempty"`
+	UserID int64  `json:"userId,omitempty"`
 	// UserName 列表查询时 JOIN users 带出（前端表格展示用，user_id=0 时为空）
 	UserName   string `json:"userName,omitempty"`
 	Category   string `json:"category,omitempty"`
 	Action     string `json:"action"`
 	TargetType string `json:"targetType,omitempty"`
 	TargetID   string `json:"targetId,omitempty"`
-	Trigger    string `json:"trigger,omitempty"`
-	Status     string `json:"status,omitempty"`
-	DurationMs int64  `json:"durationMs,omitempty"`
-	Channels   string `json:"channels,omitempty"`
-	IP         string `json:"ip,omitempty"`
-	Detail     string `json:"detail,omitempty"`
+	// TargetLabel 目标当时的可读名快照（job 名 / 任务标题 / 会话标题 / 用户名），写入时定值；
+	// 000013 之前的记录为空，展示层退回 target_type + target_id
+	TargetLabel string `json:"targetLabel,omitempty"`
+	Trigger     string `json:"trigger,omitempty"`
+	Status      string `json:"status,omitempty"`
+	DurationMs  int64  `json:"durationMs,omitempty"`
+	Channels    string `json:"channels,omitempty"`
+	IP          string `json:"ip,omitempty"`
+	Detail      string `json:"detail,omitempty"`
 }
 
 // InsertAuditLog 追加一条审计记录；detail 超长截断。
@@ -93,11 +101,50 @@ func (d *DB) InsertAuditLog(ctx context.Context, a AuditLog) error {
 		a.Detail = a.Detail[:auditDetailMax] + "…（截断）"
 	}
 	_, err := d.conn.ExecContext(ctx,
-		`INSERT INTO audit_logs (ts, org_id, user_id, category, action, target_type, target_id, trigger, status, duration_ms, channels, ip, detail)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.TS, a.OrgID, a.UserID, a.Category, a.Action, a.TargetType, a.TargetID,
+		`INSERT INTO audit_logs (ts, org_id, user_id, category, action, target_type, target_id, target_label, trigger, status, duration_ms, channels, ip, detail)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.TS, a.OrgID, a.UserID, a.Category, a.Action, a.TargetType, a.TargetID, a.TargetLabel,
 		a.Trigger, a.Status, a.DurationMs, a.Channels, a.IP, a.Detail)
 	return err
+}
+
+// AuditTargetLabel 取目标当前的可读名字，供写审计时快照进 target_label：
+// job→jobs.name、task→tasks.title、ai（会话）→ai_sessions.title、user→users.name、
+// pipeline_run→pipeline_runs.name。目标不存在、id 非数字或该类型没有名字时返回空串，
+// 展示层据此退回 id（tool 这类目标的 id 本身就是名字，不查库）。
+func (d *DB) AuditTargetLabel(ctx context.Context, targetType, targetID string) string {
+	if targetID == "" {
+		return ""
+	}
+	var q string
+	switch targetType {
+	case "job":
+		q = `SELECT name FROM jobs WHERE id = ?`
+	case "task":
+		q = `SELECT title FROM tasks WHERE id = ?`
+	case "ai":
+		q = `SELECT title FROM ai_sessions WHERE id = ?`
+	case "user":
+		q = `SELECT name FROM users WHERE id = ?`
+	case "pipeline_run":
+		q = `SELECT name FROM pipeline_runs WHERE id = ?`
+	default:
+		return ""
+	}
+	var label string
+	if err := d.conn.QueryRowContext(ctx, q, targetID).Scan(&label); err != nil {
+		return ""
+	}
+	return truncateAuditLabel(label)
+}
+
+// truncateAuditLabel 去掉首尾空白并按字截断（会话标题可能整句）
+func truncateAuditLabel(s string) string {
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) <= auditTargetLabelMax {
+		return s
+	}
+	return string([]rune(s)[:auditTargetLabelMax]) + "…"
 }
 
 // PurgeAuditLogs 清理 before（含）之前的审计记录，返回删除行数（保留策略）。
@@ -194,7 +241,7 @@ func (d *DB) ListAuditLogs(ctx context.Context, orgID, userID int64, includeOrg 
 	args = append(args, limit)
 	rows, err := d.conn.QueryContext(ctx,
 		`SELECT a.id, a.ts, a.org_id, a.user_id, COALESCE(u.name,''), a.category, a.action,
-		        a.target_type, a.target_id, a.trigger, a.status, a.duration_ms, a.channels, a.ip, a.detail
+		        a.target_type, a.target_id, a.target_label, a.trigger, a.status, a.duration_ms, a.channels, a.ip, a.detail
 		 FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id`+where+` ORDER BY a.id DESC LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
@@ -204,7 +251,7 @@ func (d *DB) ListAuditLogs(ctx context.Context, orgID, userID int64, includeOrg 
 	for rows.Next() {
 		var a AuditLog
 		if err := rows.Scan(&a.ID, &a.TS, &a.OrgID, &a.UserID, &a.UserName, &a.Category, &a.Action,
-			&a.TargetType, &a.TargetID, &a.Trigger, &a.Status, &a.DurationMs, &a.Channels,
+			&a.TargetType, &a.TargetID, &a.TargetLabel, &a.Trigger, &a.Status, &a.DurationMs, &a.Channels,
 			&a.IP, &a.Detail); err != nil {
 			return nil, err
 		}

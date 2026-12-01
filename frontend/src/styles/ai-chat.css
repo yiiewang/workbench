@@ -171,6 +171,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 图标：12px 细线文档（与输入框引用 chip 一致；此前没有尺寸，SVG 按默认 300×150 渲染成超大图标） */
+.ai-msg-file svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  opacity: .9;
+}
 /* 文件名单独一层才能生效 ellipsis（裸文本节点不参与 text-overflow） */
 .ai-msg-file-name {
   min-width: 0;
@@ -248,9 +255,9 @@
 
 /* 审批徽标（写类工具状态） */
 .ai-tool-approval { flex: none; font-size: 10px; padding: 1px 6px; border-radius: 8px; }
-.ai-tool-approval.is-pending { color: #b8860b; background: rgba(230, 170, 30, 0.15); animation: ai-tool-blink 1.2s ease-in-out infinite; }
-.ai-tool-approval.is-approved { color: #2e7d32; background: rgba(60, 160, 70, 0.14); }
-.ai-tool-approval.is-declined, .ai-tool-approval.is-timeout { color: #a04040; background: rgba(220, 80, 80, 0.14); }
+.ai-tool-approval.is-pending { color: var(--dw-warn); background: rgba(255, 176, 32, .16); animation: ai-tool-blink 1.2s ease-in-out infinite; }
+.ai-tool-approval.is-approved { color: var(--dw-ok); background: rgba(52, 211, 153, .14); }
+.ai-tool-approval.is-declined, .ai-tool-approval.is-timeout { color: var(--dw-err); background: rgba(220, 80, 80, 0.14); }
 
 /* 待确认操作条：独立层叠上下文，避免被相邻消息的悬浮元素盖住命中区域 */
 .ai-tool-confirm {
@@ -273,9 +280,9 @@
   padding: 3px 12px;
   cursor: pointer;
 }
-.ai-tool-btn.is-ok { color: #2e7d32; border-color: rgba(60, 160, 70, 0.5); }
+.ai-tool-btn.is-ok { color: var(--dw-ok); border-color: rgba(52, 211, 153, .45); }
 .ai-tool-btn.is-ok:hover { background: rgba(60, 160, 70, 0.14); }
-.ai-tool-btn.is-no { color: #a04040; border-color: rgba(220, 80, 80, 0.5); }
+.ai-tool-btn.is-no { color: var(--dw-err); border-color: rgba(255, 77, 157, .45); }
 .ai-tool-btn.is-no:hover { background: rgba(220, 80, 80, 0.14); }
 /* 本会话内允许：会话级放行的入口，比单次批准更弱的强调色 */
 .ai-tool-btn.is-allow { color: var(--accent); border-color: var(--accent); }
@@ -349,5 +356,5 @@
 .ai-md table { border-collapse: collapse; margin: 6px 0; font-size: 12px; display: block; overflow-x: auto; }
 .ai-md th, .ai-md td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; }
 .ai-md a { color: var(--accent); }
-.ai-md mark { background: #fff3a0; padding: 0 2px; border-radius: 2px; }
+.ai-md mark { background: rgba(255, 176, 32, .28); padding: 0 2px; border-radius: 2px; }
 .ai-md hr { border: none; border-top: 1px solid var(--border); margin: 8px 0; }

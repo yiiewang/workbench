@@ -90,6 +90,7 @@ CREATE TABLE audit_logs (
     action TEXT NOT NULL,                    -- job.run.start / tool.<name> / http.<m> <route> / ai.approval …
     target_type TEXT NOT NULL DEFAULT '',    -- job / pipeline_run / tool / approval / task / file / share / user / ai
     target_id TEXT NOT NULL DEFAULT '',      -- job id / pipeline_run_id / 工具名 / 审批 id
+    target_label TEXT NOT NULL DEFAULT '',   -- 目标当时的可读名快照（000013 补）：job 名 / 任务标题 / 会话标题 / 用户名
     trigger TEXT NOT NULL DEFAULT '',        -- cron / manual / http / ai
     status TEXT NOT NULL DEFAULT '',         -- running / ok / error: ... / HTTP 状态码 / allow|allow-session|deny
     duration_ms INTEGER NOT NULL DEFAULT 0,
@@ -103,6 +104,8 @@ CREATE INDEX idx_audit_category ON audit_logs(org_id, category, id DESC);
 ```
 
 保留策略：审计保留 **180 天**（启动时清理一次 + 每天 04:30 定时清理，调度关闭时仅启动清理）；站内信按用户保留最近 200 条（写入时裁剪）。
+
+**目标名快照（000013 起）**：审计页此前的目标列只有 `target_type #target_id`（`job #15`、`task #ai-1796…`），看不出跑的是哪个任务、改的哪篇任务、聊的哪个会话。写入时由 `db.AuditTargetLabel` 查一次名字落进 `target_label`（`job`→`jobs.name`、`task`→`tasks.title`、`ai`→`ai_sessions.title`、`user`→`users.name`、`pipeline_run`→`pipeline_runs.name`，按字截断 80 字），`job.run.*` 直接用 `jobs.name` 不额外查库；只对新增记录生效，不回填历史。`tool` 这类目标的 id 本身就是名字、`ai_run` 只有 uuid，都不做快照，展示层退回 `类型 #id` 并把超长 id 截成 8 位（悬停看全量）。
 
 **全平台采集（000012 起）**：`auditHTTPMiddleware` 挂在 `/api` 上，鉴权后记录所有 `POST/PUT/PATCH/DELETE`（GET 只记 `export` 类，审计自身查询/站内信已读/`/api/ai/chat`/`/api/ai/approval` 不重复记）；AI 侧另有 `ai.chat`（网关/消息条数/run id）、`ai.run.finish`（run 终态与输出字节数）、`tool.<name>`（每次工具调用，含参数键/结果大小/错误）、`ai.approval`（approve / allow-session / deny）。分类由路径首段映射：`login|set-password→auth`、`me/profile/org→user`、`tasks→task`、`share→share`、`ai→ai`、`jobs→job`、`admin→user`、`file|upload|media|tree→file`，其余 `system`。隐私边界：不落请求体原文、不落响应体、不落对话内容，`detail` 只有路由模板/方法/状态码/耗时/JSON 顶层字段名与错误文本；IP 只存网段。
 
@@ -156,6 +159,7 @@ CREATE INDEX idx_audit_category ON audit_logs(org_id, category, id DESC);
 | P1（已实现） | `/api/inbox`（列表/已读/全部已读）、`/api/audit` + 铃铛未读与浮层 + 投递策略卡（含邮件开关写 `notify.email`） | 铃铛未读数正确、点开已读并跳 `link`、任务页策略与 Definition/notify 一致 |
 | P2（已实现） | 审计查询页（`/audit`，左栏「审计」入口，只读表格 + 类型/目标过滤）、CSV 导出、`email:<地址>` 参数级预授权 | 流程含 send_email 时投递一次且审计有 `notify.email`；他人地址未授权时报错、授权后放行；导出文件可在 Excel 打开 |
 | P3（已实现） | 审计扩到全平台：`auditHTTPMiddleware` 记写请求（GET 仅导出）、AI 专项（`ai.chat` / `ai.run.finish` / `tool.*` / `ai.approval`）、分类与脱敏网段（000012）、180 天保留；审计页加分类筛选、detail 展开与用户名列 | 任意写操作与 AI 调用都能在 `/audit` 查到；导出含分类与用户名；库不会无限增长 |
+| P4（已实现） | 目标可读名：`target_label` 快照（000013）+ 列表与 CSV 导出展示、前端「名字 + 弱化 id」、`http.*` 动作名去掉重复方法前缀 | 审计页目标列是「每周五个人周报与下周规划 #15」这类可读文本；动作列不再出现 `PUT PUT /api/...` |
 
 ## 11. 风险与取舍
 

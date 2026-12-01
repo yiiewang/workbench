@@ -314,7 +314,7 @@ async function doLogin() {
 .check i {
   width: 14px; height: 14px; border-radius: 4px;
   display: flex; align-items: center; justify-content: center;
-  background: var(--dw-grad); color: #fff; font-size: 8px; font-style: normal;
+  background: var(--dw-v); color: #fff; font-size: 8px; font-style: normal;
 }
 .login-row a { color: var(--dw-accent-text); text-decoration: none; }
 

@@ -38,6 +38,14 @@
 
   /* 代码正文与语法高亮（与原型 .code / .c-* 一致） */
   --dw-code-base: #2c3a63;
+
+  /* Markdown 文档前景：浅色沿用界面色；深色在下方按 VS Code Dark+ 压暗 */
+  --dw-doc-text: var(--dw-dim);
+  --dw-doc-head: var(--dw-text);
+  --dw-doc-code: var(--dw-code);
+  --dw-doc-code-bg: rgba(34, 211, 238, .09);
+  --dw-doc-code-line: rgba(34, 211, 238, .14);
+  --dw-doc-pre-bg: var(--dw-deep);
   --dw-hl-key: #5b46c9;
   --dw-hl-fn: #0e7490;
   --dw-hl-str: #8a5a00;
@@ -110,7 +118,7 @@
 
     --dw-bg: #05060b;
     --dw-screen: #0a0b13;
-    --dw-text: #eef1ff;
+    --dw-text: #d6d9e2;   /* 深色界面正文/标题：对齐 VS Code Dark+ 的 #cccccc 一档，不再接近纯白 */
     --dw-dim: rgba(238, 241, 255, .58);
     --dw-mute: rgba(238, 241, 255, .34);
     --dw-line: rgba(255, 255, 255, .09);
@@ -139,13 +147,21 @@
     --td-ev-overdue-bg: rgba(255, 77, 157, .18);
     --td-ev-overdue-dot: #ff4d9d;
 
-    --dw-code-base: #d7dcf5;
-    --dw-hl-key: #c9bcff;
-    --dw-hl-fn: #8ff0ff;
-    --dw-hl-str: #ffd894;
-    --dw-hl-num: #ffb4d4;
-    --dw-hl-com: rgba(238, 241, 255, .3);
-    --dw-hl-type: #a5ffd8;
+    /* 代码 / 文档前景对齐 VS Code Dark+（原霓虹粉彩在纯黑上过亮） */
+    --dw-code-base: #d4d4d4;
+    --dw-hl-key: #569cd6;
+    --dw-hl-fn: #dcdcaa;
+    --dw-hl-str: #ce9178;
+    --dw-hl-num: #b5cea8;
+    --dw-hl-com: #6a9955;
+    --dw-hl-type: #4ec9b0;
+
+    --dw-doc-text: #c9c9c9;
+    --dw-doc-head: #d4d4d4;
+    --dw-doc-code: #d7ba7d;
+    --dw-doc-code-bg: rgba(255, 255, 255, .06);
+    --dw-doc-code-line: transparent;
+    --dw-doc-pre-bg: #17181c;
 
     --dw-rail: linear-gradient(180deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, .008));
     --dw-side: rgba(255, 255, 255, .016);
@@ -492,7 +508,7 @@
   background: rgba(var(--dw-w), .75);
 }
 .modal-mask:not(.aurora-theme) .switch.on {
-  background: var(--dw-grad);
+  background: var(--dw-v);
   box-shadow: 0 0 12px rgba(124, 92, 255, .5);
 }
 .modal-mask:not(.aurora-theme) .switch.on::after { left: 15px; background: #fff; }
@@ -560,9 +576,6 @@
   background: rgba(255, 77, 157, .2);
   border-color: rgba(255, 77, 157, .45);
 }
-
-.d-shell .btn-sm,
-.modal-mask:not(.aurora-theme) .btn-sm { height: 26px; padding: 0 9px; border-radius: 8px; font-size: 10.5px; }
 
 .d-shell .btn-ghost,
 .modal-mask:not(.aurora-theme) .btn-ghost { background: transparent; }
@@ -651,21 +664,21 @@
 @media (min-width: 901px) {
   /* ---- 侧栏头部图标按钮 ---- */
   .d-shell .icon-btn {
-    width: 26px;
-    height: 26px;
+    width: 32px;
+    height: 32px;
     flex: none;
-    border-radius: 8px;
+    border-radius: 10px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     padding: 0;
-    border: none;
-    background: transparent;
-    color: var(--dw-mute);
+    border: 1px solid var(--dw-line);
+    background: rgba(var(--dw-w), .045);
+    color: var(--dw-dim);
     cursor: pointer;
-    transition: background .15s, color .15s;
+    transition: background .15s, color .15s, border-color .15s;
   }
-  .d-shell .icon-btn:hover { background: rgba(var(--dw-w), .06); color: var(--dw-text); }
+  .d-shell .icon-btn:hover { background: rgba(var(--dw-w), .08); border-color: rgba(var(--dw-w), .18); color: var(--dw-text); }
   .d-shell .icon-btn:disabled { opacity: .5; cursor: default; }
   .d-shell .icon-btn svg { width: 15px; height: 15px; }
   .d-shell .sidebar-head-actions .icon-btn { width: 24px; height: 24px; }
@@ -1065,7 +1078,7 @@
   max-width: 730px;
   margin: 0 auto;
   padding: 24px 40px 40px;
-  color: var(--dw-dim);
+  color: var(--dw-doc-text);
   font-size: 11.8px;
   line-height: 1.95;
 }
@@ -1077,45 +1090,45 @@
   margin: 0 0 10px;
   padding-bottom: 0;
   border-bottom: none;
-  color: var(--dw-text);
+  color: var(--dw-doc-head);
 }
 .d-shell .markdown-body:not(.markdown-body-compact) h2 {
   font-size: 15.5px;
   font-weight: 650;
   margin: 21px 0 9px;
   padding-bottom: 7px;
-  color: var(--dw-text);
+  color: var(--dw-doc-head);
   border-bottom: 1px solid var(--dw-line-soft);
 }
 .d-shell .markdown-body:not(.markdown-body-compact) h3 {
   font-size: 13px;
   font-weight: 600;
   margin: 15px 0 7px;
-  color: var(--dw-text);
+  color: var(--dw-doc-head);
 }
 .d-shell .markdown-body:not(.markdown-body-compact) p {
   font-size: 11.8px;
   line-height: 1.95;
   margin: 7px 0;
-  color: var(--dw-dim);
+  color: var(--dw-doc-text);
 }
 .d-shell .markdown-body:not(.markdown-body-compact) ul,
 .d-shell .markdown-body:not(.markdown-body-compact) ol { margin: 7px 0 7px 17px; }
 .d-shell .markdown-body:not(.markdown-body-compact) li {
   font-size: 11.8px;
   line-height: 1.9;
-  color: var(--dw-dim);
+  color: var(--dw-doc-text);
 }
-.d-shell .markdown-body:not(.markdown-body-compact) strong { color: var(--dw-text); font-weight: 600; }
+.d-shell .markdown-body:not(.markdown-body-compact) strong { color: var(--dw-doc-head); font-weight: 600; }
 .d-shell .markdown-body:not(.markdown-body-compact) a { color: var(--dw-accent-text); }
 .d-shell .markdown-body:not(.markdown-body-compact) code {
   font-family: var(--dw-mono);
   font-size: 10px;
   padding: 1px 5px;
   border-radius: 5px;
-  color: var(--dw-code);
-  background: rgba(34, 211, 238, .09);
-  border: 1px solid rgba(34, 211, 238, .14);
+  color: var(--dw-doc-code);
+  background: var(--dw-doc-code-bg);
+  border: 1px solid var(--dw-doc-code-line);
 }
 .d-shell .markdown-body:not(.markdown-body-compact) pre {
   margin: 10px 0;
@@ -1123,9 +1136,9 @@
   border-radius: 11px;
   font-size: 10px;
   line-height: 1.85;
-  color: var(--dw-code);
-  background: var(--dw-deep);
-  border: 1px solid rgba(34, 211, 238, .14);
+  color: var(--dw-code-base);
+  background: var(--dw-doc-pre-bg);
+  border: 1px solid var(--dw-doc-code-line);
   white-space: pre-wrap;
 }
 .d-shell .markdown-body:not(.markdown-body-compact) pre code {
@@ -1143,7 +1156,7 @@
   background: rgba(124, 92, 255, .07);
   font-size: 11.3px;
   line-height: 1.85;
-  color: var(--dw-dim);
+  color: var(--dw-doc-text);
 }
 .d-shell .markdown-body:not(.markdown-body-compact) table { font-size: 10.5px; }
 .d-shell .markdown-body:not(.markdown-body-compact) th {
@@ -1656,7 +1669,7 @@
   border: 1px solid rgba(var(--dw-w), .25);
   cursor: pointer;
 }
-.d-shell .td-q-cell .q-task .cb.done { background: var(--dw-grad); border-color: transparent; }
+.d-shell .td-q-cell .q-task .cb.done { background: var(--dw-v); border-color: transparent; }
 .d-shell .td-q-cell .q-main { flex: 1; min-width: 0; }
 .d-shell .td-q-cell .q-task .n {
   font-size: 10.5px;
@@ -2070,9 +2083,10 @@
   box-shadow: 0 5px 14px rgba(124, 92, 255, .16);
   z-index: 2; overflow: hidden; cursor: pointer;
 }
+/* 任务条标题：单行 + 省略号（此前整段规则丢失，标题会折行） */
 .d-shell #todo-app .g-bar .bar-title,
 .d-shell #todo-app .gantt-bar .bar-title {
-  font-size: 9.5px; color: var(--dw-text);
+  flex: 1; min-width: 0; font-size: 9.5px; color: var(--dw-text);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .d-shell #todo-app .g-bar .pct {
@@ -2317,6 +2331,43 @@
 /* 跨天任务按天裁剪：上下边虚线表示「还在延续」（不是当天开始/结束） */
 .d-shell #todo-app .td-dev.clip-top { border-top-style: dashed; border-top-color: var(--dw-mute); }
 .d-shell #todo-app .td-dev.clip-bottom { border-bottom-style: dashed; border-bottom-color: var(--dw-mute); }
+/* 日历内可交互元素统一补过渡 + 悬浮高亮（此前基本没有 hover 反馈） */
+.d-shell #todo-app .td-mbar,
+.d-shell #todo-app .td-mtask,
+.d-shell #todo-app .td-achip,
+.d-shell #todo-app .td-dev,
+.d-shell #todo-app .g-bar,
+.d-shell #todo-app .td-litem,
+.d-shell #todo-app .td-mcell,
+.d-shell #todo-app .td-daypop-item,
+.d-shell #todo-app .g-day {
+  transition: filter .16s ease, background-color .16s ease, outline-color .16s ease, border-color .16s ease;
+}
+/* 任务本体：加亮 + 强调色描边（outline 不覆盖各自的阴影/左侧色条） */
+.d-shell #todo-app .td-mbar:hover,
+.d-shell #todo-app .td-mtask:hover,
+.d-shell #todo-app .td-achip:hover,
+.d-shell #todo-app .td-dev:hover,
+.d-shell #todo-app .g-bar:hover {
+  filter: brightness(1.1);
+  outline: 1px solid rgba(124, 92, 255, .55);
+  outline-offset: -1px;
+}
+.d-shell #todo-app .td-dev:hover { z-index: 5; }
+.d-shell #todo-app .g-bar:hover { z-index: 3; }
+/* 跨周条带联动高亮：同一条任务的所有周段一起亮 */
+.d-shell #todo-app .td-mbar.is-hover {
+  filter: brightness(1.14);
+  outline: 1px solid rgba(124, 92, 255, .6);
+  outline-offset: -1px;
+}
+/* 月视图整格悬浮：给空白日期一个可点/可拖的反馈 */
+.d-shell #todo-app .td-mcell:hover { background: rgba(var(--dw-w), .035); }
+.d-shell #todo-app .td-mcell.today:hover { background: rgba(124, 92, 255, .1); }
+/* 列表视图行悬浮加强 */
+.d-shell #todo-app .td-litem:hover { background: rgba(var(--dw-w), .05); }
+/* 周视图日期头悬浮 */
+.d-shell #todo-app .g-day:hover { background: rgba(var(--dw-w), .04); }
 
 /* ====== 11 任务编辑弹窗（原型 .task-dialog：940×638 / 296px 表单列） ====== */
 .modal-mask:has(.tdlg) .modal-header {
@@ -2427,6 +2478,18 @@
   border: 1px solid var(--dw-line);
   box-shadow: var(--dw-shadow-panel), 0 0 0 1px rgba(124, 92, 255, .08);
 }
+/* 头部操作区：此前没有任何基础样式，按钮走 UA 默认盒模型，图标与文字叉号对不齐 */
+.ai-header-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.ai-icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; padding: 0;
+  border: none; border-radius: 8px; background: transparent;
+  color: var(--dw-dim); cursor: pointer;
+}
+.ai-icon-btn svg { width: 15px; height: 15px; flex: none; }
+.ai-icon-btn:hover { color: var(--dw-text); background: rgba(var(--dw-w), .06); }
+.ai-icon-btn.active { color: var(--dw-accent-text); background: rgba(124, 92, 255, .12); }
+
 .ai-panel.theater .ai-header {
   height: 56px; padding: 0 18px; gap: 10px;
   border-bottom: 1px solid var(--dw-line-soft);
@@ -2440,7 +2503,6 @@
   background: rgba(34, 211, 238, .1);
 }
 .ai-panel.theater .ai-theater-status .dot { background: var(--dw-c); }
-.ai-panel.theater .ai-theater-x { font-size: 19px; line-height: 1; padding: 0 3px; }
 .ai-panel.theater .ai-body { grid-template-columns: auto minmax(0, 1fr); }
 .ai-panel.theater .ai-rail {
   width: 212px; max-width: 212px;
@@ -2526,7 +2588,7 @@
 }
 .d-shell .aj-list-card {
   min-height: 0; overflow-y: auto; padding: 0;
-  border: 1px solid var(--dw-line); border-radius: 14px;
+  border: 1px solid var(--dw-line); border-radius: 18px;
   background: var(--dw-card); display: flex; flex-direction: column;
 }
 .d-shell .aj-list-head {
@@ -2595,7 +2657,7 @@
   width: 13px; height: 13px; border-radius: 50%; background: var(--dw-mute);
   transition: transform .15s, background .15s;
 }
-.d-shell .aj-switch.on { background: var(--dw-grad); box-shadow: 0 0 12px rgba(124, 92, 255, .5); }
+.d-shell .aj-switch.on { background: var(--dw-v); box-shadow: 0 0 12px rgba(124, 92, 255, .5); }
 .d-shell .aj-switch.on::after { transform: translateX(13px); background: #fff; }
 .d-shell .aj-list-empty { padding: 48px 0; text-align: center; font-size: 12px; color: var(--dw-mute); }
 .d-shell .aj-list-foot {
@@ -2629,7 +2691,7 @@
 /* 右栏 run-panel */
 .d-shell .aj-run-panel {
   display: flex; flex-direction: column; min-height: 0; overflow: hidden;
-  border: 1px solid var(--dw-line); border-radius: 14px; background: var(--dw-card);
+  border: 1px solid var(--dw-line); border-radius: 18px; background: var(--dw-card);
 }
 .d-shell .rp-head { flex: none; padding: 16px 18px 13px; border-bottom: 1px solid var(--dw-line-soft); }
 .d-shell .rp-head .lbl { font-size: 9px; letter-spacing: .12em; text-transform: uppercase; color: var(--dw-mute); }
@@ -2736,7 +2798,7 @@
 
 /* 详情卡 + 表单紧凑化 */
 .d-shell .aijobs-card {
-  border-color: var(--dw-line); border-radius: 14px; background: var(--dw-card);
+  border-color: var(--dw-line); border-radius: 18px; background: var(--dw-card);
 }
 .d-shell .aijobs-card-head {
   padding: 12px 18px; border-color: var(--dw-line-soft); background: rgba(var(--dw-w), .02);
@@ -2753,18 +2815,17 @@
 .d-shell .preset-btn { font-size: 10px; border-radius: 8px; border-color: var(--dw-line); }
 .d-shell .preset-btn.active, .d-shell .preset-btn:hover { color: var(--dw-accent-text); border-color: var(--dw-v); }
 .d-shell .form-hint { font-size: 10px; color: var(--dw-mute); }
-.d-shell .switch-label { font-size: 12px; }
 
 /* 流程图 + Inspector */
-.d-shell .pipe-board { border-color: var(--dw-line); border-radius: 14px; background: var(--dw-card); height: 360px; }
+.d-shell .pipe-board { border-color: var(--dw-line); border-radius: 18px; background: var(--dw-card); height: 360px; }
 .d-shell .pipe-board-head { padding: 10px 16px; border-color: var(--dw-line-soft); background: rgba(var(--dw-w), .02); }
 .d-shell .pipe-board-tools { flex-wrap: wrap; justify-content: flex-end; }
 .d-shell .pipe-tool { font-size: 10px; border-radius: 8px; border-color: var(--dw-line); }
-.d-shell .pipe-inspector { border-color: var(--dw-line); border-radius: 14px; background: var(--dw-card); }
+.d-shell .pipe-inspector { border-color: var(--dw-line); border-radius: 18px; background: var(--dw-card); }
 .d-shell .pi-row label, .d-shell .pi-block label { color: var(--dw-mute); font-size: 9.5px; }
 
 /* 运行控制台 */
-.d-shell .pipe-console { border-color: var(--dw-line); border-radius: 14px; background: var(--dw-card); }
+.d-shell .pipe-console { border-color: var(--dw-line); border-radius: 18px; background: var(--dw-card); }
 .d-shell .pipe-console-head { padding: 8px 14px; border-color: var(--dw-line-soft); background: rgba(var(--dw-w), .02); }
 .d-shell .pipe-console-body { background: rgba(var(--dw-w), .03); }
 
@@ -2845,7 +2906,7 @@
 /* 右栏三卡（最近活动 / 账号状态 / 权限提示） */
 .d-shell .board-aside { gap: 12px; padding-left: 18px; }
 .d-shell .aside-card {
-  border: 1px solid var(--dw-line); border-radius: 14px; background: var(--dw-card);
+  border: 1px solid var(--dw-line); border-radius: 18px; background: var(--dw-card);
   padding: 13px 15px;
 }
 .d-shell .aside-head { font-size: 12px; font-weight: 650; margin-bottom: 8px; }
@@ -2865,14 +2926,14 @@
 .d-shell .aside-note { font-size: 10px; color: var(--dw-mute); line-height: 1.5; }
 .d-shell .stats-grid { gap: 12px; }
 .d-shell .stat-card {
-  border: 1px solid var(--dw-line); border-radius: 14px; background: var(--dw-card);
+  border: 1px solid var(--dw-line); border-radius: 18px; background: var(--dw-card);
   padding: 18px 20px; text-align: left;
 }
 .d-shell .stat-num { font-size: 24px; font-weight: 700; color: var(--dw-text); }
 .d-shell .stat-label { font-size: 10px; color: var(--dw-mute); letter-spacing: .04em; margin-top: 6px; }
 
 .d-shell .detail-card {
-  border: 1px solid var(--dw-line); border-radius: 14px; background: var(--dw-card);
+  border: 1px solid var(--dw-line); border-radius: 18px; background: var(--dw-card);
   padding: 6px 18px;
 }
 .d-shell .field-row { font-size: 11px; border-color: var(--dw-line-soft); padding: 9px 0; }
@@ -2902,14 +2963,6 @@
 .d-shell .slider::before { width: 12px; height: 12px; left: 1px; bottom: 1px; }
 .d-shell .switch input:checked + .slider { background: rgba(124, 92, 255, .5); border-color: rgba(124, 92, 255, .4); }
 .d-shell .switch input:checked + .slider::before { transform: translateX(14px); background: var(--dw-accent-text); }
-
-/* 弹窗紧凑化 */
-.d-shell .admin-modal { border-radius: 16px; background: var(--dw-panel); border: 1px solid var(--dw-line); box-shadow: var(--dw-shadow-panel); }
-.d-shell .admin-modal .modal-header { font-size: 14px; font-weight: 650; padding: 16px 20px; border-bottom: 1px solid var(--dw-line-soft); }
-.d-shell .admin-modal .modal-body { padding: 16px 20px; }
-.d-shell .admin-modal .form-label { font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--dw-mute); }
-.d-shell .admin-modal .form-input { border-radius: 8px; font-size: 12px; border-color: var(--dw-line); background: rgba(var(--dw-w), .03); }
-.d-shell .admin-modal .modal-actions { padding: 12px 20px; border-top: 1px solid var(--dw-line-soft); }
 
 /* 侧栏 */
 .d-shell .admin-sidebar { padding: 0; }

@@ -332,7 +332,8 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 - **覆盖范围**：全平台写操作。`POST/PUT/PATCH/DELETE` 全部留痕（含登录/改密、用户与组织、文件上传与改名、任务增删改、分享创建与修改、定时任务、模型/密钥等管理操作）；GET 只记导出类（`/api/audit/export`），列表与预览不记；审计自身查询与站内信已读不记。
 - **AI 专项**：`ai.chat` 每次对话请求一条（网关、消息条数、run id，不含对话内容）；`ai.run.finish` 记录后台 run 终态（`done`/`failed`、输出字节数、错误）；`tool.<工具名>` 每次工具调用一条（参数键、结果大小、错误）；`ai.approval` 记录审批决定（`allow` / `allow-session` / `deny`）。
 - **定时任务**：`job.run.start`（每次尝试）、`job.run.finish`（最终状态、attempts、渠道）、`notify.email`、`notify.inbox`。
-- **字段**：时间、分类（`auth`/`user`/`file`/`task`/`share`/`ai`/`job`/`system`）、action、target（`job #id` / `tool #name` / `approval #id` …）、触发方式、状态（HTTP 码 / `ok` / `error: …` / `allow|deny`）、耗时、渠道、脱敏 IP、detail JSON；**用户列显示用户名**（列表查询 `LEFT JOIN users` 带出 `user_name`，无对应用户显示 `—`）。
+- **字段**：时间、分类（`auth`/`user`/`file`/`task`/`share`/`ai`/`job`/`system`）、action、target、触发方式、状态（HTTP 码 / `ok` / `error: …` / `allow|deny`）、耗时、渠道、脱敏 IP、detail JSON；**用户列显示用户名**（列表查询 `LEFT JOIN users` 带出 `user_name`，无对应用户显示 `—`）。
+- **目标列**：显示目标当时的可读名 + 弱化 id，如「每周五个人周报与下周规划 `#15`」「请总结这份文档的核心内容 `#62`」；名字在写审计时快照进 `target_label`（`job`→`jobs.name`、`task`→`tasks.title`、`ai`→`ai_sessions.title`、`user`→`users.name`、`pipeline_run`→`pipeline_runs.name`），之后改名/删目标不影响历史记录；`tool #read_file` 这类目标的 id 本身就是名字，`ai_run` 只有 uuid，超长 id 截 8 位显示、悬停看全量；000013 之前的老记录没有快照，退回 `类型 #id`。
 - **隐私边界**：不存请求体与响应体原文，`detail` 只放路由模板、方法、状态码、耗时、JSON 顶层字段名与错误文本；IP 只保留网段（IPv4 `/24`、IPv6 `/48`）。
 - **查询/导出**：`GET /api/audit?category=&target=&id=&limit=`、`GET /api/audit/export?...`（CSV、UTF-8 BOM、默认最多 5000 行）；`/audit` 仅桌面。
 - **隔离与保留**：组织管理员可查全组织，普通成员仅自己的记录；保留 **180 天**（启动清理 + 每天 04:30 清理）。

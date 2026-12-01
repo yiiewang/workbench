@@ -37,13 +37,6 @@
   color: var(--text);
 }
 
-/* 玻璃卡片：列表容器 / 信息卡通用（不带 backdrop-filter，避免长列表在旧机型上掉帧） */
-.m-glass {
-  background: var(--glass);
-  border: 1px solid var(--border);
-  border-radius: 20px;
-}
-
 /* 页面容器：居中限宽 + 全高 flex 列 */
 .m-page {
   display: flex;
@@ -197,56 +190,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-/* 列表容器：玻璃卡片 + 内部滚动 */
-.m-list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  margin: 12px 16px 16px;
-  border-radius: 20px;
-  background: var(--glass);
-  border: 1px solid var(--border);
-  -webkit-overflow-scrolling: touch;
-}
-.m-list-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 11px 14px;
-  border-bottom: 1px solid rgba(22, 25, 34, .06);
-  cursor: pointer;
-}
-.m-list-row:last-child { border-bottom: none; }
-.m-list-row:active { background: var(--hover); }
-.m-row-icon {
-  display: flex;
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  color: #3f6b64;
-  background: rgba(79, 127, 120, .12);
-}
-.m-row-icon.dir { color: #8a5563; background: rgba(138, 106, 116, .10); }
-.m-row-icon.ext-code { color: #3f6b64; background: rgba(79, 127, 120, .12); }
-.m-row-icon.ext-doc { color: #4f6785; background: rgba(92, 117, 151, .12); }
-.m-row-icon.ext-conf { color: #75603f; background: rgba(150, 124, 86, .10); }
-.m-row-icon.ext-img { color: #8a5563; background: rgba(138, 106, 116, .10); }
-.m-row-icon.ext-other { color: var(--text-dim); background: rgba(22, 25, 34, .05); }
-.m-row-icon svg { width: 16px; height: 16px; }
-.m-row-name {
-  flex: 1;
-  min-width: 0;
-  font-size: 14px;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.m-row-size { flex-shrink: 0; font-size: 11px; color: var(--text-muted); }
 .m-row-arrow { width: 15px; height: 15px; color: var(--text-muted); flex-shrink: 0; }
 
 /* 胶囊标签 */
@@ -424,5 +367,4 @@
   margin: 8px 0;
   border-top-color: var(--border);
 }
-
 

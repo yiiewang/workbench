@@ -132,7 +132,7 @@ func (s *Server) runAIJobOnce(ctx context.Context, job db.AIJobWithOwner, trigge
 	})
 	_ = s.db.InsertAuditLog(context.Background(), db.AuditLog{
 		OrgID: job.OrgID, UserID: job.UserID, Action: "job.run.finish",
-		TargetType: "job", TargetID: fmt.Sprint(job.ID), Trigger: trigger,
+		TargetType: "job", TargetID: fmt.Sprint(job.ID), TargetLabel: job.Name, Trigger: trigger,
 		Status: status, DurationMs: res.DurationMs, Channels: channels, Detail: string(finishDetail),
 	})
 	return err

@@ -83,11 +83,11 @@ func (s *Server) handleAuditExport(ctx iris.Context) {
 	var b strings.Builder
 	b.WriteString("\uFEFF") // Excel 打开 UTF-8 CSV 需要 BOM
 	w := csv.NewWriter(&b)
-	_ = w.Write([]string{"ts", "org_id", "user_id", "user_name", "category", "action", "target_type", "target_id", "trigger", "status", "duration_ms", "channels", "ip", "detail"})
+	_ = w.Write([]string{"ts", "org_id", "user_id", "user_name", "category", "action", "target_type", "target_id", "target_label", "trigger", "status", "duration_ms", "channels", "ip", "detail"})
 	for _, l := range logs {
 		_ = w.Write([]string{
 			l.TS, strconv.FormatInt(l.OrgID, 10), strconv.FormatInt(l.UserID, 10), l.UserName,
-			l.Category, l.Action, l.TargetType, l.TargetID, l.Trigger, l.Status,
+			l.Category, l.Action, l.TargetType, l.TargetID, l.TargetLabel, l.Trigger, l.Status,
 			strconv.FormatInt(l.DurationMs, 10), l.Channels, l.IP, l.Detail,
 		})
 	}

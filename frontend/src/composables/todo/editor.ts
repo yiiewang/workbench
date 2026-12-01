@@ -25,6 +25,12 @@ const EDIT_FIELDS = ['title', 'content', 'status', 'priority', 'scheduled', 'due
   'scheduledTime', 'dueTime', 'progress', 'assignee', 'postponedCount', 'autoPostponed',
   'sortOrder', 'files', 'tags', 'reminders', 'repeat']
 
+/** Date → HH:mm（本地时区）；00:00 归一为空串，与 onEditingDateRangeChange 的约定一致 */
+function timeOfDay(d: Date): string {
+  const t = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  return t === '00:00' ? '' : t
+}
+
 export function createTodoEditor(ctx: TodoEditorContext) {
   const router = useRouter()
 
@@ -41,13 +47,19 @@ export function createTodoEditor(ctx: TodoEditorContext) {
   const editingMaxDate = computed(() => formatDate(new Date()))
 
   // ========== 打开/关闭 ==========
-  /** 新建任务：顶栏 / 侧栏 CTA / 象限加号共用，打开空表单（confirmCreate 落库） */
+  /** 新建任务：顶栏 / 侧栏 CTA / 象限加号共用，打开空表单（confirmCreate 落库）
+   *  默认时间窗 = 当前时刻 → 一小时后（跨零点时截止日顺延到次日） */
   function createTask(status = 'todo', priority = 'medium'): boolean {
     if (!ctx.currentUser.value) {
       ctx.showToast('请先填写用户信息', 'error')
       return false
     }
-    const today = formatDate(new Date())
+    const now = new Date()
+    const endAt = new Date(now.getTime() + 60 * 60 * 1000)
+    const startDate = formatDate(now)
+    const endDate = formatDate(endAt)
+    const startTime = timeOfDay(now)
+    const endTime = timeOfDay(endAt)
     ctx.isCreating.value = true
     ctx.editingTask.value = {
       id: null, // 创建时 id 为 null，confirmCreate 中分配
@@ -56,10 +68,10 @@ export function createTodoEditor(ctx: TodoEditorContext) {
       status,
       priority,
       progress: 0,
-      scheduled: today,
-      due: today,
-      scheduledTime: '',
-      dueTime: '',
+      scheduled: startDate,
+      due: endDate,
+      scheduledTime: startTime,
+      dueTime: endTime,
       assignee: String(ctx.currentUser.value.userId),
       postponedCount: 0,
       autoPostponed: false,
@@ -67,7 +79,10 @@ export function createTodoEditor(ctx: TodoEditorContext) {
       reminders: [],
       repeat: null,
     }
-    ctx.editingDateRange.value = [today + ' 00:00', today + ' 00:00']
+    ctx.editingDateRange.value = [
+      `${startDate} ${startTime || '00:00'}`,
+      `${endDate} ${endTime || '00:00'}`,
+    ]
     ctx.showModal.value = true
     return true
   }
@@ -251,22 +266,6 @@ export function createTodoEditor(ctx: TodoEditorContext) {
     ctx.showToast('任务已删除', 'warning')
   }
 
-  /** 弹窗键盘快捷键：Ctrl/Cmd+S 保存、Escape 关闭 */
-  function handleModalKeydown(e: KeyboardEvent) {
-    if ((e.ctrlKey || e.metaKey) && e.key === 's') {
-      e.preventDefault()
-      e.stopPropagation()
-      if (ctx.isCreating.value) confirmCreate()
-      else quickSaveEdit()
-      return
-    }
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      e.stopPropagation()
-      closeModal()
-    }
-  }
-
   // ========== 关联文件（todo ↔ file 联动） ==========
   function removeEditingFile(i: number) {
     (ctx.editingTask.value.files || []).splice(i, 1)
@@ -307,7 +306,7 @@ export function createTodoEditor(ctx: TodoEditorContext) {
     // 日期与进度联动
     onEditingDateRangeChange, setEditingProgress,
     // 保存
-    confirmCreate, saveEdit, quickSaveEdit, deleteTask, handleModalKeydown,
+    confirmCreate, saveEdit, quickSaveEdit, deleteTask,
     // 关联文件
     removeEditingFile, openLinkedFile, openFilePicker, confirmPickFiles,
   }

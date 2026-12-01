@@ -6,6 +6,8 @@ export interface AuditLog {
   ts: string
   orgId?: number
   userId?: number
+  /** 列表查询带出的用户名（后端 JOIN users），无对应用户时为空 */
+  userName?: string
   category?: string
   action: string
   targetType?: string

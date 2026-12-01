@@ -113,9 +113,9 @@ const PRIORITY_PILL: Record<string, { cls: string; label: string }> = {
   low: { cls: '', label: '低' },
 }
 const PRIORITY_BAR: Record<string, string> = {
-  high: 'linear-gradient(#ff9a3c, #ff4d9d)',
-  medium: 'linear-gradient(#7c5cff, #22d3ee)',
-  low: 'linear-gradient(#22d3ee, #1fbf9a)',
+  high: 'linear-gradient(#ff9a3c, var(--dw-p))',
+  medium: 'linear-gradient(var(--dw-v), var(--dw-c))',
+  low: 'linear-gradient(var(--dw-c), #1fbf9a)',
 }
 
 function dueLabel(t: Task): string {
@@ -339,7 +339,7 @@ function inboxTime(m: InboxMessage): string {
         <div class="hero-right">
           <div class="orb"></div>
           <span class="float-pill a"><span class="dot"></span>{{ rootCount }} 个条目已索引</span>
-          <span class="float-pill b"><span class="dot" style="background:#34d399;box-shadow:0 0 8px #34d399"></span>{{ openCount }} 项任务进行中</span>
+          <span class="float-pill b"><span class="dot" style="background:var(--dw-ok);box-shadow:0 0 8px var(--dw-ok)"></span>{{ openCount }} 项任务进行中</span>
         </div>
       </div>
 
@@ -476,7 +476,7 @@ function inboxTime(m: InboxMessage): string {
 .inbox-wrap { position: relative; flex: none; }
 .inbox-badge {
   position: absolute; top: -3px; right: -3px; min-width: 15px; height: 15px;
-  padding: 0 4px; border-radius: 8px; background: #ff4d9d; color: #fff;
+  padding: 0 4px; border-radius: 8px; background: var(--dw-p); color: #fff;
   font-size: 9px; line-height: 15px; text-align: center; font-weight: 600;
 }
 .inbox-panel {
@@ -513,11 +513,11 @@ function inboxTime(m: InboxMessage): string {
   width: 30px; height: 30px; border-radius: 10px; flex: none;
   display: flex; align-items: center; justify-content: center;
   font-size: 12px; font-weight: 700; color: #0d0f18;
-  background: linear-gradient(145deg, #c9bcff, #22d3ee);
+  background: linear-gradient(145deg, #c9bcff, var(--dw-c));
 }
 .avatar.sm { width: 20px; height: 20px; border-radius: 7px; font-size: 9px; }
-.avatar.pink { background: linear-gradient(145deg, #ffd0e4, #ff4d9d); }
-.avatar.amber { background: linear-gradient(145deg, #ffe0ac, #ffb020); }
+.avatar.pink { background: linear-gradient(145deg, #ffd0e4, var(--dw-p)); }
+.avatar.amber { background: linear-gradient(145deg, #ffe0ac, var(--dw-y)); }
 
 /* ---------- 内容 ---------- */
 .home-content {
@@ -568,13 +568,13 @@ function inboxTime(m: InboxMessage): string {
 .prompt .send {
   width: 32px; height: 32px; border-radius: 10px; flex: none;
   display: flex; align-items: center; justify-content: center;
-  background: var(--dw-grad); color: #fff; box-shadow: 0 6px 16px rgba(124, 92, 255, .45);
+  background: var(--dw-v); color: #fff; box-shadow: 0 6px 16px rgba(124, 92, 255, .45);
 }
 .prompt .send svg { width: 14px; height: 14px; }
 .hero-right { position: relative; z-index: 1; flex: none; width: 240px; height: 100%; }
 .orb {
   position: absolute; right: 54px; top: 18px; width: 126px; height: 126px; border-radius: 50%;
-  background: radial-gradient(circle at 32% 28%, #fff, #a99bff 42%, #22d3ee 100%);
+  background: radial-gradient(circle at 32% 28%, #fff, #a99bff 42%, var(--dw-c) 100%);
   box-shadow: 0 0 44px rgba(124, 92, 255, .38);
 }
 .orb::before, .orb::after { content: ""; position: absolute; border-radius: 50%; }

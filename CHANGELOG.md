@@ -5,7 +5,107 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **任务新建/编辑弹窗的提醒 chip、关联文件、Markdown 编辑区样式丢失**（`ModalShell` 改壳的连带回归）：
+  - 弹窗内容改由 `<ModalShell>` 渲染后会被 teleport 到 `body`，脱离了 `#todo-app`，而这几组样式仍挂在 `#todo-app .xxx` 下，于是：提醒 chip（准时 / 提前 15 分钟 / 提前 1 小时 / 提前 1 天）退化成裸文字、`postponed-info` 提示卡无底色、Markdown 编辑区因为 `.md-editor-wrapper` 的 `display:flex; height:100%` 没命中而塌成一条
+  - 修正：`desktop.css` 的 `.td-remind-chips / .td-remind-chip(:hover/.on)`、`.postponed-info`，`todo.css` 的 `.postponed-info` 与全部 `.md-editor-wrapper` 及其子规则（含 ≤900px 分支）统一改为 `.tdlg` 作用域（`#todo-app` 共 16 处 md-* 规则）
+  - 校验：`vue-tsc --noEmit`、`vite build`、`make build` 通过；dev 打开新建弹窗确认提醒 chip 恢复胶囊样式、关联文件为虚线选择框、Markdown 工具栏（含「仅编辑」）与底部「Markdown / 0 字符 / ⌘S 保存」行正常
+
+- **拖拽任务时关闭浏览器默认拖影**：
+  - `board.ts` `onDragStart` 增加 `hideDragGhost()`：用 1×1 透明 GIF 调 `setDragImage`，原生 ghost 不再与原任务条叠成「两条」
+  - 覆盖看板卡、四象限、周甘特条、日期格等所有走同一 `onDragStart` 的拖拽源；`setDragImage` 不可用时静默跳过
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过；已重编 `build/workbench`（需重启）
+
 ### Changed
+
+- **主按钮改纯色（去掉紫青渐变）**：`.btn-primary`（含弹窗变体）、侧栏底部 CTA `.side-cta`、首页 AI 输入框发送键 `.prompt .send`、登录提交 `.login-submit`、AI 悬浮按钮 `.ai-fab` 的背景由 `var(--dw-grad)` 渐变改为 `var(--dw-v)` 纯色紫（hover 仍走 `filter: brightness(1.06)`）；渐变只保留在装饰性元素（品牌标、头像、进度条、环形图、开关/勾选状态、hero 底色）
+
+- **紧凑控件圆角收口到 8px（`.btn` 10px / `.pill` 全圆）**：
+  - 一次性按钮类此前各写一套圆角：`.icon-btn` 7、`.q-add` 6、`.json-btn` 4、`.code-btn` 4/6、`.ai-icon-btn` 4、`.tcc-btn` 6、`.seg-btn` 4、`.btn-return` 4、`.preset-btn` 12、`.fp-btn` 12，与公共 `.btn-sm`（8）不成体系
+  - 统一规则：标准按钮 `.btn` = 10px，紧凑控件（图标按钮 / 工具栏按钮 / 分段 / 预设 chip / 弹窗小按钮）= 8px，`.pill` 保持全圆。改的是各规则内的 `border-radius`，尺寸、颜色、交互不动
+  - 涉及 `desktop.css`、`todo.css`、`JsonViewer.vue`、`CodePreview.vue`、`AiJobsView.vue`、`FilePickerModal.vue`、`TaskConflictCard.vue`、`AiChat.vue`
+  - 校验：`vue-tsc --noEmit`、`vite build`、`make build` 通过；dev 抽查定时任务详情（cron 预设 chip）、文件页、Todo 日历按钮，形态正常
+
+- **用户管理三个弹窗改用 `ModalShell` + 桌面弹窗头部统一为一行**：
+  - `AdminView.vue` 的「新建用户 / 编辑用户 / 重置密码」原来各写一层 `.modal-mask > .modal-content.admin-modal > .modal-header/.modal-body/.modal-actions`，改为 `<ModalShell title=… width="400px">`（标题走 `title` prop，按钮走 `#actions` 插槽），删除 `.admin-modal` 的两条宽度规则（宽屏 / ≤540px），遮罩点击关闭与 ESC 交由 ModalShell
+  - `desktop.css` 的 `.modal-mask:not(.aurora-theme) .modal-header` 补 `display: flex; align-items: center; gap: 10px`——此前只有 padding 没有布局，带多元素的头部（标题 + 状态/关闭）会竖着堆；现在所有桌面弹窗头部都是「标题在左、操作在右」的一行（移动端 `aurora-theme` 不受影响）
+  - 校验：`vue-tsc --noEmit`、`vite build`、`make build` 通过；dev 实测用户管理「New User」弹窗（20px 圆角壳 / 头部 / 底部按钮）与账户弹窗（标题 + 副标题纵向排列）均正常
+
+- **日历日/周/月视图支持滑动拖拽切换上/下一个**：
+  - `.calendar-scroll-wrapper` 绑定 `pointerdown/pointerup/pointercancel`：横向位移 ≥ 60px 且横向主导（`|dx| > |dy| * 1.5`）时，左滑 → `calNext()`、右滑 → `calPrev()`，按当前视图切换日/周/月
+  - 手势排除：任务条/卡片/按钮（`[draggable="true"], .td-mbar, .td-mtask, .td-mmore, .td-dev, .g-bar, button, a`）上的拖拽与点击不触发切换；列表视图不参与
+  - 样式：`.calendar-scroll-wrapper { touch-action: pan-y }`，纵向滚动保留、横向手势交给指针事件；`pointercancel` 复位状态
+  - **手势提示（对齐浏览器侧滑返回）**：拖动时在对应边缘浮出 44px 圆形箭头（`.td-swipe-hint`，渐变底 + 白色箭头，右滑箭头朝左/左滑朝右），透明度 = `min(1, |dx|/120)`，跟随拖动实时变化；纵向意图更强（`|dy| > |dx|*1.2`）时不显示
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过；已重编 `build/workbench`（需重启）
+
+- **颜色收口到语义令牌 + Todo 任务弹窗改用 `ModalShell`**：
+  - **调色板字面量 → 令牌**（66 处）：`#7c5cff / #22d3ee / #ff4d9d / #ffb020` → `var(--dw-v / --dw-c / --dw-p / --dw-y)`（浅色值相同，深色自动跟随）；`#34d399` → `var(--dw-ok)`；`#cf222e / #fde8ea / #fff5f5` → `var(--dw-err)` 与粉底 `rgba(255,77,157,…)`；`#2e7d32` → `var(--dw-ok)`。涉及 HomeView / TodoView / LoginView / AdminView / AuditView / AiJobsView / DefaultLayout / AdminSidebar / ExplorerSidebar / AiJobsSidebar / PipelineGraph / AiComposer / AiRailPanel / MAI
+  - **遗留 Material / VS Code 色**：`todo.css` 只读提示条 `#e3f2fd / #1976d2 / #90caf9` → 淡紫 `var(--dw-v)` 系；`#d73a49` 全量（todo.css 8 处、style.css 2 处）→ `var(--dw-err)`；`style.css` 主按钮 hover `#005a9e` → `var(--dw-v)`；`AiChat.vue` 悬浮按钮的蓝渐变 `#007acc → #4d8de0` → `var(--dw-grad)`。剩余 `#007acc` 12 处均为 `var(--accent, #007acc)` 回退值或基础令牌定义，属渐进降级，未动
+  - **任务弹窗换壳**：TodoView 原来手写 `.modal-mask / .modal-content / .modal-header / .modal-actions`（radius 8、`rgba(0,0,0,.2)` 阴影，且与全局同名类互相污染），改为 `<ModalShell width="1240px">`——遮罩、ESC、头部、操作条统一；内容类改名到 `.tdlg-*` 命名空间，`desktop.css` 与 `todo.css` 里原先挂在 `#todo-app .modal-*` 下的样式同步改挂到 `.modal-mask:has(.tdlg)` / `.tdlg`（teleport 到 body 后已脱离 `#todo-app` 作用域）；`Ctrl/Cmd+S` 改为 window 级监听（弹窗打开时生效），删除不再使用的 `handleModalKeydown`
+  - **弹窗内 pill**：`.pill` 的桌面弹窗变体补齐（`.modal-mask:not(.aurora-theme) .pill` 及 `ok/cool/hot`），此前 teleport 出去后 pill 在弹窗里没有样式
+  - 校验：`vue-tsc --noEmit`、`vite build`、`make build` 通过；dev 实测新建/编辑两种形态（296px 表单列 + Markdown 编辑区、底部 删除/取消/保存、ESC 关闭、按钮 34px / radius 10 / 渐变），首页与 Todo 页在浅色下外观无回退
+
+- **月视图格子固定高度：溢出用 `+N more` 兜底，more 永不被裁**：
+  - 行高六周等分（`.td-mweek { flex: 1 1 0; min-height: 64px }`）；格内三段：日期数字（绝对定位）/ `.td-mchips`（可压缩、`overflow: hidden`）/ `.td-mmore`（绝对定位贴底，恒定可见）
+  - **容量改为实测**：`ResizeObserver` 观察 `.td-mweeks`，直接读每格 `.td-mchips` 的 `clientHeight`，`cap = floor((h + 3) / 19)`（chip 16px + gap 3px）——不再用「行高 − 固定偏移」估算（此前估算偏差导致格子里明明有空位却报 more、且 `+3` 与浮层里 5 项对不上：被裁掉的那个 chip 没被计入）
+  - 单元格底部固定留 24px 给 more 行（`padding-bottom: 24px` + `.td-mmore { position:absolute; bottom:4px }`），chips 区高度不随 more 显隐变化，避免容量测量来回抖动
+  - `monthWeeks` 相应把「被折叠条带」改为按日记录 `hiddenBars`；折叠数 = 放不下的 chip + hiddenBars
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过；已重编 `build/workbench`（需重启）
+
+- **月视图条带优先级：长任务永远在上（跨度降序）**：
+  - 此前 `monthWeeks` 按「开始位置」排序后分道，周内先出现的短任务会占住上面几道，长任务反而被压到下面甚至折叠
+  - 改为按跨度降序排序（`endIdx - startIdx` 降序，同跨度按开始位置），再贪心分道——5 天 → 5 天 → 4 天 → 其余进 `+N more`，被折叠的永远是最短的那几条
+  - 原型 `todo-month.html` 同步该排序规则
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过；已重编 `build/workbench`（需重启）
+
+- **按钮与表单控件收口到一套（Todo 页此前是独立皮肤）**：
+  - **按钮**：`styles/todo.css` 的 `#todo-app .btn/.btn-primary/.btn-secondary/.btn-danger/.btn-ghost/.btn-sm` 覆盖段删除——它的特异性（1,1,0）压过 `desktop.css` 的 `.d-shell .btn*`（0,2,0），导致 Todo 页按钮是「`padding: 5px 12px` / `border-radius: 4px` / 纯色 `--accent` / hover `#005a9e`」，与定时任务、用户管理、审计页的「34px / 10px 圆角 / 渐变主色」同场景不同皮。删除后 Todo 恢复公共皮肤（`.btn-icon` 属图标按钮，单独保留）
+  - **补齐公共变体**：新增 `.d-shell .btn-secondary`（透明填充，弹窗「取消」）与 `.d-shell .btn-danger-ghost`（红字 + 描边、hover 粉底）；删掉 `AiJobsView.vue` scoped 里硬编码的 `.btn-danger-ghost { color: #a04040 }`
+  - **表单控件**：`.form-input` 原有两份互不相同的 scoped 定义（任务详情 `radius 8 / padding 8-10 / 13px`，用户管理 `radius 3 / padding 6-8 / 12px`，focus 还带旧的蓝色光晕 `rgba(0,122,204,.1)`）。统一为 `desktop.css` 的 `.d-shell .form-input`（`radius 8`、`padding 7px 10px`、12px、focus 用 `--dw-v` + 3px 紫光，`[readonly]` / `textarea` / `.mono` 一并提供），两页 scoped 只留宽度约束（`.aijob-form/.pipe-json` 撑满、`.form-row` 里 `flex: 1`）
+  - **审计筛选条**：`.audit-select` / `.audit-input` 改为叠加公共 `.form-input`，只保留 30px 工具条高度与 240px 最小宽度，去掉重复的边框/圆角/focus 定义
+  - 校验：`vue-tsc --noEmit`、`vite build`、`make build` 通过；dev 实测 Todo 头部主按钮 `h34 / radius 10px / linear-gradient`（与定时任务页一致）、Todo 弹窗「取消 / 创建」同款几何、审计筛选条与用户管理弹窗输入框统一 8px 圆角
+
+- **文档追平全平台审计与桌面工作台（`docs v2.11`）**：
+  - `docs/README.md`：文档版本 → `v2.11`；代码基线补 `000008`–`000012`；迁移基线改 `000012_audit_scope`（12 版本 / 24 脚本）；AI 工具数改 18 个入口（9 个需审批）；§4 更新记录新增 v2.11 行（站内信 / 全平台审计 / 桌面工作台 / 08 号文档）
+  - `docs/01-getting-started.md`：SPA 路由清单补 `/audit`；修正 `/jobs` 的移动端口径——与 `PC_TO_MOBILE` 一致，`/jobs`、`/audit` 窄屏回 `/m`
+  - `docs/02-functional-guide.md`：能力矩阵两行与脚注同步（`/jobs`、`/audit` 窄屏回移动首页），§10.2 补「用户列显示用户名」
+  - `docs/05-operations.md`：日志通道「审计日志」改写为 `audit_logs` 全平台口径 + 180 天保留；新增「审计留存与查询」小节（任务执行 / 失败工具调用 / 按人查写操作三条 SQL + 手工清理）
+  - `docs/03-design.md` §5.10/§6.1：`/jobs`、`/audit` 移动端口径与 000007–000012 增量迁移清单
+  - `docs/06-schedule-executable-design.md`：现行状态补充调度器 4 个任务（含每日 04:30 `audit_retention`）与审计/站内信口径
+  - `docs/08-aijob-notify-audit-design.md`：状态行加 P3，分期表补「全平台审计（已实现）」行
+  - 校验：文档内引用的文件均存在（`08` 在 `README` 索引已登记）、无遗留 `000007` 迁移基线与「16 个工具」旧值
+
+- **Todo 页面宽度适配（四象限/看板被 min-content 顶出横向滚动）**：
+  - **现象**：四象限视图右侧内容被切掉、整页出现横向滚动（侧栏只露一半），摘要栏也被拉宽到超出窗口
+  - **根因**：布局链上多个 flex/grid 容器缺 `min-width: 0`（`.main-panel` 作为 flex 子项不能收缩到内容以下），摘要栏 `.metrics`（4 个指标 + 26px 间距）与 `.sum-progress`（固定 210px）的最小内容宽度把整列顶宽
+  - **修复**：`.main-panel`/`.tab-content`/`.td-quad`/`.td-q-cell` 补 `min-width: 0`；`.td-summary` 允许 `flex-wrap: wrap`（行间距 12px）、`.metrics` 可换行
+  - **二轮定位（上一轮未生效）**：真正的顶宽源是 grid 轨道写 `1fr`（隐含 `minmax(auto, 1fr)`，下限 = min-content）——`.td-quad` 的 `1fr 1fr` 被长标题/长英文串撑住无法收缩。改为 `repeat(2, minmax(0, 1fr))`（月视图 `td-mweek` 的 7 列同样改 `minmax(0, 1fr)`），并给 `.q-task .n` 加 `overflow-wrap: anywhere`
+  - **摘要卡随内容滚动的问题**：`.tab-content` 原为 `overflow: auto`，摘要卡跟着整页滚、顶部被切（原型 09 里 `.content` 不整体滚动，只有泳道内部滚）。改为 `overflow: hidden`，滚动交给 `.q-body` / `.col-body`
+  - **三轮定位（摘要卡紧贴边框）**：`.td-summary` 是 `.main-panel` 的直接子元素、位于 `.tab-content`（有 `padding: var(--dw-page-y) var(--dw-page-x)`）之外，因此不受页面内边距约束，左右紧贴主区边缘；原型里摘要在 `.content { padding: 22px 26px }` 内部。修复：`.td-summary` 自带 `margin: 18px var(--dw-page-x) 0`，并用 `.td-summary ~ .tab-content { padding-top: 16px }` 把下方间距定为 16px——原先 `margin-bottom:16` 与 `.tab-content` 的 `padding-top:22` 叠加，实际间距 38px（原型 16px）
+  - 校验：真实 dist CSS harness 测量 `scrollWidth == clientWidth`；`pnpm build` 通过；已重编 `build/workbench`（需重启）
+
+- **新建任务默认时间窗：当前时刻 → 一小时后**：
+  - `composables/todo/editor.ts` `createTask()`：原来只填日期（`scheduled = due = 今天`、时刻留空 = 无精确时间），现在按打开弹窗的时刻算——`scheduled = 今天 + HH:mm(now)`、`due = HH:mm(now+1h)`，`editingDateRange` 同步为 `[YYYY-MM-DD HH:mm, ...]`，弹窗里两个日期框直接显示这对时间
+  - **跨零点**：23:30 新建 → 截止日顺延到次日 00:30（`due` 用 `+1h` 后的日期，不是固定今天）
+  - **00:00 约定不变**：时刻落在整点 00:00 时仍归一为空串（无精确提醒），避免午夜提醒风暴
+  - 顶栏 / 侧栏 CTA / 象限加号 / 看板列加号 四条新建入口共用 `createTask`，全部生效；编辑已有任务的回填逻辑未动
+  - 校验：`vue-tsc --noEmit`、`vite build` 通过；vite dev（:4010 代理到 :8001）打开新建弹窗实测 17:35 → 计划开始 `12-01 17:35`、截止 `12-01 18:35`
+
+- **审计日志用户列显示用户名**：
+  - **后端**（`internal/db/inbox_audit.go`）：`AuditLog` 增 `UserName`（`json:"userName"`）；`ListAuditLogs` 改为 `FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id`，带出 `COALESCE(u.name,'')`，筛选条件同步加 `a.` 前缀；CSV 导出增 `user_name` 列
+  - **前端**：`AuditLog` 类型加 `userName`，表格「用户」列改为显示用户名（悬停显示 `user #id`）；无对应用户（如未登录的登录尝试）显示 `—`
+  - **原型**：15a 表格用户列由数字 id 改为用户名（`Yiie`）
+  - **文档**：`docs/02` §10.2 字段说明补「用户列显示用户名」，`docs/03` §6.2 补 JOIN 说明
+  - 校验：`go test ./internal/server/ -run "TestHTTPSAudit|TestAuditAPI"` 通过（新增断言 `userName=dave`）；`pnpm build`（含 vue-tsc）通过
+
+- **看板视图对齐原型 09（卡片信息层级 + 已完成折叠 + 底部虚线卡）**：
+  - **已完成卡简化**：原型里已完成卡只有 `✓ 已完成` 胶囊 + 时间，不再带优先级/标签/责任人底栏；`done` 卡渲染改为该结构
+  - **卡片底栏右侧信息**：原显 `N%`，改为按「逾期 N 天 > N 个附件 > 进度 N%」优先级展示（对应原型 `#标签 / 子项 / 逾期` 的位置），`boardMetaRight()`
+  - **进行中卡进度条**：仅在 `progress > 0` 时渲染底部 `.track`（原为恒显示空条）
+  - **已完成列折叠**：默认只显示最新 4 条（沿用倒序），底部虚线卡显示 `查看全部 N 项 →`，点击展开/收起（`doneExpanded` + `boardColumnTasks()`）；其他列保持「＋ 添加任务」
+  - 样式沿用原型 09 的数值（卡片 10/12 padding、13px 圆角、虚线卡 38px 高、bar 5px），无需改 CSS
+  - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过；已重编 `build/workbench`（需重启）
 
 - **月视图事件配色随主题适配 + 条带与 chip 边距对齐**：
   - **问题**：条带/chip 的配色写死了深色主题的浅色文字（`#cbb9ff`/`#9ff0cc`/`#ffb0cf`），浅色主题下变成「浅底浅字」看不清；跨天条带贴到单元格边缘，而单日 chip 有 6px 内边距，两者左右不齐

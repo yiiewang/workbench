@@ -228,16 +228,15 @@ export function createTodoCalendar(ctx: TodoCalendarContext) {
   }
 
   /** 月视图按周分行的布局数据（对齐 frontend/prototype/todo-month.html）：
-   *  跨天任务画成横向连续条带，跨周按周切段；同周最多 3 道，超出部分计入当日 `moreCount`，
-   *  单元格内再多出 MAX_MONTH_CHIPS 个 chip 时同样折叠为「+N more」（点击看当日全部任务）。 */
+   *  跨天任务画成横向连续条带，跨周按周切段；同周最多 3 道，超出部分计入当日 `hiddenBars`，
+   *  单元格固定高度，chip 按实测可用高度决定展示几个，其余折叠为「+N more」（点击看当日全部任务）。 */
   const MAX_MONTH_LANES = 3
-  const MAX_MONTH_CHIPS = 3
   const MONTH_LANE_H = 18
 
   const monthWeeks = computed(() => {
     const cells = monthCells.value
     const weeks: {
-      days: { dateStr: string; day: number; inMonth: boolean; isToday: boolean; isWeekend: boolean; chips: any[]; moreCount: number }[]
+      days: { dateStr: string; day: number; inMonth: boolean; isToday: boolean; isWeekend: boolean; chips: any[]; hiddenBars: number }[]
       bars: { key: string; task: any; lane: number; left: string; width: string; contLeft: boolean; contRight: boolean }[]
       allBars: { key: string; task: any; lane: number; startIdx: number; endIdx: number }[]
       /** 条带层高度（px），单元格据此留顶部内边距 */
@@ -250,7 +249,7 @@ export function createTodoCalendar(ctx: TodoCalendarContext) {
       const weekEnd = slice[6].dateStr
       const days = slice.map(c => ({
         dateStr: c.dateStr, day: c.day, inMonth: c.inMonth,
-        isToday: c.isToday, isWeekend: c.isWeekend, chips: [] as any[], moreCount: 0,
+        isToday: c.isToday, isWeekend: c.isWeekend, chips: [] as any[], hiddenBars: 0,
       }))
       const barMap = new Map<string, any>()
       slice.forEach((c, idx) => {
@@ -268,7 +267,10 @@ export function createTodoCalendar(ctx: TodoCalendarContext) {
           })
         }
       })
-      const sorted = [...barMap.values()].sort((a, b) => a.startIdx - b.startIdx || b.endIdx - a.endIdx)
+      // 渲染优先级：跨度长的排前面（5 天 → 4 天 → …），同跨度按开始位置；
+      // 这样长任务永远占最上面几道，短的才落到 +N more 里
+      const sorted = [...barMap.values()]
+        .sort((a, b) => (b.endIdx - b.startIdx) - (a.endIdx - a.startIdx) || a.startIdx - b.startIdx)
       // 贪心分道：同周内不重叠的条带共道，重叠的往下叠一层
       const laneEnds: number[] = []
       for (const b of sorted) {
@@ -290,10 +292,9 @@ export function createTodoCalendar(ctx: TodoCalendarContext) {
           width: `calc(${((span / 7) * 100).toFixed(3)}% - 12px)`,
         }
       })
-      // 折叠计数：被藏起来的条带（按覆盖日计入）+ 超出 3 个的 chip
+      // 被折叠的条带按「覆盖到的日期」逐日计数；chip 的折叠数由视图层按实测行高计算
       days.forEach((d, idx) => {
-        const hiddenBars = sorted.filter(b => b.lane >= MAX_MONTH_LANES && b.startIdx <= idx && b.endIdx >= idx).length
-        d.moreCount = hiddenBars + Math.max(0, d.chips.length - MAX_MONTH_CHIPS)
+        d.hiddenBars = sorted.filter(b => b.lane >= MAX_MONTH_LANES && b.startIdx <= idx && b.endIdx >= idx).length
       })
       const laneCount = Math.min(laneEnds.length, MAX_MONTH_LANES)
       weeks.push({

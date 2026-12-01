@@ -820,7 +820,7 @@ body {
 }
 
 .btn-download:hover {
-  background: #005a9e;
+  background: var(--dw-v);
 }
 
 .btn-download:active {
@@ -922,13 +922,13 @@ body {
 }
 
 .btn-primary:hover {
-  background: #005a9e;
+  background: var(--dw-v);
 }
 
 .btn-danger {
-  background: #d73a49;
+  background: var(--dw-err);
   color: #fff;
-  border-color: #d73a49;
+  border-color: var(--dw-err);
 }
 
 .btn-danger:hover {

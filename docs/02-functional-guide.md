@@ -332,7 +332,7 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 - **覆盖范围**：全平台写操作。`POST/PUT/PATCH/DELETE` 全部留痕（含登录/改密、用户与组织、文件上传与改名、任务增删改、分享创建与修改、定时任务、模型/密钥等管理操作）；GET 只记导出类（`/api/audit/export`），列表与预览不记；审计自身查询与站内信已读不记。
 - **AI 专项**：`ai.chat` 每次对话请求一条（网关、消息条数、run id，不含对话内容）；`ai.run.finish` 记录后台 run 终态（`done`/`failed`、输出字节数、错误）；`tool.<工具名>` 每次工具调用一条（参数键、结果大小、错误）；`ai.approval` 记录审批决定（`allow` / `allow-session` / `deny`）。
 - **定时任务**：`job.run.start`（每次尝试）、`job.run.finish`（最终状态、attempts、渠道）、`notify.email`、`notify.inbox`。
-- **字段**：时间、分类（`auth`/`user`/`file`/`task`/`share`/`ai`/`job`/`system`）、action、target（`job #id` / `tool #name` / `approval #id` …）、trigger（`http`/`ai`/`cron`/`manual`）、status（HTTP 码 / `ok` / `error: …` / `allow|deny`）、耗时、channels、脱敏 IP、detail JSON。
+- **字段**：时间、分类（`auth`/`user`/`file`/`task`/`share`/`ai`/`job`/`system`）、action、target（`job #id` / `tool #name` / `approval #id` …）、触发方式、状态（HTTP 码 / `ok` / `error: …` / `allow|deny`）、耗时、渠道、脱敏 IP、detail JSON；**用户列显示用户名**（列表查询 `LEFT JOIN users` 带出 `user_name`，无对应用户显示 `—`）。
 - **隐私边界**：不存请求体与响应体原文，`detail` 只放路由模板、方法、状态码、耗时、JSON 顶层字段名与错误文本；IP 只保留网段（IPv4 `/24`、IPv6 `/48`）。
 - **查询/导出**：`GET /api/audit?category=&target=&id=&limit=`、`GET /api/audit/export?...`（CSV、UTF-8 BOM、默认最多 5000 行）；`/audit` 仅桌面。
 - **隔离与保留**：组织管理员可查全组织，普通成员仅自己的记录；保留 **180 天**（启动清理 + 每天 04:30 清理）。
@@ -371,15 +371,15 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | AI 对话（流式、`@`、审批、历史、RAG 引用、消息操作） | ✅ 浮动面板 | ✅ 全屏页，能力一致 |
 | 后台运行断连恢复（`run_id` 轮询） | ✅ | ✅ 共用 `useAIChat` |
 | 声明式编排（`run_pipeline` 审批与卡片） | ✅ | ✅ 同一工具链路 |
-| 编排流程图 / 节点 Inspector / 运行叠加（`/jobs`） | ✅ 任务详情页 | — 不在 PC→移动映射，窄视口走响应式 PC 布局 |
+| 编排流程图 / 节点 Inspector / 运行叠加（`/jobs`） | ✅ 任务详情页 | — 窄屏回移动首页 |
 | AI 面板左栏三 tab / `AiMessage` 共用消息组件 / 剧场模式 / 宽度拖拽 | ✅ | ✅ 共用 `AiMessage`，左栏形态仅 PC |
-| AI 定时任务 | ✅ `/jobs` | ✅ 首页入口指向 `/jobs` |
+| AI 定时任务 | ✅ `/jobs` | — 窄屏回移动首页 |
 | 站内信（铃铛、未读、已读跳转） | ✅ 首页顶栏 | — |
 | 审计日志（查询 / CSV 导出） | ✅ `/audit` | — |
 | 通知邮箱编辑 | — | ✅「我的」页 |
 | 用户管理 | ✅ | — |
 
-> 复杂管理流程刻意留在 PC。`/jobs` 不在 PC→移动映射表中，窄视口下仍以响应式 PC 布局呈现。
+> 复杂管理流程刻意留在 PC。`/jobs`、`/audit` 仅桌面提供：窄视口下路由守卫把这两个路径重定向回 `/m`（与 `PC_TO_MOBILE` 一致）。
 
 ## 13. 限制条件汇总
 

@@ -458,6 +458,6 @@ function tocSummary(m: { role: string; content: string; toolCalls?: readonly unk
   border-radius: 4px;
   display: flex;
 }
-.ai-session-del:hover { background: #fde8ea; color: #cf222e; }
+.ai-session-del:hover { background: rgba(255, 77, 157, .12); color: var(--dw-err); }
 .ai-session-del svg { width: 11px; height: 11px; }
 </style>

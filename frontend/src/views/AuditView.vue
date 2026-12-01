@@ -112,7 +112,7 @@ onMounted(reload)
 
     <div class="audit-body">
     <div class="audit-filters">
-      <select v-model="category" class="audit-select" @change="reload">
+      <select v-model="category" class="form-input audit-select" @change="reload">
         <option value="">全部类型</option>
         <option value="auth">认证</option>
         <option value="user">用户</option>
@@ -123,8 +123,8 @@ onMounted(reload)
         <option value="job">定时任务</option>
         <option value="system">系统</option>
       </select>
-      <input v-model="targetId" class="audit-input" placeholder="目标 ID（如任务 id，留空=全部）" @keyup.enter="reload" />
-      <select v-model.number="limit" class="audit-select" @change="reload">
+      <input v-model="targetId" class="form-input audit-input" placeholder="目标 ID（如任务 id，留空=全部）" @keyup.enter="reload" />
+      <select v-model.number="limit" class="form-input audit-select" @change="reload">
         <option :value="50">50 条</option>
         <option :value="100">100 条</option>
         <option :value="200">200 条</option>
@@ -154,7 +154,7 @@ onMounted(reload)
               </td>
               <td class="mono">{{ l.durationMs ? formatDuration(l.durationMs) : '—' }}</td>
               <td class="mono">{{ l.channels || '—' }}</td>
-              <td class="mono">{{ l.userId || '—' }}</td>
+              <td :title="l.userId ? 'user #' + l.userId : ''">{{ l.userName || '—' }}</td>
             </tr>
             <tr v-if="expandedId === l.id" class="audit-detail-row">
               <td colspan="9"><pre>{{ prettyDetail(l.detail) }}</pre></td>
@@ -175,12 +175,9 @@ onMounted(reload)
 .audit-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: var(--dw-page-y) var(--dw-page-x); }
 .audit-filters { display: flex; align-items: center; gap: 8px; }
 .audit-filters .spacer { flex: 1; }
-.audit-select, .audit-input {
-  height: 30px; padding: 0 9px; border-radius: 8px; font-size: 11px;
-  border: 1px solid var(--dw-line); background: rgba(var(--dw-w), .03); color: var(--dw-text);
-}
+/* 控件外观走公共 .form-input，这里只收窄到工具条高度 */
+.audit-filters .form-input { height: 30px; padding: 0 9px; font-size: 11px; }
 .audit-input { min-width: 240px; }
-.audit-select:focus, .audit-input:focus { outline: none; border-color: var(--dw-v); }
 .audit-count { font-size: 10px; color: var(--dw-mute); }
 .audit-card {
   flex: 1; min-height: 0; overflow: auto; border-radius: 14px;
@@ -206,9 +203,9 @@ onMounted(reload)
 }
 .audit-table .mono { font-family: var(--dw-mono); font-size: 10px; color: var(--dw-dim); }
 .audit-status { padding: 1px 7px; border-radius: 8px; border: 1px solid var(--dw-line); font-size: 9.5px; color: var(--dw-mute); }
-.audit-status.ok { color: #34d399; border-color: rgba(52, 211, 153, .35); }
+.audit-status.ok { color: var(--dw-ok); border-color: rgba(52, 211, 153, .35); }
 .audit-status.run { color: #fbbf24; border-color: rgba(251, 191, 36, .35); }
-.audit-status.err { color: #ff4d9d; border-color: rgba(255, 77, 157, .35); }
+.audit-status.err { color: var(--dw-p); border-color: rgba(255, 77, 157, .35); }
 /* 分类标签：AI / 定时任务 / 任务 用不同色相，其余统一弱化 */
 .audit-cat {
   display: inline-block; padding: 1px 7px; border-radius: 7px; font-size: 9.5px;

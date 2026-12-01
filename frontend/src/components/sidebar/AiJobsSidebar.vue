@@ -142,7 +142,7 @@ onUnmounted(() => {
 .aijobs-s-item.active { background: var(--active, #e4e6f1); box-shadow: inset 0 0 0 1px var(--accent); }
 .aijobs-s-item.off { opacity: .5; }
 .aijobs-s-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex-shrink: 0; }
-.aijobs-s-dot.on { background: #2e7d32; }
+.aijobs-s-dot.on { background: var(--dw-ok); }
 .aijobs-s-dot.off { background: var(--border); }
 .aijobs-s-main { min-width: 0; flex: 1; }
 .aijobs-s-name {

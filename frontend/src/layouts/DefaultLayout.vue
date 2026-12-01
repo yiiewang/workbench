@@ -421,7 +421,7 @@ async function onSwitchOrg(orgId: number) {
   width: 46px; height: 46px; border-radius: 15px; flex: none;
   display: flex; align-items: center; justify-content: center;
   font-size: 18px; font-weight: 700; color: #0d0f18;
-  background: linear-gradient(145deg, #c9bcff, #22d3ee);
+  background: linear-gradient(145deg, #c9bcff, var(--dw-c));
   box-shadow: 0 8px 20px rgba(124, 92, 255, .35);
 }
 .acc-meta { flex: 1; min-width: 0; }

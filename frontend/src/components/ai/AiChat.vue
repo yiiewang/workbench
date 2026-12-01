@@ -439,7 +439,7 @@ function onResizeStart(e: MouseEvent) {
   height: 38px;
   border-radius: 50%;
   border: none;
-  background: linear-gradient(135deg, #007acc, #4d8de0);
+  background: var(--dw-v);
   color: #fff;
   cursor: pointer;
   display: flex;
@@ -591,7 +591,7 @@ function onResizeStart(e: MouseEvent) {
   color: var(--text-dim);
   cursor: pointer;
   padding: 4px;
-  border-radius: 4px;
+  border-radius: 8px;
   display: flex;
 }
 .ai-icon-btn:hover { background: var(--hover); color: var(--text); }

@@ -1,6 +1,6 @@
 # 定时任务结果投递与审计设计（站内信优先，邮件按需）
 
-> 面向：开发者 ｜ 状态：**P0/P1/P2 已实现** ｜ 关联：`06-schedule-executable-design.md`（执行链路）、`03-design.md`（数据模型）
+> 面向：开发者 ｜ 状态：**P0/P1/P2 已实现，并扩展为全平台审计（P3）** ｜ 关联：`06-schedule-executable-design.md`（执行链路）、`03-design.md`（数据模型）
 >
 > 一句话：**编排跑完默认只发站内信并写审计日志，不发邮件；只有流程里明确定义了发邮件步骤（或任务显式开启邮件投递）才发邮件。**
 >
@@ -155,6 +155,7 @@ CREATE INDEX idx_audit_category ON audit_logs(org_id, category, id DESC);
 | P0（已实现） | 迁移 + `execAIJob`/`runAIJobOnce` 写站内信与审计 + 停自动邮件 + `notify.email` 显式开关 + `tool/send_email` | 手动/定时执行成功：DB 有新 inbox/audit 行、默认无 SMTP 日志；`notify.email=true` 或流程含 `send_email` 才收到邮件 |
 | P1（已实现） | `/api/inbox`（列表/已读/全部已读）、`/api/audit` + 铃铛未读与浮层 + 投递策略卡（含邮件开关写 `notify.email`） | 铃铛未读数正确、点开已读并跳 `link`、任务页策略与 Definition/notify 一致 |
 | P2（已实现） | 审计查询页（`/audit`，左栏「审计」入口，只读表格 + 类型/目标过滤）、CSV 导出、`email:<地址>` 参数级预授权 | 流程含 send_email 时投递一次且审计有 `notify.email`；他人地址未授权时报错、授权后放行；导出文件可在 Excel 打开 |
+| P3（已实现） | 审计扩到全平台：`auditHTTPMiddleware` 记写请求（GET 仅导出）、AI 专项（`ai.chat` / `ai.run.finish` / `tool.*` / `ai.approval`）、分类与脱敏网段（000012）、180 天保留；审计页加分类筛选、detail 展开与用户名列 | 任意写操作与 AI 调用都能在 `/audit` 查到；导出含分类与用户名；库不会无限增长 |
 
 ## 11. 风险与取舍
 

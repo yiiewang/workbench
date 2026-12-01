@@ -68,7 +68,7 @@ curl -s -X POST http://localhost:8001/api/set-password \
 
 ## 6. SPA 路由注册（部署必做）
 
-前端用 `createWebHistory()`，**所有 SPA 路径必须在 `config.yaml` 的 `routes` 注册为 `__spa__`**：`/login`、`/file`、`/todo`、`/jobs`、`/shares`、`/admin`、`/m`、`/m/files`、`/m/file`、`/m/ai`、`/m/todo`、`/m/profile` 等。未注册时浏览器直接刷新该 URL 会被静态兜底当作资源请求，返回 401。新增前端页面时同步加键，否则同样问题。`/jobs` 不在 PC→移动映射表中，窄视口下以响应式 PC 布局呈现；编排流程已并入该页，无独立 `/pipelines` 路由。
+前端用 `createWebHistory()`，**所有 SPA 路径必须在 `config.yaml` 的 `routes` 注册为 `__spa__`**：`/login`、`/file`、`/todo`、`/jobs`、`/audit`、`/shares`、`/admin`、`/m`、`/m/files`、`/m/file`、`/m/ai`、`/m/todo`、`/m/profile` 等。未注册时浏览器直接刷新该 URL 会被静态兜底当作资源请求，返回 401。新增前端页面时同步加键，否则同样问题。`/jobs` 与 `/audit` 仅桌面提供，窄视口下路由守卫回 `/m`；编排流程已并入 `/jobs`，无独立 `/pipelines` 路由。
 
 ## 7. 公网部署
 

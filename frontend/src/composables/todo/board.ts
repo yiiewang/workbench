@@ -16,6 +16,17 @@ export interface TodoBoardContext {
   applyMutation: (method: 'PATCH' | 'POST' | 'DELETE', task: any, changedFields: string[]) => Promise<boolean>
 }
 
+// 透明 1×1 图：用于隐藏 HTML5 拖拽的默认拖影（原生 ghost 会与原条重影）
+let dragGhostImg: HTMLImageElement | null = null
+function hideDragGhost(dt: DataTransfer | null) {
+  if (!dt || typeof dt.setDragImage !== 'function') return
+  if (!dragGhostImg) {
+    dragGhostImg = new Image()
+    dragGhostImg.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+  }
+  dt.setDragImage(dragGhostImg, 0, 0)
+}
+
 export function createTodoBoard(ctx: TodoBoardContext) {
   // --- 视图状态 ---
   // 视图选择放在 store：侧栏「视图」与顶栏分段控件都要能切换
@@ -132,6 +143,8 @@ export function createTodoBoard(ctx: TodoBoardContext) {
     draggingTaskId.value = task.id
     e.dataTransfer!.setData('taskId', task.id.toString())
     e.dataTransfer!.effectAllowed = 'move'
+    // 关掉浏览器默认拖影，避免和原任务条叠成「两条」
+    hideDragGhost(e.dataTransfer)
   }
 
   function onBoardDrop(e: DragEvent, targetStatus: string) {

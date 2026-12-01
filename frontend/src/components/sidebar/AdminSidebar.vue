@@ -126,10 +126,10 @@ function avatarClass(u: { id: number; role: string }) {
   width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
   font-size: 10px; font-weight: 600; color: #fff;
-  background: linear-gradient(145deg, #c9bcff, #7c5cff);
+  background: linear-gradient(145deg, #c9bcff, var(--dw-v));
 }
-.user-avatar.sm.amber { background: linear-gradient(145deg, #ffe0ac, #ffb020); }
-.user-avatar.sm.pink { background: linear-gradient(145deg, #ffd0e4, #ff4d9d); }
+.user-avatar.sm.amber { background: linear-gradient(145deg, #ffe0ac, var(--dw-y)); }
+.user-avatar.sm.pink { background: linear-gradient(145deg, #ffd0e4, var(--dw-p)); }
 .user-info { min-width: 0; flex: 1; }
 .user-item:hover {
   background: var(--hover);
@@ -178,8 +178,8 @@ function avatarClass(u: { id: number; role: string }) {
   flex-shrink: 0;
 }
 .role-tag.admin {
-  background: #fde8ea;
-  color: #cf222e;
+  background: rgba(255, 77, 157, .12);
+  color: var(--dw-err);
 }
 .role-tag.org_admin {
   background: #fff4e1;

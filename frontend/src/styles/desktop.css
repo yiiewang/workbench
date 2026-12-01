@@ -339,6 +339,9 @@
 }
 
 .modal-mask:not(.aurora-theme) .modal-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   padding: 18px 22px 15px;
   border-bottom: 1px solid var(--dw-line-soft);
   font-size: 15px;
@@ -532,7 +535,7 @@
 
 .d-shell .btn-primary,
 .modal-mask:not(.aurora-theme) .btn-primary {
-  background: var(--dw-grad);
+  background: var(--dw-v);
   border-color: transparent;
   color: #fff;
   box-shadow: 0 8px 20px rgba(124, 92, 255, .3);
@@ -540,7 +543,7 @@
 
 .d-shell .btn-primary:hover,
 .modal-mask:not(.aurora-theme) .btn-primary:hover {
-  background: var(--dw-grad);
+  background: var(--dw-v);
   border-color: transparent;
   filter: brightness(1.06);
 }
@@ -563,6 +566,52 @@
 
 .d-shell .btn-ghost,
 .modal-mask:not(.aurora-theme) .btn-ghost { background: transparent; }
+
+/* 次级按钮：与默认 .btn 同尺寸，去掉填充（弹窗「取消」等） */
+.d-shell .btn-secondary,
+.modal-mask:not(.aurora-theme) .btn-secondary { background: transparent; }
+
+/* 危险操作的低干扰形态：只有红色文字与描边（列表/详情页「删除」） */
+.d-shell .btn-danger-ghost,
+.modal-mask:not(.aurora-theme) .btn-danger-ghost {
+  background: transparent;
+  border-color: rgba(255, 77, 157, .3);
+  color: var(--dw-err);
+}
+
+.d-shell .btn-danger-ghost:hover,
+.modal-mask:not(.aurora-theme) .btn-danger-ghost:hover {
+  background: rgba(255, 77, 157, .12);
+  border-color: rgba(255, 77, 157, .45);
+}
+
+/* ========== 桌面表单控件（输入 / 下拉 / 文本域共用一套外观） ==========
+   宽度交给各页上下文决定（flex 行用 flex:1，flex 列默认拉伸），这里只管外观。 */
+.d-shell .form-input {
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border: 1px solid var(--dw-line);
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--dw-text);
+  background: rgba(var(--dw-w), .03);
+  transition: border-color .15s, box-shadow .15s;
+}
+
+.d-shell .form-input:focus {
+  outline: none;
+  border-color: var(--dw-v);
+  box-shadow: 0 0 0 3px rgba(124, 92, 255, .14);
+}
+
+.d-shell .form-input[readonly] {
+  background: rgba(var(--dw-w), .05);
+  color: var(--dw-dim);
+}
+
+.d-shell textarea.form-input { resize: vertical; line-height: 1.6; }
+.d-shell .form-input.mono { font-family: var(--dw-mono, monospace); }
 
 /* ========== 页面头部（原型 .topbar，组件 components/shell/PageTopbar.vue） ==========
    首页的工作台头（品牌 + 全局搜索）与文件页的标签栏不是 topbar，不套这一层。 */
@@ -605,7 +654,7 @@
     width: 26px;
     height: 26px;
     flex: none;
-    border-radius: 7px;
+    border-radius: 8px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -936,7 +985,7 @@
     height: 20px;
     padding: 0 7px;
     font-size: 9.5px;
-    border-radius: 6px;
+    border-radius: 8px;
     border: 1px solid var(--dw-line);
     background: rgba(var(--dw-w), .03);
     color: var(--dw-dim);
@@ -1192,7 +1241,8 @@
   gap: 7px;
   margin-bottom: 14px;
 }
-.d-shell .pill {
+.d-shell .pill,
+.modal-mask:not(.aurora-theme) .pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1205,13 +1255,16 @@
   background: rgba(var(--dw-w), .04);
   white-space: nowrap;
 }
-.d-shell .pill .dot { width: 5px; height: 5px; border-radius: 50%; flex: none; background: var(--dw-c); }
-.d-shell .pill.cool {
+.d-shell .pill .dot,
+.modal-mask:not(.aurora-theme) .pill .dot { width: 5px; height: 5px; border-radius: 50%; flex: none; background: var(--dw-c); }
+.d-shell .pill.cool,
+.modal-mask:not(.aurora-theme) .pill.cool {
   color: var(--dw-code);
   border-color: rgba(34, 211, 238, .3);
   background: rgba(34, 211, 238, .1);
 }
-.d-shell .pill.hot {
+.d-shell .pill.hot,
+.modal-mask:not(.aurora-theme) .pill.hot {
   color: var(--dw-err);
   border-color: rgba(255, 77, 157, .32);
   background: rgba(255, 77, 157, .12);
@@ -1426,27 +1479,37 @@
 
 .d-shell #todo-app .tab-content {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
   padding: var(--dw-page-y) var(--dw-page-x);
-  overflow: auto;
+  /* 摘要卡固定、内层列表各自滚动（对齐原型 09：.content 不整体滚动） */
+  overflow: hidden;
 }
 /* 日历视图：不滚动，让 gantt 容器内部 flex 撑满 */
 .d-shell #todo-app .tab-content:has(.gantt) { overflow: hidden; }
 
+/* 摘要卡存在时，下方内容的顶部间距改为 16px（不再叠加页面 22px 内边距） */
+.d-shell #todo-app .td-summary ~ .tab-content { padding-top: 16px; }
+
 /* ---- 进度摘要 ---- */
 .d-shell .td-summary {
   flex: none;
+  min-width: 0;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  row-gap: 12px;
   gap: 24px;
   padding: 16px 22px;
   border-radius: 18px;
   border: 1px solid var(--dw-line);
   background: var(--dw-card);
   box-shadow: var(--dw-shadow-card);
-  margin-bottom: 16px;
+  /* 摘要卡在 .tab-content 之外：自带左右/上内边距；下方间距交给 .tab-content 的 padding-top，
+     避免 margin-bottom 与 padding-top 叠加（原型摘要卡与泳道间距 16px） */
+  margin: 18px var(--dw-page-x) 0;
 }
 .d-shell .td-summary .ring { width: 66px; height: 66px; flex: none; position: relative; }
 .d-shell .td-summary .ring svg { width: 66px; height: 66px; transform: rotate(-90deg); }
@@ -1470,7 +1533,7 @@
 }
 .d-shell .td-summary .ring .num b { font-size: 15px; font-weight: 700; color: var(--dw-text); }
 .d-shell .td-summary .ring .num span { font-size: 7.5px; letter-spacing: .1em; color: var(--dw-mute); }
-.d-shell .td-summary .metrics { display: flex; gap: 26px; }
+.d-shell .td-summary .metrics { display: flex; flex-wrap: wrap; row-gap: 8px; gap: 26px; min-width: 0; }
 .d-shell .td-summary .metric {
   display: flex;
   align-items: center;
@@ -1501,15 +1564,17 @@
 /* ---- 四象限 ---- */
 .d-shell .td-quad {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-template-rows: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 .d-shell .td-q-cell {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
   padding: 12px 14px;
   border-radius: 16px;
@@ -1554,7 +1619,7 @@
   height: 20px;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: 8px;
   background: none;
   color: var(--dw-mute);
   font-size: 13px;
@@ -1597,6 +1662,7 @@
   font-size: 10.5px;
   line-height: 1.5;
   color: var(--dw-text);
+  overflow-wrap: anywhere;
 }
 .d-shell .td-q-cell .q-task .m {
   display: flex;
@@ -1675,15 +1741,15 @@
 }
 .d-shell .td-tag-item.muted { opacity: .55; }
 /* 多重提醒 chips（编辑弹窗，原型 .tagchip） */
-.d-shell #todo-app .td-remind-chips { display: flex; flex-wrap: wrap; gap: 5px; }
-.d-shell #todo-app .td-remind-chip {
+.tdlg .td-remind-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.tdlg .td-remind-chip {
   display: inline-flex; align-items: center; height: 24px; padding: 0 9px;
   border-radius: 7px; border: 1px solid var(--dw-line);
   background: rgba(var(--dw-w), .04); color: var(--dw-mute);
   font-size: 10px; cursor: pointer;
 }
-.d-shell #todo-app .td-remind-chip:hover { color: var(--dw-dim); }
-.d-shell #todo-app .td-remind-chip.on {
+.tdlg .td-remind-chip:hover { color: var(--dw-dim); }
+.tdlg .td-remind-chip.on {
   color: var(--dw-code); background: rgba(34, 211, 238, .1);
   border-color: rgba(34, 211, 238, .3);
 }
@@ -1723,7 +1789,7 @@
   font-size: 12px;
   font-weight: 600;
   color: #fff;
-  background: var(--dw-grad);
+  background: var(--dw-v);
   cursor: pointer;
   box-shadow: 0 8px 20px rgba(124, 92, 255, .3);
 }
@@ -1801,7 +1867,7 @@
   height: 20px;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: 8px;
   background: none;
   color: var(--dw-mute);
   font-size: 13px;
@@ -1882,7 +1948,8 @@
   font-size: 10.5px;
 }
 .d-shell .td-card.ghost:hover { color: var(--dw-text); border-color: rgba(124, 92, 255, .4); }
-.d-shell .pill.ok {
+.d-shell .pill.ok,
+.modal-mask:not(.aurora-theme) .pill.ok {
   color: var(--dw-ok);
   border-color: rgba(52, 211, 153, .3);
   background: rgba(52, 211, 153, .1);
@@ -1928,7 +1995,27 @@
   font-size: 9.5px;
 }
 .d-shell #todo-app .calendar-header .cal-nav-container { display: flex; gap: 6px; }
-.d-shell #todo-app .calendar-scroll-wrapper { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+.d-shell #todo-app .calendar-scroll-wrapper {
+  flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column;
+  /* 允许纵向滚动，横向手势交给指针事件做「上/下一个」切换 */
+  touch-action: pan-y;
+  position: relative;
+  /* 日历内容不做文本选择：拖动切换视图时不会选中标题 */
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* 侧滑切换的方向提示：圆形箭头，透明度跟随拖动距离 */
+.d-shell #todo-app .td-swipe-hint {
+  position: absolute; top: 50%; margin-top: -22px; width: 44px; height: 44px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; color: #fff; background: var(--dw-grad);
+  box-shadow: 0 8px 20px rgba(124, 92, 255, .38);
+  pointer-events: none; z-index: 6; transition: opacity .1s linear;
+}
+.d-shell #todo-app .td-swipe-hint.prev { left: 12px; }
+.d-shell #todo-app .td-swipe-hint.next { right: 12px; }
+.d-shell #todo-app .td-swipe-hint.next svg { transform: rotate(180deg); }
+.d-shell #todo-app .td-swipe-hint svg { width: 20px; height: 20px; }
 
 /* 原型 .gantt 容器：圆角卡片 */
 .d-shell #todo-app .gantt {
@@ -2029,16 +2116,23 @@
   flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto;
 }
 .d-shell #todo-app .td-mweek {
-  flex: 1 1 auto; min-height: calc(70px + var(--band, 0px)); position: relative;
-  display: grid; grid-template-columns: repeat(7, 1fr);
+  /* 行高固定：六周等分容器高度；内容放不下时由格内 chips 区裁剪 + 「+N more」兜底 */
+  flex: 1 1 0; min-height: 64px; position: relative;
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
   border-bottom: 1px solid var(--dw-line);
 }
 .d-shell #todo-app .td-mweek:last-child { border-bottom: none; }
 .d-shell #todo-app .td-mcell {
   position: relative; min-width: 0; min-height: 0; overflow: hidden;
-  padding: calc(22px + var(--band, 0px)) 6px 6px;
+  /* 底部固定留出 more 行的位置，chips 区高度不随 more 显隐变化（否则容量测量会来回跳） */
+  padding: calc(22px + var(--band, 0px)) 6px 24px;
   display: flex; flex-direction: column; gap: 3px;
   border-right: 1px solid var(--dw-line);
+}
+/* chips 区可压缩、超出裁剪；「+N more」在其下方固定占位，永不被裁 */
+.d-shell #todo-app .td-mchips {
+  flex: 1 1 auto; min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column; gap: 3px;
 }
 .d-shell #todo-app .td-mcell:last-child { border-right: none; }
 .d-shell #todo-app .td-mcell.dim { opacity: .34; }
@@ -2074,7 +2168,7 @@
 .d-shell #todo-app .td-mbar.cont-right { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 /* 周内超出条带/超出 chip 的折叠提示（iOS 风格 +N more，点击展开当日浮层） */
 .d-shell #todo-app .td-mmore {
-  align-self: flex-start; margin-top: 1px; padding: 0 3px; height: 15px; line-height: 15px;
+  position: absolute; left: 6px; bottom: 4px; padding: 0 3px; height: 15px; line-height: 15px;
   border: none; border-radius: 3px; background: none; cursor: pointer;
   font-size: 8.5px; color: var(--dw-mute); font-family: inherit;
 }
@@ -2225,106 +2319,100 @@
 .d-shell #todo-app .td-dev.clip-bottom { border-bottom-style: dashed; border-bottom-color: var(--dw-mute); }
 
 /* ====== 11 任务编辑弹窗（原型 .task-dialog：940×638 / 296px 表单列） ====== */
-.d-shell #todo-app .modal-content {
-  width: 940px; height: 638px; max-width: 94vw; max-height: 90vh;
-  border: 1px solid var(--dw-line); border-radius: 16px;
-  background: var(--dw-panel);
-  box-shadow: var(--dw-shadow-panel);
-}
-.d-shell #todo-app .modal-header {
-  align-items: flex-start; gap: 10px;
+.modal-mask:has(.tdlg) .modal-header {
+  display: flex; align-items: flex-start; gap: 10px;
   padding: 18px 22px 15px;
   border-bottom: 1px solid var(--dw-line-soft);
 }
-.d-shell #todo-app .modal-header .dlg-title .t { font-size: 15px; font-weight: 650; line-height: 1.2; }
-.d-shell #todo-app .modal-header .dlg-title .sub { margin-top: 4px; font-size: 10px; line-height: 1.6; color: var(--dw-mute); }
-.d-shell #todo-app .modal-header .spacer { flex: 1; }
-.d-shell #todo-app .modal-header .pill { margin-top: 2px; }
-.d-shell #todo-app .modal-close {
+.modal-mask:has(.tdlg) .tdlg-title .t { font-size: 15px; font-weight: 650; line-height: 1.2; }
+.modal-mask:has(.tdlg) .tdlg-title .sub { margin-top: 4px; font-size: 10px; line-height: 1.6; color: var(--dw-mute); }
+.modal-mask:has(.tdlg) .modal-header .spacer { flex: 1; }
+.modal-mask:has(.tdlg) .modal-header .pill { margin-top: 2px; }
+.tdlg-close {
   width: 26px; height: 26px; flex: none; border-radius: 7px;
   font-size: 17px; line-height: 1; color: var(--dw-mute);
   border: 1px solid transparent; background: transparent;
 }
-.d-shell #todo-app .modal-close:hover { color: var(--dw-text); background: rgba(var(--dw-w), .06); }
-.d-shell #todo-app .modal-body { display: grid; grid-template-columns: 296px minmax(0, 1fr); }
-.d-shell #todo-app .modal-form-sidebar {
+.tdlg-close:hover { color: var(--dw-text); background: rgba(var(--dw-w), .06); }
+.tdlg-body { display: grid; grid-template-columns: 296px minmax(0, 1fr); }
+.tdlg-side {
   width: auto; background: transparent;
   padding: 16px 18px; border-right: 1px solid var(--dw-line-soft);
 }
-.d-shell #todo-app .form-field { margin-bottom: 11px; }
-.d-shell #todo-app .form-field label {
+.tdlg .form-field { margin-bottom: 11px; }
+.tdlg .form-field label {
   font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase;
   color: var(--dw-mute); margin-bottom: 6px;
 }
-.d-shell #todo-app .fld-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.d-shell #todo-app .form-field input:not(.el-input__inner):not([class*="el-"]),
-.d-shell #todo-app .form-field select {
+.tdlg .fld-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.tdlg .form-field input:not(.el-input__inner):not([class*="el-"]),
+.tdlg .form-field select {
   height: 28px; border-radius: 7px; font-size: 10.5px;
   border: 1px solid var(--dw-line); background: rgba(var(--dw-w), .035);
   color: var(--dw-text);
 }
-.d-shell #todo-app .form-field .el-input__wrapper {
+.tdlg .form-field .el-input__wrapper {
   min-height: 28px; padding: 0 6px; border-radius: 7px;
   background: rgba(var(--dw-w), .035);
   box-shadow: 0 0 0 1px var(--dw-line) inset;
 }
-.d-shell #todo-app .form-field .el-input__inner {
+.tdlg .form-field .el-input__inner {
   font-family: var(--dw-mono); font-size: 10.5px; color: var(--dw-text);
 }
-.d-shell #todo-app .segmented-btns { gap: 4px; }
-.d-shell #todo-app .seg-btn {
+.tdlg .segmented-btns { gap: 4px; }
+.tdlg .seg-btn {
   height: 22px; padding: 3px 0; border-radius: 6px;
   font-size: 9px; color: var(--dw-mute);
   border: 1px solid transparent; background: rgba(var(--dw-w), .04);
 }
-.d-shell #todo-app .seg-btn.active {
+.tdlg .seg-btn.active {
   color: var(--dw-text); border-color: rgba(124, 92, 255, .4);
   background: rgba(124, 92, 255, .24);
 }
-.d-shell #todo-app .seg-bar {
+.tdlg .seg-bar {
   height: 4px; margin-top: 7px; border-radius: 3px;
   background: rgba(var(--dw-w), .08);
 }
-.d-shell #todo-app .seg-bar-fill { background: var(--dw-grad); }
-.d-shell #todo-app .fld-hint { margin-top: 6px; font-size: 9.5px; line-height: 1.65; color: var(--dw-mute); }
-.d-shell #todo-app .task-files-link-btn { font-size: 10px; color: var(--dw-accent-text); }
-.d-shell #todo-app .task-file-chip {
+.tdlg .seg-bar-fill { background: var(--dw-grad); }
+.tdlg .fld-hint { margin-top: 6px; font-size: 9.5px; line-height: 1.65; color: var(--dw-mute); }
+.tdlg .task-files-link-btn { font-size: 10px; color: var(--dw-accent-text); }
+.tdlg .task-file-chip {
   border-radius: 7px; font-size: 9.5px;
   border-color: var(--dw-line); background: rgba(var(--dw-w), .04);
 }
-.d-shell #todo-app .task-files-empty { border-radius: 7px; font-size: 10px; }
-.d-shell #todo-app .md-area { padding: 0; }
-.d-shell #todo-app .md-editor-wrapper .md-toolbar {
+.tdlg .task-files-empty { border-radius: 7px; font-size: 10px; }
+.tdlg .md-area { padding: 0; }
+.tdlg .md-editor-wrapper .md-toolbar {
   margin: 0; padding: 9px 14px; flex-wrap: nowrap;
   border-bottom: 1px solid var(--dw-line-soft);
 }
-.d-shell #todo-app .md-editor-wrapper .md-toolbar button {
+.tdlg .md-editor-wrapper .md-toolbar button {
   width: 24px; height: 24px; border-radius: 6px;
   border-color: transparent; background: transparent;
   font-size: 10px; color: var(--dw-mute);
 }
-.d-shell #todo-app .md-editor-wrapper .md-toolbar button:hover {
+.tdlg .md-editor-wrapper .md-toolbar button:hover {
   color: var(--dw-text); background: rgba(var(--dw-w), .07); border-color: transparent;
 }
-.d-shell #todo-app .md-editor-wrapper .md-toolbar .md-view-toggle { width: auto; padding: 0 7px; }
-.d-shell #todo-app .md-editor-wrapper .md-split { gap: 0; }
-.d-shell #todo-app .md-editor-wrapper .md-editor textarea {
+.tdlg .md-editor-wrapper .md-toolbar .md-view-toggle { width: auto; padding: 0 7px; }
+.tdlg .md-editor-wrapper .md-split { gap: 0; }
+.tdlg .md-editor-wrapper .md-editor textarea {
   border: none; border-radius: 0; background: transparent;
   padding: 16px 20px; font-size: 11.5px; line-height: 1.95; color: var(--dw-dim);
 }
-.d-shell #todo-app .md-editor-wrapper .md-editor textarea:focus { outline: none; }
-.d-shell #todo-app .md-editor-wrapper .md-preview { border-left: 1px solid var(--dw-line-soft); }
-.d-shell #todo-app .md-editor-wrapper .md-preview .markdown-body {
+.tdlg .md-editor-wrapper .md-editor textarea:focus { outline: none; }
+.tdlg .md-editor-wrapper .md-preview { border-left: 1px solid var(--dw-line-soft); }
+.tdlg .md-editor-wrapper .md-preview .markdown-body {
   border: none; border-radius: 0; background: transparent; padding: 16px 20px;
 }
-.d-shell #todo-app .md-foot {
+.tdlg .md-foot {
   flex: none; display: flex; align-items: center; gap: 12px;
   padding: 8px 14px; font-size: 8.5px; color: var(--dw-mute);
   border-top: 1px solid var(--dw-line-soft);
 }
-.d-shell #todo-app .md-foot .spacer { flex: 1; }
-.d-shell #todo-app .modal-actions { padding: 12px 22px; border-top: 1px solid var(--dw-line-soft); }
-.d-shell #todo-app .postponed-info {
+.tdlg .md-foot .spacer { flex: 1; }
+.modal-mask:has(.tdlg) .modal-actions { padding: 12px 22px; border-top: 1px solid var(--dw-line-soft); }
+.tdlg .postponed-info {
   border-radius: 8px; font-size: 9.5px !important; color: var(--dw-warn);
   background: rgba(255, 176, 32, .09); border: 1px solid rgba(255, 176, 32, .24);
 }
@@ -2662,7 +2750,7 @@
 }
 .d-shell .form-input:focus { border-color: var(--dw-v); }
 .d-shell .form-input.mono { font-family: var(--dw-mono); font-size: 11px; }
-.d-shell .preset-btn { font-size: 10px; border-radius: 10px; border-color: var(--dw-line); }
+.d-shell .preset-btn { font-size: 10px; border-radius: 8px; border-color: var(--dw-line); }
 .d-shell .preset-btn.active, .d-shell .preset-btn:hover { color: var(--dw-accent-text); border-color: var(--dw-v); }
 .d-shell .form-hint { font-size: 10px; color: var(--dw-mute); }
 .d-shell .switch-label { font-size: 12px; }

@@ -70,6 +70,8 @@ type AuditLog struct {
 	TS         string `json:"ts,omitempty"`
 	OrgID      int64  `json:"orgId,omitempty"`
 	UserID     int64  `json:"userId,omitempty"`
+	// UserName 列表查询时 JOIN users 带出（前端表格展示用，user_id=0 时为空）
+	UserName   string `json:"userName,omitempty"`
 	Category   string `json:"category,omitempty"`
 	Action     string `json:"action"`
 	TargetType string `json:"targetType,omitempty"`
@@ -171,28 +173,29 @@ func (d *DB) ListAuditLogs(ctx context.Context, orgID, userID int64, includeOrg 
 	if limit <= 0 || limit > 5000 {
 		limit = 50
 	}
-	where := ` WHERE org_id = ?`
+	where := ` WHERE a.org_id = ?`
 	args := []any{orgID}
 	if !includeOrg {
-		where += ` AND user_id = ?`
+		where += ` AND a.user_id = ?`
 		args = append(args, userID)
 	}
 	if category != "" {
-		where += ` AND category = ?`
+		where += ` AND a.category = ?`
 		args = append(args, category)
 	}
 	if targetType != "" {
-		where += ` AND target_type = ?`
+		where += ` AND a.target_type = ?`
 		args = append(args, targetType)
 	}
 	if targetID != "" {
-		where += ` AND target_id = ?`
+		where += ` AND a.target_id = ?`
 		args = append(args, targetID)
 	}
 	args = append(args, limit)
 	rows, err := d.conn.QueryContext(ctx,
-		`SELECT id, ts, org_id, user_id, category, action, target_type, target_id, trigger, status, duration_ms, channels, ip, detail
-		 FROM audit_logs`+where+` ORDER BY id DESC LIMIT ?`, args...)
+		`SELECT a.id, a.ts, a.org_id, a.user_id, COALESCE(u.name,''), a.category, a.action,
+		        a.target_type, a.target_id, a.trigger, a.status, a.duration_ms, a.channels, a.ip, a.detail
+		 FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id`+where+` ORDER BY a.id DESC LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +203,7 @@ func (d *DB) ListAuditLogs(ctx context.Context, orgID, userID int64, includeOrg 
 	out := make([]AuditLog, 0)
 	for rows.Next() {
 		var a AuditLog
-		if err := rows.Scan(&a.ID, &a.TS, &a.OrgID, &a.UserID, &a.Category, &a.Action,
+		if err := rows.Scan(&a.ID, &a.TS, &a.OrgID, &a.UserID, &a.UserName, &a.Category, &a.Action,
 			&a.TargetType, &a.TargetID, &a.Trigger, &a.Status, &a.DurationMs, &a.Channels,
 			&a.IP, &a.Detail); err != nil {
 			return nil, err

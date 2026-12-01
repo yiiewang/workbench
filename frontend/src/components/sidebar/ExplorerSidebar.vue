@@ -175,5 +175,5 @@ const showFavorites = computed(() => dsMode.value === 'browser')
 .explorer-root { margin-top: 2px; }
 .exp-fav-label { padding-top: 18px; }
 .exp-fav-row { cursor: default; }
-.exp-fav-row .ftype { color: #ffb020; }
+.exp-fav-row .ftype { color: var(--dw-y); }
 </style>

@@ -348,7 +348,7 @@ const FILE_ICON = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 1
 .fp-count { margin-right: auto; font-size: 10.5px; color: var(--text-muted); }
 .fp-btn {
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 8px;
   background: var(--glass, #fff);
   color: var(--text);
   font-size: 12.5px;

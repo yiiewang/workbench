@@ -209,7 +209,7 @@ watch(() => props.text, () => { if (pendingLocate) locateTo(pendingLocate) })
 .code-lang { color: var(--text, #333); font-weight: 600; }
 .code-btn {
   padding: 2px 8px; cursor: pointer; font-size: 12px;
-  border: 1px solid var(--tab-border, #ddd); border-radius: 4px;
+  border: 1px solid var(--tab-border, #ddd); border-radius: 8px;
   background: var(--bg, #fff); color: var(--text, #333);
 }
 .code-btn:hover { background: var(--hover, #e8e8e8); }

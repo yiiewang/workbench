@@ -200,11 +200,11 @@ async function doLogin() {
 .login-bg i { position: absolute; display: block; border-radius: 50%; filter: blur(80px); }
 .login-bg i:nth-child(1) { width: 620px; height: 620px; top: -240px; left: -160px; background: #6d4dff; opacity: .22; }
 .login-bg i:nth-child(2) { width: 520px; height: 520px; bottom: -220px; right: 4%; background: #1fb6d8; opacity: .18; }
-.login-bg i:nth-child(3) { width: 460px; height: 460px; top: 30%; left: 46%; background: #ff4d9d; opacity: .1; }
+.login-bg i:nth-child(3) { width: 460px; height: 460px; top: 30%; left: 46%; background: var(--dw-p); opacity: .1; }
 
 .login-orb {
   position: absolute; right: 34%; top: 42%; width: 190px; height: 190px; border-radius: 50%;
-  background: radial-gradient(circle at 32% 28%, #fff, #a99bff 40%, #22d3ee 100%);
+  background: radial-gradient(circle at 32% 28%, #fff, #a99bff 40%, var(--dw-c) 100%);
   box-shadow: 0 0 70px rgba(124, 92, 255, .38); opacity: .9; filter: blur(.4px);
 }
 .login-orb::before, .login-orb::after {
@@ -245,7 +245,7 @@ async function doLogin() {
 .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dw-grad); box-shadow: 0 0 8px rgba(124, 92, 255, .9); }
 .login-copy h2 { font-size: 38px; line-height: 1.25; font-weight: 700; margin: 20px 0 14px; letter-spacing: .01em; }
 .login-copy h2 span {
-  background: linear-gradient(120deg, #7c5cff, #22d3ee 78%);
+  background: linear-gradient(120deg, var(--dw-v), var(--dw-c) 78%);
   -webkit-background-clip: text; background-clip: text; color: transparent;
 }
 .login-copy p { font-size: 13px; line-height: 1.75; color: var(--dw-dim); max-width: 420px; }
@@ -329,7 +329,7 @@ async function doLogin() {
 .login-submit {
   margin-top: 20px; height: 44px; border-radius: 12px; width: 100%;
   display: flex; align-items: center; justify-content: center; gap: 7px;
-  font-size: 13px; font-weight: 650; color: #fff; background: var(--dw-grad);
+  font-size: 13px; font-weight: 650; color: #fff; background: var(--dw-v);
   border: none; cursor: pointer;
   box-shadow: 0 12px 28px rgba(124, 92, 255, .38);
   transition: transform .15s, box-shadow .15s, opacity .15s;

@@ -60,7 +60,7 @@ function onToggleMode() {
 <style scoped>
 .json-container { display: flex; flex-direction: column; height: 100%; }
 .json-toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 16px; border-bottom: 1px solid var(--tab-border, #ddd); background: var(--header-bg, #f5f5f5); font-size: 12px; }
-.json-btn { padding: 3px 10px; cursor: pointer; border: 1px solid var(--tab-border, #ddd); border-radius: 4px; background: var(--bg, #fff); color: var(--text, #333); }
+.json-btn { padding: 3px 10px; cursor: pointer; border: 1px solid var(--tab-border, #ddd); border-radius: 8px; background: var(--bg, #fff); color: var(--text, #333); }
 .json-content { flex: 1; overflow: auto; }
 .json-viewer { padding: 8px 0; }
 .viewer-error { padding: 20px; color: #d00; }

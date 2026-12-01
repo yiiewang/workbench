@@ -9,6 +9,8 @@
 
 > **现行状态补充（AI 提示词任务按白名单自主调工具）**：正文 §4 记载的 `ai` = 单 `llm` 步 + `aiChatOnce` 单次生成，现仅在**未填 `allowWrite` 时**成立。填了之后该字段在 `ai` 类型下既是模型唯一可见的工具白名单，也是该步的静态预授权（填写即审批通过，写类工具不必再填一遍）；归一化时写进 `llm` 步的 `with.tools`，由非流式 Agent 循环消费：按白名单组装 `tools` payload → 解析 `tool_calls` → 复用 `execPipelineTool` 执行 → `role:"tool"` 结果回灌，最多 5 轮，上限轮不带 `tools` 强制出文本。留空则完全维持原单次生成。`pipeline` 内联 Definition 的 `llm` 步手写 `with.tools` 也走同一路径，但其余 target 的 `allowWrite` 仍是原来的步骤级预授权语义。创建时拒绝未知工具名、黑名单工具与 `api/<path>` 条目；执行时再按白名单拦截模型幻觉出的工具名；每次调用写 `scheduled job agent tool` 审计日志。`retry` 判定由「`allowWrite` 非空」改为「预授权与 llm 白名单里是否真含写类工具 / `api/<path>`」，只读白名单不再禁用 job 级重试。正文 §8 的授权表与 §4 的归一化表保留为当时的决策记录，现行功能说明见 `02` §9.3 / §10。
 
+> **现行状态补充（审计与站内信）**：调度器现有 4 个任务——`todo_due_scan`（`*/5`）、`todo_time_reminder`（每分钟）、`cron_triggers_runner`（每分钟，唯一触发器扫描器）、`audit_retention`（每天 04:30 清理 180 天前的审计）。后两者之外新增的是日级维护任务，不参与触发分发；「全仓只有一个每分钟扫描器」的结论仍然成立。审计 `audit_logs` 已扩到全平台写请求与 AI（`http.*` / `tool.*` / `ai.chat` / `ai.run.finish` / `ai.approval`），站内信 `inbox_messages` 为任务结果的默认投递渠道，设计与口径见 `08-aijob-notify-audit-design.md`。
+
 ## 1. 结论与范围
 
 两条结论：

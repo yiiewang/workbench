@@ -207,7 +207,8 @@
         bars.push({ ...t, startIdx, endIdx, leftOff: t.start < weekStartStr, rightOff: t.end > weekEndStr });
       }
       // 贪心分道
-      bars.sort((a, b) => a.startIdx - b.startIdx || b.endIdx - a.endIdx);
+      // 长任务优先：跨度降序，同跨度按开始位置
+      bars.sort((a, b) => (b.endIdx - b.startIdx) - (a.endIdx - a.startIdx) || a.startIdx - b.startIdx);
       const lanes = [];
       for (const b of bars) {
         let lane = lanes.find(l => l[l.length - 1].endIdx < b.startIdx);

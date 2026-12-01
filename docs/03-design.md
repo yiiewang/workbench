@@ -370,7 +370,7 @@ triggerJob（定时任务：读 jobs.target_json 里的内联 Definition，
 
 ### 5.10 SPA 路由与深链兜底
 
-前端用 `createWebHistory()`，深链由后端兜底：`handleStaticWithAuth` → `handleRouteRedirect`，`routes` 为 `__spa__` 时返回 embed 的 `index.html`，`__listdir__` 时列目录。**新增前端路由必须同步在 `config.yaml` 的 `routes` 注册**，否则刷新该 URL 得到 401。定时任务页 `/jobs` 不进 `PC_TO_MOBILE` 映射，窄视口走响应式 PC 布局；编排流程已并入该页，无独立 `/pipelines` 路由。
+前端用 `createWebHistory()`，深链由后端兜底：`handleStaticWithAuth` → `handleRouteRedirect`，`routes` 为 `__spa__` 时返回 embed 的 `index.html`，`__listdir__` 时列目录。**新增前端路由必须同步在 `config.yaml` 的 `routes` 注册**，否则刷新该 URL 得到 401。`/jobs`、`/audit` 仅桌面提供，在 `PC_TO_MOBILE` 中分别映射回 `/m`；编排流程已并入 `/jobs`，无独立 `/pipelines` 路由。
 
 ## 6. 数据模型
 
@@ -378,7 +378,7 @@ triggerJob（定时任务：读 jobs.target_json 里的内联 Definition，
 
 `internal/db/migrations/` 用 golang-migrate，`//go:embed migrations/*.sql` 内嵌，每版本一对 `.up.sql` / `.down.sql`。`db.migrate()` 用 `sqlite3.Config{NoTxWrap:true}`（PRAGMA 在事务内无效）；存量库无 `schema_migrations` 但有 `users` 时 `Force(baselineVersion)` 跳过 baseline。禁止手写 `BEGIN`/`COMMIT`；仅 baseline 允许 `IF NOT EXISTS`。
 
-**现行文件（squash 后）**：`000001_core` ~ `000006_jobs` 六组按域合并的 baseline（`baselineVersion = 6`），`000007_session_summary` 为 squash 后第一个增量迁移（长会话压缩：`ai_sessions.summary` / `summary_upto`）。下方表格是 squash **前**的历史版本链，仅作决策追溯，不代表当前文件清单。
+**现行文件（squash 后）**：`000001_core` ~ `000006_jobs` 六组按域合并的 baseline（`baselineVersion = 6`），其后为 6 个增量迁移：`000007_session_summary`（长会话压缩：`ai_sessions.summary` / `summary_upto`）、`000008_task_tags`（任务标签）、`000009_task_reminders`（精确提醒）、`000010_inbox_audit`（站内信 + 审计）、`000011_task_repeat`（重复规则）、`000012_audit_scope`（审计分类 / 网段）。下方表格是 squash **前**的历史版本链，仅作决策追溯，不代表当前文件清单。
 
 | 版本 | 主题 | 版本 | 主题 |
 |---|---|---|---|
@@ -412,7 +412,7 @@ triggerJob（定时任务：读 jobs.target_json 里的内联 Definition，
 | **编排运行** | `pipeline_runs` | `id TEXT PK`、org/user、`name`、`definition JSON`、`status`、`steps JSON`、`err_msg`、时间戳；同款 owner 索引；Definition 由任务 `target_json` 内联提供 |
 | **通用触发规则** | `schedule_triggers` | `id`、org/user、`target_type`（当前仅 `job`）、`target_id`、`cron_expr`、`enabled`、`last_run_at`/`last_status`、`lease_until`、时间戳；索引含 owner、enabled 与 `(target_type,target_id)` |
 | **站内信** | `inbox_messages` | `id`、org/user、`source`（`job_run`/`notify_user`/`system`）、`source_id`、`subject`、`body`(Markdown)、`link`、`read_at`、`created_at`；索引 `(user_id,id DESC)` 与 `(user_id,read_at)`；写入后按用户裁剪到最近 200 条 |
-| **审计** | `audit_logs` | 只追加：`ts`、org/user、`category`（auth/user/file/task/share/ai/job/system）、`action`（`job.run.*` / `tool.<name>` / `ai.approval` / `http.<m> <route>`）、`target_type`/`target_id`、`trigger`（http/ai/cron/manual）、`status`、`duration_ms`、`channels`、`ip`（脱敏网段）、`detail` JSON（≤4KB，不含请求体原文）；索引 `(target_type,target_id,id DESC)`、`(org_id,user_id,id DESC)`、`(org_id,category,id DESC)`；保留 180 天 |
+| **审计** | `audit_logs` | 只追加：`ts`、org/user、`category`（auth/user/file/task/share/ai/job/system）、`action`（`job.run.*` / `tool.<name>` / `ai.approval` / `http.<m> <route>`）、`target_type`/`target_id`、`trigger`（http/ai/cron/manual）、`status`、`duration_ms`、`channels`、`ip`（脱敏网段）、`detail` JSON（≤4KB，不含请求体原文）；索引 `(target_type,target_id,id DESC)`、`(org_id,user_id,id DESC)`、`(org_id,category,id DESC)`；列表查询 `LEFT JOIN users` 带出 `user_name`；保留 180 天 |
 | RAG | `file_index_state`、`file_chunks`、`rag_meta`、`file_chunk_fts`、`file_chunk_vec` | `file_chunks.chunk_index=-1` 为摘要卡；FTS5 `tokenize=trigram`，`rowid = file_chunks.id`；vec0 的 `owner = "orgID:userID"` 为分区键，**运行时由 `EnsureVecIndex` 创建，不在迁移脚本中** |
 | 框架 | `schema_migrations` | golang-migrate 维护 |
 

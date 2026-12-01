@@ -22,6 +22,8 @@
     flex-direction: column;
     flex: 1;
     min-height: 0;
+    /* 允许被压缩：否则看板/四象限的 min-content 会把页面顶出横向滚动 */
+    min-width: 0;
 }
 
 /* ---- Header Bar ---- */
@@ -103,8 +105,8 @@
     align-items: center;
     gap: 8px;
     padding: 8px 20px;
-    background: #e3f2fd;
-    color: #1976d2;
+    background: rgba(124, 92, 255, .08);
+    color: var(--dw-v);
     font-size: 12px;
     flex-shrink: 0;
 }
@@ -113,58 +115,24 @@
     border-radius: 10px;
     font-size: 10px;
     font-weight: 600;
-    background: rgba(25, 118, 210, .15);
+    background: rgba(124, 92, 255, .15);
 }
 #todo-app .readonly-banner .btn-return {
     margin-left: auto;
     padding: 3px 10px;
     font-size: 11px;
     background: transparent;
-    border: 1px solid #90caf9;
-    border-radius: 4px;
-    color: #1976d2;
+    border: 1px solid rgba(124, 92, 255, .35);
+    border-radius: 8px;
+    color: var(--dw-v);
     cursor: pointer;
 }
-#todo-app .readonly-banner .btn-return:hover { background: rgba(25,118,210,.1); }
+#todo-app .readonly-banner .btn-return:hover { background: rgba(124, 92, 255, .12); }
 
-/* ---- Buttons ---- */
-#todo-app .btn {
-    padding: 5px 12px;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    cursor: pointer;
-    font-size: 12px;
-    background: var(--bg);
-    color: var(--text);
-    transition: background .15s;
-}
-#todo-app .btn:hover { background: var(--hover); }
-#todo-app .btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-#todo-app .btn-primary:hover { background: #005a9e; }
-#todo-app .btn-danger { color: #d73a49; border-color: #d73a49; }
-#todo-app .btn-danger:hover { background: #ffebee; }
-#todo-app .btn-secondary { border-color: var(--border); }
-#todo-app .btn-sm {
-    padding: 3px 8px;
-    font-size: 11px;
-    border: 1px solid var(--border);
-    border-radius: 3px;
-    cursor: pointer;
-    background: var(--bg);
-    color: var(--text-dim);
-}
-#todo-app .btn-sm:hover { background: var(--hover); }
-#todo-app .btn-sm.active { background: var(--accent); color: #fff; border-color: var(--accent); }
-#todo-app .btn-ghost {
-    padding: 5px 12px;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    cursor: pointer;
-    font-size: 12px;
-    background: transparent;
-    color: var(--text-dim);
-}
-#todo-app .btn-ghost:hover { background: var(--hover); }
+/* ---- Buttons ----
+   .btn / .btn-primary / .btn-secondary / .btn-danger / .btn-ghost / .btn-sm 统一由
+   styles/desktop.css 的 .d-shell .btn* 提供（原 #todo-app 覆盖是 0,3,0，会把 Todo 页
+   按钮打回 4px 直角 + 纯色，与其它页的 10px 圆角 + 渐变不一致）。 */
 #todo-app .btn-icon {
     width: 24px; height: 24px;
     border: none;
@@ -177,7 +145,7 @@
     align-items: center;
     justify-content: center;
 }
-#todo-app .btn-icon:hover { background: var(--hover); color: #d73a49; }
+#todo-app .btn-icon:hover { background: var(--hover); color: var(--dw-err); }
 
 /* ---- Progress Stats Bar ---- */
 #todo-app .progress-section {
@@ -197,7 +165,7 @@
     border: 1px solid var(--border);
     color: var(--text-dim);
 }
-#todo-app .progress-badge.overdue { color: #d73a49; border-color: #ef9a9a; }
+#todo-app .progress-badge.overdue { color: var(--dw-err); border-color: #ef9a9a; }
 #todo-app .progress-badge.conflict { color: #f9a825; border-color: #ffe082; }
 #todo-app .progress-text {
     font-size: 12px;
@@ -324,7 +292,7 @@
 #todo-app .task-item.status-todo     { border-left-color: #1976d2; }
 #todo-app .task-item.status-progress { border-left-color: #43a047; }
 #todo-app .task-item.status-done     { border-left-color: #bdbdbd; }
-#todo-app .task-item.is-overdue      { border-left-color: #d73a49; }
+#todo-app .task-item.is-overdue      { border-left-color: var(--dw-err); }
 
 /* 拖拽态 */
 #todo-app .task-item.is-dragging { opacity: .4; }
@@ -399,14 +367,14 @@
 /* 截止日期 + 逾期徽标 */
 #todo-app .due-wrap { display: inline-flex; align-items: center; gap: 3px; }
 #todo-app .due-icon { opacity: .55; }
-#todo-app .task-item.is-overdue .due-icon { color: #d73a49; opacity: .9; }
-#todo-app .task-item.is-overdue .text-overdue { color: #d73a49; font-weight: 500; }
+#todo-app .task-item.is-overdue .due-icon { color: var(--dw-err); opacity: .9; }
+#todo-app .task-item.is-overdue .text-overdue { color: var(--dw-err); font-weight: 500; }
 #todo-app .overdue-badge {
     display: inline-flex; align-items: center;
     font-size: 10px; font-weight: 500;
     padding: 0 4px; line-height: 14px;
-    color: #d73a49; background: transparent;
-    border: 1px solid #d73a49;
+    color: var(--dw-err); background: transparent;
+    border: 1px solid var(--dw-err);
     border-radius: 3px;
     margin-left: 2px;
 }
@@ -573,7 +541,7 @@
 #todo-app .gantt-bar.todo { border-left: 3px solid #1976d2; }
 #todo-app .gantt-bar.progress { border-left: 3px solid #43a047; }
 #todo-app .gantt-bar.done { border-left: 3px solid #bdbdbd; opacity: .7; }
-#todo-app .gantt-bar.overdue { border-left-color: #d73a49; }
+#todo-app .gantt-bar.overdue { border-left-color: var(--dw-err); }
 #todo-app .gantt-bar .bar-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
 #todo-app .gantt-bar .bar-status { flex-shrink: 0; font-size: 9px; padding: 1px 5px; border-radius: 3px; background: var(--code-bg); color: var(--text-dim); }
 #todo-app .gantt-empty { grid-column: 1/-1; padding: 30px; text-align: center; color: var(--text-muted); font-size: 12px; }
@@ -588,40 +556,24 @@
 #todo-app .guide-box { background: #fff8e1; border-radius: 4px; padding: 8px; margin-bottom: 6px; font-size: 12px; }
 #todo-app .guide-box.green { background: #e8f5e9; }
 
-/* ---- Modal ---- */
-#todo-app .modal-mask {
-    position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-    background: rgba(0,0,0,.5);
-    z-index: var(--z-modal);
-    display: flex; align-items: center; justify-content: center;
+/* ---- 任务弹窗 ----
+   外壳由 components/ui/ModalShell.vue 提供（遮罩 / ESC / header / actions 统一），
+   这里只负责弹窗内容：壳内铺满 + 左表单栏 + 右 Markdown 编辑区。 */
+.modal-mask:has(.tdlg) .modal-shell { height: 88vh; max-height: 88vh; }
+.modal-mask:has(.tdlg) .modal-shell .modal-shell-body { padding: 0; overflow: hidden; display: flex; }
+.tdlg-title .t { font-size: 15px; font-weight: 650; color: var(--text); }
+.tdlg-title .sub { margin-top: 3px; font-size: 10.5px; color: var(--text-dim); }
+.tdlg-close {
+    border: none; background: none; padding: 0 4px; line-height: 1;
+    font-size: 20px; color: var(--text-dim); cursor: pointer;
 }
-#todo-app .modal-content {
-    background: var(--bg);
-    border-radius: 8px;
-    box-shadow: 0 8px 32px rgba(0,0,0,.2);
-    max-width: 1300px; width: 95%; height: 88vh; max-height: 88vh;
-    overflow: hidden;
-    display: flex; flex-direction: column;
-}
-#todo-app .modal-header {
-    display: flex; justify-content: space-between; align-items: center;
-    padding: 14px 24px;
-    border-bottom: 1px solid var(--border);
-    flex-shrink: 0;
-}
-#todo-app .modal-header h3 { font-size: 15px; margin: 0; color: var(--text); }
-#todo-app .modal-close {
-    background: none; border: none; font-size: 20px; cursor: pointer;
-    color: var(--text-dim); padding: 0 4px; line-height: 1;
-}
-#todo-app .modal-close:hover { color: var(--text); }
-#todo-app .modal-body {
+.tdlg-close:hover { color: var(--text); }
+
+.tdlg-body {
     display: flex; flex: 1; min-height: 0; overflow: hidden;
-    /* 重置 style.css:767 的 .modal-body { padding: 20px 24px }，
-       避免 todo 弹窗继承 IndexApp 全局 modal 样式 */
     padding: 0;
 }
-#todo-app .modal-form-sidebar {
+.tdlg-side {
     width: 280px; flex-shrink: 0;
     padding: 16px 18px;
     border-right: 1px solid var(--border);
@@ -629,61 +581,61 @@
     /* 背景与其他栏一致（白色），仅靠 border-right 视觉分栏 */
     background: var(--bg, #fff);
 }
-#todo-app .form-field { margin-bottom: 14px; }
-#todo-app .form-field label { display: block; font-size: 11px; color: var(--text-dim); font-weight: 600; margin-bottom: 5px; text-transform: uppercase; letter-spacing: .5px; }
+.tdlg .form-field { margin-bottom: 14px; }
+.tdlg .form-field label { display: block; font-size: 11px; color: var(--text-dim); font-weight: 600; margin-bottom: 5px; text-transform: uppercase; letter-spacing: .5px; }
 
 /* ---- 精确提醒时刻（开始/截止 HH:mm，可选）---- */
-#todo-app .task-time-row { display: flex; align-items: center; gap: 8px; }
-#todo-app .task-time-sep { font-size: 12px; color: var(--text-dim); }
+.tdlg .task-time-row { display: flex; align-items: center; gap: 8px; }
+.tdlg .task-time-sep { font-size: 12px; color: var(--text-dim); }
 
 /* ---- 关联文件（todo ↔ file 联动）：label 行 + chips / 空态占位 ---- */
-#todo-app .task-files-label-row {
+.tdlg .task-files-label-row {
     display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;
 }
-#todo-app .task-files-label-row label { margin-bottom: 0; }
-#todo-app .task-files-link-btn {
+.tdlg .task-files-label-row label { margin-bottom: 0; }
+.tdlg .task-files-link-btn {
     border: none; background: none; color: var(--accent); font-size: 11px;
     cursor: pointer; padding: 0; font-weight: 500;
 }
-#todo-app .task-files-link-btn:hover { text-decoration: underline; }
+.tdlg .task-files-link-btn:hover { text-decoration: underline; }
 
 /* 无关联：虚线占位区（点击打开文件选择器） */
-#todo-app .task-files-empty {
+.tdlg .task-files-empty {
     display: block; width: 100%; box-sizing: border-box;
     border: 1px dashed var(--border); border-radius: 6px; background: transparent;
     color: var(--text-muted); font-size: 12px; text-align: center;
     padding: 10px 8px; cursor: pointer; transition: all .15s;
 }
-#todo-app .task-files-empty:hover { border-color: var(--accent); color: var(--accent); }
+.tdlg .task-files-empty:hover { border-color: var(--accent); color: var(--accent); }
 
 /* chips：文件图标 + 文件名 + 移除 */
-#todo-app .task-files-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-#todo-app .task-file-chip {
+.tdlg .task-files-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tdlg .task-file-chip {
     display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
     border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
     color: var(--text); font-size: 12px; padding: 3px 4px 3px 8px;
     transition: border-color .15s;
 }
-#todo-app .task-file-chip:hover { border-color: var(--accent); }
-#todo-app .task-file-chip .chip-icon {
+.tdlg .task-file-chip:hover { border-color: var(--accent); }
+.tdlg .task-file-chip .chip-icon {
     width: 12px; height: 12px; flex-shrink: 0; color: var(--text-dim);
 }
-#todo-app .task-file-chip .chip-name {
+.tdlg .task-file-chip .chip-name {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     cursor: pointer; max-width: 140px;
 }
-#todo-app .task-file-chip .chip-name:hover { color: var(--accent); }
-#todo-app .task-file-chip .chip-remove {
+.tdlg .task-file-chip .chip-name:hover { color: var(--accent); }
+.tdlg .task-file-chip .chip-remove {
     display: inline-flex; align-items: center; justify-content: center;
     width: 16px; height: 16px; flex-shrink: 0;
     border: none; border-radius: 50%; background: none;
     color: var(--text-dim); font-size: 13px; line-height: 1; cursor: pointer;
 }
-#todo-app .task-file-chip .chip-remove:hover { background: #fde8ea; color: #cf222e; }
+.tdlg .task-file-chip .chip-remove:hover { background: rgba(255, 77, 157, .12); color: var(--dw-err); }
 /* 原生 input/select 样式（用 :not 排除 Element Plus 组件内部的 input，
    避免 .form-field input 规则污染 el-date-picker / el-input / el-select 的内部布局） */
-#todo-app .form-field input:not(.el-input__inner):not(.el-range-input):not([class*="el-"]),
-#todo-app .form-field select {
+.tdlg .form-field input:not(.el-input__inner):not(.el-range-input):not([class*="el-"]),
+.tdlg .form-field select {
     width: 100%; height: 30px; padding: 0 8px;
     border: 1px solid var(--border);
     border-radius: 4px;
@@ -694,69 +646,62 @@
     color: var(--text);
 }
 
-#todo-app .form-field input:focus,
-#todo-app .form-field select:focus { border-color: var(--accent); }
-#todo-app .form-field input[type="text"]:disabled { background: var(--code-bg); color: var(--text-dim); }
+.tdlg .form-field input:focus,
+.tdlg .form-field select:focus { border-color: var(--accent); }
+.tdlg .form-field input[type="text"]:disabled { background: var(--code-bg); color: var(--text-dim); }
 /* 进度分段控件：5 档胶囊按钮 + 可视化 bar + 状态文字（替代 el-slider，解决 thumb 0% 溢出与基线不对齐） */
-#todo-app .progress-segmented { display: flex; flex-direction: column; gap: 8px; }
-#todo-app .segmented-btns {
+.tdlg .progress-segmented { display: flex; flex-direction: column; gap: 8px; }
+.tdlg .segmented-btns {
     display: grid;
     grid-template-columns: repeat(5, 1fr);
     gap: 4px;
 }
-#todo-app .seg-btn {
+.tdlg .seg-btn {
     padding: 6px 0;
     border: 1px solid var(--border);
     background: var(--bg);
     color: var(--text-dim);
-    border-radius: 4px;
+    border-radius: 8px;
     font-size: 12px;
     cursor: pointer;
     transition: all .15s;
 }
-#todo-app .seg-btn:hover { border-color: var(--accent); color: var(--accent); }
-#todo-app .seg-btn.active {
+.tdlg .seg-btn:hover { border-color: var(--accent); color: var(--accent); }
+.tdlg .seg-btn.active {
     background: var(--accent);
     color: #fff;
     border-color: var(--accent);
 }
-#todo-app .seg-bar {
+.tdlg .seg-bar {
     height: 6px;
     background: var(--border);
     border-radius: 3px;
     overflow: hidden;
 }
-#todo-app .seg-bar-fill {
+.tdlg .seg-bar-fill {
     height: 100%;
     background: var(--accent);
     border-radius: 3px;
     transition: width .25s ease;
 }
-#todo-app .seg-status {
+.tdlg .seg-status {
     display: flex;
     justify-content: space-between;
     align-items: center;
     font-size: 11px;
     color: var(--text-dim);
 }
-#todo-app .seg-status .seg-pct { font-weight: 600; color: var(--text); }
-#todo-app .form-field .el-date-editor { width: 100% !important; }
+.tdlg .seg-status .seg-pct { font-weight: 600; color: var(--text); }
+.tdlg .form-field .el-date-editor { width: 100% !important; }
 /* daterange 内部两列等宽会挤压 range-separator 和日期输入框，
    给两个 input 显式 min-width: 0 + 适当宽度，强制 range-separator 占固定空间 */
-#todo-app .el-date-editor .el-range-input { min-width: 0; flex: 1 1 0; }
-#todo-app .el-date-editor .el-range-separator { flex: 0 0 24px; padding: 0 4px; }
+.tdlg .el-date-editor .el-range-input { min-width: 0; flex: 1 1 0; }
+.tdlg .el-date-editor .el-range-separator { flex: 0 0 24px; padding: 0 4px; }
 
-#todo-app .md-area {
+.tdlg .md-area {
     flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0;
     padding: 10px 18px; overflow: hidden;
 }
-#todo-app .modal-actions {
-    display: flex; gap: 8px; justify-content: flex-end;
-    padding: 10px 24px;
-    border-top: 1px solid var(--border);
-    flex-shrink: 0;
-}
-
 /* ---- Todo Sidebar（左侧任务列表栏，风格与文件树侧栏统一） ---- */
 .todo-sidebar {
   padding: 0 0 12px;
@@ -787,22 +732,22 @@
 .todo-sidebar .task-due { font-size: 10px; color: var(--text-dim); flex-shrink: 0; }
 
 /* ---- Markdown Editor (toolbar / split) ---- */
-#todo-app .md-editor-wrapper { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-#todo-app .md-editor-wrapper .md-toolbar { display: flex; gap: 2px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border); flex-shrink: 0; flex-wrap: wrap; }
-#todo-app .md-editor-wrapper .md-toolbar button {
+.tdlg .md-editor-wrapper { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.tdlg .md-editor-wrapper .md-toolbar { display: flex; gap: 2px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border); flex-shrink: 0; flex-wrap: wrap; }
+.tdlg .md-editor-wrapper .md-toolbar button {
     width: 28px; height: 26px;
     display: inline-flex; align-items: center; justify-content: center;
     border: 1px solid transparent; border-radius: 4px;
     background: transparent; cursor: pointer;
     font-size: 12px; color: var(--text-dim);
 }
-#todo-app .md-editor-wrapper .md-toolbar button svg { width: 13px; height: 13px; }
-#todo-app .md-editor-wrapper .md-toolbar button:hover { background: var(--hover); border-color: var(--border); }
-#todo-app .md-editor-wrapper .md-toolbar .md-view-toggle { margin-left: auto; width: auto; padding: 0 10px; color: var(--text); border-color: var(--border); }
-#todo-app .md-editor-wrapper .md-split { display: flex; flex: 1; min-height: 0; gap: 10px; }
-#todo-app .md-editor-wrapper .md-editor,
-#todo-app .md-editor-wrapper .md-preview { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
-#todo-app .md-editor-wrapper .md-editor textarea {
+.tdlg .md-editor-wrapper .md-toolbar button svg { width: 13px; height: 13px; }
+.tdlg .md-editor-wrapper .md-toolbar button:hover { background: var(--hover); border-color: var(--border); }
+.tdlg .md-editor-wrapper .md-toolbar .md-view-toggle { margin-left: auto; width: auto; padding: 0 10px; color: var(--text); border-color: var(--border); }
+.tdlg .md-editor-wrapper .md-split { display: flex; flex: 1; min-height: 0; gap: 10px; }
+.tdlg .md-editor-wrapper .md-editor,
+.tdlg .md-editor-wrapper .md-preview { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+.tdlg .md-editor-wrapper .md-editor textarea {
     flex: 1; min-height: 0; resize: none;
     border: 1px solid var(--border); border-radius: 4px;
     padding: 12px 16px;
@@ -812,9 +757,9 @@
     background: var(--bg);
     color: var(--text);
 }
-#todo-app .md-editor-wrapper .md-editor textarea:focus { border-color: var(--accent); outline: none; }
+.tdlg .md-editor-wrapper .md-editor textarea:focus { border-color: var(--accent); outline: none; }
 /* 预览区：统一使用 MarkdownPreview 组件（.markdown-body），这里只管容器尺寸与滚动 */
-#todo-app .md-editor-wrapper .md-preview .markdown-body {
+.tdlg .md-editor-wrapper .md-preview .markdown-body {
     flex: 1; min-height: 0;
     border: 1px solid var(--border); border-radius: 4px;
     background: var(--code-bg);
@@ -823,7 +768,7 @@
 }
 /* 预览框自身就是滚动容器，表格不再限高（覆盖 style.css 的 max-height: 70vh，
    表头 sticky 改为相对预览框生效） */
-#todo-app .md-editor-wrapper .md-preview .markdown-body-compact .md-table-scroll { max-height: none; }
+.tdlg .md-editor-wrapper .md-preview .markdown-body-compact .md-table-scroll { max-height: none; }
 
 /* ---- Conflict Resolution ---- */
 #todo-app .conflict-option {
@@ -865,21 +810,21 @@
 #todo-app .summary-table td { padding: 2px 6px; }
 #todo-app .summary-count { font-weight: 700; font-size: 14px; }
 
-#todo-app .postponed-info { margin-top: 10px; padding: 8px 10px; border-radius: 4px; font-size: 11px; background: #fff3e0; color: #e65100; }
+.tdlg .postponed-info { margin-top: 10px; padding: 8px 10px; border-radius: 4px; font-size: 11px; background: #fff3e0; color: #e65100; }
 #todo-app .empty-state { text-align: center; padding: 24px 15px; color: var(--text-muted); font-size: 12px; }
 #todo-app .empty-list { text-align: center; padding: 30px 20px; color: var(--text-muted); font-size: 12px; }
 
 /* ---- Responsive ---- */
 @media (max-width: 900px) {
-    #todo-app .modal-content { width: 99%; height: 95vh; max-height: 95vh; border-radius: 8px; }
-    #todo-app .modal-body { flex-direction: column; }
-    #todo-app .modal-form-sidebar { width: 100%; max-height: 38vh; border-right: none; border-bottom: 1px solid var(--border); padding: 12px 14px; display: flex; flex-wrap: wrap; gap: 0 12px; align-content: flex-start; }
-    #todo-app .modal-form-sidebar .form-field { width: calc(50% - 6px); margin-bottom: 8px; }
-    #todo-app .modal-form-sidebar .form-field:last-child { width: 100%; }
-    #todo-app .md-area { flex: 1; min-height: 0; padding: 8px 12px; }
-    #todo-app .md-editor-wrapper .md-split { flex-direction: column; }
-    #todo-app .md-editor-wrapper .md-editor,
-    #todo-app .md-editor-wrapper .md-preview { min-height: 120px; }
+    .modal-mask:has(.tdlg) .modal-shell { height: 95vh; max-height: 95vh; }
+    .tdlg-body { flex-direction: column; }
+    .tdlg-side { width: 100%; max-height: 38vh; border-right: none; border-bottom: 1px solid var(--border); padding: 12px 14px; display: flex; flex-wrap: wrap; gap: 0 12px; align-content: flex-start; }
+    .tdlg-side .form-field { width: calc(50% - 6px); margin-bottom: 8px; }
+    .tdlg-side .form-field:last-child { width: 100%; }
+    .tdlg .md-area { flex: 1; min-height: 0; padding: 8px 12px; }
+    .tdlg .md-editor-wrapper .md-split { flex-direction: column; }
+    .tdlg .md-editor-wrapper .md-editor,
+    .tdlg .md-editor-wrapper .md-preview { min-height: 120px; }
 }
 @media (max-width: 900px) {
     #todo-app .header { padding: 10px 14px; gap: 8px; }
@@ -899,10 +844,10 @@
     #todo-app .header-actions .btn,
     #todo-app .action-buttons .btn { text-align: center; justify-content: center; padding: 6px 10px; font-size: 12px; }
     #todo-app .action-buttons { justify-content: center; }
-    #todo-app .modal-content { width: 100%; height: 100vh; max-height: 100vh; border-radius: 0; }
-    #todo-app .modal-form-sidebar { max-height: 32vh; padding: 8px 10px; }
-    #todo-app .modal-form-sidebar .form-field { width: 100%; }
-    #todo-app .md-area { padding: 6px 8px; }
+    .modal-mask:has(.tdlg) .modal-shell { height: 100vh; max-height: 100vh; border-radius: 0; }
+    .tdlg-side { max-height: 32vh; padding: 8px 10px; }
+    .tdlg-side .form-field { width: 100%; }
+    .tdlg .md-area { padding: 6px 8px; }
     #todo-app .board { grid-template-columns: 1fr; gap: 8px; }
     #todo-app .column { max-height: 400px; }
     #todo-app .tab-btn { padding: 6px 12px; font-size: 12px; }

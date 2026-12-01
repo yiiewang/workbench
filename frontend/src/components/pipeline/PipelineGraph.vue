@@ -325,7 +325,7 @@ watch([() => props.definition, () => props.steps], () => {
 .pg-item.pending { opacity: .72; border-style: dashed; }
 .pg-item.skipped { opacity: .45; }
 .pg-item.running { border-color: var(--accent); }
-.pg-item.failed { border-color: #cf222e; }
+.pg-item.failed { border-color: var(--dw-err); }
 .pg-item-bar {
   position: absolute; left: 0; top: 10px; bottom: 10px; width: 4px;
   border-radius: 0 4px 4px 0; background: var(--accent);
@@ -333,7 +333,7 @@ watch([() => props.definition, () => props.steps], () => {
 .pg-item.tool .pg-item-bar { background: #3b82f6; }
 .pg-item.api .pg-item-bar { background: #8b5cf6; }
 .pg-item.llm .pg-item-bar { background: #10a37f; }
-.pg-item.failed .pg-item-bar { background: #cf222e; }
+.pg-item.failed .pg-item-bar { background: var(--dw-err); }
 .pg-item-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .pg-item-top .pg-id { min-width: 0; }
 .pg-item-uses {
@@ -386,13 +386,13 @@ watch([() => props.definition, () => props.steps], () => {
   animation: pg-ping 1.6s ease-out infinite;
 }
 .pg-node.running .pg-bar { animation: pg-bar-pulse 1.1s ease-in-out infinite; }
-.pg-node.failed { border-color: #cf222e; }
+.pg-node.failed { border-color: var(--dw-err); }
 .pg-bar { position: absolute; left: 0; top: 10px; bottom: 10px; width: 4px; border-radius: 0 4px 4px 0; background: var(--accent); }
 .pg-node.tool .pg-bar { background: #3b82f6; }
 .pg-node.api .pg-bar { background: #8b5cf6; }
 .pg-node.llm .pg-bar { background: #10a37f; }
 /* 失败压过种类色：写在种类色之后，同权重才能生效 */
-.pg-node.failed .pg-bar { background: #cf222e; }
+.pg-node.failed .pg-bar { background: var(--dw-err); }
 .pg-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .pg-id { font-size: 13px; font-weight: 650; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pg-badge {
@@ -400,8 +400,8 @@ watch([() => props.definition, () => props.steps], () => {
   box-sizing: border-box;
   display: flex; align-items: center; justify-content: center; font-size: 11px; color: #fff;
 }
-.pg-badge.ok { background: #2e7d32; }
-.pg-badge.failed { background: #cf222e; }
+.pg-badge.ok { background: var(--dw-ok); }
+.pg-badge.failed { background: var(--dw-err); }
 .pg-badge.skipped { background: #9e9e9e; }
 /* 运行中：空圈 + 顶部缺口旋转，比静态省略号更能表示"正在跑" */
 .pg-badge.running {

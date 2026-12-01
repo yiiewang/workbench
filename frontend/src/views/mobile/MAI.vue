@@ -326,7 +326,7 @@ onMounted(() => {
   border-radius: 4px;
   display: flex;
 }
-.mai-session-del:hover { background: #fde8ea; color: #cf222e; }
+.mai-session-del:hover { background: rgba(255, 77, 157, .12); color: var(--dw-err); }
 .mai-session-del svg { width: 13px; height: 13px; }
 
 /* 消息列表容器（消息本身用全局 ai-chat.css 类） */
@@ -454,7 +454,7 @@ onMounted(() => {
   line-height: 1;
   cursor: pointer;
 }
-.mai-ctx-remove:hover { background: #fde8ea; color: #cf222e; }
+.mai-ctx-remove:hover { background: rgba(255, 77, 157, .12); color: var(--dw-err); }
 .mai-input-row { display: flex; align-items: center; gap: 8px; }
 .mai-input-row textarea {
   flex: 1;

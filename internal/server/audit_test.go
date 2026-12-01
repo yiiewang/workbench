@@ -30,6 +30,7 @@ func TestHTTPSAuditMiddleware(t *testing.T) {
 				Trigger  string `json:"trigger"`
 				Status   string `json:"status"`
 				IP       string `json:"ip"`
+				UserName string `json:"userName"`
 				Detail   string `json:"detail"`
 			} `json:"logs"`
 		} `json:"data"`
@@ -48,6 +49,9 @@ func TestHTTPSAuditMiddleware(t *testing.T) {
 		hit = true
 		if l.Category != "user" || l.Trigger != "http" {
 			t.Fatalf("category/trigger mismatch: %+v", l)
+		}
+		if l.UserName != "dave" {
+			t.Fatalf("userName = %q, want dave（列表应带出用户名而不是只有 id）", l.UserName)
 		}
 		if !strings.HasPrefix(l.Action, "http.post ") {
 			t.Fatalf("action should be http.post …, got %q", l.Action)

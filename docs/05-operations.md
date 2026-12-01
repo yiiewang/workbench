@@ -190,8 +190,24 @@ HTTP 与 Agent 共用同一套「RAG 可用性检查 → org:user 防重 → 后
 | stdout `slog` JSON | 结构化运行日志，级别由 `logging.level` 控制（`debug`/`info`/`warn`/`error`） |
 | `logging.dir/preview.log` | 每请求访问日志（时间/IP/UA/path/status）；SSE 与媒体路径跳过 `ctx.Record()` 以保持流式 |
 | `rag: reindex progress` | 全量重建每 20 个文件输出一次进度 |
-| 审计日志 | 文件写操作记录 user/org/path |
+| 审计日志 | `audit_logs` 表：全平台写请求（`http.*`）+ AI（`ai.chat` / `ai.run.finish` / `tool.*` / `ai.approval`）+ 定时执行（`job.run.*` / `notify.*`）；`/audit` 只读查询与 CSV 导出。保留 180 天（启动清理一次 + 每天 04:30 `audit_retention`），不存请求体原文，IP 只存网段 |
 | 告警示例 | 「首个注册者将成为超管」、MCP 服务不可达、cron/时区非法、RAG 建表失败降级、索引钩子失败、`cron trigger done/failed`（未知 `target_type`、非法 cron 与目标不存在会写 `error: ...` 状态） |
+
+**审计留存与查询**：审计表按 180 天保留（`auditRetentionDays`，`internal/server/audit.go`）；启动时清理一次，调度开启后每天 04:30 由 `audit_retention` 任务再清一次。需要长期留存时在 `/audit` 导出 CSV 归档，不要依赖改大窗口。常用排查：
+
+```sql
+-- 某个任务的执行审计
+SELECT ts, action, trigger, status, duration_ms, channels FROM audit_logs
+ WHERE target_type = 'job' AND target_id = '9' ORDER BY id DESC LIMIT 50;
+-- 最近失败的工具调用
+SELECT ts, action, status, detail FROM audit_logs
+ WHERE category = 'ai' AND status = 'error' ORDER BY id DESC LIMIT 20;
+-- 按人看写操作
+SELECT ts, category, action, status FROM audit_logs
+ WHERE user_id = 2 AND trigger = 'http' ORDER BY id DESC LIMIT 50;
+```
+
+手工清理（无外键，删除安全）：`DELETE FROM audit_logs WHERE ts < '2026-01-01';`
 
 ## 9. 常见运维问题
 

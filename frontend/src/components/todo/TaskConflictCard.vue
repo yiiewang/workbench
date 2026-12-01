@@ -147,7 +147,7 @@ function submit() {
 .tcc-same { font-size: 12px; color: var(--text-muted); }
 .tcc-btn {
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--bg);
   color: var(--text);
   font-size: 13px;

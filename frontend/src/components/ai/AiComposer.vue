@@ -162,7 +162,7 @@ function onInput(e: Event) {
   line-height: 1;
   cursor: pointer;
 }
-.ai-ctx-remove:hover { background: #fde8ea; color: #cf222e; }
+.ai-ctx-remove:hover { background: rgba(255, 77, 157, .12); color: var(--dw-err); }
 
 /* 工具行提示 */
 .ai-input-hint {

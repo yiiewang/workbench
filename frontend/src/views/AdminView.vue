@@ -6,6 +6,7 @@ import { showToast, errMsg } from '../lib/common'
 import * as adminApi from '../api/admin'
 import type { UserOrgFeature } from '../api/admin'
 import PageTopbar from '../components/shell/PageTopbar.vue'
+import ModalShell from '../components/ui/ModalShell.vue'
 import {
   roles,
   users,
@@ -33,19 +34,19 @@ const featureLabels: Record<string, string> = {
 // 功能行图标（同原型 16 ufeatures）：彩色圆角块 + 白描线图标
 const featureIcons: Record<string, { bg: string; color: string; svg: string }> = {
   file: {
-    bg: 'rgba(34,211,238,.16)', color: '#22d3ee',
+    bg: 'rgba(34,211,238,.16)', color: 'var(--dw-c)',
     svg: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
   },
   share: {
-    bg: 'rgba(255,77,157,.14)', color: '#ff4d9d',
+    bg: 'rgba(255,77,157,.14)', color: 'var(--dw-p)',
     svg: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/>',
   },
   todo: {
-    bg: 'rgba(124,92,255,.16)', color: '#7c5cff',
+    bg: 'rgba(124,92,255,.16)', color: 'var(--dw-v)',
     svg: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
   },
   admin: {
-    bg: 'rgba(255,176,32,.14)', color: '#ffb020',
+    bg: 'rgba(255,176,32,.14)', color: 'var(--dw-y)',
     svg: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   },
 }
@@ -117,9 +118,9 @@ const doneRate = computed(() => {
 // ============ 右栏三卡（对齐原型 16，desktop-ui.html:3463-3483） ============
 // 最近活动：无后端活动流数据源，写死四条假数据（同原型文案），占位待接入
 const recentActivities = [
-  { color: '#34d399', text: '完成「分享密码访问链路自测」', time: '今天 11:20' },
-  { color: '#22d3ee', text: '创建分享链接 /internal/pipeline', time: '今天 09:42' },
-  { color: '#7c5cff', text: '更新任务「定时任务失败重试策略梳理」', time: '昨天 18:40' },
+  { color: 'var(--dw-ok)', text: '完成「分享密码访问链路自测」', time: '今天 11:20' },
+  { color: 'var(--dw-c)', text: '创建分享链接 /internal/pipeline', time: '今天 09:42' },
+  { color: 'var(--dw-v)', text: '更新任务「定时任务失败重试策略梳理」', time: '昨天 18:40' },
   { color: 'rgba(255,255,255,.3)', text: '登录设备：Chrome · 上海', time: '2 小时前' },
 ]
 
@@ -386,10 +387,7 @@ async function onDelete() {
     </div>
 
     <!-- 新建用户弹窗 -->
-    <div v-if="createVisible" class="modal-mask" @click.self="closeCreate()">
-      <div class="modal-content admin-modal">
-        <div class="modal-header">New User</div>
-        <div class="modal-body">
+    <ModalShell v-if="createVisible" title="New User" width="400px" @close="closeCreate()">
           <div class="form-row">
             <label class="form-label">Org</label>
             <input v-model="createForm.org" class="form-input" :readonly="!isAdmin" placeholder="org name" />
@@ -416,19 +414,14 @@ async function onDelete() {
             <label class="form-label">Email</label>
             <input v-model="createForm.email" class="form-input" placeholder="optional，接收任务提醒" />
           </div>
-        </div>
-        <div class="modal-actions">
-          <button class="btn" @click="closeCreate()">Cancel</button>
-          <button class="btn btn-primary" :disabled="saving" @click="submitCreate">Create</button>
-        </div>
-      </div>
-    </div>
+      <template #actions>
+        <button class="btn" @click="closeCreate()">Cancel</button>
+        <button class="btn btn-primary" :disabled="saving" @click="submitCreate">Create</button>
+      </template>
+    </ModalShell>
 
     <!-- 编辑用户弹窗 -->
-    <div v-if="editVisible" class="modal-mask" @click.self="editVisible = false">
-      <div class="modal-content admin-modal">
-        <div class="modal-header">Edit: {{ selectedUser?.name }}</div>
-        <div class="modal-body">
+    <ModalShell v-if="editVisible" :title="`Edit: ${selectedUser?.name || ''}`" width="400px" @close="editVisible = false">
           <div class="form-row">
             <label class="form-label">Name</label>
             <input v-model="editForm.name" class="form-input" />
@@ -447,30 +440,23 @@ async function onDelete() {
               <option v-for="r in selectableRoles" :key="r.id" :value="r.id">{{ r.name }}</option>
             </select>
           </div>
-        </div>
-        <div class="modal-actions">
-          <button class="btn" @click="editVisible = false">Cancel</button>
-          <button class="btn btn-primary" :disabled="saving" @click="submitEdit">Save</button>
-        </div>
-      </div>
-    </div>
+      <template #actions>
+        <button class="btn" @click="editVisible = false">Cancel</button>
+        <button class="btn btn-primary" :disabled="saving" @click="submitEdit">Save</button>
+      </template>
+    </ModalShell>
 
     <!-- 重置密码弹窗 -->
-    <div v-if="pwdVisible" class="modal-mask" @click.self="pwdVisible = false">
-      <div class="modal-content admin-modal">
-        <div class="modal-header">Reset Password — {{ selectedUser?.name }}</div>
-        <div class="modal-body">
+    <ModalShell v-if="pwdVisible" :title="`Reset Password — ${selectedUser?.name || ''}`" width="400px" @close="pwdVisible = false">
           <div class="form-row">
             <label class="form-label">New Pwd</label>
             <input v-model="pwdForm" type="password" class="form-input" />
           </div>
-        </div>
-        <div class="modal-actions">
-          <button class="btn" @click="pwdVisible = false">Cancel</button>
-          <button class="btn btn-primary" :disabled="saving" @click="submitPwd">Reset</button>
-        </div>
-      </div>
-    </div>
+      <template #actions>
+        <button class="btn" @click="pwdVisible = false">Cancel</button>
+        <button class="btn btn-primary" :disabled="saving" @click="submitPwd">Reset</button>
+      </template>
+    </ModalShell>
   </div>
 </template>
 
@@ -632,7 +618,7 @@ async function onDelete() {
   font-size: 22px;
   font-weight: 700;
   color: #0d0f18;
-  background: linear-gradient(145deg, #c9bcff, #22d3ee);
+  background: linear-gradient(145deg, #c9bcff, var(--dw-c));
   box-shadow: 0 10px 26px rgba(124, 92, 255, 0.35);
 }
 .ub-meta { min-width: 0; }
@@ -674,7 +660,7 @@ async function onDelete() {
   font-size: 11px;
   font-weight: 500;
 }
-.role-tag.admin { background: #fde8ea; color: #cf222e; }
+.role-tag.admin { background: rgba(255, 77, 157, .12); color: var(--dw-err); }
 .role-tag.org_admin { background: #fff4e1; color: #b35900; }
 .role-tag.user { background: var(--code-bg); color: var(--text-dim); }
 
@@ -766,7 +752,7 @@ async function onDelete() {
 }
 .aside-row span { color: var(--text-dim); flex-shrink: 0; }
 .aside-row b { color: var(--text); font-weight: 500; min-width: 0; }
-.aside-active { color: #34d399; }
+.aside-active { color: var(--dw-ok); }
 .aside-email { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .aside-note { font-size: 11px; color: var(--text-muted); line-height: 1.5; }
 
@@ -800,9 +786,6 @@ async function onDelete() {
 .field-label { color: var(--text-dim); }
 .field-value { color: var(--text); font-family: var(--mono, monospace); }
 
-/* 弹窗 */
-.admin-modal { width: 400px; max-width: 92vw; }
-
 /* ===== 移动端（≤900px，与全局断点同步）：看板纵向堆叠，触屏友好 ===== */
 @media (max-width: 900px) {
   .admin-board { padding: 8px; }
@@ -824,7 +807,6 @@ async function onDelete() {
   /* 窄屏：操作按钮占满整行 */
   .ub-actions { width: 100%; margin-left: 0; }
   .ub-actions .btn { flex: 1; }
-  .admin-modal { width: 100vw; max-width: 100vw; }
 }
 .form-row {
   display: flex;
@@ -839,24 +821,6 @@ async function onDelete() {
   color: var(--text-dim);
   text-align: right;
 }
-.form-input {
-  flex: 1;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  font-size: 12px;
-  color: var(--text);
-  background: var(--bg);
-  box-sizing: border-box;
-  transition: border-color 0.15s, box-shadow 0.15s;
-}
-.form-input:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px rgba(0, 122, 204, 0.1);
-}
-.form-input[readonly] {
-  background: var(--code-bg);
-  color: var(--text-dim);
-}
+/* .form-input 外观由 styles/desktop.css 统一提供，这里只补本页的弹性宽度 */
+.form-row .form-input { flex: 1; min-width: 0; }
 </style>

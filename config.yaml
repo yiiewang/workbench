@@ -65,17 +65,12 @@ ai:
         base_url: https://llm-gateway.example.com/openapi/v1/chat/completions
         api_key: ""   # 留空则由 AI_API_KEY 填充
         model: chat-model
-      # 示例：再挂一个网关
-      - id: example-DeepSeek-V4-Pro
-        name: DeepSeek-V4-Pro
+      # 示例：再挂一个网关（真实地址与 key 由部署侧注入，仓库只留占位值）
+      - id: gateway-example
+        name: example-model
         base_url: https://api.example.com/v1/chat/completions
-        api_key: "REDACTED"
-        model: DeepSeek-V4-Pro
-      # - id: example-DeepSeek-V4-Pro
-      #   name: DeepSeek-V4-Pro
-      #   base_url: https://api.example.com/v1/chat/completions
-      #   api_key: "REDACTED"
-      #   model: DeepSeek-V4-Pro
+        api_key: ""   # 留空则由 AI_API_KEY 填充
+        model: example-model
   # 向量模型（RAG 文件语义检索）：base_url + model 配置后启用。
   # 文件写入（上传/编辑保存/AI 写文件）自动建索引，AI 对话时自动检索相关片段
   # 注入上下文（零手动 @ 引用）。本地部署（vLLM/Ollama）api_key 可留空。

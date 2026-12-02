@@ -76,10 +76,13 @@ func jsonBodyKeys(ctx iris.Context) []string {
 		return nil
 	}
 	body, err := io.ReadAll(io.LimitReader(ctx.Request().Body, auditBodyProbeMax+1))
-	ctx.Request().Body = io.NopCloser(bytes.NewReader(body))
 	if err != nil || len(body) > auditBodyProbeMax {
+		// 超过探测上限：把已读前缀接回剩余流再还回去。只 reset 成前缀会让
+		// handler 拿到被截断的 64KB（大 JSON 一律 400 Invalid JSON）。
+		ctx.Request().Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), ctx.Request().Body))
 		return nil
 	}
+	ctx.Request().Body = io.NopCloser(bytes.NewReader(body))
 	var m map[string]any
 	if json.Unmarshal(body, &m) != nil {
 		return nil

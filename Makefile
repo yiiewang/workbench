@@ -96,7 +96,7 @@ build-all: frontend
 		-out $(OUT_DIR)/$(BINARY)-$(VERSION) ./cmd/workbench/
 	@cd $(OUT_DIR) && for f in $(BINARY)-$(VERSION)-*; do \
 		newname=$$(echo "$$f" | sed 's/darwin-[0-9.]*-/darwin-/g; s/windows-[0-9.]*-/win-/g; s/amd64/x86_64/g'); \
-		[ "$$f" != "$$newname" ] && mv "$$f" "$$newname" && echo "  $$f -> $$newname"; \
+		if [ "$$f" != "$$newname" ]; then mv "$$f" "$$newname" && echo "  $$f -> $$newname"; fi; \
 	done
 	$(MAKE) package
 	@echo "packages:"

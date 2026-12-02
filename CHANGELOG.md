@@ -27,6 +27,7 @@
   - 根因：xgo 从 target 字符串的 `windows-<ver>` 后缀推导 `-D_WIN32_WINNT`，裸 `windows` 会按 NT 4.0（`0x0400`）编译；cgo 版 sqlite3 需要 ≥ `0x0600`（`GetTickCount64` / `SRWLock`）。`-env CGO_CFLAGS` 会被 xgo 覆写，所以之前怎么传都不生效
   - 修复：`Makefile` 的 `--targets` 改 `windows-7/amd64`，产物仍按约定重命名成 `workbench-v<ver>-win-x86_64.exe`；`docs/04` §9 的故障条目改成这个结论；v1.4.1 Release 已补上 Windows 包（五个平台齐全）
   - 校验：`xgo ... --targets=windows-7/amd64` 编译通过，`scripts/package.sh` 打出 `win-x86_64.exe.zip`（9.4 MB）
+- **`make build-all` 重复执行中断（重命名循环的退出码）**：循环最后一条 `[ "$f" != "$newname" ] && mv ...` 在「名字已正确、无需改名」时返回 1，`make` 直接判失败；改成 `if ... then mv ...; fi`，重复构建不再中断
 
 ### Security
 

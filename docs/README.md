@@ -66,7 +66,7 @@ workbench/
 | 撰写结束后新增 | 000021 已纳入 v2.3；000022–000026 随定时任务改造纳入；000027 随 v2.4 模板移除纳入；SSE 进度流与两处修复随 v2.5 纳入；AI 提示词工具白名单与 Agent 循环随 v2.6 纳入；信件式结果邮件与 AI 排版随 v2.7 纳入；trace / 上下文分项 / 长会话压缩 / DAG 动效随 v2.8 纳入；写工具会话级放行随 v2.9 纳入；编排 llm 步流式化与步骤日志随 v2.10 纳入；站内信 / 全平台审计 / 桌面工作台随 v2.11 纳入；Todo 四类日历视图与手势、README 目标名（000013）、提醒规则统一随 v2.12 纳入。`07` 的 3.5 Fork 会话与 3.6 历史提问全文检索仍待做 |
 | 最近已发布版本 | `v1.3.0`（2026-11-10） |
 | 数据库迁移基线 | `000013_audit_target_label`（13 个版本 / 26 个脚本；`000001`–`000006` 为按域合并的 baseline，`baselineVersion = 6`） |
-| 内置 AI 工具 | 18 个入口（含 `run_pipeline`、`run_job`；9 个需审批） |
+| 内置 AI 工具 | 18 个入口（含 `run_pipeline`、`run_job`；10 个需审批） |
 | SSE 自定义事件 | AI 对话流 9 类（含 `run_id`、`trace`）；另编排进度流 `progress` / `log` / `end` / `error` |
 | 运行时 | Go 1.25.0、`CGO_ENABLED=1`、tag `sqlite_fts5`；Vue 3 + Vite 5；SQLite WAL |
 
@@ -184,7 +184,7 @@ workbench/
 | D01 | 根 `README.md` API Endpoints | `/__map__`、`/__tree__`、`/tasks.json` GET/PUT | 实际 `/api/map`、`/api/tree`、`/api/tasks*`；`PUT /api/tasks` 自 1.3.0 废弃，改为带 `baseRevision` 的 `PATCH/POST/DELETE /api/tasks/{id}` | 待修正 |
 | D02 | 根 `README.md` Database | 表清单含 `visit_logs`、`version_json`，密码写 SHA-256 | 两表/列已删；密码 bcrypt（仅兼容旧 SHA-256 存量）；现行 **25 项表**见 `03-design.md` §6.2 | 待修正 |
 | D03 | 根 `README.md` Directory Structure | `internal/` 只列 3 个包；Vite 多入口 `todo.html`；`scripts/` 只列 `package.sh` | 9 个包（含 `pipeline`/`rag`/`schedule`/`notify`/`mcpclient`/`sqlitevec`）；Vite 单入口；`scripts/` 另有 `ragclean.go` | 待修正 |
-| D04 | 根 `README.md` AI Agent Tools | 标题写「13 个」，表格列 12 个 | 实际 **18 个**（含 `search_files`、`reindex_files`、`reindex_status`、`run_pipeline`、`send_email`、`run_job`）；9 个需审批，`create_task` 不需要 | 待修正 |
+| D04 | 根 `README.md` AI Agent Tools | 标题写「13 个」，表格列 12 个 | 实际 **18 个**（含 `search_files`、`reindex_files`、`reindex_status`、`run_pipeline`、`send_email`、`run_job`）；10 个需审批，`create_task` 不需要 | 待修正 |
 | D05 | 根 `README.md` Quick Start | "open http://localhost:80" | 代码默认 `8080`，`config.yaml` 示例 `8001` | **已修正**（v2.0 迁入 `01`） |
 | D06 | 根 `README.md` Quick Start / Build Targets | `make build` 称「只改 Go 代码直接 build」 | `build: frontend`，每次重建前端；已写入 `04-build-and-release.md` §3/§4 | **已修正**（v2.0） |
 | D07 | 根 `README.md` Configuration / Environment Variables | `hidden` 默认值不全；`ai` 段缺 `site_url`/`max_distance`/`judge_model`/`digest_model`；环境变量表缺 7 项 | 见 `05-operations.md` §2/§3 | 待修正 |

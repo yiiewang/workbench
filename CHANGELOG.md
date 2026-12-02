@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-02
+
+### Changed
+
+- **更换 favicon 为品牌标（原来借用的是 VS Code 图标）**：
+  - `frontend/index.html` 的 icon 从「蓝色 #007acc 方块 + 白色文件路径」换成品牌标：紫青渐变（`#7c5cff → #22d3ee`）圆角方块 + 白色 W 字形（`<text>` 渲染，比路径描边在 16px 下更清晰），内联 SVG data URI（不新增静态资源，embed 白名单无需改动）
+  - 顺带补 `theme-color`：浅色 `#f7f8fd`、深色 `#0a0b13`，移动端 Safari/Chrome 地址栏跟随明暗
+  - 校验：`vite build` 后浏览器加载该 SVG 正常（naturalWidth 150、无解析错误），128/32/16 px 三档预览清晰；`make build` 通过
+
+
 ## [1.4.0] - 2026-12-02
 
 ### Changed

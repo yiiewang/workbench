@@ -148,6 +148,7 @@ gh release upload v1.x.x build/workbench-v1.x.x-* --clobber
 | dev 模式打开分享链接白屏 / MIME 报错 | `/s/` 故意不代理，属预期行为；用生产构建验证分享页 |
 | Vite 连不上后端 | 后端不在 80 端口时设置 `VITE_API_TARGET=http://localhost:8001` |
 | `make build-all` 失败 | 确认 Docker 可用、`xgo` 可安装；交叉编译依赖 CGO 工具链由 xgo 镜像提供 |
+| windows 目标报 `GetTickCount64 undeclared`（其余平台成功） | SQLite 驱动切 cgo（`mattn/go-sqlite3`）后，xgo 镜像里的 mingw 头文件默认 `_WIN32_WINNT` 过低。`-env CGO_CFLAGS=-D_WIN32_WINNT=0x0600` 不生效（xgo 会覆写），需要换带 Win7+ 头的 mingw 镜像或自建镜像；v1.4.1 因此只发布了 linux/darwin 四个产物 |
 | 改了前端但页面没变化 | UI 是编译期 embed，必须重新 `make build` 并重启进程 |
 
 ## 10. 文档关系

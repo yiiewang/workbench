@@ -104,6 +104,32 @@ function keepReasoningTail(text: string): string {
   return `…（前 ${body.length - REASONING_KEEP} 字已折叠）\n` + body.slice(-REASONING_KEEP)
 }
 
+// 工具结果只在 toolCalls 里存一份：steps[].call 落库前剥掉 result（读回时按 id 回填），
+// 否则同一次调用在一条消息里出现两份，搜一次网页就能写进上百 KB。
+function persistableMessage(m: ChatMessage): ChatMessage {
+  if (!m.steps?.length || !m.toolCalls?.length) return m
+  const ids = new Set(m.toolCalls.map(c => c.id))
+  return {
+    ...m,
+    steps: m.steps.map(s => (s.kind === 'tool' && s.call && ids.has(s.call.id))
+      ? { ...s, call: { ...s.call, result: undefined } }
+      : s),
+  }
+}
+
+// 读回时把 steps 里的调用换回 toolCalls 中的完整对象（含 result），渲染与回放不变
+function hydrateMessage(m: ChatMessage): ChatMessage {
+  if (!m.steps?.length || !m.toolCalls?.length) return m
+  const byId = new Map(m.toolCalls.map(c => [c.id, c]))
+  return {
+    ...m,
+    steps: m.steps.map(s => {
+      const full = s.kind === 'tool' && s.call ? byId.get(s.call.id) : undefined
+      return full ? { ...s, call: full } : s
+    }),
+  }
+}
+
 // 时序步骤维护：reasoning/tool/text 按发生顺序追加进 steps（相邻同类增量合并到同一步），
 // 渲染层按此还原"思考 → 调工具 → 分析 → 回答"的时间线
 function appendStep(steps: MsgStep[], kind: MsgStep['kind'], text: string): MsgStep {
@@ -148,7 +174,7 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
     const list = reactive<ChatMessage[]>(msgs)
     // 历史会话载入时自带 clientMsgId，先记为已落库，避免切回后重发整份消息
     const saved = new Map<string, string>()
-    for (const m of list) if (m.clientMsgId) saved.set(m.clientMsgId, JSON.stringify(m))
+    for (const m of list) if (m.clientMsgId) saved.set(m.clientMsgId, JSON.stringify(persistableMessage(m)))
     const s = shallowReactive<ChatSession>({
       key: 'n:' + newId(), messages: list, dbSessionId: dbId,
       sessionId: newId(), streaming: false, abortCtrl: null, runId: null,
@@ -350,7 +376,7 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
         const changed: { id: string; json: string }[] = []
         for (const m of msgs) {
           const id = msgId(m)
-          const json = JSON.stringify(m)
+          const json = JSON.stringify(persistableMessage(m))
           if (s.saved.get(id) !== json) changed.push({ id, json })
         }
         if (!changed.length && !s.truncateAfter) return
@@ -418,7 +444,9 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
     const detail = await getAISession(id)
     // 并发载入时可能已被别的路径建好，复用之，避免同一会话两份状态
     return findByDbId(id) || newSession(
-      (detail?.messages || []).filter(m => m?.role && typeof m.content === 'string'),
+      (detail?.messages || [])
+        .filter(m => m?.role && typeof m.content === 'string')
+        .map(m => hydrateMessage(m)),
       detail.id,
       detail.summary || '',
       detail.summaryUpto || '',

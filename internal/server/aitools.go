@@ -29,9 +29,10 @@ import (
 	"github.com/yiiewang/workbench/internal/schedule"
 )
 
-// aiToolMaxResult 工具结果序列化后的大小上限：超出则截断为错误提示，
-// 防止单个工具返回（如超大目录列表）撑爆模型上下文。
-const aiToolMaxResult = 32 * 1024
+// aiToolMaxResult 工具结果序列化后的大小上限：超出则只回错误提示 + 前 4KB 原文，
+// 防止单个工具返回（如超大搜索结果）撑爆模型上下文与会话存储。
+// 错误文案已经让模型换更窄的查询，剩下的大段原文它用不上。
+const aiToolMaxResult = 4 * 1024
 
 // aiReadFileMaxBytes read_file 工具返回内容上限（超出截断，文件本体限 4MB）
 const aiReadFileMaxBytes = 64 * 1024
@@ -540,6 +541,7 @@ func (s *Server) execAITool(ctx iris.Context, call aiToolCall) (result any) {
 	if b, err := json.Marshal(result); err == nil && len(b) > aiToolMaxResult {
 		return map[string]any{
 			"error":     "tool result too large, please narrow the query",
+			"bytes":     len(b),
 			"truncated": string(b[:aiToolMaxResult]),
 		}
 	}

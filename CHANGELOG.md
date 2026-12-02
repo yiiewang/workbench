@@ -5,6 +5,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **修复 Windows 交叉编译（`make build-all` 五平台恢复）**：
+  - 现象：`windows/amd64` 目标编译 `go-sqlite3` 报 `GetTickCount64 undeclared`，v1.4.1 首次发版只有 linux/darwin 四个产物
+  - 根因：xgo 从 target 字符串的 `windows-<ver>` 后缀推导 `-D_WIN32_WINNT`，裸 `windows` 会按 NT 4.0（`0x0400`）编译；cgo 版 sqlite3 需要 ≥ `0x0600`（`GetTickCount64` / `SRWLock`）。`-env CGO_CFLAGS` 会被 xgo 覆写，所以之前怎么传都不生效
+  - 修复：`Makefile` 的 `--targets` 改 `windows-7/amd64`，产物仍按约定重命名成 `workbench-v<ver>-win-x86_64.exe`；`docs/04` §9 的故障条目改成这个结论；v1.4.1 Release 已补上 Windows 包（五个平台齐全）
+  - 校验：`xgo ... --targets=windows-7/amd64` 编译通过，`scripts/package.sh` 打出 `win-x86_64.exe.zip`（9.4 MB）
+
 ## [1.4.1] - 2026-12-02
 
 ### Changed

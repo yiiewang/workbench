@@ -88,9 +88,11 @@ ragclean:
 .PHONY: build-all
 build-all: frontend
 	@mkdir -p $(OUT_DIR)
+	# windows 目标必须带 NT 版本号：xgo 从 `windows-<ver>` 推导 _WIN32_WINNT，
+	# 裸 `windows` 会按 NT 4.0 传 -D_WIN32_WINNT=0x0400，go-sqlite3 的 GetTickCount64 / SRWLock 编译失败
 	go install src.techknowlogick.com/xgo@latest
 	xgo -tags="$(GO_TAGS)" -ldflags="$(LDFLAGS)" \
-		--targets=linux/amd64,linux/arm64,darwin/amd64,darwin/arm64,windows/amd64 \
+		--targets=linux/amd64,linux/arm64,darwin/amd64,darwin/arm64,windows-7/amd64 \
 		-out $(OUT_DIR)/$(BINARY)-$(VERSION) ./cmd/workbench/
 	@cd $(OUT_DIR) && for f in $(BINARY)-$(VERSION)-*; do \
 		newname=$$(echo "$$f" | sed 's/darwin-[0-9.]*-/darwin-/g; s/windows-[0-9.]*-/win-/g; s/amd64/x86_64/g'); \

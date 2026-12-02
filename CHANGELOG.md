@@ -3,15 +3,38 @@
 本项目的所有显著变更记录在此文件中。
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/)。
 
-## [Unreleased]
+## [1.4.2] - 2026-12-02
 
 ### Changed
+
+- **AI 会话消息瘦身：工具结果不再存两份、截断从 32KB 收到 4KB**：
+  - **重复**：`steps[].call` 与 `toolCalls[]` 是同一个对象，`onToolResult` 赋值后同一份结果被 JSON 序列化两次。线上一条 130KB 的会话消息里约 64KB 是重复内容
+  - **去重**：新增 `persistableMessage()` / `hydrateMessage()`（`composables/useAIChat.ts`）——落库前把 `steps[].call.result` 剥掉（只在该 id 也出现在 `toolCalls` 时才剥，老数据不受影响），读回时按 id 回填完整对象；`saved` 快照与 diff 用同一份投影，不会因此重复上传
+  - **截断**：`aiToolMaxResult` 32KB → **4KB**，超限响应改为 `{error, bytes, truncated}`——错误文案已经要求模型缩小查询，剩下的大段原文它用不上，却要一直带在上下文和库里
+  - 校验：`vue-tsc`、`vite build`、`go test ./internal/server/`、`make build` 通过；同一条消息的落库体积预计从 ~130KB 降到 ~4–6KB
+
+### Fixed
+
+- **修复超过 64KB 的 JSON 请求一律 400 Invalid JSON（审计中间件截断请求体后未还原）**：
+  - **现象**：保存一条较大的 AI 会话消息（如 130KB，含工具调用结果）→ `PUT /api/ai/sessions/{id}/messages` 返回 `{"code":40001,"msg":"Invalid JSON"}`；浏览器"Copy as cURL"重放同样报错
+  - **根因**：审计中间件 `jsonBodyKeys` 用 `io.LimitReader(body, 64KB+1)` 探测顶层字段名，然后把**已读前缀**塞回 `ctx.Request().Body`——超过 64KB 的请求体被静默截断，handler 拿到半截 JSON
+  - **修复**：超限时把已读前缀与剩余流拼回去（`io.MultiReader`），探测仍只读 64KB、不占额外内存，handler 拿到完整 body
+  - **为何之前没暴露**：小请求（<64KB）不受影响；恰好被截断在合法 JSON 边界的大请求（如 `{"messages":[]}` + 大量空白）也能通过，所以只有"大且结构完整"的请求必现
+  - 校验：新增 `TestAuditMiddlewareKeepsLargeJSONBody`（100KB 合法 JSON → 200；回退该修复时稳定 400）；`go test ./internal/server/ ./internal/db/` 全绿，`make build` 通过
 
 - **修复 Windows 交叉编译（`make build-all` 五平台恢复）**：
   - 现象：`windows/amd64` 目标编译 `go-sqlite3` 报 `GetTickCount64 undeclared`，v1.4.1 首次发版只有 linux/darwin 四个产物
   - 根因：xgo 从 target 字符串的 `windows-<ver>` 后缀推导 `-D_WIN32_WINNT`，裸 `windows` 会按 NT 4.0（`0x0400`）编译；cgo 版 sqlite3 需要 ≥ `0x0600`（`GetTickCount64` / `SRWLock`）。`-env CGO_CFLAGS` 会被 xgo 覆写，所以之前怎么传都不生效
   - 修复：`Makefile` 的 `--targets` 改 `windows-7/amd64`，产物仍按约定重命名成 `workbench-v<ver>-win-x86_64.exe`；`docs/04` §9 的故障条目改成这个结论；v1.4.1 Release 已补上 Windows 包（五个平台齐全）
   - 校验：`xgo ... --targets=windows-7/amd64` 编译通过，`scripts/package.sh` 打出 `win-x86_64.exe.zip`（9.4 MB）
+
+### Security
+
+- **仓库全量脱敏（明文网关 key、内网域名、个人邮箱、内网模型别名）**：
+  - `ai.chat.gateways[]` 里第二个网关的 `api_key` 是明文真 key（还重复出现在注释块里），改为留空走 `AI_API_KEY`；示例网关的 `id`/`name`/`base_url`/`model` 一并改成占位值
+  - 默认网关的 `base_url` 由内网域名改为 `https://llm-gateway.example.com/...`，MCP `exa-websearch` 的 `url` 由内网地址改为 `http://mcp.example.com:8080/mcp`；网关/模型别名统一改为 `llm-gateway` / `chat-model`
+  - 登录页与原型审计表里的个人邮箱改为 `contact@example.com`，`docs` 与 `CHANGELOG` 里的初始化示例账号改为 `acme/alice`；删除临时抓包脚本
+  - **历史一并重写**：`git filter-repo --replace-text` 全历史替换上述字符串、删除脚本，所有提交与 `v1.4.x` 标签哈希已变化并强推；该 key 曾长期存在于公开仓库历史，仍需在服务侧吊销重签
 
 ## [1.4.1] - 2026-12-02
 
@@ -29,7 +52,7 @@
 
 - **README 截图与发版准备（v1.4.0）**：
   - 根 `README.md` 新增 Screenshots 段：桌面 7 张（首页 / 文件浏览器 / Markdown 预览 / Todo 四象限 / 定时任务 / AI 对话 / 审计日志）+ 移动端 4 张（首页 / 文件 / 待办 / 我的），图片存 `docs/images/`（共 1.8 MB），并注明截图取自 `frontend/prototype/*-light.html` 静态原型、数据为示例
-  - **脱敏**：README 与 `docs/01` 的初始化示例账号 `acme/alice` → `acme/alice`；`config.yaml` 的 `site_url` 改为 `https://workbench.example.com`、SMTP `user` 改为 `workbench@example.com`（真实账号由部署侧注入）
+  - **脱敏**：README 与 `docs/01` 的初始化示例账号改为占位账号 `acme/alice`；`config.yaml` 的 `site_url` 改为 `https://workbench.example.com`、SMTP `user` 改为 `workbench@example.com`（真实账号由部署侧注入）
   - **新增环境变量**：`EMAIL_USER` / `EMAIL_FROM` 覆盖 `notify.email.user` / `from`（`config.ApplyEnv`），仓库配置只留占位值；`docs/05` 环境变量表与「无环境变量覆盖的段」同步
   - **版本归档**：`CHANGELOG.md` 的 `[Unreleased]` 冻结为 `[1.4.0] - 2026-12-02` 并新开空的 `[Unreleased]`；`docs/README` 基线更新为 `docs v2.13` / 代码基线 `v1.4.0`，§4 补更新记录
   - 校验：`go vet ./...`、`go test ./internal/config/`、`vue-tsc`、`vite build` 通过

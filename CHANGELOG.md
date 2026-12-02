@@ -7,6 +7,11 @@
 
 ### Fixed
 
+- **MCP 工具恢复审批要求**（`d038311` 误删）：
+  - `initMCPTools()` 构造 `aiTool` 时丢了 `NeedApproval` / `AlwaysConfirm`，而 `runToolWithApproval` 只对 `NeedApproval` 的工具走审批——外部 MCP 工具在对话里实际免确认执行、还能被「本会话内允许」记住，与 `docs/02` §8.3、`docs/03` §5.3 写的「一律需审批」不符
+  - 恢复两个标记（外部系统操作逐次确认、不参与会话放行）；同步 `config.yaml` 的 MCP 段注释（原写「直接执行、不弹审批」）与 `TestMCPToolsMerge`（原先断言「不设审批」）
+  - 校验：`CGO_ENABLED=1 go test -tags sqlite_fts5 ./internal/server/ -run MCP` 通过
+
 - **任务新建/编辑弹窗的提醒 chip、关联文件、Markdown 编辑区样式丢失**（`ModalShell` 改壳的连带回归）：
   - 弹窗内容改由 `<ModalShell>` 渲染后会被 teleport 到 `body`，脱离了 `#todo-app`，而这几组样式仍挂在 `#todo-app .xxx` 下，于是：提醒 chip（准时 / 提前 15 分钟 / 提前 1 小时 / 提前 1 天）退化成裸文字、`postponed-info` 提示卡无底色、Markdown 编辑区因为 `.md-editor-wrapper` 的 `display:flex; height:100%` 没命中而塌成一条
   - 修正：`desktop.css` 的 `.td-remind-chips / .td-remind-chip(:hover/.on)`、`.postponed-info`，`todo.css` 的 `.postponed-info` 与全部 `.md-editor-wrapper` 及其子规则（含 ≤900px 分支）统一改为 `.tdlg` 作用域（`#todo-app` 共 16 处 md-* 规则）
@@ -18,6 +23,43 @@
   - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过；已重编 `build/workbench`（需重启）
 
 ### Changed
+
+- **文档追平 `docs v2.12`**（审计 000013 + Todo 视图口径 + 提醒规则）：
+  - `02`：新增 §7.3 视图与交互（四象限判定 / 看板列规则 / 日历日·周·月·列表 / 月视图 6 周固定条带与「+N more」/ 拖拽 60px 与 ←/→），§7.1 补 `tags`/`reminders`/`repeatRule`，§8.3 工具 16 → 18（补 `send_email`、`run_job`），§10 补 `POST /api/jobs/{id}/run`，§10.2 修正短 id 规则（首 8 + … + 尾 4），§12 补移动端 Todo 能力，§2.1 修正 Todo / 分享 / 审计三行
+  - `03`：§4.1 迁移数 20 → 26，§4.2 恢复 `triggerJob` / `runJobTool` 与 MCP 审批描述，§6.1 补 `000013`，§6.2 `tasks` 补 `tags`/`reminders`/`repeat_rule`，§7.2 补站内信/审计接口、拆开 `index-status` 与 `reindex/status`、修正会话无 `PUT`，§9 工具数 18
+  - `05`：§2 配置表补 `ai.chat.default` / `gateways[]`（含网关级 `tools`/`thinking`）、示例 SPA 键 12 → 13、MCP 示例两个服务；§7 迁移基线改 `000013`（13 版 / 26 脚本）
+  - `06`：§9 补「提醒口径统一」后续变更说明（原写「链路完全不动」）
+  - `07`：§2 现状表把上下文压缩 / 会话轨迹 / 用量分项 / 对话级权限四项改为「已实施」
+  - `README.md`：文件头 v2.10 → v2.12、§3.2 基线刷新、§4 新增 v2.12 记录、§6 的 D02/D04/D10 事实与 D20 状态更新
+
+- **移动端只读入口原型（新增 11–13 屏，明暗两版）**：
+  - **11 站内信**：今天 / 更早分组，未读用实心点 + 加粗标题、已读弱化，失败消息用红点；底部说明「点开即读，不提供回复与删除」
+  - **12 我的分享**：生效中 / 已失效两段，行内是路径 + 访问次数/有效期 + `密码` `公开` `失效` pill；说明「创建、撤销、改密码请在桌面端操作」
+  - **13 成员（只读 · 管理员）**：管理员 / 成员分组，角色与 `待接受` `停用` 状态 pill，行内带最近活跃或任务数；说明「新增、改角色、重置密码请在桌面端操作」
+  - 「我的」页新增「只读入口」分组（站内信 / 我的分享 / 成员），08 屏同步
+  - 本轮按定稿范围**不做**移动端定时任务与审计页：任务结果仍通过站内信看到；原型总览说明与屏幕清单同步更新，两版 13 屏、标签闭合校验通过
+
+- **移动端顶部留白收窄（「我的」页卡片贴得更近）**：
+  - `.m-app` 的安全区兜底从 24px 降到 12px（`max(env(safe-area-inset-top), 12px)`）——有刘海/灵动岛时仍由系统安全区决定，桌面窄窗口预览与安卓（env=0）不再无谓空出 24px
+  - `.m-profile` 顶部内边距 10px → 4px，用户卡片与统计卡整体上移
+  - 实测（390×844 移动视口）：卡片顶端到屏幕顶边由 ~34px 收到 ~16px
+  - 校验：`vite build`、`make build` 通过
+
+- **任务提醒规则统一：一个任务只由一个来源负责，同一分钟只发一封**：
+  - 原状三处问题：勾「准时」（offset=0）与系统 `start` 在同一分钟各发一封（去重键 `任务:start:HH:mm` vs `任务:custom:0:HH:mm`）；`task.due` 用 `due <= today`，截止日 00:05 就发「到期」，有 `due_time` 的任务到点再收一封；只有截止日期、没有计划日期的任务设了提醒却永远不触发（基准只认 `scheduled`）
+  - 显式优先：配了 `reminders` 的任务只按 offset 发，`ScanTimeReminders` 与 `todo_due_scan` 都跳过它（含逾期催办），系统默认的开始/截止/到期提醒不再叠加
+  - 一刻度一条：`task.reminder` 去重键统一成 `任务ID:HH:mm`（去掉 kind / offset），同一分钟命中多条原因只发第一封
+  - 基准回退：`reminderBase` 改为 `scheduled + scheduled_time` → 无计划日期用 `due + due_time` → 有日期无时刻按 09:00；`ScanCustomReminders` 候选窗口同步接受「无 scheduled、due 在今天~+31 天」的任务
+  - 到期兜底：`todo_due_scan` **09:00 之前不发**（不再有 0 点邮件），当天到期只兜底「只有日期」的任务（有 `due_time` 的交给精确提醒），逾期每天 09:00 催一次、**最多 7 天**（`dueScanOverdueDays`）
+  - 任务弹窗提示改为「相对计划开始时刻，无计划日期用截止时刻（无时刻按 09:00）。勾选后不再收系统默认的开始/截止/到期提醒」
+  - 校验：`go test -tags sqlite_fts5 ./internal/db/... ./internal/schedule/... ./internal/notify/...` 通过（新增 `TestScanTimeReminders_ExcludesCustomReminderTasks`、`TestScanCustomReminders_BaseFallsBackToDue`、`TestRunDueScan_DateOnlyWindow`）；`vue-tsc --noEmit` 通过
+
+- **AI 工具 `create_task` 补默认时间窗（开始 + 1 小时）**：
+  - **问题**：工具描述只说 `scheduled`/`due` 「均可省略」，模型经常只给日期不给截止时刻，建出来的任务是「当天无时刻」，与前端「新建任务」的默认（当前时刻 → 一小时后）不一致
+  - **提示词**：`create_task` 的工具描述明确写「省略开始取当前时刻，省略截止取开始 + 1 小时，不要自行编造更远的日期」；`scheduled/due/scheduledTime/dueTime` 四个字段说明同步补默认语义；系统提示新增一条——用户没说截止时间就按默认值处理，并在回复里点明这是默认
+  - **实现**：新增 `resolveTaskWindow()`（`internal/server/aitools.go`）统一算默认值并做校验：未给开始 → 今天 + 当前 `HH:mm`（整点 00:00 归一为空 = 无精确提醒）；未给截止 → 开始 + 1 小时，跨零点时截止日顺延；只给日期时截止同日且不设时刻。工具结果额外返回 `scheduledTime`/`dueTime`，模型能确认自己写入了什么
+  - **文档**：`docs/02-functional-guide.md` 的 AI 工具表与说明段补默认规则
+  - 校验：新增 `TestResolveTaskWindow`（6 个正常用例含跨零点、只给日期、显式截止不被覆盖、00:00 归一；3 个非法用例），`go build ./...`、`go test -run TestResolveTaskWindow ./internal/server/` 通过；`make build` 通过
 
 - **审计页目标列显示可读名，不再只有 id**：
   - 根因：`audit_logs` 只存 `target_type` + `target_id`，前端直接拼成 `job #15`、`task #ai-1796100333537-c7ea7cdc`、`ai_run #754dc850-…`，看不出跑的是哪个定时任务、哪篇任务、哪个会话

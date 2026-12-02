@@ -1,6 +1,6 @@
 # 配置与运维
 
-> 面向：部署运维、开发者 ｜ 代码基线：`v1.3.0-26-gc0577c4` + 工作树迁移 000021–000024
+> 面向：部署运维、开发者 ｜ 代码基线：`v1.3.0-36-g2ac0c57` + 工作树（迁移 `000007`–`000013`）
 > 首次启动见 [`01-getting-started.md`](01-getting-started.md)；构建与发布见 [`04-build-and-release.md`](04-build-and-release.md)；功能参数见 [`02-functional-guide.md`](02-functional-guide.md)。
 
 ## 1. 配置加载与合并语义
@@ -25,11 +25,11 @@
 | `server` | `port` / `static_dir` / `allow_symlink` / `hidden` | `8080` / `./static` / `false` / `.*,*.zip,*.tar,*.gz,*.tgz,*.rar,*.7z,*.bz2,*.xz` | `8001` / `./preview` / `false` / 使用默认 |
 | `database` | `path` | `./data/workbench.db` | 同 |
 | `auth` | `token_expiry_days` / `admin_setup_token` | `30` / `""` | `7` / 环境变量注入 |
-| `routes` | 路径 → `__spa__` / `__listdir__` / 别名 / 302 目标 | 3 个历史键 | 全部 SPA 入口（示例共 12 个 `__spa__` 键，定时任务与编排共用 `/jobs`） |
+| `routes` | 路径 → `__spa__` / `__listdir__` / 别名 / 302 目标 | 3 个历史键 | 全部 SPA 入口（示例共 13 个 `__spa__` 键，定时任务与编排共用 `/jobs`） |
 | `logging` | `dir` / `level` | `~/.local/state/workbench` / `info` | `logs` / `info` |
-| `ai.chat` | `base_url` / `api_key` / `model` / `tools` | OpenAI 默认端点 / `""` / `gpt-4o-mini` / `false` | 内部网关 / 环境变量 / `chat-model` / `true` |
+| `ai.chat` | `default` / `gateways[]`（`id`/`name`/`base_url`/`api_key`/`model`，可选 `tools`/`thinking` 按网关覆盖）/ `tools` / `thinking` | `""`（取第一个可用网关）/ 空 / `false` / `false` | `llm-gateway` / 两个网关（chat-model、DeepSeek-V4-Pro）/ `true` / `true` |
 | `ai.embedding` | `base_url` / `api_key` / `model` / `dim` / `max_distance` / `judge_model` / `digest_model` | `""`/`""`/`""`/`1024`/`0.9`/`""`/`""` | 模型网关 / `Qwen3-Embedding-8B` / `1024` / `0.9` / `deepseek-flash` ×2 |
-| `ai.mcp.servers` | `name` / `url` / `headers` | 无（关闭） | 一个 `exa-websearch` 服务 |
+| `ai.mcp.servers` | `name` / `url` / `headers` | 无（关闭） | 两个 `exa-websearch`、`tavily` 服务 |
 | `schedule` | `enabled` / `timezone` / `todo_due_cron` | `false` / `Asia/Shanghai` / `*/5 * * * *` | `true` / 同 / 同 |
 | `notify.email` | `enabled` / `host` / `port` / `user` / `from` / `from_name` | `false` / `smtp.qq.com` / `587` / `""` / 回退 `user` / 运行回退 `Workbench` | `true` / 同 / `587` / 个人邮箱 / — / `Workbench Robot` |
 
@@ -174,9 +174,9 @@ HTTP 与 Agent 共用同一套「RAG 可用性检查 → org:user 防重 → 后
 
 ## 7. 升级与迁移
 
-`internal/db/migrations/` 用 golang-migrate 管理，`//go:embed` 内嵌；当前基线 **000006_jobs**（6 个版本 / 12 个脚本，每个版本一对 `.up.sql` / `.down.sql`）。迁移按域拆分：`000001_core`（组织/用户/角色/成员/分享/限流/密钥/通知）、`000002_tasks`、`000003_files_rag`（文件索引 + FTS5；向量表由启动时 `EnsureVecIndex` 创建）、`000004_ai_sessions`、`000005_pipeline_runs`、`000006_jobs`（`jobs` / `job_runs` / `schedule_triggers`）。原 000001–000028 历史迁移已 squash 为这 6 组最终 schema。
+`internal/db/migrations/` 用 golang-migrate 管理，`//go:embed` 内嵌；当前共 **13 个版本 / 26 个脚本**（每个版本一对 `.up.sql` / `.down.sql`），最高版本 `000013_audit_target_label`。`000001`–`000006` 为按域合并的 baseline（`baselineVersion = 6`）：`000001_core`（组织/用户/角色/成员/分享/限流/密钥/通知）、`000002_tasks`、`000003_files_rag`（文件索引 + FTS5；向量表由启动时 `EnsureVecIndex` 创建）、`000004_ai_sessions`、`000005_pipeline_runs`、`000006_jobs`（`jobs` / `job_runs` / `schedule_triggers`）；其后 7 个增量：`000007_session_summary`、`000008_task_tags`、`000009_task_reminders`、`000010_inbox_audit`、`000011_task_repeat`、`000012_audit_scope`、`000013_audit_target_label`。原 000001–000028 历史迁移已 squash 为这 6 组最终 schema。
 
-- squash 前 000001–000028 的历史演进不再逐版本回放；存量库（已有 `schema_migrations`）由版本记录直接视为 000006，新库从 000001 全量建。squash 前如需回滚到中间版本，只能用备份库。
+- squash 前 000001–000028 的历史演进不再逐版本回放；存量库（已有 `schema_migrations`）由版本记录直接视为 000006，新库从 000001 全量建，再顺序执行 000007–000013。squash 前如需回滚到中间版本，只能用备份库。
 - 启动时自动 `m.Up()`；`sqlite3.Config{NoTxWrap:true}`（`PRAGMA foreign_keys` 在事务内无效）。
 - 存量库无 `schema_migrations` 但有 `users` 时 `Force(baselineVersion=6)` 跳过 baseline。
 - **生产不自动执行 down**；需要回滚时用 CLI 或显式调用 `m.Steps(-1)` / `m.Down()`。

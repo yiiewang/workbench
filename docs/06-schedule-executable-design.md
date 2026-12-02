@@ -185,7 +185,9 @@ cron_triggers_runner 整分钟 tick（唯一扫描器）
 
 - **Claim 租约**：`UPDATE schedule_triggers SET last_run_at=?, lease_until=?, last_status='running' WHERE ... AND (lease_until IS NULL OR lease_until < now)`；完成后清租约、写 `finished_at`。解决长 pipeline 跨分钟重复触发；进程重启后的残留 `running` 由 `lease_until` 过期回收（现有后台 run 不跨进程恢复）。扫描器只剩一个，租约只需在此一处实现。
 - **超时**：单 tool/api/llm 5min 不变；pipeline 每步 5min、总 15min（对齐 `cronTriggerTimeout` 与后台 run 总超时）；job 级 `context.WithTimeout` 可取消。
-- **去重**：`user.notify` 不去重；`task.due`/`task.reminder` 链路完全不动。
+- **去重**：`user.notify` 不去重；`task.due` 按「任务 + 日期」、`task.reminder` 按「任务 + 命中分钟」各只发一封。
+
+> **后续变更（2026-12，提醒口径统一）**：`task.due` / `task.reminder` 仍是独立扫描器、不读 cron，但提醒口径已调整——配了 `reminders` 的任务只走自定义提醒，系统默认（计划开始 / 即将截止 / 当天到期 / 逾期催办）一律不发；日期级扫描改在 **09:00 之后**才发，逾期每天 09:00 催一次、**最多 7 天**；自定义提醒基准从 `scheduled` 回退到 `due`，两者都无则按 09:00。详见 [`02-functional-guide.md`](02-functional-guide.md) §7.2 与 [`03-design.md`](03-design.md) §5.8。
 
 ## 10. 结果与通知
 

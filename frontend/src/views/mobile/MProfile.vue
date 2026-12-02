@@ -163,7 +163,7 @@ function doLogout() {
 
 <style scoped>
 .m-profile {
-  padding: 10px 18px 20px;
+  padding: 4px 18px 20px;
   max-width: 640px;
   margin: 0 auto;
   display: flex;

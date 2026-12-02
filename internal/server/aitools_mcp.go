@@ -71,6 +71,9 @@ func (s *Server) initMCPTools() error {
 				Desc:   "[MCP: " + cfg.Name + "] " + t.Description,
 				Params: params,
 				Exec:   mcpToolExec(c, t.Name),
+				// 外部系统操作一律先确认，且不纳入「本会话内允许」放行
+				NeedApproval:  true,
+				AlwaysConfirm: true,
 			})
 		}
 		slog.Info("mcp server tools loaded", "name", cfg.Name, "tools", len(tools))

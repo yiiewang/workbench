@@ -119,7 +119,7 @@ var aiTools = []aiTool{
 	},
 	{
 		Name: "create_task",
-		Desc: "为当前用户创建一条 Todo 任务（状态为待办）；scheduled 为计划开始日，due 为截止日，均可省略。日期与时刻一律按系统提示中的当前时间换算为真实值，不要凭空猜测",
+		Desc: "为当前用户创建一条 Todo 任务（状态为待办）。scheduled/due 可省略：省略开始取当前时刻，省略截止取「开始时间 + 1 小时」——用户没说截止时间时就用这个默认，不要自行编造更远的日期。日期与时刻一律按系统提示中的当前时间换算为真实值",
 		Params: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -138,19 +138,19 @@ var aiTools = []aiTool{
 				},
 				"scheduled": map[string]any{
 					"type":        "string",
-					"description": "计划开始日期 YYYY-MM-DD（默认与 due 相同）；「明天/下周五」等相对表述按当前时间换算",
+					"description": "计划开始日期 YYYY-MM-DD（省略 = 今天）；「明天/下周五」等相对表述按当前时间换算",
 				},
 				"due": map[string]any{
 					"type":        "string",
-					"description": "截止日期 YYYY-MM-DD（默认当天）；「明天/下周五」等相对表述按当前时间换算",
+					"description": "截止日期 YYYY-MM-DD（省略 = 开始时刻 + 1 小时，跨零点顺延到次日）；「明天/下周五」等相对表述按当前时间换算",
 				},
 				"scheduledTime": map[string]any{
 					"type":        "string",
-					"description": "计划开始时刻 HH:mm，到点自动邮件提醒。用户给出明确时刻（如「下午3点」「晚上8点前」）时必须换算为 24 小时制传入；未提及时刻时省略本字段，不要传 00:00",
+					"description": "计划开始时刻 HH:mm，到点自动邮件提醒。用户给出明确时刻（如「下午3点」「晚上8点前」）时必须换算为 24 小时制传入；未提及时刻时省略本字段（省略且开始日是今天则取当前时刻），不要传 00:00",
 				},
 				"dueTime": map[string]any{
 					"type":        "string",
-					"description": "截止时刻 HH:mm，到点自动邮件提醒。用户给出明确时刻（如「下午3点」「晚上8点前」）时必须换算为 24 小时制传入；未提及时刻时省略本字段，不要传 00:00",
+					"description": "截止时刻 HH:mm，到点自动邮件提醒。用户给出明确时刻（如「下午3点」「晚上8点前」）时必须换算为 24 小时制传入；未提及时刻时省略本字段（默认规则推导时 = 开始 + 1 小时），不要传 00:00",
 				},
 			},
 			"required": []string{"title"},
@@ -706,27 +706,12 @@ func execCreateTask(s *Server, ctx iris.Context, args map[string]any) any {
 	}
 	due, _ := args["due"].(string)
 	scheduled, _ := args["scheduled"].(string)
-	today := time.Now().Format("2006-01-02")
-	// 默认值：未给 due → 当天；未给 scheduled → 与 due 相同（保证任务有时间范围）
-	if due == "" {
-		due = today
-	}
-	if scheduled == "" {
-		scheduled = due
-	}
-	if _, err := time.Parse("2006-01-02", due); err != nil {
-		return map[string]any{"error": "due must be YYYY-MM-DD"}
-	}
-	if _, err := time.Parse("2006-01-02", scheduled); err != nil {
-		return map[string]any{"error": "scheduled must be YYYY-MM-DD"}
-	}
-	if scheduled > due {
-		return map[string]any{"error": "scheduled must not be later than due"}
-	}
 	dueTime, _ := args["dueTime"].(string)
 	scheduledTime, _ := args["scheduledTime"].(string)
-	if !validHHMM(dueTime) || !validHHMM(scheduledTime) {
-		return map[string]any{"error": "dueTime/scheduledTime must be HH:mm"}
+	scheduled, scheduledTime, due, dueTime, err := resolveTaskWindow(
+		scheduled, scheduledTime, due, dueTime, time.Now())
+	if err != nil {
+		return map[string]any{"error": err.Error()}
 	}
 	content, _ := args["content"].(string)
 
@@ -748,7 +733,57 @@ func execCreateTask(s *Server, ctx iris.Context, args map[string]any) any {
 		return map[string]any{"error": "create task failed"}
 	}
 	return map[string]any{"ok": true, "taskId": string(task.ID), "title": title, "priority": priority,
-		"scheduled": scheduled, "due": due, "revision": rev}
+		"scheduled": scheduled, "scheduledTime": scheduledTime,
+		"due": due, "dueTime": dueTime, "revision": rev}
+}
+
+// resolveTaskWindow 归一化 create_task 的时间窗（与前端「新建任务」的默认一致）：
+//   - 未给开始：取当前时刻（日期 + HH:mm；整点 00:00 归一为空串 = 无精确提醒）
+//   - 未给截止：开始时刻 + 1 小时，跨零点时截止日期顺延；开始没有精确时刻时与开始同日
+//
+// 返回归一化后的 (scheduled, scheduledTime, due, dueTime)；err 直接作为工具错误回给模型。
+func resolveTaskWindow(scheduled, scheduledTime, due, dueTime string, now time.Time) (string, string, string, string, error) {
+	norm := func(t string) string {
+		if t == "00:00" {
+			return ""
+		}
+		return t
+	}
+	scheduledTime, dueTime = norm(scheduledTime), norm(dueTime)
+	if !validHHMM(scheduledTime) || !validHHMM(dueTime) {
+		return "", "", "", "", fmt.Errorf("dueTime/scheduledTime must be HH:mm")
+	}
+
+	if scheduled == "" {
+		scheduled = now.Format("2006-01-02")
+		if scheduledTime == "" {
+			scheduledTime = norm(now.Format("15:04"))
+		}
+	}
+	if _, err := time.Parse("2006-01-02", scheduled); err != nil {
+		return "", "", "", "", fmt.Errorf("scheduled must be YYYY-MM-DD")
+	}
+
+	if due == "" {
+		if scheduledTime == "" {
+			due = scheduled
+		} else {
+			start, err := time.ParseInLocation("2006-01-02 15:04", scheduled+" "+scheduledTime, time.Local)
+			if err != nil {
+				return "", "", "", "", fmt.Errorf("scheduled + scheduledTime is not a valid moment")
+			}
+			end := start.Add(time.Hour)
+			due = end.Format("2006-01-02")
+			dueTime = norm(end.Format("15:04"))
+		}
+	}
+	if _, err := time.Parse("2006-01-02", due); err != nil {
+		return "", "", "", "", fmt.Errorf("due must be YYYY-MM-DD")
+	}
+	if scheduled > due {
+		return "", "", "", "", fmt.Errorf("scheduled must not be later than due")
+	}
+	return scheduled, scheduledTime, due, dueTime, nil
 }
 
 // validHHMM 校验 HH:mm 时刻（空串合法 = 无精确时间）

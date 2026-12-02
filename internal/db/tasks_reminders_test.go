@@ -46,6 +46,100 @@ func TestTasks_RemindersRoundTrip(t *testing.T) {
 	}
 }
 
+// 精确到点提醒（start/due）与自定义提醒互斥：配了 reminders 的任务只走自定义路径，
+// 避免「准时」与 start 在同一分钟各发一封。
+func TestScanTimeReminders_ExcludesCustomReminderTasks(t *testing.T) {
+	t.Parallel()
+	d := newTestDB(t)
+	orgID, err := d.EnsureOrg(ctx(), "org-rem3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	userID, err := d.UpsertUser(ctx(), orgID, "dave", "h", RoleIDUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := "2026-12-03"
+	tasks := []TaskItem{
+		{ID: "plain-start", Title: "plain", Status: "todo", Scheduled: day, Due: day, ScheduledTime: "10:00"},
+		{ID: "custom-start", Title: "custom", Status: "todo", Scheduled: day, Due: day, ScheduledTime: "10:00", Reminders: []int{0}},
+		{ID: "plain-due", Title: "due", Status: "todo", Due: day, DueTime: "18:00"},
+		{ID: "custom-due", Title: "due custom", Status: "todo", Due: day, DueTime: "18:00", Reminders: []int{15}},
+	}
+	for _, it := range tasks {
+		if _, err := d.AddTask(ctx(), orgID, userID, it); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ids := func(hhmm string) []string {
+		t.Helper()
+		rows, err := d.ScanTimeReminders(ctx(), day, hhmm)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([]string, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, string(r.Task.ID))
+		}
+		return out
+	}
+	if got := ids("10:00"); len(got) != 1 || got[0] != "plain-start" {
+		t.Fatalf("10:00 = %v, want [plain-start]（配了 reminders 的任务不应再发 start）", got)
+	}
+	if got := ids("18:00"); len(got) != 1 || got[0] != "plain-due" {
+		t.Fatalf("18:00 = %v, want [plain-due]", got)
+	}
+}
+
+// 自定义提醒基准回退：没有计划日期时用截止日期/时刻；
+// 连日期都没有的任务不产生提醒。
+func TestScanCustomReminders_BaseFallsBackToDue(t *testing.T) {
+	t.Parallel()
+	d := newTestDB(t)
+	orgID, err := d.EnsureOrg(ctx(), "org-rem4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	userID, err := d.UpsertUser(ctx(), orgID, "erin", "h", RoleIDUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := "2026-12-04"
+	// 只有截止日期 18:00，提醒提前 15 分钟 → 基准 18:00，17:45 命中
+	if _, err := d.AddTask(ctx(), orgID, userID, TaskItem{
+		ID: "due-only", Title: "due only", Status: "todo", Due: day, DueTime: "18:00", Reminders: []int{15},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 没有任何日期：reminders 无处落地，不应命中
+	if _, err := d.AddTask(ctx(), orgID, userID, TaskItem{
+		ID: "no-date", Title: "no date", Status: "todo", Reminders: []int{0},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	at := func(hhmm string) []CustomReminderRow {
+		t.Helper()
+		now, err := time.ParseInLocation("2006-01-02 15:04", day+" "+hhmm, time.Local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := d.ScanCustomReminders(ctx(), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	rows := at("17:45")
+	if len(rows) != 1 || string(rows[0].Task.ID) != "due-only" || rows[0].Offset != 15 {
+		t.Fatalf("17:45 rows = %+v, want due-only offset 15", rows)
+	}
+	if rows = at("09:00"); len(rows) != 0 {
+		t.Fatalf("09:00 rows = %+v, want empty（无日期任务不应命中）", rows)
+	}
+}
+
 // 自定义提醒：base = scheduled + scheduled_time（无时刻按 09:00），命中判断精确到分钟。
 func TestScanCustomReminders(t *testing.T) {
 	t.Parallel()

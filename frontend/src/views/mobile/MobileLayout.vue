@@ -140,10 +140,10 @@ function doLogout() {
   right: 0;
   top: 0;
   height: 100%;
-  /* 顶部留出状态栏高度：原型状态栏 24px，内容从其下方开始。
-     有刘海/灵动岛时取系统安全区（可能更高），桌面预览与安卓（env=0）兜底 48px，
-     否则页面会直接贴着视口顶部，和原型差一整条状态栏。 */
-  padding-top: max(env(safe-area-inset-top, 0px), 24px);
+  /* 顶部留出状态栏高度：有刘海/灵动岛时取系统安全区；
+     桌面预览与安卓（env=0）兜底 12px——此前兜底 24px，加上页面自身内边距，
+     内容离屏幕顶边太远（无刘海设备上那 24px 是纯空白）。 */
+  padding-top: max(env(safe-area-inset-top, 0px), 12px);
   display: flex;
   flex-direction: column;
   background: var(--bg);

@@ -1,6 +1,6 @@
 # 功能说明文档
 
-> 面向：使用者 ｜ 代码基线：`v1.3.0-26-gc0577c4` + 工作树迁移 000021–000024
+> 面向：使用者 ｜ 代码基线：`v1.3.0-36-g2ac0c57` + 工作树（迁移 `000007`–`000013`）
 > 环境、构建与首次启动见 [`01-getting-started.md`](01-getting-started.md)；配置与运维见 [`05-operations.md`](05-operations.md)；构建发布见 [`04-build-and-release.md`](04-build-and-release.md)；架构与接口见 [`03-design.md`](03-design.md)；文档维护规范见 [`README.md`](README.md)。
 
 ## 1. 关于本文档
@@ -22,13 +22,13 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 |---|---|---|
 | 文件浏览与预览 | `/file` / `/m/files`、`/m/file` | 目录树、多标签、Markdown/代码/JSON/XML/HTML/图片/音视频预览 |
 | 文件管理 | 侧栏工具栏、右键菜单 / 不提供 | 上传、新建目录、重命名、移动、删除；软链接识别 |
-| 分享 | `/shares`、Tab 栏 Share / 仅访问 | 密码、有效期、访问次数上限的公开链接 `/s/{token}` |
-| Todo 看板 | `/todo` / `/m/todo` | 四象限/看板/日历甘特、任务↔文件关联、多设备同步 |
+| 分享 | 文件页 Tab「Share」 / 仅访问（旧入口 `/shares` 重定向到 `/file?tab=shares`） | 密码、有效期、访问次数上限的公开链接 `/s/{token}` |
+| Todo 任务 | `/todo` / `/m/todo` | 四象限 / 看板 / 日历（日·周·月·列表）四种视图、标签与重复规则、多重提醒、任务↔文件关联、多设备同步 |
 | AI 对话 | 右下浮动面板 / `/m/ai` | 流式对话、推理展示、`@` 引用、Agent 工具与审批、RAG 引用、会话历史、**断连后后台跑完并恢复** |
 | 声明式编排 | `/jobs`（任务类型选「编排流程」）；AI 对话内 `run_pipeline` | 把工具/站内 API/LLM 调用编成 DAG 步骤；Definition 内联在定时任务里，由 AI 生成或手动编辑，任务详情页用流程图查看每步结果 |
 | AI 定时任务与通知 | `/jobs` / 通过 `/jobs` 访问 | cron 定时执行 AI 提示词 / 工具 / 站内接口 / 编排，执行历史联动 `pipeline_runs`；结果默认投站内信 + 审计，邮件需显式开启或流程内 `send_email` |
 | 站内信 | 首页顶栏铃铛 / 不提供 | 未读数、最近 20 条、点条目跳转并标已读；每用户保留最近 200 条 |
-| 审计日志 | `/audit`（仅桌面） / 不提供 | 只读查询任务执行与通知投递记录，支持按类型/目标过滤与 CSV 导出；管理员可查全组织 |
+| 审计日志 | `/audit`（仅桌面） / 不提供 | 只读查询全平台写操作与 AI 工具/审批记录；按分类/目标过滤、展开 detail、CSV 导出；目标列显示可读名；管理员可查全组织 |
 | 用户与组织管理 | `/admin`（仅管理员） / 不提供 | 用户增删改、重置密码、角色、按用户×组织的功能开关 |
 | 账号 | Account 弹窗 / `/m/profile` | 通知邮箱、组织切换、登出 |
 
@@ -126,6 +126,9 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | `scheduledTime` / `dueTime` | `HH:mm`；`00:00` 归一为空（避免凌晨提醒风暴） |
 | `progress` / `assignee` / `postponedCount` / `autoPostponed` / `sortOrder` | 进度、负责人、延期次数等 |
 | `files` | 关联的用户根内路径，上限 20 条 |
+| `tags` | 标签数组；弹窗单标签输入带历史候选，侧栏可按标签隐藏/显示任务 |
+| `reminders` | 多重提醒：相对基准时刻提前的分钟数数组（`0` = 准时），见 §7.2「提醒」 |
+| `repeatRule` | 重复规则 `{freq: daily\|weekdays\|weekly\|monthly\|yearly, interval, until}`；只存规则，日历按规则展开虚拟实例（↻），完成状态记在基础任务上 |
 
 ### 7.2 流程与接口
 
@@ -140,9 +143,26 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 
 **多设备同步**：所有写携带 `baseRevision`；每 30 秒及页面回前台比对 `/api/tasks/revision`，不一致自动重拉（弹窗打开/冲突待裁决/离线/查看他人时跳过）。冲突时差异字段与服务端一致则静默采用服务端，否则弹**单任务字段级对比卡**逐项选「我的/服务器」；新增/删除冲突直接重拉。编辑弹窗先拉详情成功才打开，避免列表瘦身后保存清空正文。支持 JSON 导入导出、`Ctrl/Cmd+S`、`/todo?task=<id>` 定位。
 
-**提醒**：`schedule.enabled=true` 时，到期扫描（默认每 5 分钟）对未完成且 `due <= 今天` 发 `task.due`；精确时刻扫描（每分钟）对 `scheduledTime`/`dueTime` 发 `task.reminder`，`due` 提醒过滤已完成任务。两类按「任务 + 日期/时刻」去重，收件人为任务归属用户的通知邮箱。
+**提醒**：`schedule.enabled=true` 时两条通道分工明确，且**每个任务只由一个来源负责**：
 
-**限制**：`PATCH` 请求体中未出现的字段保留服务端现值（快捷勾选/拖拽不清空正文），显式空串才是主动清空；旧版 `PUT /api/tasks` 全量同步已废弃；移动端仅分组列表、状态轻编辑与详情，无三视图/冲突卡/轮询/导入导出。
+- **没配提醒（默认）**：精确时刻扫描（每分钟）对 `scheduledTime` 发「计划开始」、对 `dueTime` 发「即将截止」；日期级扫描（默认每 5 分钟）只兜底「只有日期没有时刻」的任务，**09:00 之后**才发「今天到期」，逾期后每天 09:00 催一次「已逾期 N 天」，**最多 7 天**。
+- **配了提醒（`reminders`）**：弹窗里的 chip（准时 / 提前 15 分钟 / 1 小时 / 1 天）完全接管该任务，系统默认的开始/截止/到期/逾期提醒一律不发。基准时刻 = `scheduled + scheduledTime`，没有计划日期用 `due + dueTime`，有日期无时刻按当天 09:00；offset 相对基准往前推。
+- **去重**：任何提醒按「任务 + 命中分钟」只发一封（`task.due` 按「任务 + 日期」），同一分钟多条原因不会重复发信。收件人为任务归属用户的通知邮箱。
+
+**限制**：`PATCH` 请求体中未出现的字段保留服务端现值（快捷勾选/拖拽不清空正文），显式空串才是主动清空；旧版 `PUT /api/tasks` 全量同步已废弃；移动端只有列表（完成度环 + 状态分段筛选 + 详情抽屉）与状态轻编辑，无三视图/冲突卡/轮询/导入导出。
+
+### 7.3 视图与交互
+
+三个主视图走 tab 切换：四象限、看板、日历；日历再分日 / 周 / 月 / 列表四个子视图（默认周）。
+
+| 视图 | 规则 |
+|---|---|
+| 四象限 | 重要 = `priority=high`；紧急 = `due` 距今 ≤ 3 天（含已逾期）；已完成不进象限，按「重要/紧急」落到四个格子 |
+| 看板 | 列内按 `createdAt` 倒序（本地新任务缺该字段时按 `sortOrder` 倒序）；卡片底栏显示逾期天数 / 附件数 / 进度；已完成列默认只留 4 条，底部虚线卡「查看全部 N 项」展开 |
+| 日历 · 周 | 一周七列，跨天任务按天裁剪（首 / 中 / 末日，裁剪边虚线提示延续），同一天重叠事件按泳道错开 |
+| 日历 · 月 | 六周固定行高；周内跨天任务合成横向条带并按跨度降序（长任务永远在上），同周最多 3 道泳道；格内 chip 按实测高度裁剪，放不下的折叠为「+N more」，点开浮层列出当日全部任务 |
+| 日历 · 日 / 列表 | 日视图是单日展开的周视图列；列表视图把今天起 7 天按日分组平铺，无任务的日子省略，已完成排在组内最后 |
+| 切换 | 日 / 周 / 月支持横向拖拽切换（60px 阈值 + 圆形方向提示）与键盘 ←/→（焦点在输入框内不拦截）；日历区禁止拖动选中文字 |
 
 ## 8. AI 对话
 
@@ -168,7 +188,7 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | 响应 | `text/event-stream`；默认事件为 OpenAI 兼容增量（`delta.content` / `delta.reasoning_content`），结束 `data: [DONE]` |
 | 自定义事件 | `run_id`、`rag_hits`、`usage`、`trace`、`tool_call` / `tool_result`、`approval_request` / `approval_resolved`、`error` |
 
-### 8.3 内置工具（16 个，`ai.tools=true` 时）
+### 8.3 内置工具（18 个，`ai.tools=true` 时）
 
 | 类别 | 工具 | 关键参数 | 需审批 |
 |---|---|---|---|
@@ -176,21 +196,25 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | 文件 | `write_file` | `path`, `content`（≤256 KB，父目录须已存在） | **是** |
 | 检索 | `search_files` | `query`, `topK`（1–10，默认 5） | 否 |
 | 任务 | `list_tasks` | `includeDone` | 否 |
-| 任务 | `create_task` | `title`（必填）、`content`、`priority`、`scheduled`/`due`、`scheduledTime`/`dueTime` | 否 |
+| 任务 | `create_task` | `title`（必填）、`content`、`priority`、`scheduled`/`due`、`scheduledTime`/`dueTime`；省略时默认 开始=当前时刻、截止=开始+1 小时 | 否 |
 | 任务 | `update_task` | `taskId` + 待改字段（先读后合并） | **是** |
 | 定时任务 | `list_jobs` | 无 | 否 |
 | 定时任务 | `create_job` / `update_job` / `delete_job` | `name`/`cronExpr` + `prompt` 或 `target`/`allowWrite`（`ai` 类型下即工具白名单）/ `jobId` | **是** |
 | 事件 | `list_events` | 无（内省事件总线 topic 与订阅者数） | 否 |
 | 通知 | `notify_user` | `subject`, `body`（≤32 KB） | **是** |
+| 通知 | `send_email` | `subject`、`body`（≤64 KB）必填，`to` 可选（缺省本人邮箱；他人地址须 `allowWrite` 精确列出 `email:<地址>`） | **是** |
 | 索引 | `reindex_files` | 无（触发本人文件全量重建，后台异步） | **是** |
 | 索引 | `reindex_status` | 无（返回进度快照副本） | 否 |
 | 编排 | `run_pipeline` | `name`, `allowWrite`, `steps`（步骤含 `needs` / `when` / `retry`，见 §9） | **是** |
+| 定时任务 | `run_job` | `jobId`（立即执行一次已有任务，按任务配置投递通知；只能触发自己的任务） | **是** |
 
 写类工具执行前，SSE 流发 `approval_request` 并暂停；用户在工具卡片点「批准 / 拒绝」，决定经 `POST /api/ai/approval {id, approved, allowSession}` 提交。**5 分钟未确认按拒绝处理**，关闭面板或停止生成会作废未决审批；拒绝/超时以说明性结果回传模型继续对话。所有外部 MCP 工具（`mcp_<server>_<tool>`）一律需审批。工具结果截断到 32 KB，Agent 最多 5 轮工具调用，达到上限时强制用已有结果作答。
 
 写类卡片另有「**本会话内允许**」：批准的同时把该工具记入本次对话的放行表，后续同类调用直接执行、不再弹确认（卡片标「会话内已授权」）。放行表只在内存里按「用户 + 会话」保存、12 小时无使用即失效，服务重启或新开对话即清空；`delete_job` 与全部 MCP 工具（`AlwaysConfirm`）不参与放行，始终逐次确认。
 
 > `create_task` 是写操作但注册表未设 `NeedApproval`，与「写操作先请求确认」的系统提示表述不完全一致；其余写类工具均需审批。
+
+`create_task` 的时间窗与前端「新建任务」一致：不传 `scheduled` 取当前时刻，不传 `due` 取「开始 + 1 小时」（跨零点时截止日顺延到次日）；只给日期不给时刻时，截止与开始同日且不设精确提醒。系统提示与工具描述都写明了这条默认值，模型不需要也不应该自行编造更远的截止日。
 
 ### 8.4 RAG 文件检索
 
@@ -310,7 +334,7 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 
 **安全**：定时执行没有界面审批，写操作必须在创建/更新时列入 `allowWrite`（`ai` 类型下即工具白名单）；未知工具名、`api/<path>` 条目与 `tool/run_pipeline`、任务自修改工具、`api/ai/chat`、非 GET `api/jobs`、`api/pipeline/*` 一律拒绝；外部 MCP 工具同样按 `allowWrite` 白名单执行。
 
-前端预设 `0 18 * * *`、`0 9 * * *`、`0 9 * * 1`、`0 18 * * 5`、`0 * * * *`。接口：`GET|POST /api/jobs`、`PUT|DELETE /api/jobs/{id}`、`GET /api/jobs/{id}/runs?limit=`。
+前端预设 `0 18 * * *`、`0 9 * * *`、`0 9 * * 1`、`0 18 * * 5`、`0 * * * *`。接口：`GET|POST /api/jobs`、`PUT|DELETE /api/jobs/{id}`、`POST /api/jobs/{id}/run`（列表/详情「立即执行」）、`GET /api/jobs/{id}/runs?limit=`。
 
 **全局公共任务**：`jobs.user_id IS NULL`（预置「每日工作总结」`0 18 * * *`）所有用户可见但只读，执行时对所有**已配置邮箱且关系 active** 的用户逐个以本人身份展开（各自任务数据、各自投递）；触发规则用 `org_id=0 / user_id=0` 标记；执行历史对全局任务所有用户可查，私有任务仅归属人可查；`job_runs.output` 只留输出前 4 KB。
 
@@ -318,7 +342,7 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 
 **结果邮件排版**（仅走显式邮件路径时）：定时任务结果（`user.notify` 且带 `JobName`）的正文可能是 HTML 片段、工具输出、JSON 或纯文本，投递前由 `aiChatCompletion` 按排版提示词整理成语义化 HTML 片段，经 `sanitizeAIHTML` 白名单消毒后嵌入**信件式模板**（品牌标识 / `{{.UserName}}` 问候 / 正文 / 落款 / 页脚）。信件外框与样式由代码固定，模型只负责正文版式；纯文本部分由 `htmlToPlainText` 从同一份 HTML 提取。`notify_user` 短通知、任务到期/时刻提醒，以及排版失败或未配置 AI 时的降级邮件，仍用卡片式模板 + `mdToHTML`。原型稿见 `docs/email-template-preview.html`。
 
-**限制**：`notify.email.enabled` 必须配合 `schedule.enabled`，且 `host`/`user` 必填（缺失启动即失败）；未配置 `site_url` 时邮件不含跳转链接，AI 也不会生成站内链接；去重发生在发布事件之前，`task.due`/`task.reminder` 当天只投一次且 **SMTP 失败不重投**；`user.notify` 不去重；定时任务总超时 15 分钟（单步 5 分钟），prompt 最多附带 50 条任务；`params` / `query` / `body` 支持 `{{run.date}}`、`{{run.datetime}}`、`{{params.*}}` 展开。AI 排版单次超时 60 秒，失败降级为卡片式模板（邮件照发）；消毒层只放行语义标签、丢弃 `style`/`class`/脚本/图片/表单，链接仅允许 `site_url` 同域（外链降级为纯文字）；走邮件时结果邮件额外消耗 1 次 LLM 调用（排版），默认站内信不排版。
+**限制**：`notify.email.enabled` 必须配合 `schedule.enabled`，且 `host`/`user` 必填（缺失启动即失败）；未配置 `site_url` 时邮件不含跳转链接，AI 也不会生成站内链接；去重发生在发布事件之前，`task.due`/`task.reminder` 同一任务同一分钟/同一天只投一次且 **SMTP 失败不重投**；配了 `reminders` 的任务不再收系统默认提醒（含逾期催办）；`user.notify` 不去重；定时任务总超时 15 分钟（单步 5 分钟），prompt 最多附带 50 条任务；`params` / `query` / `body` 支持 `{{run.date}}`、`{{run.datetime}}`、`{{params.*}}` 展开。AI 排版单次超时 60 秒，失败降级为卡片式模板（邮件照发）；消毒层只放行语义标签、丢弃 `style`/`class`/脚本/图片/表单，链接仅允许 `site_url` 同域（外链降级为纯文字）；走邮件时结果邮件额外消耗 1 次 LLM 调用（排版），默认站内信不排版。
 
 ### 10.1 站内信
 
@@ -333,7 +357,7 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 - **AI 专项**：`ai.chat` 每次对话请求一条（网关、消息条数、run id，不含对话内容）；`ai.run.finish` 记录后台 run 终态（`done`/`failed`、输出字节数、错误）；`tool.<工具名>` 每次工具调用一条（参数键、结果大小、错误）；`ai.approval` 记录审批决定（`allow` / `allow-session` / `deny`）。
 - **定时任务**：`job.run.start`（每次尝试）、`job.run.finish`（最终状态、attempts、渠道）、`notify.email`、`notify.inbox`。
 - **字段**：时间、分类（`auth`/`user`/`file`/`task`/`share`/`ai`/`job`/`system`）、action、target、触发方式、状态（HTTP 码 / `ok` / `error: …` / `allow|deny`）、耗时、渠道、脱敏 IP、detail JSON；**用户列显示用户名**（列表查询 `LEFT JOIN users` 带出 `user_name`，无对应用户显示 `—`）。
-- **目标列**：显示目标当时的可读名 + 弱化 id，如「每周五个人周报与下周规划 `#15`」「请总结这份文档的核心内容 `#62`」；名字在写审计时快照进 `target_label`（`job`→`jobs.name`、`task`→`tasks.title`、`ai`→`ai_sessions.title`、`user`→`users.name`、`pipeline_run`→`pipeline_runs.name`），之后改名/删目标不影响历史记录；`tool #read_file` 这类目标的 id 本身就是名字，`ai_run` 只有 uuid，超长 id 截 8 位显示、悬停看全量；000013 之前的老记录没有快照，退回 `类型 #id`。
+- **目标列**：显示目标当时的可读名 + 弱化 id，如「每周五个人周报与下周规划 `#15`」「请总结这份文档的核心内容 `#62`」；名字在写审计时快照进 `target_label`（`job`→`jobs.name`、`task`→`tasks.title`、`ai`→`ai_sessions.title`、`user`→`users.name`、`pipeline_run`→`pipeline_runs.name`），之后改名/删目标不影响历史记录；`tool #read_file` 这类目标的 id 本身就是名字，`ai_run` 只有 uuid，>14 字符的 id 掐中间显示（首 8 + `…` + 尾 4，悬停看全量）；000013 之前的老记录没有快照，退回 `类型 #id`。动作列对 `job.run.*` / `notify.*` / `tool.*` / `http.*` 做中文与「方法 + 路由模板」格式化，历史记录里重复的方法前缀在展示层去重。
 - **隐私边界**：不存请求体与响应体原文，`detail` 只放路由模板、方法、状态码、耗时、JSON 顶层字段名与错误文本；IP 只保留网段（IPv4 `/24`、IPv6 `/48`）。
 - **查询/导出**：`GET /api/audit?category=&target=&id=&limit=`、`GET /api/audit/export?...`（CSV、UTF-8 BOM、默认最多 5000 行）；`/audit` 仅桌面。
 - **隔离与保留**：组织管理员可查全组织，普通成员仅自己的记录；保留 **180 天**（启动清理 + 每天 04:30 清理）。
@@ -367,8 +391,8 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | 上传 / 新建 / 重命名 / 移动 / 删除 / 多 tab | ✅ | — |
 | 分享创建与管理 | ✅ | — |
 | 分享链接访问（含密码重试） | ✅ | ✅ 专属视图 |
-| Todo 三视图 / 拖拽 / 导入导出 / 冲突卡 / 轮询 | ✅ | — |
-| Todo 查看、状态切换、详情 | ✅ | ✅ 分组列表 + 轻编辑 |
+| Todo 三视图（日历含日/周/月/列表）/ 拖拽 / 标签筛选 / 导入导出 / 冲突卡 / 轮询 | ✅ | — |
+| Todo 查看、状态切换、详情 | ✅ | ✅ 完成度圆环 + 三状态计数、按状态分段筛选、详情抽屉（Markdown 正文 / 计划与截止 / 关联文件） |
 | AI 对话（流式、`@`、审批、历史、RAG 引用、消息操作） | ✅ 浮动面板 | ✅ 全屏页，能力一致 |
 | 后台运行断连恢复（`run_id` 轮询） | ✅ | ✅ 共用 `useAIChat` |
 | 声明式编排（`run_pipeline` 审批与卡片） | ✅ | ✅ 同一工具链路 |

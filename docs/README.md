@@ -1,6 +1,6 @@
 # Workbench 文档中心
 
-> 文档版本：`docs v2.10`｜ 更新日期：2026-11-27 ｜ 状态：现行
+> 文档版本：`docs v2.12`｜ 更新日期：2026-12-02 ｜ 状态：现行
 > 本文件是 `docs/` 的 **00 号入口**：统一组织全部文档，定义编号规则、目录结构、版本说明、更新记录与维护规范。
 
 ## 1. 文档编号规则
@@ -60,12 +60,12 @@ workbench/
 
 | 项 | 值 |
 |---|---|
-| 文档版本 | `docs v2.11`（2026-12-01；站内信 + 全平台审计 + 桌面工作台） |
-| 代码基线 | `v1.3.0-26-gc0577c4` + 迁移 000021–000027（AI 会话消息、target 五列、调度收敛、执行历史详情、job 重试、模板表删除）；后续批次新增 `000008_task_tags`、`000009_task_reminders`、`000010_inbox_audit`、`000011_task_repeat`、`000012_audit_scope` |
-| 工作树增量 | AI 提示词任务的 `allowWrite` 复用为工具白名单 + 非流式 Agent 循环（`internal/server/aijob_agent.go`）、`retry` 判定按写类工具、`AiJobsView` 表单文案按类型切换；定时任务结果邮件改信件式模板 + AI 排版（`notify/email_letter.go`、`server/email_format.go`、`docs/email-template-preview.html` 原型稿），`UserNotifyEvent` 改带 `JobName`；`GET /api/tasks` 列表响应瘦身（预览 80 → 24 rune、短正文不下发、删 `TaskItem.text`/`done` 与外层 `version`/`lastUpdated`）；`go test -tags sqlite_fts5 ./...`、`vue-tsc --noEmit` 通过；AI 对话系统提示词协议优化（`aiSystemPrompt` 扩为六条：检索前置、`[n]` 引用标注、`read_file` 边界；`search_files` 描述同步改「必须先检索」；新增 `TestAISystemPromptProtocol`）；AI 对话新增 `trace` 事件（每轮上游调用的 ttft/耗时/usage/工具名与失败数，写入 `ai_runs.events`，前端「调用轨迹」表格展示），trace 每轮另附 `context` 上下文构成（`aiContextBreakdown` + `aiEstimateTokens`：系统提示词 / 检索片段 / 工具定义 / 历史，ASCII 4 字符、中文 1 字符按 token 估算），新增 `TestForwardAIStreamTTFTWithReasoning`、`TestAIEstimateTokens`；长会话压缩（迁移 `000007_session_summary` 增 `ai_sessions.summary`/`summary_upto`、`POST /api/ai/sessions/{id}/compact` 用当前所选模型摘要、前端超预算时压缩后按「摘要 + 水位之后原文」组装 payload、`AiSummary.vue` 顶部摘要区），新增 `TestHandleAISessionCompact`、`TestAISessionSummary`；编排 DAG 运行态动效（Runner 初始状态 `pending` 与收尾回落 `skipped`、`PipelineGraph` 呼吸环/色条脉冲/流动连线、`overlayRun` 运行中改走 SSE 实时跟随），新增 `TestRunnerPendingStatus`；写工具审批新增「本会话内允许该工具」（`aiApprovalHub.allow` 内存放行表按 `userID + 前端 sessionId` 分桶、12 小时未使用失效，`aiTool.AlwaysConfirm` 让 `delete_job` 与 MCP 工具始终逐次确认，`POST /api/ai/approval` 增 `allowSession`，`ToolCallList` 增「本会话内允许」按钮与「会话内已授权」徽标），新增 `TestAIWriteToolApprovalSessionAllow`、`TestAIApprovalHubSessionAllow`、`TestAIToolAlwaysConfirm`；编排运行进度改为进程内直推（`Runner` 为唯一状态源、每次状态迁移只更新内存 `pipelineLive` 并广播 SSE、终态归档一次 `pipeline_runs`，删除 `OnAttempt` 与 server 侧 `progress[]`；`StepResult` 增 `attempt`/`attempts`/`startedAt`，前端 chip 与 Inspector 显示「第 N/M 次」并用 `startedAt` 本地走秒、输出与错误分栏；`/api/pipeline/runs/` 加入 `streamingSkipPrefixes`，修 `ctx.Record()` 吞掉该 SSE 的缺陷），新增 `TestRunnerProgressSnapshotsPerRetry`、`TestPipelineLiveHub`、`TestPipelineRunStreamLive`、`TestPipelineRunGetOverlaysLive`；编排 llm 步流式化 + CI 风格步骤日志（`aiChatRound` 拆出并返回 `usage`、`streamAIReader` 统一增量解析、`RunContext` 日志钩子与 `StepResult.log`、SSE `log` 事件 200ms 合批 + 订阅回放 `reset`、Inspector「输出 / 日志」页签、`formatDuration` 把毫秒显示为 `2m28s`、详情页运行视图（DAG + 合并日志控制台、统一 run 入口、自动跟随运行中的执行、去掉执行记录轮询）），新增 `TestPipelineLiveLogs` |
-| 撰写结束后新增 | 000021 已纳入 v2.3；000022–000026 随定时任务改造纳入；000027 随 v2.4 模板移除纳入；SSE 进度流与两处修复随 v2.5 纳入；AI 提示词工具白名单与 Agent 循环随 v2.6 纳入；信件式结果邮件与 AI 排版随 v2.7 纳入；trace / 上下文分项 / 长会话压缩 / DAG 动效随 v2.8 纳入；写工具会话级放行随 v2.9 纳入；编排 llm 步流式化与步骤日志随 v2.10 纳入。`07` 的 3.5 Fork 会话与 3.6 历史提问全文检索仍待做 |
+| 文档版本 | `docs v2.12`（2026-12-02；Todo 视图口径 + 审计目标名 + 提醒规则统一） |
+| 代码基线 | `v1.3.0-36-g2ac0c57` + 迁移 `000007`–`000013`（000007 会话摘要、000008 标签、000009 精确提醒、000010 站内信与审计、000011 重复规则、000012 审计分类/网段、000013 审计目标名） |
+| 工作树增量 | 任务提醒口径统一（显式优先：配了 `reminders` 只走自定义；`task.reminder` 去重键统一为「任务 + 分钟」；日期级扫描 09:00 后发、逾期最多 7 天；自定义提醒基准回退到 `due`）；`create_task` 补默认时间窗（开始 = 当前时刻、截止 = 开始 + 1 小时）；MCP 工具恢复 `NeedApproval` + `AlwaysConfirm`（外部系统操作逐次确认） |
+| 撰写结束后新增 | 000021 已纳入 v2.3；000022–000026 随定时任务改造纳入；000027 随 v2.4 模板移除纳入；SSE 进度流与两处修复随 v2.5 纳入；AI 提示词工具白名单与 Agent 循环随 v2.6 纳入；信件式结果邮件与 AI 排版随 v2.7 纳入；trace / 上下文分项 / 长会话压缩 / DAG 动效随 v2.8 纳入；写工具会话级放行随 v2.9 纳入；编排 llm 步流式化与步骤日志随 v2.10 纳入；站内信 / 全平台审计 / 桌面工作台随 v2.11 纳入；Todo 四类日历视图与手势、README 目标名（000013）、提醒规则统一随 v2.12 纳入。`07` 的 3.5 Fork 会话与 3.6 历史提问全文检索仍待做 |
 | 最近已发布版本 | `v1.3.0`（2026-11-10） |
-| 数据库迁移基线 | `000012_audit_scope`（12 个版本 / 24 个脚本；`000001`–`000006` 为按域合并的 baseline，`baselineVersion = 6`） |
+| 数据库迁移基线 | `000013_audit_target_label`（13 个版本 / 26 个脚本；`000001`–`000006` 为按域合并的 baseline，`baselineVersion = 6`） |
 | 内置 AI 工具 | 18 个入口（含 `run_pipeline`、`run_job`；9 个需审批） |
 | SSE 自定义事件 | AI 对话流 9 类（含 `run_id`、`trace`）；另编排进度流 `progress` / `log` / `end` / `error` |
 | 运行时 | Go 1.25.0、`CGO_ENABLED=1`、tag `sqlite_fts5`；Vue 3 + Vite 5；SQLite WAL |
@@ -78,6 +78,8 @@ workbench/
 
 | 版本 | 日期 | 变更 | 对应代码基线 |
 |---|---|---|---|
+| `docs v2.12` | 2026-12-02 | **Todo 视图口径 + 审计目标名 + 提醒规则统一**：`02` 新增 §7.3 视图与交互（四象限判定、看板列规则、日历日/周/月/列表、月视图 6 周固定条带与「+N more」、拖拽 60px 与 ←/→ 切换）、§7.1 补 `tags`/`reminders`/`repeatRule`、§7.2 提醒改「显式优先 + 09:00 + 逾期 7 天 + 基准回退」、§8.3 工具 16 → 18（补 `send_email`/`run_job`）、§10 接口补 `POST /api/jobs/{id}/run`、§10.2 目标名快照与短 id 规则、§12 移动端 Todo 能力；`03` §4.1 迁移数 20 → 26、§4.2 恢复 `triggerJob`/`runJobTool` 与 MCP 审批、§6.1 补 `000013`、§6.2 `tasks` 补三列、§7.2 补站内信/审计接口并拆分 `index-status`、§9 工具数；`05` §2 配置表补 `ai.chat.default`/`gateways[]`/`thinking` 与示例项、§7 迁移基线改 `000013`；`06` §9 补提醒口径变更说明；`07` §2 现状表把已实施四项改为「已实施」；本文件头/§3.2/§4/§6 同步；根 `CHANGELOG.md` 记 MCP 审批恢复与提醒规则 | `2ac0c57` + 工作树 |
+
 | `docs v2.11` | 2026-12-01 | **站内信 + 全平台审计 + 桌面工作台**：桌面壳（Activity Bar / 侧栏 / 卡片列表）与深浅两版原型 `desktop-ui*.html`、`parity-audit.md`；Todo 标签（000008）、精确提醒（000009）、重复规则（000011）；定时任务详情按原型 14 屏（左表单整列 + 右栏三卡、Definition 内联编辑、投递策略卡）与运行视图按 15 屏重排，列表最近状态改以 `job_runs` 为准；站内信 `inbox_messages`（000010）+ `/api/inbox` + 首页铃铛未读浮层，任务结果默认投站内信、邮件改为显式（`notify.email` 或流程 `tool/send_email`，收件人 `email:<地址>` 参数级预授权）；审计 `audit_logs` + `/api/audit` + `/audit` 页面（分类筛选 / detail 展开 / CSV 导出 / 用户列显示用户名），`000012` 扩到全平台写请求与 AI（`ai.chat` / `ai.run.finish` / `tool.*` / `ai.approval`），只记字段名不落原文、IP 存网段、保留 180 天（`schedule.NewAuditRetentionJob`）；新增 `08-aijob-notify-audit-design.md`；同步 `01` §SPA 路由、`02` §2.1/§10、`03` §5.8/§5.10/§6.1/§6.2/§6.3、`05` §8/§9、`06` 现行状态、本文件 §2/§3.2/§4 与根 `CHANGELOG.md` | `d038311` + 工作树 |
 | `docs v2.10` | 2026-11-27 | **编排 llm 步流式化 + CI 风格步骤日志**：后台模型调用统一改流式（`aiChatRound` 返回本轮 `usage`、`streamAIReader` 承接逐行解析与 `onDelta` 增量回调、`parseAIDataLine` 返回正文/思考增量），一步 llm 跑几分钟期间也能看到轮次与首字；`pipeline.RunContext` 增 `SetLogHook` 与 `Logf`，`StepResult` 增 `log`（单步 64KB 截断），执行包装层与 `execPipelineLLM` / `aiChatAgent` 记录轮次、首字、耗时、`finish_reason`、工具名与参数、返回字节、tokens；SSE 新增 `log` 事件（200ms 合批、订阅回放），`GET /api/pipeline/runs/{id}` 运行中也带日志；Inspector 拆「输出 / 日志」页签（自动跟底、复制），`formatDuration`（147548ms → 2m28s）替换执行记录与流程图 chip 的毫秒显示；前端运行视图重设计（`AiJobsView` 把「叠加」升级为运行视图：DAG 只管状态、运行控制台按到达顺序合并全部步骤日志并支持按步骤过滤 / 复制 / 折叠 / 自动跟底，立即执行、执行记录「查看运行日志」、进页面自动跟随最近的 running 执行三种入口统一，`onLog` 的 `reset` 回放改为覆盖，`useJobRuns` 删去 3s 轮询与 `runLiveSteps`）；同步 `02` §9.3/§9.4、`03` §5.9/§7.3、根 `CHANGELOG.md` | `v1.3.0` + 工作树（未提交） |
 | `docs v2.9` | 2026-11-27 | **写工具审批新增「本会话内允许该工具」（对话级权限档，对标文档 P2-1）**：`aiApprovalHub` 增 `allow` 放行表（键 `userID + 前端 sessionId`，12 小时未使用失效、条目达 256 时清理过期会话），`aiApproval` 记 `sessionKey`/`toolName`/`rememberable`，`resolve` 改收 `aiApprovalDecision`（declined / approve / allowSession）；命中放行时跳过 `approval_request`、直接 `approval_resolved{remembered:true}` 后执行；`aiTool` 新增 `AlwaysConfirm` 标记 `delete_job` 与 MCP 工具始终逐次确认；`POST /api/ai/approval` 收 `allowSession` 并回 `{status,remembered}`；前端 `ToolCallList` 增「本会话内允许」按钮与「会话内已授权」徽标，`useAIChat.approveToolCall` 增第三参数；同批纳入编排运行进度重构（`Runner` 单一状态源、运行态进内存 `pipelineLive` 并直推 SSE、终态归档一次 `pipeline_runs`、`StepResult` 增 `attempt`/`attempts`/`startedAt`、前端「第 N/M 次」与本地走秒、Inspector 按 id 实时取结果、`/api/pipeline/runs/` 跳过压缩与 `ctx.Record()`、启动回收遗留 `running` 行）；同步 `02` §8.3/§9.2/§9.3、`03` §5.3/§5.9/§7.3、`07` §3.4 与状态行、根 `CHANGELOG.md` | `v1.3.0` + 工作树（未提交） |
@@ -180,15 +182,15 @@ workbench/
 | # | 位置 | 过时/不准确描述 | 当前事实 | 状态 |
 |---|---|---|---|---|
 | D01 | 根 `README.md` API Endpoints | `/__map__`、`/__tree__`、`/tasks.json` GET/PUT | 实际 `/api/map`、`/api/tree`、`/api/tasks*`；`PUT /api/tasks` 自 1.3.0 废弃，改为带 `baseRevision` 的 `PATCH/POST/DELETE /api/tasks/{id}` | 待修正 |
-| D02 | 根 `README.md` Database | 表清单含 `visit_logs`、`version_json`，密码写 SHA-256 | 两表/列已删；密码 bcrypt（仅兼容旧 SHA-256 存量）；现行 **23 项表**见 `03-design.md` §6.2 | 待修正 |
+| D02 | 根 `README.md` Database | 表清单含 `visit_logs`、`version_json`，密码写 SHA-256 | 两表/列已删；密码 bcrypt（仅兼容旧 SHA-256 存量）；现行 **25 项表**见 `03-design.md` §6.2 | 待修正 |
 | D03 | 根 `README.md` Directory Structure | `internal/` 只列 3 个包；Vite 多入口 `todo.html`；`scripts/` 只列 `package.sh` | 9 个包（含 `pipeline`/`rag`/`schedule`/`notify`/`mcpclient`/`sqlitevec`）；Vite 单入口；`scripts/` 另有 `ragclean.go` | 待修正 |
-| D04 | 根 `README.md` AI Agent Tools | 标题写「13 个」，表格列 12 个 | 实际 **16 个**（缺 `search_files`、`reindex_files`、`reindex_status`、`run_pipeline`）；8 个需审批，`create_task` 不需要 | 待修正 |
+| D04 | 根 `README.md` AI Agent Tools | 标题写「13 个」，表格列 12 个 | 实际 **18 个**（含 `search_files`、`reindex_files`、`reindex_status`、`run_pipeline`、`send_email`、`run_job`）；9 个需审批，`create_task` 不需要 | 待修正 |
 | D05 | 根 `README.md` Quick Start | "open http://localhost:80" | 代码默认 `8080`，`config.yaml` 示例 `8001` | **已修正**（v2.0 迁入 `01`） |
 | D06 | 根 `README.md` Quick Start / Build Targets | `make build` 称「只改 Go 代码直接 build」 | `build: frontend`，每次重建前端；已写入 `04-build-and-release.md` §3/§4 | **已修正**（v2.0） |
 | D07 | 根 `README.md` Configuration / Environment Variables | `hidden` 默认值不全；`ai` 段缺 `site_url`/`max_distance`/`judge_model`/`digest_model`；环境变量表缺 7 项 | 见 `05-operations.md` §2/§3 | 待修正 |
 | D08 | 根 `README.md` Features 末尾 | `- **CORS Security**` 孤立 bullet 落在功能矩阵表之后 | 应归入 Security 章节 | 待修正 |
 | D09 | `frontend/src/api/ai.ts` 注释 | 审批「60s 未确认」 | 后端 `aiApprovalTimeout = 5 * time.Minute` | 待修正 |
-| D10 | `internal/config/config.go`、`config.yaml` 注释 | 「4 个内置工具」 | 16 个 | 待修正 |
+| D10 | `internal/config/config.go`、`config.yaml` 注释 | 「4 个内置工具」 | 18 个 | 待修正 |
 | D11 | `embed.go` 注释、`isUIAsset` 白名单、`config.yaml` 的 `/todo.html` 别名 | 存在 `todo.html` 多入口 | `frontend/dist` 无该文件，属历史遗留 | 待修正 |
 | D12 | `internal/notify/email.go` 头注释 | 提到 `EMAIL_USER` 环境变量 | 实际只有 `EMAIL_PASS`；`user` 来自 `config.yaml` | 待修正 |
 | D13 | `internal/server/upload.go` 注释 | 「编辑器保存也走本接口」 | 前端仅侧栏上传、文件选择器上传、AI「回复保存为文件」调用 `uploadFiles` | 待修正 |
@@ -198,7 +200,7 @@ workbench/
 | D17 | 根 `README.md` Features / API Endpoints | 未覆盖后台运行、编排模板/定时触发、断点恢复等新能力 | `docs v2.3` 已补 Features（编排、定时任务四类执行对象）、AI 工具 16 个、编排 / 模板版本 / 通用触发 API；断点恢复见 `02` §8.5 | **已补充（docs v2.3）** |
 | D18 | 提交 `c0577c4`（000018–000020 编排模板与通用定时触发） | v2.0 正文未包含（`pipeline_templates` 表、HTTP 直调入口、cron 触发模板、共享 `runPipeline` 核心） | 模板只存 Definition，cron/启停/状态已迁至 `schedule_triggers`（000019/000020）；`docs v2.2` 已写入 `02` §9、`03` §5.9/§6/§7.2、`05` §4/§7 | **已同步（docs v2.2）** |
 | D19 | `internal/notify/email_template.go` 注释、根 `CHANGELOG.md` 历史条目 | 仍写 `docs/email-template-preview.html` 及旧 `design.md` / 迁移基线 000015 路径 | 邮件模板预览与两份历史设计稿已删除；`CHANGELOG.md` 历史条目按「不删历史行」保留 | 代码注释待修正 |
-| D20 | 本文件 §3.2 / `03` §6.1 迁移基线 | `docs v2.2` 写 `000020_pipeline_templates_pure`（20 个版本 / 40 个脚本） | 000021–000026 补齐后为 26 个版本 / 52 个脚本（v2.3 修正）；000027 后为 **27 个版本 / 54 个脚本**，§3.2 与 `03` §6.1、`05` §7 已同步 | **已修正（docs v2.4）** |
+| D20 | 本文件 §3.2 / `03` §6.1 / `05` §7 迁移基线 | `docs v2.2` 写 `000020_pipeline_templates_pure`（20 个版本 / 40 个脚本）；`docs v2.11` 写 `000012`（12 个版本 / 24 个脚本）、`03` §4.1 写「20 个内嵌迁移」 | squash 后现行 **13 个版本 / 26 个脚本**，最高 `000013_audit_target_label`；§3.2、`03` §4.1/§6.1、`05` §7 已同步 | **已修正（docs v2.12）** |
 
 | D21 | `02`/`03`/`05`/`06`/根 `README.md` 的编排模板描述 | `docs v2.2`/`v2.3` 把编排模板写成独立功能（`/pipelines` 页、模板表/版本表、模板 CRUD API、`pipeline_template` 触发目标） | 000027 已整体移除模板概念：编排 Definition 内联进 `jobs.target_json`，流程图能力并入 `/jobs`；`06` 转为设计决策记录并加顶部现行状态说明，`02`/`03`/`05`/根 `README.md` 同批同步；结果为邮件跳转死链 `/pipelines?run=` 改 `/jobs?id=` | **已同步（docs v2.4）** |
 

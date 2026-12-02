@@ -7,6 +7,10 @@ package schedule
 // （同任务同一天只提醒一次：截止日当天 + 逾期每天各一次）→
 // Publish("task.due", TaskDueEvent)。任务完成后不再命中扫描条件，
 // 自然停止提醒；当天稍后完成也已收到一次（当天不会重发）。
+//
+// 提醒口径（与 todo_time_reminder 分工，详见 docs/02「提醒」与 docs/03 §5.8）：
+//   - 只兜底「日期级」：09:00 之前不扫，当天到期且配了截止时刻 / 自定义提醒的任务跳过；
+//   - 逾期提醒最多催 dueScanOverdueDays 天。
 
 import (
 	"context"
@@ -37,6 +41,13 @@ type UserNotifyEvent struct {
 // TopicTaskReminder 任务精确时间提醒事件主题（每分钟扫描 scheduled_time/due_time）
 const TopicTaskReminder = "task.reminder"
 
+// dueScanEarliest 到期兜底提醒最早发信时刻：09:00 之前不扫，避免 0 点邮件；
+// 9 点后创建的当天任务由后续 5 分钟扫描补发（去重按天，仍只发一次）。
+const dueScanEarliest = "09:00"
+
+// dueScanOverdueDays 逾期催办上限：逾期超过 N 天的任务不再催，避免长期挂着的任务天天轰炸
+const dueScanOverdueDays = 7
+
 // TaskReminderEvent 精确时间提醒事件载荷
 type TaskReminderEvent struct {
 	UserID int64
@@ -59,7 +70,8 @@ type TimeReminderQuerier interface {
 
 // NewTodoTimeReminderJob 精确时间提醒任务：每分钟扫描，
 // scheduled_time/due_time 命中当前时刻（且日期为今天）→ 发 task.reminder 事件。
-// 去重键含时刻（taskID:kind:HH:mm）：同一分钟内重复扫描（重启/重跑）不重发。
+// 显式优先：配了自定义提醒的任务不由这里发（扫描已排除），交给 runCustomReminderScan。
+// 去重键只到「任务 + 分钟」：同一任务同一分钟只发一封（准点与自定义凑到一起也不重复）。
 func NewTodoTimeReminderJob(q TimeReminderQuerier, loc *time.Location) (*Job, error) {
 	spec, err := ParseCron("* * * * *")
 	if err != nil {
@@ -84,8 +96,9 @@ func runTimeReminderScan(ctx context.Context, fireAt time.Time, q TimeReminderQu
 		return
 	}
 	for _, r := range rows {
-		ok, err := q.MarkNotified(ctx, TopicTaskReminder,
-			string(r.Task.ID)+":"+r.Kind+":"+hhmm, today)
+		// 统一去重键：任务 + 命中分钟（不再带 kind）。同一分钟内多条原因只发第一封，
+		// 顺带消除「准时（custom 0）」与 start 撞车时各发一封的问题。
+		ok, err := q.MarkNotified(ctx, TopicTaskReminder, string(r.Task.ID)+":"+hhmm, today)
 		if err != nil {
 			slog.Error("time reminder mark failed", "task", r.Task.ID, "err", err)
 			continue
@@ -110,8 +123,9 @@ func runTimeReminderScan(ctx context.Context, fireAt time.Time, q TimeReminderQu
 	runCustomReminderScan(ctx, local, q, bus)
 }
 
-// runCustomReminderScan 多重提醒扫描：reminders 里每个偏移分钟数到点各发一次
-// （与 start/due 到点提醒并存）。去重键含 offset，避免同分钟多条提醒互相吞掉。
+// runCustomReminderScan 多重提醒扫描：reminders 里每个偏移分钟数到点各发一次。
+// 与 start/due 互斥（配了 reminders 的任务不再走默认到点提醒），
+// 去重键与默认提醒共用「任务:分钟」，同一分钟只发一封。
 func runCustomReminderScan(ctx context.Context, local time.Time, q TimeReminderQuerier, bus *EventBus) {
 	rows, err := q.ScanCustomReminders(ctx, local)
 	if err != nil {
@@ -121,7 +135,7 @@ func runCustomReminderScan(ctx context.Context, local time.Time, q TimeReminderQ
 	hhmm := local.Format("15:04")
 	today := local.Format("2006-01-02")
 	for _, r := range rows {
-		key := fmt.Sprintf("%s:custom:%d:%s", string(r.Task.ID), r.Offset, hhmm)
+		key := string(r.Task.ID) + ":" + hhmm
 		ok, err := q.MarkNotified(ctx, TopicTaskReminder, key, today)
 		if err != nil {
 			slog.Error("custom reminder mark failed", "task", r.Task.ID, "err", err)
@@ -194,9 +208,19 @@ func NewTodoDueScanJob(q TaskQuerier, loc *time.Location, cronExpr string) (*Job
 	}, nil
 }
 
-// runDueScan 单次扫描：查到期任务 → 去重 → 发事件
+// runDueScan 单次扫描：查到期任务 → 去重 → 发事件。
+//
+// 只兜底「日期级」提醒：
+//   - 09:00 之前不扫（避免 0 点邮件）；
+//   - 配了自定义提醒的任务完全由 reminders 接管，这里一律跳过（显式优先）；
+//   - 当天到期且有截止时刻的任务由精确提醒负责，这里跳过（避免一天两封）；
+//   - 逾期超过 dueScanOverdueDays 天不再催。
 func runDueScan(ctx context.Context, fireAt time.Time, q TaskQuerier, loc *time.Location, bus *EventBus) {
-	today := fireAt.In(loc).Format("2006-01-02")
+	local := fireAt.In(loc)
+	if local.Format("15:04") < dueScanEarliest {
+		return
+	}
+	today := local.Format("2006-01-02")
 	due, err := q.ScanDueTasks(ctx, today)
 	if err != nil {
 		slog.Error("todo due scan failed", "err", err)
@@ -208,6 +232,16 @@ func runDueScan(ctx context.Context, fireAt time.Time, q TaskQuerier, loc *time.
 
 	sent := 0
 	for _, dt := range due {
+		overdue := daysBetween(dt.Task.Due, today)
+		if len(dt.Task.Reminders) > 0 {
+			continue // 显式优先：自定义提醒接管这个任务
+		}
+		if overdue > dueScanOverdueDays {
+			continue
+		}
+		if overdue == 0 && dt.Task.DueTime != "" {
+			continue // 当天有截止时刻 → 交给 task.reminder 的 due
+		}
 		ok, err := q.MarkNotified(ctx, TopicTaskDue, string(dt.Task.ID), today)
 		if err != nil {
 			slog.Error("mark notified failed", "task", dt.Task.ID, "err", err)
@@ -223,7 +257,7 @@ func runDueScan(ctx context.Context, fireAt time.Time, q TaskQuerier, loc *time.
 				OrgID:       dt.OrgID,
 				Task:        dt.Task,
 				DueDate:     dt.Task.Due,
-				OverdueDays: daysBetween(dt.Task.Due, today),
+				OverdueDays: overdue,
 			},
 		})
 		sent++

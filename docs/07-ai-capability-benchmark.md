@@ -1,6 +1,6 @@
 # AI 助手能力对标与演进路线
 
-> 面向：开发者 ｜ 状态：**P0（3.1 / 3.2）、P1（3.3）、P2-1（3.4）已实施；3.5 Fork / 3.6 全文检索待做** ｜ 代码基线：`v1.3.0` + 工作树（未提交）
+> 面向：开发者 ｜ 状态：**P0（3.1 / 3.2）、P1（3.3）、P2-1（3.4）已实施；3.5 Fork / 3.6 全文检索待做** ｜ 代码基线：`v1.3.0-36-g2ac0c57` + 工作树
 >
 > 参照对象：CodeBuddy 5.0.0 发布说明（2026-11-19）。只取与「单人、单入口、自建网关的 AI 助手」同构的部分，不考虑多人协作与多端形态。
 >
@@ -18,10 +18,10 @@
 
 | 能力 | 工作台现状 | 代码位置 | 差距性质 |
 |---|---|---|---|
-| 上下文压缩 | 前端按 `HISTORY_BUDGET`（28 条）与 `contextTokens * 0.75` 从最新轮往前装，装不下即丢弃最旧轮次 | `frontend/src/composables/useAIChat.ts` 的 `buildPayloadHistory` | 静默丢失，无摘要、无标记 |
-| 会话轨迹 | 每轮聚合 `res.Usage` 后发一次 `usage` SSE，并入 `ai_runs.events` | `internal/server/aichat.go` 的 `handleAIChat` 主循环 | 只有整轮总量，无单次调用粒度 |
-| 上下文用量分项 | 系统提示词、RAG 片段、工具定义、历史合并进 `messages`，无分项统计 | `internal/server/aichat.go` 的 `prepareAIChat` | 无数据，提示词成本不可量化 |
-| 对话级权限 | 写类工具逐次审批，5 分钟超时视为拒绝 | `internal/server/aiapproval.go` 的 `aiApprovalHub` | 无「本会话放行」，高频改文件场景确认次数多 |
+| 上下文压缩 | 超预算时先调 `POST /api/ai/sessions/{id}/compact` 摘要旧轮次（`ai_sessions.summary` / `summary_upto`），前端按「摘要 + 水位之后原文」组装；仍有硬上限 | `frontend/src/composables/useAIChat.ts`、`internal/server/aicompact.go` | **已实施（P1）** |
+| 会话轨迹 | 每轮发 `trace` 事件（ttft / 耗时 / usage / 工具名与失败数）并入 `ai_runs.events`，前端消息卡片里的「调用轨迹」表格展示 | `internal/server/aichat.go`、`frontend/src/components/ai/AiMessage.vue` | **已实施（P0）** |
+| 上下文用量分项 | `trace` 每轮附 `context`：`aiContextBreakdown` 估算系统提示词 / 检索片段 / 工具定义 / 历史四段 token | `internal/server/aichat.go` 的 `aiContextBreakdown` | **已实施（P0）** |
+| 对话级权限 | 写类工具逐次审批，5 分钟超时视为拒绝；批准时可勾「本会话内允许」（`allowSession`，12 小时未使用失效），`AlwaysConfirm` 的删除类与 MCP 工具不参与放行 | `internal/server/aiapproval.go`、`internal/server/ai.go` 的 `handleAIApproval` | **已实施（P2-1）** |
 | Fork 会话 | 无 | `internal/db/ai_sessions.go` | 无法从某条回复派生方案对比 |
 | 历史提问检索 | 会话列表按标题查找 | `internal/db/ai_sessions.go` | 记不住标题就找不回；`sqlite_fts5` 已编译但只有 RAG 在用 |
 | 会话过程折叠 | 连续思考/工具步骤归为一个可折叠过程块 | `frontend/src/composables/useAIChat.ts` 的消息分段 | **已有，无需再学** |

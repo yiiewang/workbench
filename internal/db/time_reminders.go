@@ -23,6 +23,8 @@ type TimeReminderRow struct {
 //   - due = today 且 due_time = hhmm → due
 //
 // 两条件同时命中只返回一行（start 优先判定）——完成状态的任务不再发提醒邮件。
+// 显式优先：配了自定义提醒（reminders 非空）的任务由 ScanCustomReminders 负责，
+// 这里不返回，避免「准时」与 start 在同一个分钟各发一封。
 func (d *DB) ScanTimeReminders(ctx context.Context, today, hhmm string) ([]TimeReminderRow, error) {
 	rows, err := d.conn.QueryContext(ctx, `
 		SELECT t.id, t.title, t.content, t.status, t.priority, t.scheduled, t.due,
@@ -30,7 +32,9 @@ func (d *DB) ScanTimeReminders(ctx context.Context, today, hhmm string) ([]TimeR
 		       t.auto_postponed, t.sort_order, t.files, t.user_id, t.org_id
 		FROM tasks t
 		JOIN users u ON u.id = t.user_id
-		WHERE t.status != 'done' AND (
+		WHERE t.status != 'done'
+		  AND COALESCE(t.reminders, '') IN ('', '[]')
+		  AND (
 		      (t.scheduled = ? AND t.scheduled_time = ?)
 		   OR (t.due = ? AND t.due_time = ?)
 		)
@@ -77,25 +81,31 @@ type CustomReminderRow struct {
 	Offset int
 }
 
-// reminderBase 计算提醒基准时刻：scheduled + scheduled_time；无精确时刻按当天 09:00
-// （与 iOS 日历「全天任务默认 9 点提醒」一致）。loc 取扫描时的本地时区。
-func reminderBase(date, hhmm string, loc *time.Location) (time.Time, bool) {
+// reminderBase 计算提醒基准时刻：优先「计划开始」（scheduled + scheduled_time），
+// 没有计划日期回退到「截止」（due + due_time）；有日期无时刻按当天 09:00
+// （与 iOS 日历「全天任务默认 9 点提醒」一致）。连日期都没有返回 ok=false。
+func reminderBase(t TaskItem, loc *time.Location) (time.Time, bool) {
+	date, hhmm := t.Scheduled, t.ScheduledTime
+	if date == "" {
+		date, hhmm = t.Due, t.DueTime
+	}
 	if date == "" {
 		return time.Time{}, false
 	}
 	if hhmm == "" {
 		hhmm = "09:00"
 	}
-	t, err := time.ParseInLocation("2006-01-02 15:04", date+" "+hhmm, loc)
+	ts, err := time.ParseInLocation("2006-01-02 15:04", date+" "+hhmm, loc)
 	if err != nil {
 		return time.Time{}, false
 	}
-	return t, true
+	return ts, true
 }
 
 // ScanCustomReminders 查询命中当前分钟的自定义提醒。
-// candidates：未完成、带 reminders 且 scheduled 在 [今天, 今天+31 天] 的任务；
-// 命中判断在 Go 侧做（JSON 数组无法直接做 SQL 时间运算）。
+// candidates：未完成、带 reminders，且基准日期在 [今天, 今天+31 天] 的任务
+// （有计划日期用 scheduled，没有则用 due）；命中判断在 Go 侧做
+// （JSON 数组无法直接做 SQL 时间运算）。
 func (d *DB) ScanCustomReminders(ctx context.Context, now time.Time) ([]CustomReminderRow, error) {
 	today := now.Format("2006-01-02")
 	limit := now.AddDate(0, 0, 31).Format("2006-01-02")
@@ -107,8 +117,11 @@ func (d *DB) ScanCustomReminders(ctx context.Context, now time.Time) ([]CustomRe
 		JOIN users u ON u.id = t.user_id
 		WHERE t.status != 'done'
 		  AND COALESCE(t.reminders, '') NOT IN ('', '[]')
-		  AND t.scheduled >= ? AND t.scheduled <= ?
-	`, today, limit)
+		  AND (
+		        (t.scheduled != '' AND t.scheduled >= ? AND t.scheduled <= ?)
+		     OR (t.scheduled = '' AND t.due != '' AND t.due >= ? AND t.due <= ?)
+		  )
+	`, today, limit, today, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +144,7 @@ func (d *DB) ScanCustomReminders(ctx context.Context, now time.Time) ([]CustomRe
 		r.Task.Tags = decodeTaskTags(tagsJSON)
 		r.Task.Reminders = decodeTaskReminders(remindersJSON)
 
-		base, ok := reminderBase(r.Task.Scheduled, r.Task.ScheduledTime, now.Location())
+		base, ok := reminderBase(r.Task, now.Location())
 		if !ok {
 			continue
 		}

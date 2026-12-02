@@ -124,6 +124,7 @@
   .row .nm { font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row .sub { font-size: 10.5px; color: var(--mute); margin-top: 3px; }
   .arrow { width: 14px; height: 14px; color: var(--mute); flex: none; }
+  .note { font-size: 10.5px; color: var(--mute); line-height: 1.7; padding: 2px 4px 6px; }
 
   /* ===== 01 首页 ===== */
   .greet { display: flex; align-items: center; gap: 12px; padding: 2px 2px 16px; flex: none; }
@@ -288,7 +289,7 @@
 <body>
 <div class="canvas-head">
   <h1>Workbench 移动端 · <span>Aurora Glass Light</span></h1>
-  <p>按现有功能补全：首页 / 文件 / 预览 / AI（含会话抽屉）/ 待办（含详情弹层）/ 我的（含邮箱编辑）/ 分享 / 登录。层次分四级，信息按「背景 → 卡片 → 悬浮层 → 弹层」递进。</p>
+  <p>按现有功能补全：首页 / 文件 / 预览 / AI（含会话抽屉）/ 待办（含详情弹层）/ 我的（含邮箱编辑）/ 分享 / 登录，另有三个只读入口：站内信 / 我的分享 / 成员。层次分四级，信息按「背景 → 卡片 → 悬浮层 → 弹层」递进。</p>
   <div class="legend">
     <span class="lg">L0 背景 · 极光</span>
     <span class="lg">L1 卡片 · 列表 / 内容块</span>
@@ -657,6 +658,12 @@
               <div class="set-row"><div class="tx">蓝鲸科技<small>研发中心 · 管理员</small></div><span class="val" style="color:#4f6785">✓</span></div>
               <div class="set-row"><div class="tx">星海实验室<small>成员</small></div><span class="val">›</span></div>
             </div>
+            <div class="sec"><span class="t">只读入口</span></div>
+            <div class="card">
+              <div class="set-row"><div class="tx">站内信<small>定时任务结果投递到这里</small></div><span class="val">3</span></div>
+              <div class="set-row"><div class="tx">我的分享<small>3 条生效 · 1 条已失效</small></div><span class="val">›</span></div>
+              <div class="set-row"><div class="tx">成员<small>仅管理员可见</small></div><span class="val">›</span></div>
+            </div>
             <div class="logout">退出登录</div>
           </div>
         </div>
@@ -731,6 +738,181 @@
           <div class="login-btn">登录</div>
           <div class="login-foot">忘了密码请联系管理员</div>
         </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 11 站内信（只读） -->
+  <figure class="phone-wrap">
+    <figcaption><b>11</b>站内信（只读）</figcaption>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="aurora"><i></i><i></i><i></i><i></i></div>
+      <div class="screen">
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="content">
+          <div class="head">
+            <div class="back"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></div>
+            <div class="title">站内信</div>
+            <span class="pill cool">3 未读</span>
+          </div>
+          <div class="scroll">
+            <div class="sec"><span class="t">今天</span><span class="more">只读</span></div>
+            <div class="card rows">
+              <div class="row">
+                <span class="dot" style="background:#5c7597;box-shadow:0 0 8px rgba(92,117,151,.55)"></span>
+                <div class="meta"><div class="nm" style="font-weight:600">每日工作总结 · 12-01</div><div class="sub">定时任务 · 18:00 · 未读</div></div>
+                <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+              </div>
+              <div class="row">
+                <span class="dot" style="background:#5c7597;box-shadow:0 0 8px rgba(92,117,151,.55)"></span>
+                <div class="meta"><div class="nm" style="font-weight:600">A股收盘总结 · 12-01</div><div class="sub">定时任务 · 15:10 · 未读</div></div>
+                <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+              </div>
+              <div class="row">
+                <span class="dot"></span>
+                <div class="meta"><div class="nm">索引巡检完成</div><div class="sub">定时任务 · 09:00 · 已读</div></div>
+                <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+              </div>
+            </div>
+            <div class="sec"><span class="t">更早</span></div>
+            <div class="card rows">
+              <div class="row">
+                <span class="dot"></span>
+                <div class="meta"><div class="nm">周报草稿已生成</div><div class="sub">定时任务 · 11-29 18:00 · 已读</div></div>
+                <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+              </div>
+              <div class="row">
+                <span class="dot" style="background:#8a6a74"></span>
+                <div class="meta"><div class="nm">每日工作总结 · 11-29（失败）</div><div class="sub">定时任务 · 18:00 · 已读</div></div>
+                <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+              </div>
+            </div>
+            <div class="note">点开即读，不提供回复与删除；完整输出见消息正文。</div>
+          </div>
+        </div>
+        <nav class="tabbar">
+          <span class="tab on"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>首页</span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>文件</span>
+          <span class="tab-ai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg></span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>待办</span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>我的</span>
+        </nav>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 12 我的分享（只读） -->
+  <figure class="phone-wrap">
+    <figcaption><b>12</b>我的分享（只读）</figcaption>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="aurora"><i></i><i></i><i></i><i></i></div>
+      <div class="screen">
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="content">
+          <div class="head">
+            <div class="back"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></div>
+            <div class="title">我的分享</div>
+            <span class="icon-btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></span>
+          </div>
+          <div class="scroll">
+            <div class="sec"><span class="t">生效中</span><span class="n">3</span></div>
+            <div class="card rows">
+              <div class="row">
+                <span class="tile v">MD</span>
+                <div class="meta"><div class="nm">docs/03-design.md</div><div class="sub">访问 12 次 · 3 天后过期</div></div>
+                <span class="pill">密码</span>
+              </div>
+              <div class="row">
+                <span class="tile y">YML</span>
+                <div class="meta"><div class="nm">config.yaml</div><div class="sub">访问 4 次 · 不限次数</div></div>
+                <span class="pill cool">公开</span>
+              </div>
+              <div class="row">
+                <span class="tile c">GO</span>
+                <div class="meta"><div class="nm">internal/pipeline/</div><div class="sub">目录 · 访问 31 次 · 长期有效</div></div>
+                <span class="pill">密码</span>
+              </div>
+            </div>
+            <div class="sec"><span class="t">已失效</span><span class="n">1</span></div>
+            <div class="card rows">
+              <div class="row" style="opacity:.6">
+                <span class="tile p">TXT</span>
+                <div class="meta"><div class="nm">notes/scratch.txt</div><div class="sub">已于 11-28 撤销</div></div>
+                <span class="pill hot">失效</span>
+              </div>
+            </div>
+            <div class="note">创建、撤销、改密码请在桌面端操作；手机只查看与复制链接。</div>
+          </div>
+        </div>
+        <nav class="tabbar">
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>首页</span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>文件</span>
+          <span class="tab-ai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg></span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>待办</span>
+          <span class="tab on"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>我的</span>
+        </nav>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 13 成员（只读，管理员） -->
+  <figure class="phone-wrap">
+    <figcaption><b>13</b>成员（只读 · 管理员）</figcaption>
+    <div class="phone">
+      <div class="island"></div>
+      <div class="aurora"><i></i><i></i><i></i><i></i></div>
+      <div class="screen">
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="content">
+          <div class="head">
+            <div class="back"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></div>
+            <div class="title">成员</div>
+            <span class="pill">12 人</span>
+          </div>
+          <div class="scroll">
+            <div class="sec"><span class="t">管理员</span><span class="n">2</span></div>
+            <div class="card rows">
+              <div class="row">
+                <span class="tile v">Y</span>
+                <div class="meta"><div class="nm">Yiie Wang <span class="pill" style="height:18px;font-size:9px">you</span></div><div class="sub">研发中心 · 最近活跃 2 分钟前</div></div>
+                <span class="pill cool">管理员</span>
+              </div>
+              <div class="row">
+                <span class="tile c">L</span>
+                <div class="meta"><div class="nm">李雷</div><div class="sub">研发中心 · 最近活跃 昨天</div></div>
+                <span class="pill cool">管理员</span>
+              </div>
+            </div>
+            <div class="sec"><span class="t">成员</span><span class="n">10</span></div>
+            <div class="card rows">
+              <div class="row">
+                <span class="tile p">H</span>
+                <div class="meta"><div class="nm">韩梅梅</div><div class="sub">研发中心 · 3 个任务</div></div>
+                <span class="pill">成员</span>
+              </div>
+              <div class="row">
+                <span class="tile y">Z</span>
+                <div class="meta"><div class="nm">张三</div><div class="sub">测试组 · 待接受邀请</div></div>
+                <span class="pill warm">待接受</span>
+              </div>
+              <div class="row" style="opacity:.6">
+                <span class="tile p">W</span>
+                <div class="meta"><div class="nm">王五</div><div class="sub">测试组 · 已停用</div></div>
+                <span class="pill">停用</span>
+              </div>
+            </div>
+            <div class="note">只查看成员与角色；新增、改角色、重置密码请在桌面端操作。</div>
+          </div>
+        </div>
+        <nav class="tabbar">
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>首页</span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>文件</span>
+          <span class="tab-ai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg></span>
+          <span class="tab"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>待办</span>
+          <span class="tab on"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>我的</span>
+        </nav>
       </div>
     </div>
   </figure>

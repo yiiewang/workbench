@@ -253,10 +253,12 @@ func (d *DB) GetTasks(ctx context.Context, orgID, userID int64) ([]TaskItem, err
 
 // ScanDueTasks 全库扫描到期任务（schedule 包 TodoDueScan job 用）：
 // 所有用户 due <= today 且 status != done 的任务，JOIN users 确保用户存在。
-// 提醒去重由调用方经 MarkNotified 完成（notify_log 表），此处不做过滤。
+// 提醒去重由调用方经 MarkNotified 完成（notify_log 表），此处不做过滤；
+// due_time / reminders 一并带出，由调用方判断「当天到期」是否该由本通道兜底。
 func (d *DB) ScanDueTasks(ctx context.Context, today string) ([]DueTaskRow, error) {
 	rows, err := d.conn.QueryContext(ctx, `
-		SELECT t.id, t.title, t.status, t.priority, t.scheduled, t.due, t.progress, t.user_id, t.org_id
+		SELECT t.id, t.title, t.status, t.priority, t.scheduled, t.due, t.due_time, t.reminders,
+		       t.progress, t.user_id, t.org_id
 		FROM tasks t
 		JOIN users u ON u.id = t.user_id
 		WHERE t.due != '' AND t.due <= ? AND t.status != 'done'
@@ -270,10 +272,13 @@ func (d *DB) ScanDueTasks(ctx context.Context, today string) ([]DueTaskRow, erro
 	var out []DueTaskRow
 	for rows.Next() {
 		var r DueTaskRow
+		var remindersJSON string
 		if err := rows.Scan(&r.Task.ID, &r.Task.Title, &r.Task.Status, &r.Task.Priority,
-			&r.Task.Scheduled, &r.Task.Due, &r.Task.Progress, &r.UserID, &r.OrgID); err != nil {
+			&r.Task.Scheduled, &r.Task.Due, &r.Task.DueTime, &remindersJSON,
+			&r.Task.Progress, &r.UserID, &r.OrgID); err != nil {
 			return nil, err
 		}
+		r.Task.Reminders = decodeTaskReminders(remindersJSON)
 		out = append(out, r)
 	}
 	return out, nil

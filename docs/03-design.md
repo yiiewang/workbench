@@ -1,6 +1,6 @@
 # 软件设计文档
 
-> 面向：开发者、维护者 ｜ 代码基线：`v1.3.0-26-gc0577c4` + 工作树迁移 000021–000024
+> 面向：开发者、维护者 ｜ 代码基线：`v1.3.0-36-g2ac0c57` + 工作树（迁移 `000007`–`000013`）
 > 使用者视角见 [`02-functional-guide.md`](02-functional-guide.md)；构建与发布见 [`04-build-and-release.md`](04-build-and-release.md)；配置与运维见 [`05-operations.md`](05-operations.md)；文档维护规范与基线说明见 [`README.md`](README.md)。
 
 ## 1. 关于本文档
@@ -39,7 +39,7 @@
 │  └───────┬──┘ └──────┬─────┘ └──┬───────┘ └─────────┘ └─────────┘│
 │          │           │          │ notify（邮件订阅者）            │
 │  ┌───────▼───────────▼──────────▼───────────────────────────────┐ │
-│  │ SQLite 单文件：业务表 + ai_runs + pipeline_runs/templates │ │
+│  │ SQLite 单文件：业务表 + ai_runs + pipeline_runs + inbox/audit │ │
 │  │                + schedule_triggers + vec0 + FTS5             │ │
 │  │ sqlitevec 静态扩展 / sqlite_fts5 build tag                    │ │
 │  └───────────────────────────────────────────────────────────────┘ │
@@ -139,7 +139,7 @@ cmd/workbench/main.go
 | 1 | 默认 JSON `slog`；解析 `-config`（默认 `config.yaml`） |
 | 2 | `config.Load` → 按 `logging.level` 重建 logger → `config.ApplyEnv` |
 | 3 | `ResolvePath` 展开 `staticDir`/`dbPath`/`logDir` 的 `~/`；`MkdirAll` |
-| 4 | `db.Open`：注册 sqlite-vec → WAL + `busy_timeout=5000` + `foreign_keys=on` + `SetMaxOpenConns(1)` → 执行 20 个内嵌迁移 |
+| 4 | `db.Open`：注册 sqlite-vec → WAL + `busy_timeout=5000` + `foreign_keys=on` + `SetMaxOpenConns(1)` → 执行 26 个内嵌迁移 |
 | 5 | `db.LoadOrCreateSecret("token", ...)` 取/生成 32 字节签名密钥 |
 | 6 | 无用户且未配置 `ADMIN_SETUP_TOKEN` 时打印抢占窗口告警 |
 | 7 | `server.New(...)`（见 4.2）→ `srv.App()` 注册路由与中间件 |
@@ -157,7 +157,7 @@ cmd/workbench/main.go
 | 4 | `schedule.enabled`：`time.LoadLocation` → `NewScheduler` → AddJob **四个** job（含 `cron_triggers_runner`）→ `Start` | 时区非法回退 UTC；cron 非法 fail fast |
 | 5 | `embedding.Enabled()`：`EnsureVecIndex(dim)` → `EnsureFTS()` → `rag.NewService` | vec 建表失败 RAG 关闭；FTS 失败降级纯向量 |
 
-`Server` 持有的跨请求状态：`aiApprovals`（审批 hub）、`scheduler`、`bus`、`rag`、`mcpTools`、`tokenSecret`。`New()` 提前创建 `iris.Application`，并把 `triggerPipelineTemplate` 以 `TriggerHandler` 注册进 `NewTriggersJob` 的 `target_type` 分发表，使 `schedule` 包只认通用规则行、不 import 任何业务对象类型。编排工具**不进 `aiTools` 静态表**：`pipelineTool()` 由 `allTools()` 在运行时合成，用于规避「`aiTools` → `execRunPipeline` → `execAITool` → `aiToolByName` → `aiTools`」的包级变量初始化环。
+`Server` 持有的跨请求状态：`aiApprovals`（审批 hub）、`scheduler`、`bus`、`rag`、`mcpTools`、`tokenSecret`。`New()` 提前创建 `iris.Application`，并把 `triggerJob` 以 `TriggerHandler` 注册进 `NewTriggersJob` 的 `target_type` 分发表，使 `schedule` 包只认通用规则行、不 import 任何业务对象类型。编排与任务触发工具**不进 `aiTools` 静态表**：`pipelineTool()`、`runJobTool()` 由 `allTools()` 在运行时合成（`allTools = aiTools + pipelineTool() + runJobTool() + mcpTools`），用于规避「`aiTools` → `execRunPipeline` → `execAITool` → `aiToolByName` → `aiTools`」的包级变量初始化环。MCP 工具在 `initMCPTools()` 里构造时固定带 `NeedApproval` + `AlwaysConfirm`：外部系统操作一律逐次确认，且不参与「本会话内允许」放行。
 
 ### 4.3 生命周期约束
 
@@ -288,8 +288,13 @@ GET /api/tasks/{id} → {task（含 content 全文）, revision}
 Scheduler（整分钟 ticker，Vixie cron bitset 匹配）
   ├─ todo_due_scan      cron = schedule.todo_due_cron（默认 */5 * * * *）
   │    ScanDueTasks → MarkNotified(INSERT OR IGNORE) → task.due
+  │    口径：09:00 前不发；跳过 reminders 非空的任务；当天到期且有 due_time 的跳过；
+  │          逾期 > 7 天不再催；去重键 = 任务ID + 日期
   ├─ todo_time_reminder cron = * * * * *
   │    ScanTimeReminders → MarkNotified → task.reminder（start / due）
+  │    只扫 reminders 为空的任务（显式优先），去重键 = 任务ID + HH:mm
+  │    ScanCustomReminders → MarkNotified → task.reminder（kind=custom）
+  │    基准 = scheduled+scheduled_time → due+due_time → 当天 09:00
   └─ cron_triggers_runner cron = * * * * *
        ListEnabledCronTriggers → Matches && last_run_at != 当前分钟
        → ClaimCronTrigger(nowKey, leaseUntil) CAS 占租约
@@ -378,7 +383,7 @@ triggerJob（定时任务：读 jobs.target_json 里的内联 Definition，
 
 `internal/db/migrations/` 用 golang-migrate，`//go:embed migrations/*.sql` 内嵌，每版本一对 `.up.sql` / `.down.sql`。`db.migrate()` 用 `sqlite3.Config{NoTxWrap:true}`（PRAGMA 在事务内无效）；存量库无 `schema_migrations` 但有 `users` 时 `Force(baselineVersion)` 跳过 baseline。禁止手写 `BEGIN`/`COMMIT`；仅 baseline 允许 `IF NOT EXISTS`。
 
-**现行文件（squash 后）**：`000001_core` ~ `000006_jobs` 六组按域合并的 baseline（`baselineVersion = 6`），其后为 6 个增量迁移：`000007_session_summary`（长会话压缩：`ai_sessions.summary` / `summary_upto`）、`000008_task_tags`（任务标签）、`000009_task_reminders`（精确提醒）、`000010_inbox_audit`（站内信 + 审计）、`000011_task_repeat`（重复规则）、`000012_audit_scope`（审计分类 / 网段）。下方表格是 squash **前**的历史版本链，仅作决策追溯，不代表当前文件清单。
+**现行文件（squash 后）**：`000001_core` ~ `000006_jobs` 六组按域合并的 baseline（`baselineVersion = 6`），其后为 7 个增量迁移：`000007_session_summary`（长会话压缩：`ai_sessions.summary` / `summary_upto`）、`000008_task_tags`（任务标签）、`000009_task_reminders`（精确提醒）、`000010_inbox_audit`（站内信 + 审计）、`000011_task_repeat`（重复规则）、`000012_audit_scope`（审计分类 / 网段）、`000013_audit_target_label`（审计目标可读名快照）。下方表格是 squash **前**的历史版本链，仅作决策追溯，不代表当前文件清单。
 
 | 版本 | 主题 | 版本 | 主题 |
 |---|---|---|---|
@@ -406,7 +411,7 @@ triggerJob（定时任务：读 jobs.target_json 里的内联 Definition，
 | 组 | 表 | 关键列 / 约束 |
 |---|---|---|
 | 组织权限 | `orgs`、`roles`、`users`、`user_orgs`、`user_org_feature`、`app_secrets`、`rate_limits` | `users` 含 `is_platform_admin`/`revision`/`email`；`user_org_feature` 唯一 `(user_id,org_id,feature_code)` |
-| 业务 | `tasks`、`shares`、`notify_log` | `tasks.PK(id,user_id,org_id)` + `files`/`scheduled_time`/`due_time`；`notify_log` 唯一 `(topic,dedup_key,notify_date)` |
+| 业务 | `tasks`、`shares`、`notify_log` | `tasks.PK(id,user_id,org_id)` + `files`/`scheduled_time`/`due_time`/`tags`/`reminders`/`repeat_rule`（000008/000009/000011）；`notify_log` 唯一 `(topic,dedup_key,notify_date)` |
 | AI 会话调度 | `ai_sessions`、`ai_session_messages`、`jobs`、`job_runs` | `ai_session_messages` 行级存消息（`(session_id, client_msg_id)` 唯一，`extras JSON` 存展示态字段，`role`/`content` 独立列）；`ai_sessions.summary`/`summary_upto` 为长会话压缩摘要与其覆盖的最后一条 clientMsgId；`jobs` 只存执行定义（`target_type`/`target_json`/`allow_write`/context/notify/`retry`，无调度列）；`job_runs` 含 `target_type`/`pipeline_run_id`/`steps_summary`/`err_msg`/`duration_ms`/`finished_at` |
 | **后台运行** | `ai_runs` | `id TEXT PK`、org/user、`qa_id`/`session_id`、`status running/done/failed`、`events JSON`、`result`、`err_msg`、时间戳；索引 `(org_id,user_id,started_at DESC)` |
 | **编排运行** | `pipeline_runs` | `id TEXT PK`、org/user、`name`、`definition JSON`、`status`、`steps JSON`、`err_msg`、时间戳；同款 owner 索引；Definition 由任务 `target_json` 内联提供 |
@@ -470,15 +475,26 @@ RAG 五表 ← 按 (org_id,user_id) 分区，vec0 用 owner PARTITION KEY
 | POST | `/api/ai/chat` | SSE 对话（后台 run + Agent 循环） |
 | POST | `/api/ai/approval` | 写工具审批 `{id, approved, allowSession}`（`allowSession` = 本会话内允许该工具） |
 | POST | `/api/ai/reindex` | 全量重建（并发 `40902`）；与 `reindex_*` 工具共用 `startReindex` |
-| GET | `/api/ai/reindex/status` · `/api/ai/index-status` | 进度 / 文件索引状态 |
+| GET | `/api/ai/reindex/status` | 重建进度：阶段、已处理/总数、`pruned` 孤儿数、`currentPath` |
+| GET | `/api/ai/index-status` | 文件索引快照 `{summary, items}`（按 owner 统计已索引/失败/待索引） |
 | GET | `/api/ai/runs` · `/api/ai/runs/{id}?offset=` | 后台运行列表（不含 events）/ 详情（含 events，按 `offset` 切出 `delta` 与新游标） |
 | GET · POST | `/api/jobs` | 定时任务列表 / 创建（`target` 四类执行对象；老 `prompt` 兼容） |
 | PUT · DELETE | `/api/jobs/{id}` | 更新 / 删除（同步 `/api/schedule/triggers` 的 job 规则） |
 | GET | `/api/jobs/{id}/runs` | 执行历史（含 targetType / pipelineRunId / stepsSummary / durationMs） |
+| POST | `/api/jobs/{id}/run` | 立即执行一次（列表/详情「立即执行」；写 `job_runs` 与通知，不经过 cron） |
 | GET · POST | `/api/ai/sessions` | 会话列表 / 创建 |
-| GET · PUT · DELETE | `/api/ai/sessions/{id}` | 会话详情（含 `summary`/`summaryUpto`）/ 更新 / 删除 |
+| GET · DELETE | `/api/ai/sessions/{id}` | 会话详情（含 `summary`/`summaryUpto`）/ 删除 |
 | PUT | `/api/ai/sessions/{id}/messages` | 消息级追加（`truncateAfter` 截断；截断时摘要作废） |
 | POST | `/api/ai/sessions/{id}/compact` | 长会话压缩：摘要旧轮次并推进 `summary_upto`，`{gateway?, keepRounds?}` |
+
+**站内信与审计**（`auth`，按 org+user 隔离；审计对组织管理员放宽到全组织）：
+
+| Method | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/inbox?limit=&before=` | 站内信分页（倒序，`before` 为翻页令牌），同时返回 `unread` 总数 |
+| POST | `/api/inbox/{id}/read` · `/api/inbox/read-all` | 标记已读（幂等）/ 全部已读 |
+| GET | `/api/audit?category=&target=&id=&limit=` | 审计查询：分类 / `target_type` / `target_id` 过滤，列表 `LEFT JOIN users` 带出 `userName` |
+| GET | `/api/audit/export?…` | 同过滤条件的 CSV 导出（UTF-8 BOM，默认最多 5000 行，含 `target_label` 列） |
 
 **编排与通用触发**（8 条，全部带 `auth` 且按 org+user 隔离）：
 
@@ -541,7 +557,7 @@ RAG 五表 ← 按 (org_id,user_id) 分区，vec0 用 owner PARTITION KEY
 |---|---|---|
 | REST 接口 | `server/server.go` 的 `App()` + 单独 handler；载荷放 `response.go`；错误码放 `codes.go` | 需 auth 就挂 `AuthMiddleware`；SSE/Range 接口要加入压缩与日志跳过前缀 |
 | 数据表 | `internal/db/migrations/NNNNNN_name.up.sql` + `.down.sql` | 每版本一对；禁止 `BEGIN/COMMIT`；不用 `IF NOT EXISTS` 掩盖增量 |
-| 内置 AI 工具 | `aitools.go` 的 `aiTools` 表 + `execAITool`；写类设 `NeedApproval` | 路径走 `resolveUserPathSafe`；结果 32KB；当前 16 个工具，更新后同步 `02-functional-guide.md` §8.3 |
+| 内置 AI 工具 | `aitools.go` 的 `aiTools` 表 + `execAITool`；写类设 `NeedApproval` | 路径走 `resolveUserPathSafe`；结果 32KB；当前 18 个工具（+ 运行时合成的 `run_pipeline` / `run_job` 与 MCP 工具），更新后同步 `02-functional-guide.md` §8.3 |
 | 外部工具 | `ai.mcp.servers` 配置（无需改代码） | stateless HTTP；`mcp_<server>_<tool>` 命名空间；一律审批 |
 | 编排能力类别 | `internal/pipeline` 的 `parseUses` + `server/pipeline.go` 的 `Executor` 分派 | 本包保持零外部依赖；新类别需补 `allowWrite` 判定 |
 | 通用触发目标类型 | `server/schedule_triggers.go` 的 `supportedTriggerTargets` + `Server.New` 注册 `TriggerHandler` + `validateTriggerTarget` | `schedule` 包只认 `target_type/target_id`；目标归属在装配层校验 |

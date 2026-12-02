@@ -92,7 +92,7 @@ ai:
     digest_model: deepseek-flash # 文件级摘要卡（可选）：索引时 LLM 生成语义摘要与原文块一起向量化，
     #                               # 宏观问题命中摘要（省 token），细节走原文；文件变更时才重新生成
   # MCP 外部工具（HTTP 型无状态服务）：启动时 tools/list 拉取，工具以 mcp_<name>_<tool> 暴露；
-  # 外部工具直接执行、不弹审批；headers 值支持 ${ENV_VAR} 展开，凭据不落仓库。
+  # 外部系统操作一律逐次弹审批、不参与「本会话内允许」放行；headers 值支持 ${ENV_VAR} 展开，凭据不落仓库。
   mcp:
     servers:
       - name: exa-websearch

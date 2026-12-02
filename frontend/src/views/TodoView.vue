@@ -861,7 +861,7 @@ export default {
                                         :class="{ on: (editingTask.reminders || []).includes(opt.minutes) }"
                                         @click="toggleReminder(opt.minutes)">{{ opt.label }}</button>
                                 </div>
-                                <div class="fld-hint">相对计划开始时刻；计划开始无时刻时按当天 09:00 计算。</div>
+                                <div class="fld-hint">相对计划开始时刻，无计划日期用截止时刻（无时刻按 09:00）。勾选后不再收系统默认的开始/截止/到期提醒。</div>
                             </div>
                             <!-- 关联文件（todo ↔ file 联动）：文件树选择 + chips -->
                             <div class="form-field">

@@ -196,7 +196,7 @@ function onBell() {
   align-items: center;
   justify-content: center;
   background: var(--glass);
-  border: 1px solid rgba(22, 25, 34, .06);
+  border: 1px solid var(--border);
   color: var(--text-dim);
   cursor: pointer;
 }
@@ -219,8 +219,8 @@ function onBell() {
   padding: 17px 18px 16px;
   border-radius: 24px;
   text-decoration: none;
-  background: linear-gradient(160deg, rgba(120, 140, 175, .20), #ffffff 64%);
-  border: 1px solid rgba(22, 25, 34, .07);
+  background: linear-gradient(160deg, rgba(120, 140, 175, .20), var(--glass) 64%);
+  border: 1px solid var(--border);
   box-shadow: 0 18px 40px rgba(22, 25, 34, .08);
 }
 .m-hero-tag {
@@ -286,7 +286,7 @@ function onBell() {
   border-radius: 18px;
   text-decoration: none;
   background: var(--glass);
-  border: 1px solid rgba(22, 25, 34, .06);
+  border: 1px solid var(--border);
 }
 .m-entry.wide { grid-column: span 2; flex-direction: row; align-items: center; gap: 12px; }
 .m-entry:active { border-color: var(--accent); }
@@ -302,7 +302,7 @@ function onBell() {
   background: rgba(79, 127, 120, .12);
 }
 .m-entry-icon.v { color: #4f6785; background: rgba(92, 117, 151, .12); }
-.m-entry-icon.y { color: #5d6473; background: rgba(22, 25, 34, .05); }
+.m-entry-icon.y { color: var(--text-dim); background: var(--hover); }
 .m-entry-icon svg { width: 17px; height: 17px; }
 .m-entry-main { min-width: 0; }
 .m-entry-title { font-size: 13px; font-weight: 600; color: var(--text); }

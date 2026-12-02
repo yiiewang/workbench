@@ -193,11 +193,11 @@ function doLogout() {
   margin: 0 auto calc(12px + env(safe-area-inset-bottom, 0px));
   padding: 0 4px;
   border-radius: 24px;
-  background: rgba(255, 255, 255, .88);
-  border: 1px solid rgba(22, 25, 34, .08);
+  background: var(--glass-panel);
+  border: 1px solid var(--border);
   -webkit-backdrop-filter: blur(26px) saturate(150%);
   backdrop-filter: blur(26px) saturate(150%);
-  box-shadow: 0 10px 30px rgba(22, 25, 34, .12), inset 0 1px 0 rgba(255, 255, 255, .9);
+  box-shadow: 0 10px 30px rgba(22, 25, 34, .12), inset 0 1px 0 var(--glass-hl);
 }
 .m-tabbar.solo { justify-content: center; }
 .m-tabbar.solo .m-tab { flex: none; padding: 0 20px; }
@@ -210,7 +210,7 @@ function doLogout() {
   justify-content: center;
   gap: 3px;
   height: 100%;
-  color: rgba(22, 25, 34, .52);
+  color: var(--text-muted);
   text-decoration: none;
   font-size: 9.5px;
   border: none;
@@ -229,13 +229,13 @@ function doLogout() {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
-  background: #1b1f28;
-  box-shadow: 0 10px 24px rgba(22, 25, 34, .22), 0 0 0 5px rgba(255, 255, 255, .92);
+  color: var(--bg);
+  background: var(--text);
+  box-shadow: 0 10px 24px rgba(22, 25, 34, .22), 0 0 0 5px var(--ring);
 }
 .m-tab-ai svg { width: 26px; height: 26px; }
 .m-tab-ai.active {
-  background: #12151b;
-  box-shadow: 0 10px 24px rgba(22, 25, 34, .28), 0 0 0 5px rgba(255, 255, 255, .92), inset 0 0 0 2px rgba(127, 168, 164, .60);
+  background: var(--text);
+  box-shadow: 0 10px 24px rgba(22, 25, 34, .28), 0 0 0 5px var(--ring), inset 0 0 0 2px rgba(127, 168, 164, .60);
 }
 </style>

@@ -264,9 +264,9 @@ onUnmounted(() => {
   min-width: 0;
   height: 38px;
   padding: 0 12px;
-  border: 1px solid rgba(22, 25, 34, .12);
+  border: 1px solid var(--border);
   border-radius: 12px;
-  background: #ffffff;
+  background: var(--glass);
   color: var(--text-dim);
   font-size: 12.5px;
   outline: none;

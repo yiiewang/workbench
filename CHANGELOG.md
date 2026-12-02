@@ -24,6 +24,12 @@
 
 ### Changed
 
+- **移动端支持深色（跟随系统）**：
+  - `mobile.css` 的 `.m-app / .aurora-theme` 令牌块补 `@media (prefers-color-scheme: dark)`：底色 `#0b0e14`、文本 `#d6d9e2`、玻璃 `rgba(255,255,255,.06)`、强调色 `#9db2cc`，与桌面端同一套「跟随系统自动切换」方式
+  - 新增三个层次令牌：`--glass-panel`（底部导航/吸底条）、`--glass-hl`（玻璃内高光）、`--ring`（悬浮球外环），浅色取原值，深色单独给值
+  - 把移动端各页写死的浅色收进令牌：用户卡片/统计卡/角色标签、消息卡与用户气泡、输入框、次级按钮、任务卡与分段器、表格斑马纹等处的 `#ffffff` / `rgba(22,25,34,…)` 边框与底色，改用 `--glass / --hover / --border / --text-muted`；AI 悬浮球与主按钮改为 `var(--text)` + `var(--bg)` 反相，深色下不再是一个黑圆
+  - 校验：`vite build`、`make build` 通过；390×844 移动视口 + 强制 `prefers-color-scheme: dark` 逐页看过首页、文件、待办、AI、我的，切回 light 观感与之前一致
+
 - **文档追平 `docs v2.12`**（审计 000013 + Todo 视图口径 + 提醒规则）：
   - `02`：新增 §7.3 视图与交互（四象限判定 / 看板列规则 / 日历日·周·月·列表 / 月视图 6 周固定条带与「+N more」/ 拖拽 60px 与 ←/→），§7.1 补 `tags`/`reminders`/`repeatRule`，§8.3 工具 16 → 18（补 `send_email`、`run_job`），§10 补 `POST /api/jobs/{id}/run`，§10.2 修正短 id 规则（首 8 + … + 尾 4），§12 补移动端 Todo 能力，§2.1 修正 Todo / 分享 / 审计三行
   - `03`：§4.1 迁移数 20 → 26，§4.2 恢复 `triggerJob` / `runJobTool` 与 MCP 审批描述，§6.1 补 `000013`，§6.2 `tasks` 补 `tags`/`reminders`/`repeat_rule`，§7.2 补站内信/审计接口、拆开 `index-status` 与 `reindex/status`、修正会话无 `PUT`，§9 工具数 18

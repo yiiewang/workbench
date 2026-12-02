@@ -32,9 +32,38 @@
   --preview-bg: #ffffff;
   --grad: linear-gradient(135deg, #55708f, #4f7f78);
   --glass: #ffffff;
+  --glass-panel: rgba(255, 255, 255, .88);   /* 底部导航 / 吸底条 */
+  --glass-hl: rgba(255, 255, 255, .9);       /* 玻璃内高光 */
+  --ring: rgba(255, 255, 255, .92);          /* 悬浮球的白色外环 */
   /* 页面整体是浅底，未单独设色的文本继承 body 的深色即可；
      这里仍显式重设一次，避免 Teleport 到 body 的弹窗继承到高亮链接色 */
   color: var(--text);
+}
+
+/* ===== 深色令牌（跟随系统）：与桌面端同一套明暗切换方式 ===== */
+@media (prefers-color-scheme: dark) {
+  .m-app,
+  .aurora-theme {
+    --bg: #0b0e14;
+    --sidebar-bg: #10131b;
+    --header-bg: #0b0e14;
+    --text: #d6d9e2;
+    --text-dim: rgba(214, 217, 226, .68);
+    --text-muted: rgba(214, 217, 226, .46);
+    --hover: rgba(255, 255, 255, .06);
+    --active: rgba(124, 92, 255, .18);
+    --selected: #8ea7c6;
+    --accent: #9db2cc;
+    --border: rgba(255, 255, 255, .10);
+    --code-bg: rgba(255, 255, 255, .05);
+    --preview-bg: #12151d;
+    --grad: linear-gradient(135deg, #6d87a8, #67958d);
+    --glass: rgba(255, 255, 255, .06);
+    --glass-panel: rgba(18, 21, 29, .88);
+    --glass-hl: rgba(255, 255, 255, .08);
+    --ring: rgba(11, 14, 20, .9);
+    color: var(--text);
+  }
 }
 
 /* 页面容器：居中限宽 + 全高 flex 列 */
@@ -69,7 +98,7 @@
   flex-shrink: 0;
   padding: 0;
   border-radius: 11px;
-  border: 1px solid rgba(22, 25, 34, .06);
+  border: 1px solid var(--border);
   background: var(--glass);
   color: var(--accent);
   cursor: pointer;
@@ -99,7 +128,7 @@
   flex-shrink: 0;
   padding: 0;
   border-radius: 12px;
-  border: 1px solid rgba(22, 25, 34, .06);
+  border: 1px solid var(--border);
   background: var(--glass);
   color: var(--text-dim);
   cursor: pointer;
@@ -154,7 +183,7 @@
   padding: 11px 14px;
   cursor: pointer;
 }
-.m-row + .m-row { border-top: 1px solid rgba(22, 25, 34, .06); }
+.m-row + .m-row { border-top: 1px solid var(--border); }
 .m-row:active { background: var(--hover); }
 .m-tile {
   width: 32px;
@@ -171,8 +200,8 @@
 .m-tile svg { width: 15px; height: 15px; }
 .m-tile.c { background: rgba(79, 127, 120, .12); color: #3f6b64; }
 .m-tile.v { background: rgba(92, 117, 151, .12); color: #4f6785; }
-.m-tile.y { background: rgba(22, 25, 34, .05); color: #5d6473; }
-.m-tile.p { background: rgba(22, 25, 34, .05); color: #5d6473; }
+.m-tile.y { background: var(--hover); color: var(--text-dim); }
+.m-tile.p { background: var(--hover); color: var(--text-dim); }
 .m-row-meta { flex: 1; min-width: 0; }
 .m-row-nm {
   font-size: 12.5px;
@@ -203,7 +232,7 @@
   font-size: 10.5px;
   color: var(--text-dim);
   border: 1px solid var(--border);
-  background: rgba(22, 25, 34, .03);
+  background: var(--hover);
   white-space: nowrap;
 }
 .m-pill.cool { color: #3f6486; border-color: rgba(92, 117, 151, .30); background: rgba(92, 117, 151, .09); }
@@ -236,7 +265,7 @@
 :is(.m-app, .aurora-theme) .markdown-body a { color: #3f6486; }
 :is(.m-app, .aurora-theme) .markdown-body th,
 :is(.m-app, .aurora-theme) .markdown-body td { border-color: var(--border); }
-:is(.m-app, .aurora-theme) .markdown-body th { background: rgba(22, 25, 34, .04); }
+:is(.m-app, .aurora-theme) .markdown-body th { background: var(--hover); }
 
 /* 表格滚动容器：细横线 + 表头底色 + 斑马纹 */
 :is(.m-app, .aurora-theme) .markdown-body .md-table-scroll { border-color: var(--border); }
@@ -245,9 +274,9 @@
 :is(.m-app, .aurora-theme) .markdown-body .md-table-scroll thead th,
 :is(.m-app, .aurora-theme) .markdown-body .md-table-scroll thead th:first-child {
   background: #eef0f4;
-  border-bottom-color: rgba(22, 25, 34, .12);
+  border-bottom-color: var(--border);
 }
-:is(.m-app, .aurora-theme) .markdown-body .md-table-scroll tbody tr:nth-child(even) { background: rgba(22, 25, 34, .025); }
+:is(.m-app, .aurora-theme) .markdown-body .md-table-scroll tbody tr:nth-child(even) { background: var(--hover); }
 :is(.m-app, .aurora-theme) .markdown-body .md-table-scroll tbody tr:hover { background: rgba(92, 117, 151, .08); }
 :is(.m-app, .aurora-theme) .markdown-body .md-table-scroll tbody th:first-child,
 :is(.m-app, .aurora-theme) .markdown-body .md-table-scroll td:first-child { background: var(--bg); }

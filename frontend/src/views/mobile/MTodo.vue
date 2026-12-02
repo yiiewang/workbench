@@ -157,7 +157,7 @@ function openFile(path: string) {
               <stop offset="100%" stop-color="#4f7f78" />
             </linearGradient>
           </defs>
-          <circle cx="41" cy="41" r="33" fill="none" stroke="rgba(22,25,34,.10)" stroke-width="8" />
+          <circle cx="41" cy="41" r="33" fill="none" stroke="var(--border)" stroke-width="8" />
           <circle
             cx="41" cy="41" r="33" fill="none" stroke="url(#mtRingGrad)" stroke-width="8"
             stroke-linecap="round" stroke-dasharray="207.3" :stroke-dashoffset="ringOffset"
@@ -302,7 +302,7 @@ function openFile(path: string) {
   padding: 4px;
   margin-bottom: 10px;
   border-radius: 14px;
-  background: rgba(22, 25, 34, .04);
+  background: var(--hover);
 }
 .mt-seg-item {
   flex: 1;
@@ -316,7 +316,7 @@ function openFile(path: string) {
 }
 .mt-seg-item.on {
   color: var(--text);
-  background: #ffffff;
+  background: var(--glass);
   box-shadow: 0 1px 4px rgba(22, 25, 34, .14);
 }
 
@@ -326,7 +326,7 @@ function openFile(path: string) {
   align-items: flex-start;
   gap: 11px;
   padding: 12px 14px;
-  border: 1px solid rgba(22, 25, 34, .06);
+  border: 1px solid var(--border);
   border-radius: 16px;
   background: var(--glass);
   cursor: pointer;
@@ -338,7 +338,7 @@ function openFile(path: string) {
   height: 20px;
   margin-top: 1px;
   border-radius: 50%;
-  border: 2px solid rgba(22, 25, 34, .20);
+  border: 2px solid var(--border);
   background: none;
   cursor: pointer;
   display: flex;
@@ -390,7 +390,7 @@ function openFile(path: string) {
   width: 38px;
   height: 4px;
   border-radius: 2px;
-  background: rgba(22, 25, 34, .18);
+  background: var(--hover);
   margin: 10px auto 2px;
   flex-shrink: 0;
 }
@@ -399,7 +399,7 @@ function openFile(path: string) {
   align-items: flex-start;
   gap: 10px;
   padding: 8px 16px 12px;
-  border-bottom: 1px solid rgba(22, 25, 34, .06);
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
 .mt-sheet-title {
@@ -428,7 +428,7 @@ function openFile(path: string) {
   padding: 8px 0;
   cursor: pointer;
 }
-.mt-status-btn.active.todo { border-color: rgba(22, 25, 34, .22); color: var(--text); background: rgba(22, 25, 34, .05); }
+.mt-status-btn.active.todo { border-color: var(--border); color: var(--text); background: var(--hover); }
 .mt-status-btn.active.progress { border-color: rgba(150, 124, 86, .45); color: #75603f; background: rgba(150, 124, 86, .10); }
 .mt-status-btn.active.done { border-color: rgba(79, 127, 120, .45); color: #3f6b64; background: rgba(79, 127, 120, .10); }
 
@@ -439,7 +439,7 @@ function openFile(path: string) {
   word-break: break-word;
 }
 .mt-detail-meta {
-  border: 1px solid rgba(22, 25, 34, .06);
+  border: 1px solid var(--border);
   border-radius: 14px;
   padding: 2px 12px;
   background: var(--glass);
@@ -450,7 +450,7 @@ function openFile(path: string) {
   padding: 7px 0;
   font-size: 12px;
   color: var(--text-muted);
-  border-bottom: 1px solid rgba(22, 25, 34, .06);
+  border-bottom: 1px solid var(--border);
 }
 .mt-detail-row:last-child { border-bottom: none; }
 .mt-detail-row b { color: var(--text); font-weight: 500; }

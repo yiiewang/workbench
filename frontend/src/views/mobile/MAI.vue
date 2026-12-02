@@ -231,7 +231,7 @@ onMounted(() => {
   position: absolute;
   inset: 0;
   z-index: 8;
-  background: rgba(22, 25, 34, .28);
+  background: var(--hover);
 }
 .mai-drawer {
   position: absolute;
@@ -275,7 +275,7 @@ onMounted(() => {
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: #ffffff;
+  background: var(--glass);
   cursor: pointer;
 }
 .mai-session-item.current { border-color: var(--accent); background: var(--active, #e4e6f1); }
@@ -397,10 +397,10 @@ onMounted(() => {
   background: linear-gradient(to top, rgba(243, 244, 247, .97) 55%, rgba(243, 244, 247, 0));
 }
 .mai-input {
-  border: 1px solid rgba(22, 25, 34, .10);
+  border: 1px solid var(--border);
   border-radius: 22px;
   padding: 10px 12px;
-  background: rgba(255, 255, 255, .92);
+  background: var(--glass-panel);
   -webkit-backdrop-filter: blur(22px) saturate(150%);
   backdrop-filter: blur(22px) saturate(150%);
   box-shadow: 0 12px 30px rgba(22, 25, 34, .10);
@@ -497,7 +497,7 @@ onMounted(() => {
   width: 100%;
   padding: 13px 15px;
   border-radius: 18px;
-  background: #ffffff;
+  background: var(--glass);
   border: 1px solid var(--border);
   box-shadow: 0 1px 3px rgba(22, 25, 34, .05);
   overflow: hidden; /* 卡内滚动，超宽代码块/表格不撑破消息列 */
@@ -509,19 +509,19 @@ onMounted(() => {
 .m-ai :deep(.ai-md pre)::-webkit-scrollbar { height: 6px; }
 .m-ai :deep(.ai-md pre)::-webkit-scrollbar-track { background: transparent; }
 .m-ai :deep(.ai-md pre)::-webkit-scrollbar-thumb {
-  background: rgba(22, 25, 34, .18);
+  background: var(--hover);
   border-radius: 3px;
 }
 .m-ai :deep(.ai-msg.assistant .ai-meta) {
   margin-top: 8px;
   padding-top: 8px;
-  border-top: 1px solid rgba(22, 25, 34, .07);
+  border-top: 1px solid var(--border);
 }
 .m-ai :deep(.ai-msg-actions) { opacity: .5; }
 .m-ai :deep(.ai-bubble.user) {
   max-width: 80%;
-  background: #e4e9f0;
-  color: #16181f;
+  background: var(--active);
+  color: var(--text);
   border-radius: 18px 18px 6px 18px;
   padding: 10px 14px;
   box-shadow: none;

@@ -152,7 +152,7 @@ function goCrumb(path: string) {
 .mf-crumbs::-webkit-scrollbar { display: none; }
 .mf-crumbs a { color: var(--text-muted); text-decoration: none; cursor: pointer; }
 .mf-crumbs a.on { color: var(--text-dim); font-weight: 500; }
-.mf-crumbs span { color: rgba(22, 25, 34, .3); }
+.mf-crumbs span { color: var(--text-muted); }
 
 .mf-cards { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
 </style>

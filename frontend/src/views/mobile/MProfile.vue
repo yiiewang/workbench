@@ -177,8 +177,8 @@ function doLogout() {
   overflow: hidden;
   padding: 18px;
   border-radius: 24px;
-  background: linear-gradient(150deg, rgba(120, 140, 175, .20), #ffffff 62%);
-  border: 1px solid rgba(22, 25, 34, .07);
+  background: linear-gradient(150deg, rgba(120, 140, 175, .20), var(--glass) 62%);
+  border: 1px solid var(--border);
   box-shadow: 0 10px 30px rgba(22, 25, 34, .08);
   margin-bottom: 2px;
 }
@@ -203,8 +203,8 @@ function doLogout() {
   display: inline-block;
   font-size: 10.5px;
   color: var(--text-dim);
-  background: rgba(255, 255, 255, .70);
-  border: 1px solid rgba(22, 25, 34, .10);
+  background: var(--glass);
+  border: 1px solid var(--border);
   border-radius: 9px;
   padding: 1px 8px;
 }
@@ -214,8 +214,8 @@ function doLogout() {
   flex: 1;
   padding: 9px 10px;
   border-radius: 14px;
-  background: rgba(255, 255, 255, .70);
-  border: 1px solid rgba(22, 25, 34, .05);
+  background: var(--glass);
+  border: 1px solid var(--border);
 }
 .m-stat b { display: block; font-size: 15px; color: var(--text); }
 .m-stat span { font-size: 9.5px; color: var(--text-muted); }
@@ -227,7 +227,7 @@ function doLogout() {
   gap: 12px;
   padding: 11px 14px;
 }
-.m-set-row + .m-set-row { border-top: 1px solid rgba(22, 25, 34, .06); }
+.m-set-row + .m-set-row { border-top: 1px solid var(--border); }
 .m-set-row.is-clickable { cursor: pointer; }
 .m-set-row.is-clickable:active { background: var(--hover); }
 .m-set-row.active .m-set-tx { color: var(--text); }
@@ -257,7 +257,7 @@ function doLogout() {
   padding: 0 12px;
   border: 1px solid rgba(92, 117, 151, .35);
   border-radius: 12px;
-  background: #ffffff;
+  background: var(--glass);
   color: var(--text-dim);
   font-size: 12.5px;
   outline: none;
@@ -268,12 +268,12 @@ function doLogout() {
   padding: 6px 14px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: #ffffff;
+  background: var(--glass);
   color: var(--text-dim);
   font-size: 11.5px;
   cursor: pointer;
 }
-.m-btn-s.pri { background: #1b1f28; color: #ffffff; border-color: transparent; }
+.m-btn-s.pri { background: var(--text); color: var(--bg); border-color: transparent; }
 
 .m-logout {
   margin-top: 2px;

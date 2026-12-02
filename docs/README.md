@@ -78,7 +78,7 @@ workbench/
 
 | 版本 | 日期 | 变更 | 对应代码基线 |
 |---|---|---|---|
-| `docs v2.14` | 2026-12-02 | **v1.4.2 发版归档**：`CHANGELOG.md` 的 `[Unreleased]` 归档为 `[1.4.2] - 2026-12-02`（AI 会话消息瘦身、64KB 请求体被审计中间件截断的修复、Windows 交叉编译 target 修正、仓库全量脱敏并重写历史）；本文件 §3.2 基线更新为代码 `v1.4.2`、工作树增量清零 | `v1.4.2`（待打 tag） |
+| `docs v2.14` | 2026-12-02 | **v1.4.2 发版归档**：`CHANGELOG.md` 的 `[Unreleased]` 归档为 `[1.4.2] - 2026-12-02`（AI 会话消息瘦身、64KB 请求体被审计中间件截断的修复、Windows 交叉编译 target 修正、仓库全量脱敏并重写历史）；本文件 §3.2 基线更新为代码 `v1.4.2`、工作树增量清零 | `v1.4.2`（2026-12-02） |
 | `docs v2.13` | 2026-12-02 | **README 截图 + 发版准备**：根 `README.md` 新增 Screenshots（桌面 7 张、移动 4 张，取自 `frontend/prototype/*-light.html` 静态原型并注明示例数据）、快速开始示例账号与 SMTP 账号脱敏（`acme`/`alice`、`workbench@example.com`）、`config.yaml` 的 `site_url` 与 SMTP user 改占位值；新增 `EMAIL_USER`/`EMAIL_FROM` 环境变量覆盖（部署侧注入真实账号）；`CHANGELOG.md` 的 `[Unreleased]` 归档为 `[1.4.0] - 2026-12-02`；同步 `docs/05` §1 环境变量表与配置段说明 | `v1.4.0`（待打 tag） |
 | `docs v2.12` | 2026-12-02 | **Todo 视图口径 + 审计目标名 + 提醒规则统一**：`02` 新增 §7.3 视图与交互（四象限判定、看板列规则、日历日/周/月/列表、月视图 6 周固定条带与「+N more」、拖拽 60px 与 ←/→ 切换）、§7.1 补 `tags`/`reminders`/`repeatRule`、§7.2 提醒改「显式优先 + 09:00 + 逾期 7 天 + 基准回退」、§8.3 工具 16 → 18（补 `send_email`/`run_job`）、§10 接口补 `POST /api/jobs/{id}/run`、§10.2 目标名快照与短 id 规则、§12 移动端 Todo 能力；`03` §4.1 迁移数 20 → 26、§4.2 恢复 `triggerJob`/`runJobTool` 与 MCP 审批、§6.1 补 `000013`、§6.2 `tasks` 补三列、§7.2 补站内信/审计接口并拆分 `index-status`、§9 工具数；`05` §2 配置表补 `ai.chat.default`/`gateways[]`/`thinking` 与示例项、§7 迁移基线改 `000013`；`06` §9 补提醒口径变更说明；`07` §2 现状表把已实施四项改为「已实施」；本文件头/§3.2/§4/§6 同步；根 `CHANGELOG.md` 记 MCP 审批恢复与提醒规则 | `2ac0c57` + 工作树 |
 

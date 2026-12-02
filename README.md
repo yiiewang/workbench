@@ -2,6 +2,42 @@
 
 Personal dev platform — file browser, markdown viewer, todo board, and API tools for daily development workflows. Built with Go + SQLite.
 
+## Screenshots
+
+> 截图取自仓库内的静态原型（`frontend/prototype/desktop-ui-light.html`、`mobile-ui-light.html`，示例数据），用于展示版式与信息密度；运行时界面由同一套组件渲染。
+
+**Desktop**
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/desktop-home.png" alt="Home"><br><sub>Home — AI hero, quick entries, recent files</sub></td>
+<td width="50%"><img src="docs/images/desktop-files.png" alt="File browser"><br><sub>File browser — explorer, tabs, AI side rail</sub></td>
+</tr>
+<tr>
+<td><img src="docs/images/desktop-markdown.png" alt="Markdown"><br><sub>Markdown preview — doc meta, TOC, linked tasks</sub></td>
+<td><img src="docs/images/desktop-todo.png" alt="Todo"><br><sub>Todo — quadrants, progress, global search</sub></td>
+</tr>
+<tr>
+<td><img src="docs/images/desktop-jobs.png" alt="Jobs"><br><sub>Scheduled jobs — list, run log, delivery policy</sub></td>
+<td><img src="docs/images/desktop-ai.png" alt="AI agent"><br><sub>AI agent — tool approvals, citations, run trace</sub></td>
+</tr>
+<tr>
+<td><img src="docs/images/desktop-audit.png" alt="Audit"><br><sub>Audit log — read-only, per-org, CSV export</sub></td>
+<td></td>
+</tr>
+</table>
+
+**Mobile** (`/m/*`, auto-served at ≤900px)
+
+<table>
+<tr>
+<td align="center"><img src="docs/images/mobile-home.png" width="176" alt="Mobile home"><br><sub>Home</sub></td>
+<td align="center"><img src="docs/images/mobile-files.png" width="176" alt="Mobile files"><br><sub>Files</sub></td>
+<td align="center"><img src="docs/images/mobile-todo.png" width="176" alt="Mobile todo"><br><sub>Todo</sub></td>
+<td align="center"><img src="docs/images/mobile-profile.png" width="176" alt="Mobile profile"><br><sub>Profile</sub></td>
+</tr>
+</table>
+
 ## Quick Start
 
 > 环境要求、完整构建命令、首次管理员初始化与公网部署步骤见 [`docs/01-getting-started.md`](docs/01-getting-started.md)；Makefile target、构建约束、质量门禁与发布流程见 [`docs/04-build-and-release.md`](docs/04-build-and-release.md)；配置与运维见 [`docs/05-operations.md`](docs/05-operations.md)。
@@ -27,7 +63,7 @@ On first launch the `users` table is empty. The **first user to set a password a
 > # First registration (setupToken required only while no user exists; useless afterwards)
 > curl -s -X POST http://localhost/api/set-password \
 >   -H "Content-Type: application/json" \
->   -d '{"orgId":"cm","userId":"yiiewang","newPassword":"your-password","setupToken":"<the-value>"}'
+>   -d '{"orgId":"acme","userId":"alice","newPassword":"your-password","setupToken":"<the-value>"}'
 > ```
 >
 > Without `ADMIN_SETUP_TOKEN`, behavior falls back to first-come-first-admin and a warning is logged at startup. The token is only checked while the user table is empty.

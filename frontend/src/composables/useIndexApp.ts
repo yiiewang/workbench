@@ -29,6 +29,7 @@ export function exitShareMode() {
   dataSource.mode = 'browser'
   dataSource.shareToken = ''
   dataSource.sharePassword = ''
+  dataSource.shareFileCache.clear()
   sessionStorage.removeItem('workbench-share-pwd')
   treeStore.dirCache.clear()
   treeStore.expanded.clear()

@@ -307,12 +307,18 @@ function tocSummary(m: { role: string; content: string; toolCalls?: readonly unk
   border-bottom: 1px solid var(--border);
 }
 .ai-index-stat {
-  flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 4px;
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px;
   padding: 5px 7px; border: 1px solid var(--border); border-radius: 6px;
   background: var(--code-bg);
 }
-.ai-index-stat b { font-size: 13px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
-.ai-index-stat span { font-size: 9.5px; color: var(--text-dim); }
+.ai-index-stat b {
+  font-size: 13px; font-weight: 600; line-height: 1.2; color: var(--text);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.ai-index-stat span {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 9px; color: var(--text-dim);
+}
 .ai-index-stat.bad b { color: #c04040; }
 
 .ai-sessions-list.ai-index-list { gap: 0; }

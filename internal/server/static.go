@@ -128,9 +128,22 @@ func (s *Server) isPublicEntry(path string) bool {
 	return false
 }
 
+// isShareEntry 判断是否为分享访问页路径（桌面 /s/{token}、移动端 /m/s/{token}）。
+func isShareEntry(path string) bool {
+	return strings.HasPrefix(path, "/s/") || strings.HasPrefix(path, "/m/s/")
+}
+
 // handleStaticWithAuth 静态文件访问：页面入口公开，其余需 Bearer token
 func (s *Server) handleStaticWithAuth(ctx iris.Context) {
 	reqPath := ctx.Path()
+
+	// 分享访问页（/s/{token}、移动端 /m/s/{token}）：公开，直接交给 SPA 路由。
+	// 不能只依赖 /s/{token} 的 param 路由命中——一旦落到这个兜底分支就是 401 JSON，
+	// 用户在手机浏览器里看到的是一段报错而不是分享页。
+	if isShareEntry(reqPath) {
+		s.serveUIAsset(ctx, "index.html")
+		return
+	}
 
 	// 公开页面入口：放行
 	if s.isPublicEntry(reqPath) {

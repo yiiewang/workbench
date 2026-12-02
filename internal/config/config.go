@@ -420,6 +420,14 @@ func ApplyEnv(cfg *Config) {
 	if v := os.Getenv("WORKBENCH_SITE_URL"); v != "" {
 		cfg.SiteURL = v
 	}
+	// EMAIL_USER / EMAIL_FROM 邮件账号与发件地址：仓库内的 config.yaml 只放占位值，
+	// 真实账号由部署环境注入（授权码仍走 EMAIL_PASS）
+	if v := os.Getenv("EMAIL_USER"); v != "" {
+		cfg.Notify.Email.User = v
+	}
+	if v := os.Getenv("EMAIL_FROM"); v != "" {
+		cfg.Notify.Email.From = v
+	}
 	if v := os.Getenv("AI_DEFAULT_GATEWAY"); v != "" {
 		cfg.AI.Chat.Default = v
 	}

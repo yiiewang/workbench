@@ -10,6 +10,9 @@ export const dataSource = {
   mode: 'browser' as 'browser' | 'share',
   shareToken: '',
   sharePassword: '',
+  /** 文件分享的首个响应：列表页已经把内容带回来了，编辑器再取时直接复用，
+   *  避免同一次访问发两次 GET /api/share/{token}（会白耗一次访问次数） */
+  shareFileCache: new Map<string, any>(),
 
   async listDir(path: string) {
     if (this.mode === 'share') {
@@ -18,7 +21,11 @@ export const dataSource = {
       //   - path 是分享根子路径 → 传 path（浏览子目录，后端校验沙箱）
       const root = shareRootPath.value
       const subPath = (path && path !== '/' && path !== root) ? path : undefined
-      return shareApi.getShareData(this.shareToken, subPath, this.sharePassword)
+      const data: any = await shareApi.getShareData(this.shareToken, subPath, this.sharePassword)
+      if (data && data.isDir === false && data.resourcePath) {
+        this.shareFileCache.set(data.resourcePath, data)
+      }
+      return data
     }
     return fileApi.getTree(path)
   },
@@ -37,7 +44,8 @@ export const dataSource = {
       //   - 目录分享的子文件 → 传 path
       const root = shareRootPath.value
       const subPath = (root && path !== root) ? path : undefined
-      const data: any = await shareApi.getShareData(this.shareToken, subPath, this.sharePassword)
+      const data: any = this.shareFileCache.get(path)
+        ?? await shareApi.getShareData(this.shareToken, subPath, this.sharePassword)
       const ext = (data.ext || '').replace('.', '').toLowerCase()
       const bytes = base64ToBytes(data.content)
       const text = data.isBinary ? null : new TextDecoder().decode(bytes)

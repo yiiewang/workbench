@@ -5,7 +5,53 @@
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-02
+
+### Changed
+
+- **README 截图与发版准备（v1.4.0）**：
+  - 根 `README.md` 新增 Screenshots 段：桌面 7 张（首页 / 文件浏览器 / Markdown 预览 / Todo 四象限 / 定时任务 / AI 对话 / 审计日志）+ 移动端 4 张（首页 / 文件 / 待办 / 我的），图片存 `docs/images/`（共 1.8 MB），并注明截图取自 `frontend/prototype/*-light.html` 静态原型、数据为示例
+  - **脱敏**：README 与 `docs/01` 的初始化示例账号 `acme/alice` → `acme/alice`；`config.yaml` 的 `site_url` 改为 `https://workbench.example.com`、SMTP `user` 改为 `workbench@example.com`（真实账号由部署侧注入）
+  - **新增环境变量**：`EMAIL_USER` / `EMAIL_FROM` 覆盖 `notify.email.user` / `from`（`config.ApplyEnv`），仓库配置只留占位值；`docs/05` 环境变量表与「无环境变量覆盖的段」同步
+  - **版本归档**：`CHANGELOG.md` 的 `[Unreleased]` 冻结为 `[1.4.0] - 2026-12-02` 并新开空的 `[Unreleased]`；`docs/README` 基线更新为 `docs v2.13` / 代码基线 `v1.4.0`，§4 补更新记录
+  - 校验：`go vet ./...`、`go test ./internal/config/`、`vue-tsc`、`vite build` 通过
+
 ### Fixed
+
+- **分享链接在浏览器里返回 401 JSON 而不是分享页**：
+  - **根因**：`/s/{token}` 依赖 parametrized 路由命中，一旦请求落到静态兜底 `/{path:path}`，`isPublicEntry` 只认 `/`、embed UI 资源和 `cfg.Routes` 里的精确路径，`/s/...` 不在其中 → 直接 `40101 Authentication required`；手机端常用的 `/m/s/{token}` 更是从来没有对应路由，必然 401。浏览器于是把这段 JSON 当文档渲染（Safari/微信还会提示下载 `<token>.json`）
+  - **修复**（`internal/server/static.go`）：新增 `isShareEntry`，兜底入口遇到 `/s/`、`/m/s/` 前缀时直接返回 embed 的 `index.html`，由前端路由接管（分享页、密码弹窗、只读提示都在 SPA 里）
+  - 校验：新增 `TestHandler_ShareEntryServesSPA`（`/s/{token}` 与 `/m/s/{token}` 都返回 HTML 而非 401）；`go test ./internal/server/` 全绿；`make build` 通过
+
+- **定时任务列表选中行与左侧 AI JOBS 侧栏不同步**：
+  - 列表行点击只是「预览选择」（`hoverJobId`，右侧显示该任务的运行日志），不改路由；而侧栏高亮只认 `route.query.id`，所以在列表里换一行，左侧仍停在原来那条（或没有高亮）
+  - `AiJobsView` 监听 `hoverJobId`，变化时派发 `aijobs:select` 事件（含 id）；`AiJobsSidebar` 订阅该事件直接更新 `activeId`，不改路由、不影响侧栏点击进详情的原行为；组件卸载时移除监听
+  - 顺带：列表首屏自动选中第一条时也会同步高亮，不再出现「右侧有选中态、左侧空着」
+  - 校验：`vue-tsc`、`vite build`、`make build` 通过；dev 实测点击第 2 行「A股收盘总结」，侧栏对应项同步高亮
+
+- **修复分享「访问次数=1」时链接直接打不开（计数口径按请求而非按访问）**：
+  - **根因**：`GET /api/share/{token}` 每被调用一次就 `access_count + 1`，而打开一个分享页至少要发两次请求（首屏拉元信息 + 编辑器加载内容；目录分享每次下钻/预览也是新请求），`maxAccessCount=1` 时第二个请求就撞上限返回 `41002`，页面表现为「链接不能访问」
+  - **后端**：新增 `db.MarkFirstSeen`（复用 `rate_limits` 表做窗口内去重），`handleShareData` 改为按 `token + X-Share-Visit` 在 12 小时内去重——同一访问只有首个成功请求累加，后续只校验上限；密码校验在标记之前（输错密码不消耗次数），被上限拒绝时回滚标记；无该请求头的老客户端按客户端 IP 兜底；响应里的 `accessCount` 只在真正累加时 +1
+  - **前端**：`api/share.ts` 打开分享时在 `sessionStorage` 生成并携带 `X-Share-Visit`；`useEditor.ts` 新增 `shareFileCache`，文件分享首屏响应里已带内容，编辑器直接复用、不再补发一次 `GET /api/share/{token}`（退出分享时清缓存）
+  - **文档**：`docs/02` 分享章节补「访问次数口径」说明
+  - 校验：新增 `TestHandler_ShareAccessCountedPerVisit`（同一 visit 三次请求只计 1、新访问 410、被拒的访问不留标记）；`go test ./internal/db/ ./internal/server/` 全绿，`vite build`、`make build` 通过
+
+- **修复微信内置浏览器打开 HTML 文件时预览区空白**：
+  - 现象：微信（X5 / WKWebView）对 `<iframe srcdoc>` 支持不完整，大单文件（如 1.7MB 的量化回测报告）会被整块忽略，预览区只剩空白；同一文件在桌面浏览器正常
+  - 处理：`FileViewer.vue` 按 UA 判断「移动端微信」（`/micromessenger/i` + 移动端标记），`html/htm` 在微信内不再读入文本、不写 srcdoc，改为居中提示「点右上角 ··· → 在浏览器打开」+「下载文件」按钮，并显示扩展名与大小；非微信环境（含桌面微信）保持原 srcdoc 渲染不变
+  - 没有改成同源 `iframe src`：用户上传的 HTML 会拿到 same-origin 权限、可读 localStorage 里的 token，需要另起只读域才能安全承载
+  - 校验：`vue-tsc --noEmit` 通过；真机微信需重新构建前端后确认
+
+- **修复 AI 助手「索引」面板布局塌陷**：
+  - `.ai-body` 是 grid 但没定义行高，`auto` 行被左栏内容（几百条索引记录）撑到上千 px，列表自身的 `overflow-y: auto` 永不触发，内容直接溢出到面板外、和底部输入框叠在一起。补 `grid-template-rows: minmax(0, 1fr)` + `.ai-rail { min-height: 0 }`，左栏回到面板高度内滚动
+  - 索引统计卡由「数字与标签同行」改成纵向两行（数字在上、标签在下），并对标签加 `nowrap` + 省略号；此前 3 列在 212px 栏里放不下，`文本块` / `失败` 被逐字竖排
+  - 校验：`vite build`、`make build` 通过；实测剧场模式下 `.ai-rail` 高度 554px、索引列表 `scrollHeight > clientHeight` 正常滚动，会话 tab 同样受约束（360px 可滚动），输入框不再与左栏重叠
+
+- **修复「关联任务」折叠条按钮嵌套（Vite 告警 `<button> cannot be child of <button>`）**：
+  - 原来整行「关联任务 ⋯ ＋挂到任务」是一个 `<button>`，里面又放了「＋挂到任务」按钮，违反 HTML 的 interactive content 不可嵌套规则（dev 控制台告警，读屏会读成嵌套控件，将来上 SSR 会直接报 hydration 错误）
+  - 改为 `<div class="related-tasks-row">` 承载整行点击，内部是并列的 `button.related-tasks-toggle`（图标 + 文案 + 计数）、`span.spacer`、`button.rt-extract-btn`、装饰箭头；「挂到任务」保留 `@click.stop`，点它只开选择器、不连带折叠
+  - 样式随之调整：`padding` 从 toggle 移到 row（scoped + `desktop.css` 同步），箭头由 `margin-left:auto` 改为靠 `spacer` 推到右侧
+  - 校验：`vue-tsc`、`vite build`、`make build` 通过；dev 实测 DOM 无 `button button`，点整行可展开/收起（箭头随之旋转），点「＋挂到任务」弹选择器且不改变折叠态
 
 - **MCP 工具恢复审批要求**（`d038311` 误删）：
   - `initMCPTools()` 构造 `aiTool` 时丢了 `NeedApproval` / `AlwaysConfirm`，而 `runToolWithApproval` 只对 `NeedApproval` 的工具走审批——外部 MCP 工具在对话里实际免确认执行、还能被「本会话内允许」记住，与 `docs/02` §8.3、`docs/03` §5.3 写的「一律需审批」不符
@@ -23,6 +69,15 @@
   - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过；已重编 `build/workbench`（需重启）
 
 ### Changed
+
+- **文件图标改用 JetBrains 官方图标集（原型 + 实现）**：
+  - 去掉原来的灰底字母药丸（`MD`/`HTML` 挤在 17×17 圆角块里），改用 VS Code 扩展「JetBrains Icon Theme for VSCode」（`ardonplay.vscode-jetbrains-icon-theme` 0.0.4，MIT）里 2023+ 新 UI 的原图：Go 地鼠、Markdown `M↓`、HTML 绿 `<>`、YAML 红框 `Y`、图片蓝框、通用文本灰页、目录灰文件夹
+  - 图标统一放 `frontend/src/assets/icons/jetbrains/{dark,light}/`（各 8 个 SVG），原型改为 `../src/assets/...` 相对引用同一份；`.ft-*` 不再内嵌 data URI，`ft-dir` 的内联文件夹换成 `<img class="ft-folder">`
+  - 实现侧：`desktop.css` 新增全局图标规则（浅色默认 + `prefers-color-scheme: dark` 切深色版），三档尺寸沿用（侧栏 16px / 标签页 15px / 首页最近文件 20px），图标类徽标隐藏 DOM 里的字母；`TreeNode.vue` 目录图标改 `ft-folder` 背景、`TabBar.vue` 与 `HomeView.vue` 补 `ft-html` 与图片类型映射
+  - 标签页上 14 处写死的 `width/height/font-size` 内联样式删掉（否则 6px 字号会把旧字母露出来）；`ft-dir` 仍承担收藏 ★ 与优先级胶囊（高/中/低）复用
+  - 文件树补 `site/` 示例组（`index.html` / `logo.svg` / `notes.txt`），用来展示 HTML、图片、通用文件三档图标
+  - 校验：`vue-tsc --noEmit`、`vite build` 通过；用构建产物 CSS 在 1000px 视口渲染浅/深两版截图核对（侧栏树 / 标签页 / 最近文件 / 收藏 ★ 均正常）
+  - 版权：SVG 文件头声明 `Copyright 2000-2022 JetBrains s.r.o.`、Apache-2.0；主题包为 MIT。自用无碍，若公开分发需确认 JetBrains 图标授权
 
 - **移动端支持深色（跟随系统）**：
   - `mobile.css` 的 `.m-app / .aurora-theme` 令牌块补 `@media (prefers-color-scheme: dark)`：底色 `#0b0e14`、文本 `#d6d9e2`、玻璃 `rgba(255,255,255,.06)`、强调色 `#9db2cc`，与桌面端同一套「跟随系统自动切换」方式

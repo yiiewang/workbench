@@ -758,7 +758,9 @@
   }
   .d-shell .explorer-root .nm { font-weight: 500; color: var(--dw-text); }
 
-  /* 类型徽标（侧栏 / 标签页共用） */
+  /* 类型徽标（侧栏 / 标签页 / 首页最近文件共用）：
+     图标取自 JetBrains Icon Theme for VSCode（ardonplay，MIT；SVG © JetBrains, Apache-2.0）的
+     2023+ 新 UI 一套，深/浅两份按 prefers-color-scheme 切换（应用默认浅色）。 */
   .d-shell .ftype {
     width: 17px;
     height: 17px;
@@ -770,15 +772,41 @@
     font-size: 7.5px;
     font-weight: 700;
     letter-spacing: .02em;
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: 16px 16px;
   }
-  .d-shell .ftype .ft-folder { width: 13px; height: 13px; }
   .d-shell .ftype .ft-link { position: absolute; right: -3px; bottom: -2px; width: 8px; height: 8px; }
-  .d-shell .ft-go { background: rgba(34, 211, 238, .18); color: var(--dw-code); }
-  .d-shell .ft-md { background: rgba(124, 92, 255, .2); color: var(--dw-accent-text); }
-  .d-shell .ft-yml { background: rgba(255, 176, 32, .18); color: var(--dw-warn); }
-  .d-shell .ft-img { background: rgba(255, 77, 157, .16); color: var(--dw-err); }
-  .d-shell .ft-other { background: rgba(var(--dw-w), .07); color: var(--dw-dim); }
   .d-shell .ft-dir { background: transparent; color: var(--dw-mute); }
+  /* 图标类徽标隐藏 DOM 里的字母，只留图形（尺寸由各容器决定） */
+  .ftype:is(.ft-go, .ft-md, .ft-yml, .ft-html, .ft-img, .ft-other),
+  .tab-ftype:is(.ft-go, .ft-md, .ft-yml, .ft-html, .ft-img, .ft-other),
+  .ftile:is(.ft-go, .ft-md, .ft-yml, .ft-html, .ft-img, .ft-other) {
+    font-size: 0;
+    letter-spacing: 0;
+    color: transparent;
+    background-position: center;
+    background-repeat: no-repeat;
+  }
+  .ft-go { background-image: url("../assets/icons/jetbrains/light/go.svg"); }
+  .ft-md { background-image: url("../assets/icons/jetbrains/light/markdown.svg"); }
+  .ft-yml { background-image: url("../assets/icons/jetbrains/light/yaml.svg"); }
+  .ft-html { background-image: url("../assets/icons/jetbrains/light/html.svg"); }
+  .ft-img { background-image: url("../assets/icons/jetbrains/light/image.svg"); }
+  .ft-other { background-image: url("../assets/icons/jetbrains/light/text.svg"); }
+  @media (prefers-color-scheme: dark) {
+    .ft-go { background-image: url("../assets/icons/jetbrains/dark/go.svg"); }
+    .ft-md { background-image: url("../assets/icons/jetbrains/dark/markdown.svg"); }
+    .ft-yml { background-image: url("../assets/icons/jetbrains/dark/yaml.svg"); }
+    .ft-html { background-image: url("../assets/icons/jetbrains/dark/html.svg"); }
+    .ft-img { background-image: url("../assets/icons/jetbrains/dark/image.svg"); }
+    .ft-other { background-image: url("../assets/icons/jetbrains/dark/text.svg"); }
+  }
+  /* 目录图标（顶替原内联 SVG 文件夹；`ft-dir` 仍供收藏 ★ 等文本徽标复用） */
+  .d-shell .ftype.ft-folder { background-image: url("../assets/icons/jetbrains/light/folder.svg"); }
+  @media (prefers-color-scheme: dark) {
+    .d-shell .ftype.ft-folder { background-image: url("../assets/icons/jetbrains/dark/folder.svg"); }
+  }
 
   /* ---- 标签页 ---- */
   .d-shell .tab-bar-row {
@@ -831,12 +859,14 @@
     justify-content: center;
     font-size: 6.5px;
     font-weight: 700;
+    background-size: 15px 15px;
   }
-  .d-shell .tab .ft-go { background: rgba(34, 211, 238, .18); color: var(--dw-code); }
-  .d-shell .tab .ft-md { background: rgba(124, 92, 255, .2); color: var(--dw-accent-text); }
-  .d-shell .tab .ft-yml { background: rgba(255, 176, 32, .18); color: var(--dw-warn); }
-  .d-shell .tab .ft-img { background: rgba(255, 77, 157, .16); color: var(--dw-err); }
-  .d-shell .tab .ft-other { background: rgba(var(--dw-w), .07); color: var(--dw-dim); }
+  .d-shell .tab .ft-go,
+  .d-shell .tab .ft-md,
+  .d-shell .tab .ft-yml,
+  .d-shell .tab .ft-html,
+  .d-shell .tab .ft-img,
+  .d-shell .tab .ft-other { background-size: 15px 15px; }
   .d-shell .tab-close {
     width: 16px;
     height: 16px;
@@ -963,8 +993,8 @@
     background: rgba(var(--dw-w), .02);
     border-bottom: 1px solid var(--dw-line-soft);
   }
+  .d-shell .related-tasks-row { padding: 7px 16px; }
   .d-shell .related-tasks-toggle {
-    padding: 7px 16px;
     font-size: 10px;
     letter-spacing: .08em;
     color: var(--dw-mute);

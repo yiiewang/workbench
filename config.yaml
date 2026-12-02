@@ -2,7 +2,7 @@
 
 # 站点对外根地址（邮件内跳转链接用；也可用 WORKBENCH_SITE_URL 注入）
 # 需带 scheme，如 https://wb.example.com；不配置则邮件不含跳转链接
-site_url: "https://159.75.112.77"
+site_url: "https://workbench.example.com"
 
 server:
   port: 8001
@@ -116,8 +116,8 @@ notify:
     enabled: true          # 开启邮件通知
     host: smtp.qq.com       # SMTP 服务器（587 STARTTLS；465 出站常被云厂商干预不可用）
     port: 587
-    user: "contact@example.com" # SMTP 认证用户名（QQ 邮箱为完整地址；个人邮箱同时兼作发件地址）
+    user: "workbench@example.com" # SMTP 认证用户名（QQ 邮箱为完整地址；个人邮箱同时兼作发件地址）
     # from: ""              # 系统发件邮箱，可选：缺省用 user（仅企业邮局/代发服务需要不同值时配置）
     from_name: "Workbench Robot" # 发件人显示名，缺省 "Workbench"
     # 收件人（to）= 任务归属用户的 email（用户管理/移动端「我的」页配置），无需在此配置
-    # 授权码不落配置：启动前 export EMAIL_PASS=...（QQ 邮箱为 SMTP 授权码）
+    # 账号与授权码不落配置：启动前 export EMAIL_USER=... EMAIL_PASS=...（QQ 邮箱为完整地址 + SMTP 授权码）

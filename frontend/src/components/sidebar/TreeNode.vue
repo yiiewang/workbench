@@ -19,7 +19,7 @@ function isExpanded(itemPath: string): boolean {
 
 function getExt(name: string) { return ((name || '').split('.').pop() || '').toLowerCase() }
 
-// 文件类型徽标（原型 .ftype）：短标签 + 配色，替代原来的整块 SVG 图标
+// 文件类型徽标：DOM 里保留短标签作语义（CSS 隐藏），视觉上是 JetBrains 图标集
 const EXT_BADGE: Record<string, string> = {
   go: 'GO', md: 'MD', markdown: 'MD', yml: 'YML', yaml: 'YML', json: 'JSON', toml: 'CFG',
   ts: 'TS', tsx: 'TS', js: 'JS', jsx: 'JS', py: 'PY', sh: 'SH', bash: 'SH',
@@ -42,6 +42,7 @@ function ftypeClass(name: string): string {
   if (ext === 'go') return 'ft-go'
   if (['md', 'markdown'].includes(ext)) return 'ft-md'
   if (['yml', 'yaml', 'json', 'toml'].includes(ext)) return 'ft-yml'
+  if (['html', 'htm'].includes(ext)) return 'ft-html'
   if (['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'mp4', 'mov', 'mkv', 'avi', 'webm', 'mp3', 'wav', 'flac'].includes(ext)) return 'ft-img'
   return 'ft-other'
 }
@@ -95,13 +96,8 @@ function onContextmenu(path: string, item: TreeItem, e: MouseEvent) {
         v-html="treeStore.loading.has(childPath(item.name)) ? spHtml : expIcon"
       ></span>
       <span v-else class="tw"></span>
-      <span class="ftype" :class="item.isDir ? 'ft-dir' : ftypeClass(item.name)">
-        <svg
-          v-if="item.isDir"
-          class="ft-folder"
-          viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"
-        ><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-        <template v-else>{{ badge(item.name) }}</template>
+      <span class="ftype" :class="item.isDir ? 'ft-dir ft-folder' : ftypeClass(item.name)">
+        <template v-if="!item.isDir">{{ badge(item.name) }}</template>
       </span>
       <span class="nm" :title="item.isLink ? `${item.name} (symlink)` : item.name">{{ item.name }}</span>
       <span v-if="item.isLink" class="ft-link" title="符号链接">↗</span>

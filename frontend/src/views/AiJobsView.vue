@@ -183,6 +183,13 @@ const selectedJob = computed(() => (typeof selected.value === 'number' ? jobs.va
 // 列表 LIVE 订阅的触发点：选中行变化或进出详情
 watch([hoverJobId, selected], () => maybeFollowListRun())
 
+// 列表选中行同步给左侧「AI JOBS」侧栏高亮（侧栏不参与路由，只订阅这个事件）
+watch(hoverJobId, (id) => {
+  if (id != null) {
+    window.dispatchEvent(new CustomEvent('aijobs:select', { detail: { id } }))
+  }
+})
+
 const { form, fillForm, validateForm, buildBody } = useAIJobForm()
 const { runs, runsLoading, runsOpen, loadRuns, runStepList, toggleRun, resetRuns } = useJobRuns()
 // 结果投递卡里的静态预授权 chips（原型 tagchip）；无授权时显示 no-write

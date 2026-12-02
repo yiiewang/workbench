@@ -40,11 +40,18 @@ function withAnchorHook(html: string): string {
 
 const props = defineProps<{ path: string; name: string; ext: string; size: number; locate?: LocateTarget | null; relatedCount?: number }>()
 
+// 移动端微信（X5 / WKWebView）不保证 iframe srcdoc：大单文件会被整块忽略，
+// 只剩空白预览区。桌面微信是 Chromium、srcdoc 正常，所以只拦移动端。
+const UA = navigator.userAgent
+const IN_WECHAT = /micromessenger/i.test(UA) && /android|iphone|ipad|ipod|mobile/i.test(UA)
+
 const loading = ref(true)
 const error = ref('')
 const blobUrl = ref('')
 const textContent = ref('')
 const htmlText = ref('')
+// 微信内命中：HTML 不渲染，只显示打开方式提示
+const htmlBlocked = ref(false)
 const jsonText = ref('')
 const xmlText = ref('')
 // 实际扩展名（来自后端/文件名解析，无扩展名为 ''）
@@ -106,6 +113,7 @@ async function loadFile() {
   if (!props.path) return
   loading.value = true; error.value = ''
   blobUrl.value = ''; textContent.value = ''; htmlText.value = ''; jsonText.value = ''; xmlText.value = ''
+  htmlBlocked.value = false
   isBinary.value = false; fileExt.value = ''; fileSize.value = 0
   mediaKind.value = ''; mediaUrl.value = ''; mediaSize.value = 0
 
@@ -139,9 +147,15 @@ async function loadFile() {
       const blob = await file.blob()
       blobUrl.value = URL.createObjectURL(blob)
     } else if (['html', 'htm'].includes(ext)) {
-      // 用 srcdoc 内联渲染：blob: URL 在无 allow-same-origin 的 sandbox iframe 里
-      // 会被 Chrome 拒绝（Not allowed to load local resource），锚点完全不可用
-      htmlText.value = withAnchorHook(await file.text() || '')
+      // 微信内置浏览器：srcdoc 会被忽略（文件越大越容易整块空白），不读文本、不渲染
+      if (IN_WECHAT) {
+        htmlBlocked.value = true
+        fileSize.value = file.size || props.size || 0
+      } else {
+        // 用 srcdoc 内联渲染：blob: URL 在无 allow-same-origin 的 sandbox iframe 里
+        // 会被 Chrome 拒绝（Not allowed to load local resource），锚点完全不可用
+        htmlText.value = withAnchorHook(await file.text() || '')
+      }
     } else if (ext === 'json') {
       jsonText.value = await file.text() || ''
     } else if (ext === 'xml') {
@@ -225,6 +239,15 @@ async function loadFile() {
     <img v-else-if="isImageExt(fileExt) && blobUrl" :src="blobUrl"
       style="max-width:100%;max-height:100%;display:block;margin:auto;object-fit:contain;" />
 
+    <!-- 微信内置浏览器：srcdoc 不可靠，不渲染，给出打开方式 -->
+    <div v-else-if="htmlBlocked" class="html-fallback">
+      <div class="name">{{ name }}</div>
+      <p>微信内置浏览器无法预览这类 HTML 文件（内嵌页面会被忽略），只显示空白。</p>
+      <p>请点右上角「···」→「在浏览器打开」；或下载后用系统浏览器打开。</p>
+      <a class="btn-download" href="#" @click.prevent="onDownload">下载文件</a>
+      <p class="hint">{{ (fileExt || 'html').toUpperCase() }} · {{ formatSize(fileSize || size || 0) }}</p>
+    </div>
+
     <!-- HTML：srcdoc 内联渲染，sandbox 不含 allow-same-origin（不可访问父页面存储） -->
     <iframe v-else-if="['html','htm'].includes(fileExt) && htmlText" :srcdoc="htmlText"
       sandbox="allow-scripts allow-popups"
@@ -277,5 +300,11 @@ async function loadFile() {
 .media-audio audio { width: 100%; max-width: 480px; }
 .viewer-loading { display: flex; align-items: center; justify-content: center; height: 100%; }
 .viewer-error { padding: 20px; color: #d00; }
+/* 微信内的 HTML 兜底提示：居中说明 + 下载 */
+.html-fallback { display: flex; flex-direction: column; align-items: center; justify-content: center;
+  height: 100%; gap: 10px; padding: 24px; text-align: center; }
+.html-fallback .name { font-size: 15px; font-weight: 600; color: var(--text, #333); word-break: break-all; }
+.html-fallback p { margin: 0; max-width: 420px; font-size: 13px; line-height: 1.7; color: var(--text-dim, #888); }
+.html-fallback .hint { font-size: 12px; color: var(--text-muted, #bbb); }
 .text-preview { margin: 0; padding: 16px 24px; white-space: pre-wrap; word-break: break-all; font-size: 13px; font-family: var(--font-mono, monospace); }
 </style>

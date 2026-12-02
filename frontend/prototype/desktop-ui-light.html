@@ -166,19 +166,33 @@
   }
   .tree-row .tw { width: 12px; flex: none; font-size: 9px; color: var(--mute); text-align: center; }
   .tree-row .ftype {
-    width: 17px; height: 17px; flex: none; border-radius: 5px;
+    width: 16px; height: 16px; flex: none; border-radius: 5px;
     display: flex; align-items: center; justify-content: center;
-    font-size: 7.5px; font-weight: 700; letter-spacing: .02em;
+    font-size: 7.5px; font-weight: 700; background-size: 16px 16px;
   }
+  /* 标签页与首页最近文件复用同一套图标，只缩放尺寸 */
+  .tab .ftype { width: 15px; height: 15px; background-size: 15px 15px; }
+  .file-row .ftile { width: 30px; height: 30px; background-size: 20px 20px; }
   .indent-1 { padding-left: 20px; }
   .indent-2 { padding-left: 34px; }
   .indent-3 { padding-left: 48px; }
   .tree-row .nm { overflow: hidden; text-overflow: ellipsis; }
   .tree-row .dot-live { margin-left: auto; width: 5px; height: 5px; border-radius: 50%; background: var(--c); box-shadow: 0 0 7px var(--c); flex: none; }
-  .ft-go { background: rgba(34, 211, 238, .18); color: #0b6b7a; }
-  .ft-md { background: rgba(124, 92, 255, .2); color: #5b46c9; }
-  .ft-yml { background: rgba(255, 176, 32, .18); color: #8a5a00; }
+  /* 文件图标取自 JetBrains Icon Theme for VSCode（ardonplay，MIT 主题；SVG 版权 JetBrains s.r.o.，Apache-2.0）。
+     使用其 2023+ 新 UI 图标集，深/浅两套各一份，按原型主题引用。 */
+  .ftype.ft-go, .ftype.ft-md, .ftype.ft-yml, .ftype.ft-html, .ftype.ft-img, .ftype.ft-other,
+  .ftile.ft-go, .ftile.ft-md, .ftile.ft-yml, .ftile.ft-html, .ftile.ft-img, .ftile.ft-other {
+    font-size: 0; letter-spacing: 0; color: transparent;
+    background-position: center; background-repeat: no-repeat;
+  }
+  .ft-go { background-image: url("../src/assets/icons/jetbrains/light/go.svg"); }
+  .ft-md { background-image: url("../src/assets/icons/jetbrains/light/markdown.svg"); }
+  .ft-yml { background-image: url("../src/assets/icons/jetbrains/light/yaml.svg"); }
+  .ft-html { background-image: url("../src/assets/icons/jetbrains/light/html.svg"); }
+  .ft-img { background-image: url("../src/assets/icons/jetbrains/light/image.svg"); }
+  .ft-other { background-image: url("../src/assets/icons/jetbrains/light/text.svg"); }
   .ft-dir { background: transparent; color: var(--mute); }
+  .ft-folder { display: block; }
   .side-foot { flex: none; padding: 12px; border-top: 1px solid var(--line-soft); }
   .side-cta {
     display: flex; align-items: center; justify-content: center; gap: 6px; height: 36px; border-radius: 11px;
@@ -1721,17 +1735,17 @@
           <div class="side-body">
             <div class="tree-row">
               <span class="tw">▾</span>
-              <span class="ftype ft-dir"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+              <span class="ftype ft-dir"><img class="ft-folder" src="../src/assets/icons/jetbrains/light/folder.svg" width="16" height="16" alt=""></span>
               <span class="nm" style="color:var(--text);font-weight:500">workbench</span>
             </div>
             <div class="tree-row indent-1">
               <span class="tw">▾</span>
-              <span class="ftype ft-dir"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+              <span class="ftype ft-dir"><img class="ft-folder" src="../src/assets/icons/jetbrains/light/folder.svg" width="16" height="16" alt=""></span>
               <span class="nm">internal</span>
             </div>
             <div class="tree-row indent-2">
               <span class="tw">▾</span>
-              <span class="ftype ft-dir"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+              <span class="ftype ft-dir"><img class="ft-folder" src="../src/assets/icons/jetbrains/light/folder.svg" width="16" height="16" alt=""></span>
               <span class="nm">pipeline</span>
             </div>
             <div class="tree-row indent-3 active">
@@ -1757,12 +1771,12 @@
             </div>
             <div class="tree-row indent-2">
               <span class="tw">▸</span>
-              <span class="ftype ft-dir"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+              <span class="ftype ft-dir"><img class="ft-folder" src="../src/assets/icons/jetbrains/light/folder.svg" width="16" height="16" alt=""></span>
               <span class="nm">api</span>
             </div>
             <div class="tree-row indent-1">
               <span class="tw">▾</span>
-              <span class="ftype ft-dir"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+              <span class="ftype ft-dir"><img class="ft-folder" src="../src/assets/icons/jetbrains/light/folder.svg" width="16" height="16" alt=""></span>
               <span class="nm">docs</span>
             </div>
             <div class="tree-row indent-2">
@@ -1774,6 +1788,26 @@
               <span class="tw" style="visibility:hidden">·</span>
               <span class="ftype ft-md">MD</span>
               <span class="nm">02-functional-guide.md</span>
+            </div>
+            <div class="tree-row indent-1">
+              <span class="tw">▾</span>
+              <span class="ftype ft-dir"><img class="ft-folder" src="../src/assets/icons/jetbrains/light/folder.svg" width="16" height="16" alt=""></span>
+              <span class="nm">site</span>
+            </div>
+            <div class="tree-row indent-2">
+              <span class="tw" style="visibility:hidden">·</span>
+              <span class="ftype ft-html">HTML</span>
+              <span class="nm">index.html</span>
+            </div>
+            <div class="tree-row indent-2">
+              <span class="tw" style="visibility:hidden">·</span>
+              <span class="ftype ft-img">IMG</span>
+              <span class="nm">logo.svg</span>
+            </div>
+            <div class="tree-row indent-2">
+              <span class="tw" style="visibility:hidden">·</span>
+              <span class="ftype ft-other">TXT</span>
+              <span class="nm">notes.txt</span>
             </div>
             <div class="tree-row indent-1">
               <span class="tw" style="visibility:hidden">·</span>
@@ -1824,7 +1858,7 @@
               <span class="close">×</span>
             </div>
             <div class="tab">
-              <span class="ftype ft-yml" style="width:15px;height:15px;font-size:6px">YML</span>
+              <span class="ftype ft-yml">YML</span>
               config.yaml
               <span class="close">×</span>
             </div>
@@ -1969,9 +2003,9 @@
           </div>
           <div class="side-tabs"><span class="side-tab active">Explorer</span><span class="side-tab">My Shares</span></div>
           <div class="side-body">
-            <div class="tree-row"><span class="tw">▾</span><span class="ftype ft-dir"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span class="nm" style="color:var(--text);font-weight:500">workbench</span></div>
-            <div class="tree-row indent-1"><span class="tw">▸</span><span class="ftype ft-dir"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span class="nm">internal</span></div>
-            <div class="tree-row indent-1"><span class="tw">▾</span><span class="ftype ft-dir"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span class="nm">docs</span></div>
+            <div class="tree-row"><span class="tw">▾</span><span class="ftype ft-dir"><img class="ft-folder" src="../src/assets/icons/jetbrains/light/folder.svg" width="16" height="16" alt=""></span><span class="nm" style="color:var(--text);font-weight:500">workbench</span></div>
+            <div class="tree-row indent-1"><span class="tw">▸</span><span class="ftype ft-dir"><img class="ft-folder" src="../src/assets/icons/jetbrains/light/folder.svg" width="16" height="16" alt=""></span><span class="nm">internal</span></div>
+            <div class="tree-row indent-1"><span class="tw">▾</span><span class="ftype ft-dir"><img class="ft-folder" src="../src/assets/icons/jetbrains/light/folder.svg" width="16" height="16" alt=""></span><span class="nm">docs</span></div>
             <div class="tree-row indent-2"><span class="tw" style="visibility:hidden">·</span><span class="ftype ft-md">MD</span><span class="nm">02-functional-guide.md</span></div>
             <div class="tree-row indent-2 active"><span class="tw" style="visibility:hidden">·</span><span class="ftype ft-md">MD</span><span class="nm">03-design.md</span><span class="dot-live"></span></div>
             <div class="tree-row indent-1"><span class="tw" style="visibility:hidden">·</span><span class="ftype ft-yml">YML</span><span class="nm">config.yaml</span></div>
@@ -1993,7 +2027,7 @@
               <span class="ftype ft-md" style="width:15px;height:15px;font-size:6.5px">MD</span>03-design.md<span class="close">×</span>
             </div>
             <div class="tab">
-              <span class="ftype ft-yml" style="width:15px;height:15px;font-size:6px">YML</span>config.yaml<span class="close">×</span>
+              <span class="ftype ft-yml">YML</span>config.yaml<span class="close">×</span>
             </div>
             <span class="spacer"></span>
             <div class="tab-actions">
@@ -2225,7 +2259,7 @@ Scheduler ──cron──▶ Pipeline Runner ──▶ SMTP / 通知</pre>
         <div class="side">
           <div class="side-head"><span>SHARED: pipeline</span><span class="side-badge">只读</span></div>
           <div class="side-body">
-            <div class="tree-row"><span class="tw">▾</span><span class="ftype ft-dir"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span class="nm" style="color:var(--text);font-weight:500">pipeline</span></div>
+            <div class="tree-row"><span class="tw">▾</span><span class="ftype ft-dir"><img class="ft-folder" src="../src/assets/icons/jetbrains/light/folder.svg" width="16" height="16" alt=""></span><span class="nm" style="color:var(--text);font-weight:500">pipeline</span></div>
             <div class="tree-row indent-1"><span class="tw" style="visibility:hidden">·</span><span class="ftype ft-go">GO</span><span class="nm">runner.go</span></div>
             <div class="tree-row indent-1"><span class="tw" style="visibility:hidden">·</span><span class="ftype ft-go">GO</span><span class="nm">step.go</span></div>
             <div class="tree-row indent-1"><span class="tw" style="visibility:hidden">·</span><span class="ftype ft-go">GO</span><span class="nm">runner_test.go</span></div>

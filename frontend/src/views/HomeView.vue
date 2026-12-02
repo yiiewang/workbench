@@ -93,6 +93,8 @@ function ftileClass(name: string): string {
   if (ext === 'go') return 'ft-go'
   if (['md', 'markdown'].includes(ext)) return 'ft-md'
   if (['yml', 'yaml', 'json', 'toml'].includes(ext)) return 'ft-yml'
+  if (['html', 'htm'].includes(ext)) return 'ft-html'
+  if (['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'mp4', 'mov', 'mkv', 'mp3', 'wav'].includes(ext)) return 'ft-img'
   return 'ft-other'
 }
 
@@ -650,11 +652,13 @@ function inboxTime(m: InboxMessage): string {
   width: 30px; height: 30px; border-radius: 9px; flex: none;
   display: flex; align-items: center; justify-content: center;
   font-size: 8.5px; font-weight: 700; letter-spacing: .03em;
+  background-size: 20px 20px;
 }
-.ft-go { background: rgba(34, 211, 238, .18); color: var(--dw-code); }
-.ft-md { background: rgba(124, 92, 255, .2); color: var(--dw-accent-text); }
-.ft-yml { background: rgba(255, 176, 32, .18); color: var(--dw-warn); }
-.ft-other { background: rgba(var(--dw-w), .07); color: var(--dw-dim); }
+/* 图标类只显示图形（桌面端全局规则在 desktop.css，这里补一条压过 scoped 字号） */
+.ftile:is(.ft-go, .ft-md, .ft-yml, .ft-html, .ft-img, .ft-other) {
+  font-size: 0; letter-spacing: 0; color: transparent;
+  background-position: center; background-repeat: no-repeat;
+}
 .file-row .meta { flex: 1; min-width: 0; }
 .file-row .nm { font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-row .sub { font-size: 10px; color: var(--dw-mute); margin-top: 3px; }

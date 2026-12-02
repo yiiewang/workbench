@@ -495,10 +495,14 @@ function onResizeStart(e: MouseEvent) {
   container-type: inline-size;
   display: grid;
   grid-template-columns: auto 1fr;
+  /* 行高必须由面板高度决定：auto 行会被左栏内容（几百条索引记录）撑到上千 px，
+     列表自身的 overflow 就永远不触发，内容会溢出到面板外 */
+  grid-template-rows: minmax(0, 1fr);
 }
 .ai-rail {
   grid-column: 1;
   grid-row: 1;
+  min-height: 0;
   /* 固定 px 宽度：auto 轨道据此定宽，不随内容撑开；窄面板下改覆盖式 */
   width: 216px;
   max-width: 216px;

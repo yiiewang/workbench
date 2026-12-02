@@ -12,7 +12,7 @@
 | 非零值合并 | YAML 里的零值（`""`、`0`、`false`）**不会覆盖**非零默认值。想关闭一个默认开启的 bool 项，不能只写 `false` |
 | 复合字段整体替换 | `server.hidden`、`routes`、`ai.mcp.servers` 等 slice/map 是整体替换，不是逐项追加 |
 | `server.allow_symlink` | **YAML 项当前不参与 `mergeConfig`**，只能由环境变量 `ALLOW_SYMLINK=true|1` 开启；`make run` 默认带上该变量 |
-| 无环境变量覆盖的段 | `schedule.*`、`notify.*`、`ai.mcp.servers`、`logging.level`、`auth.token_expiry_days` 只能改 `config.yaml` |
+| 无环境变量覆盖的段 | `schedule.*`、`ai.mcp.servers`、`logging.level`、`auth.token_expiry_days` 只能改 `config.yaml`（`notify.email` 的账号/发件地址已可用 `EMAIL_USER`/`EMAIL_FROM` 注入） |
 | 凭据 | `EMAIL_PASS`、AI keys、`ADMIN_SETUP_TOKEN`、MCP header 的 `${ENV_VAR}` 均由环境变量注入，不落仓库 |
 
 > 仓库 `config.yaml` 是**部署示例**，不是默认值清单：端口 `8001` vs 默认 `8080`，token 有效期 `7` 天 vs 默认 `30` 天，`ai.chat.tools: true` vs 默认 `false`，`schedule.enabled: true` vs 默认 `false`。
@@ -45,6 +45,7 @@
 | `AI_API_KEY` / `AI_DEFAULT_GATEWAY` / `AI_TOOLS` / `AI_THINKING` | `ai.chat.gateways[].api_key` / `ai.chat.default` / `ai.chat.tools` / `ai.chat.thinking` |
 | `AI_EMBEDDING_BASE_URL` / `AI_EMBEDDING_API_KEY` / `AI_EMBEDDING_MODEL` / `AI_EMBEDDING_DIM` / `AI_EMBEDDING_MAX_DISTANCE` / `AI_EMBEDDING_JUDGE_MODEL` / `AI_EMBEDDING_DIGEST_MODEL` | `ai.embedding.*` |
 | `WORKBENCH_SITE_URL` | `site_url` |
+| `EMAIL_USER` / `EMAIL_FROM` | `notify.email.user` / `from`（仓库内只放占位地址） |
 | `EMAIL_PASS` | SMTP 授权码（不经过配置结构） |
 | `EXA_API_KEY` 等 | MCP `headers` 中的 `${ENV_VAR}` 占位符 |
 

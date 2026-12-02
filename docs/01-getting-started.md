@@ -49,7 +49,7 @@ make run
 
 curl -s -X POST http://localhost:8001/api/set-password \
   -H "Content-Type: application/json" \
-  -d '{"orgId":"cm","userId":"yiiewang","newPassword":"your-password","setupToken":"<上一步的值>"}'
+  -d '{"orgId":"acme","userId":"alice","newPassword":"your-password","setupToken":"<上一步的值>"}'
 ```
 
 | 字段 | 必填 | 说明 |

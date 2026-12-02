@@ -55,3 +55,28 @@ func (d *DB) RateLimitClear(ctx context.Context, key string) error {
 	_, err := d.conn.ExecContext(ctx, `DELETE FROM rate_limits WHERE key = ?`, key)
 	return err
 }
+
+// MarkFirstSeen 在窗口内做「首次标记」：key 不存在或已过期时写入并返回 true，
+// 窗口内重复调用返回 false。count 恒为 1，只借 expires_at 表示窗口。
+// 分享访问计数用它把「一次访问」和「同一访问的多个请求」区分开。
+func (d *DB) MarkFirstSeen(ctx context.Context, key string, window time.Duration) (bool, error) {
+	now := time.Now().Unix()
+	expiresAt := now + int64(window.Seconds())
+
+	var exp int64
+	err := d.conn.QueryRowContext(ctx, `SELECT expires_at FROM rate_limits WHERE key = ?`, key).Scan(&exp)
+	if err == sql.ErrNoRows {
+		_, err = d.conn.ExecContext(ctx, `INSERT INTO rate_limits (key, count, expires_at) VALUES (?, 1, ?)`, key, expiresAt)
+		return err == nil, err
+	}
+	if err != nil {
+		return false, err
+	}
+	if now >= exp {
+		if _, err = d.conn.ExecContext(ctx, `UPDATE rate_limits SET count = 1, expires_at = ? WHERE key = ?`, expiresAt, key); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return false, nil
+}

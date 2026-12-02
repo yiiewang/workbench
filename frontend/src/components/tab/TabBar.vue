@@ -31,6 +31,7 @@ function ftClass(ext: string): string {
   if (ext === 'go') return 'ft-go'
   if (['md', 'markdown'].includes(ext)) return 'ft-md'
   if (['yml', 'yaml', 'json', 'toml'].includes(ext)) return 'ft-yml'
+  if (['html', 'htm'].includes(ext)) return 'ft-html'
   if (['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'mp4', 'mov', 'mkv', 'mp3', 'wav'].includes(ext)) return 'ft-img'
   return 'ft-other'
 }

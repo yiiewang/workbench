@@ -299,6 +299,19 @@ func (s *Server) handleShareAccess(ctx iris.Context) {
 	s.serveUIAsset(ctx, "index.html")
 }
 
+// shareVisitWindow 同一个「访问」的去重窗口：窗口内同一 visit id 只累加一次访问次数。
+// 前端在打开分享时往 sessionStorage 写一个 visit id 随请求带上；没有该 header 的
+// 老客户端回退到按 IP 去重，避免同一次浏览的多个请求把次数刷爆。
+const shareVisitWindow = 12 * time.Hour
+
+// shareVisitID 取本次访问的标识：优先前端 header，缺省按客户端 IP 兜底。
+func shareVisitID(ctx iris.Context) string {
+	if v := strings.TrimSpace(ctx.GetHeader("X-Share-Visit")); v != "" {
+		return v
+	}
+	return "ip:" + clientIP(ctx)
+}
+
 // ============================================================
 // GET /api/share/{token} — 公开 API 返回分享数据
 // ============================================================
@@ -330,11 +343,6 @@ func (s *Server) handleShareData(ctx iris.Context) {
 	}
 	if !win.expires.IsZero() && now.After(win.expires) {
 		writeFailMsg(ctx, iris.StatusGone, CodeShareExpired, "This share has expired")
-		return
-	}
-
-	if share.MaxAccessCount > 0 && share.AccessCount >= share.MaxAccessCount {
-		writeFailMsg(ctx, iris.StatusGone, CodeShareLimitReached, "Access limit reached")
 		return
 	}
 
@@ -372,14 +380,33 @@ func (s *Server) handleShareData(ctx iris.Context) {
 		s.clearSharePasswordFailures(rctx, rateKey)
 	}
 
-	_, limitReached, err := s.db.IncrementShareAccessCount(rctx, token)
+	// 访问次数按「一次访问」计：同一 visit 的首个请求才累加，后续请求（同一次浏览里的
+	// 目录下钻、文件内容、刷新）只校验不再计数。密码校验放在标记之前，避免密码试错
+	// 消耗掉一次访问。
+	visitKey := "sharevisit:" + token + ":" + shareVisitID(ctx)
+	firstVisit, err := s.db.MarkFirstSeen(rctx, visitKey, shareVisitWindow)
 	if err != nil {
-		serverError(ctx, "increment share access count failed", err, "token", token)
+		serverError(ctx, "mark share visit failed", err, "token", token)
 		return
 	}
-	if limitReached {
-		writeFailMsg(ctx, iris.StatusGone, CodeShareLimitReached, "Access limit reached")
-		return
+	counted := false
+	if firstVisit {
+		if share.MaxAccessCount > 0 && share.AccessCount >= share.MaxAccessCount {
+			_ = s.db.RateLimitClear(rctx, visitKey)
+			writeFailMsg(ctx, iris.StatusGone, CodeShareLimitReached, "Access limit reached")
+			return
+		}
+		_, limitReached, incErr := s.db.IncrementShareAccessCount(rctx, token)
+		if incErr != nil {
+			serverError(ctx, "increment share access count failed", incErr, "token", token)
+			return
+		}
+		if limitReached {
+			_ = s.db.RateLimitClear(rctx, visitKey)
+			writeFailMsg(ctx, iris.StatusGone, CodeShareLimitReached, "Access limit reached")
+			return
+		}
+		counted = true
 	}
 
 	subPath := ctx.URLParam("path")
@@ -417,10 +444,14 @@ func (s *Server) handleShareData(ctx iris.Context) {
 		return
 	}
 
+	accessCount := share.AccessCount
+	if counted {
+		accessCount++
+	}
 	resp := shareAccessData{
 		ResourcePath:   resourcePath,
 		ResourceType:   share.ResourceType,
-		AccessCount:    share.AccessCount + 1,
+		AccessCount:    accessCount,
 		MaxAccessCount: share.MaxAccessCount,
 		ExpiresAt:      share.ExpiresAt,
 		EffectiveAt:    share.EffectiveAt,

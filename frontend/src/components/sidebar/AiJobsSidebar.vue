@@ -32,6 +32,13 @@ function open(id: number | 'new') {
   router.push({ query: { id: id === 'new' ? 'new' : String(id) } })
 }
 
+// 主区域列表的选中行同步到侧栏高亮（列表是预览选择，不改路由）
+function onSelectFromList(ev: Event) {
+  const id = (ev as CustomEvent).detail?.id
+  if (typeof id === 'number') activeId.value = id
+}
+window.addEventListener('aijobs:select', onSelectFromList)
+
 async function load() {
   loading.value = true
   try {
@@ -58,6 +65,7 @@ onMounted(load)
 onUnmounted(() => {
   window.removeEventListener('aijobs:changed', onChanged)
   window.removeEventListener('aijobs:run', onRunEvent)
+  window.removeEventListener('aijobs:select', onSelectFromList)
 })
 </script>
 

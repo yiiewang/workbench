@@ -159,20 +159,25 @@ function onEditorClick(e: MouseEvent) {
 
     <!-- 关联任务折叠条：当前文件被哪些 todo 任务引用 + 反向建立关联入口 -->
     <div v-if="dsMode !== 'share' && (relatedLoading || relatedTasks.length || tabInfo)" class="related-tasks" :class="{ open: relatedOpen }">
-      <button class="related-tasks-toggle" @click="relatedOpen = !relatedOpen">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
-        </svg>
-        <span>关联任务</span>
-        <span class="related-tasks-count">{{ relatedLoading ? '…' : relatedTasks.length }}</span>
-        <!-- 挂到任务：把当前文件加入已有任务的关联（反向建立关联） -->
+      <!-- 整行可点：外层用 div 承载点击，内层只放一个语义按钮，避免 button 嵌套 button -->
+      <div class="related-tasks-row" @click="relatedOpen = !relatedOpen">
+        <button type="button" class="related-tasks-toggle">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+          </svg>
+          <span>关联任务</span>
+          <span class="related-tasks-count">{{ relatedLoading ? '…' : relatedTasks.length }}</span>
+        </button>
+        <span class="spacer"></span>
+        <!-- 挂到任务：把当前文件加入已有任务的关联（反向建立关联）；stop 避免连带折叠 -->
         <button
+          type="button"
           class="rt-extract-btn"
           title="把当前文件挂到已有任务"
           @click.stop="showTaskPicker = true"
         >＋ 挂到任务</button>
         <svg class="chevron" :class="{ expanded: relatedOpen }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
-      </button>
+      </div>
       <div v-if="relatedOpen" class="related-tasks-list">
         <div
           v-for="t in relatedTasks"
@@ -235,25 +240,32 @@ function onEditorClick(e: MouseEvent) {
   background: var(--sidebar-bg);
   font-size: 12px;
 }
+.related-tasks-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
 .related-tasks-toggle {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 100%;
   border: none;
   background: none;
+  padding: 0;
   color: var(--text-dim);
   font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: .5px;
-  padding: 6px 12px;
   cursor: pointer;
 }
 .related-tasks-toggle:hover { color: var(--text); }
 .related-tasks-toggle svg { width: 13px; height: 13px; }
-.related-tasks-toggle .chevron { margin-left: auto; transition: transform .15s; }
-.related-tasks-toggle .chevron.expanded { transform: rotate(180deg); }
+.related-tasks-row .spacer { flex: 1; }
+.related-tasks-row .chevron { width: 13px; height: 13px; color: var(--text-dim); transition: transform .15s; }
+.related-tasks-row .chevron.expanded { transform: rotate(180deg); }
 .related-tasks-count {
   background: var(--code-bg);
   border-radius: 9px;
@@ -303,7 +315,6 @@ function onEditorClick(e: MouseEvent) {
 
 /* AI 提炼任务按钮 */
 .rt-extract-btn {
-  margin-left: 8px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--bg);

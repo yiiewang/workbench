@@ -122,8 +122,16 @@ func (s *Server) execPipelineLLM(stepID string, ctx context.Context, args map[st
 	if err != nil {
 		return nil, err
 	}
+	// 轮次与自省都由底座参数驱动：llm 步只负责透传，能力本身两边共用
+	maxRounds := argInt(args, "maxRounds")
 	rctx.Logf(stepID, "prompt %d 字%s", len([]rune(prompt)), formatToolNames(names))
 	if len(names) == 0 {
+		if on, _ := args["reasoning"].(bool); on {
+			rctx.Logf(stepID, "自省模式：最多 %d 轮（初稿 + 修订）", normalizeRefineRounds(maxRounds))
+			return s.aiChatRefine(ctx, prompt, maxRounds, func(format string, a ...any) {
+				rctx.Logf(stepID, format, a...)
+			})
+		}
 		start := time.Now()
 		var firstAt time.Duration
 		generated, next := 0, 2000
@@ -148,7 +156,7 @@ func (s *Server) execPipelineLLM(stepID string, ctx context.Context, args map[st
 		rctx.Logf(stepID, "生成 %d 字", len([]rune(content)))
 		return content, nil
 	}
-	content, reasoning, err := s.aiChatAgent(stepID, ctx, prompt, names, def, rctx)
+	content, reasoning, err := s.aiChatAgent(stepID, ctx, prompt, names, def, rctx, maxRounds)
 	rctx.SetReasoning(stepID, reasoning)
 	return content, err
 }
@@ -230,6 +238,22 @@ func (s *Server) execPipelineAPI(ctx context.Context, name string, args map[stri
 		return nil, fmt.Errorf("api %s: status %d code %d msg %s", path, w.status, env.Code, env.Msg)
 	}
 	return env.Data, nil
+}
+
+// argInt 读步骤参数里的整数（JSON 反序列化后是 float64，内部构造可能是 int）。
+func argInt(args map[string]any, key string) int {
+	switch n := args[key].(type) {
+	case float64:
+		return int(n)
+	case int:
+		return n
+	case int64:
+		return int(n)
+	case json.Number:
+		i, _ := n.Int64()
+		return int(i)
+	}
+	return 0
 }
 
 // runPipeline 编排执行核心：与 HTTP 上下文解耦，AI 工具 / HTTP 直调 /
@@ -316,8 +340,9 @@ func aiJobIDFromArgs(v any) int64 {
 }
 
 // execRunPipeline AI 工具入口：整条流程一次审批，按序执行（运行态在内存、
-// 终态归档，步骤日志随结果落库）。结果只回传步骤摘要，完整输出与日志由
-// GET /api/pipeline/runs/{id} 查询。
+// 终态归档，步骤日志随结果落库）。结果回传步骤摘要 + 指定步骤的产出：
+// 编排对调用方的价值是「取数 → 处理 → 拿回结果」，只回状态等于触发即忘。
+// 完整输出与日志仍可经 GET /api/pipeline/runs/{id} 查询。
 func execRunPipeline(s *Server, ctx iris.Context, args map[string]any) any {
 	raw, err := json.Marshal(args)
 	if err != nil {
@@ -329,6 +354,10 @@ func execRunPipeline(s *Server, ctx iris.Context, args map[string]any) any {
 	}
 	if err := def.Validate(); err != nil {
 		return map[string]any{"error": "invalid pipeline definition: " + err.Error()}
+	}
+	returnStep, _ := args["returnStep"].(string)
+	if returnStep != "" && !definitionHasStep(def, returnStep) {
+		return map[string]any{"error": fmt.Sprintf("returnStep %q is not a step id in this pipeline", returnStep)}
 	}
 
 	orgID, userID := currentOrgID(ctx), currentUserID(ctx)
@@ -381,13 +410,89 @@ func execRunPipeline(s *Server, ctx iris.Context, args map[string]any) any {
 		"status": status,
 		"error":  errMsg,
 		"steps":  brief,
-		"note":   "完整步骤输出可用 GET /api/pipeline/runs/{id} 查询；断连后状态仍会落库",
+		"note":   "其余步骤的完整输出与日志可用 GET /api/pipeline/runs/{id} 查询；断连后状态仍会落库",
+	}
+	// 默认回传最后一个成功步骤的产出（通常就是最终报告），returnStep 取中间步骤
+	if picked := pickPipelineStep(results, returnStep); picked != nil {
+		out["outputStep"] = picked.ID
+		if picked.Output != nil {
+			value, size, clipped := clipPipelineOutput(picked.Output)
+			out["output"] = value
+			out["outputBytes"] = size
+			if clipped {
+				out["outputTruncated"] = true
+				out["note"] = fmt.Sprintf("产出超过 %d 字节，已截断；完整内容用 GET /api/pipeline/runs/{id} 查询或让该步输出更短", pipelineOutputBudget)
+			}
+		}
 	}
 	if linkedJob != nil {
 		out["jobId"] = linkedJob.ID
 		out["jobRunRecorded"] = true
 	}
 	return out
+}
+
+// pipelineOutputBudget 回传给模型的步骤产出上限：留出 runId/steps 摘要与
+// JSON 包装的余量，使整条工具结果仍在 aiToolMaxResult 之内（超限会被降级，
+// 反而把产出整个换掉）。
+const pipelineOutputBudget = aiToolMaxResult - 1024
+
+// definitionHasStep 判断 returnStep 是否为已声明步骤（执行前校验，避免白跑一遍）。
+func definitionHasStep(def pipeline.Definition, stepID string) bool {
+	for _, step := range def.Steps {
+		if step.ID == stepID {
+			return true
+		}
+	}
+	return false
+}
+
+// pickPipelineStep 选出要回传产出的步骤：指定 id 时用它，否则取最后一个
+// 成功且有产出的步骤（并行/分支流程里末尾可能是被跳过的步骤）。
+func pickPipelineStep(results []pipeline.StepResult, stepID string) *pipeline.StepResult {
+	if stepID != "" {
+		for i := range results {
+			if results[i].ID == stepID {
+				return &results[i]
+			}
+		}
+		return nil
+	}
+	for i := len(results) - 1; i >= 0; i-- {
+		if results[i].Status == "ok" && results[i].Output != nil {
+			return &results[i]
+		}
+	}
+	return nil
+}
+
+// clipPipelineOutput 把产出压进预算：字符串按 rune 边界截断，其余类型先
+// 序列化再判断（小对象原样返回，保留结构给模型直接引用字段）。
+// 返回 (回传值, 原始字节数, 是否截断)。
+func clipPipelineOutput(v any) (any, int, bool) {
+	s, isText := v.(string)
+	if !isText {
+		b, err := json.Marshal(v)
+		if err != nil || len(b) <= pipelineOutputBudget {
+			return v, len(b), false
+		}
+		s = string(b)
+	} else if len(s) <= pipelineOutputBudget {
+		return v, len(s), false
+	}
+	return s[:clipRuneBoundary(s, pipelineOutputBudget)], len(s), true
+}
+
+// clipRuneBoundary 返回不超过 limit 字节的最大 rune 边界（避免切断多字节字符）。
+func clipRuneBoundary(s string, limit int) int {
+	cut := 0
+	for i := range s {
+		if i > limit {
+			break
+		}
+		cut = i
+	}
+	return cut
 }
 
 // ============================================================

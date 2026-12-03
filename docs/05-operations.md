@@ -12,8 +12,8 @@
 | 非零值合并 | YAML 里的零值（`""`、`0`、`false`）**不会覆盖**非零默认值。想关闭一个默认开启的 bool 项，不能只写 `false` |
 | 复合字段整体替换 | `server.hidden`、`routes`、`ai.mcp.servers` 等 slice/map 是整体替换，不是逐项追加 |
 | `server.allow_symlink` | **YAML 项当前不参与 `mergeConfig`**，只能由环境变量 `ALLOW_SYMLINK=true|1` 开启；`make run` 默认带上该变量 |
-| 无环境变量覆盖的段 | `schedule.*`、`ai.mcp.servers`、`logging.level`、`auth.token_expiry_days` 只能改 `config.yaml`（`notify.email` 的账号/发件地址已可用 `EMAIL_USER`/`EMAIL_FROM` 注入） |
-| 凭据 | `EMAIL_PASS`、AI keys、`ADMIN_SETUP_TOKEN`、MCP header 的 `${ENV_VAR}` 均由环境变量注入，不落仓库 |
+| 配置注入 | 所有配置项都在 `config.yaml` 里用 `${VAR}` / `${VAR:-默认值}` 引用，程序不直接读环境变量；凭据不写进仓库 |
+| 凭据 | `config.yaml` 里用 `${VAR}` 引用（`${EMAIL_PASS}` / `${AI_API_KEY}` / `${EXA_API_KEY}` 等），真实值由部署环境 export，不落仓库 |
 
 > 仓库 `config.yaml` 是**部署示例**，不是默认值清单：端口 `8001` vs 默认 `8080`，token 有效期 `7` 天 vs 默认 `30` 天，`ai.chat.tools: true` vs 默认 `false`，`schedule.enabled: true` vs 默认 `false`。
 
@@ -31,23 +31,41 @@
 | `ai.embedding` | `base_url` / `api_key` / `model` / `dim` / `max_distance` / `judge_model` / `digest_model` | `""`/`""`/`""`/`1024`/`0.9`/`""`/`""` | 模型网关 / `Qwen3-Embedding-8B` / `1024` / `0.9` / `deepseek-flash` ×2 |
 | `ai.mcp.servers` | `name` / `url` / `headers` | 无（关闭） | 两个 `exa-websearch`、`tavily` 服务 |
 | `schedule` | `enabled` / `timezone` / `todo_due_cron` | `false` / `Asia/Shanghai` / `*/5 * * * *` | `true` / 同 / 同 |
-| `notify.email` | `enabled` / `host` / `port` / `user` / `from` / `from_name` | `false` / `smtp.qq.com` / `587` / `""` / 回退 `user` / 运行回退 `Workbench` | `true` / 同 / `587` / 个人邮箱 / — / `Workbench Robot` |
+| `notify.email` | `enabled` / `host` / `port` / `user` / `password` / `from` / `from_name` | `false` / `smtp.qq.com` / `587` / `""` / 回退环境变量 `EMAIL_PASS` / 回退 `user` / 运行回退 `Workbench` | `true` / 同 / `587` / `${EMAIL_USER}` / `${EMAIL_PASS}` / — / `Workbench Robot` |
 
 `server.hidden` 默认隐藏点开头文件与常见压缩包；命中的文件**仍可上传**，但不在目录树显示，上传响应会单独列出 `hiddenNames`。
 
 ## 3. 环境变量
 
-| 变量 | 覆盖项 |
+程序**不再直接读任何环境变量**，唯一入口是 `config.yaml` 里的占位符（加载时统一展开一次，docker-compose 同款写法）：
+
+| 写法 | 说明 |
 |---|---|
-| `PORT` / `STATIC_DIR` / `DB_PATH` / `LOG_DIR` | 端口 / 用户文件目录 / 数据库路径 / 日志目录 |
-| `ALLOW_SYMLINK` | `server.allow_symlink`（`true` 或 `1`） |
-| `ADMIN_SETUP_TOKEN` | `auth.admin_setup_token` |
-| `AI_API_KEY` / `AI_DEFAULT_GATEWAY` / `AI_TOOLS` / `AI_THINKING` | `ai.chat.gateways[].api_key` / `ai.chat.default` / `ai.chat.tools` / `ai.chat.thinking` |
-| `AI_EMBEDDING_BASE_URL` / `AI_EMBEDDING_API_KEY` / `AI_EMBEDDING_MODEL` / `AI_EMBEDDING_DIM` / `AI_EMBEDDING_MAX_DISTANCE` / `AI_EMBEDDING_JUDGE_MODEL` / `AI_EMBEDDING_DIGEST_MODEL` | `ai.embedding.*` |
-| `WORKBENCH_SITE_URL` | `site_url` |
-| `EMAIL_USER` / `EMAIL_FROM` | `notify.email.user` / `from`（仓库内只放占位地址） |
-| `EMAIL_PASS` | SMTP 授权码（不经过配置结构） |
-| `EXA_API_KEY` 等 | MCP `headers` 中的 `${ENV_VAR}` 占位符 |
+| `${VAR}` | 未设置时展开为空串 |
+| `${VAR:-默认值}` | 未设置（或为空）时用默认值；默认值里可以再写 `${...}`（最多 8 层） |
+| 裸 `$` / `$VAR` | 原样保留，不会误伤密码、正则、价格里的美元符号 |
+
+**本地用 `.env`**：项目根的 `.env` 只作为 source 的素材（已在 `.gitignore`，不入库），程序**不会自己读**它：
+
+```bash
+set -a; source .env; set +a   # set -a 让变量自动 export 给子进程
+./workbench -config config.yaml
+```
+
+**任意配置项都可用**：字符串、路径、端口、布尔、数组元素、`routes` 的键值、MCP `url` / `headers` 都能写占位符。非字符串字段（`port` / `dim` / 布尔）的占位符**不要加引号**，否则会解析成字符串导致类型错误：
+
+```yaml
+server:
+  port: ${PORT:-8001}          # 数字：不要加引号
+  allow_symlink: ${ALLOW_SYMLINK:-false}   # 布尔：不要加引号
+ai:
+  chat:
+    gateways:
+      - base_url: "${AI_BASE_URL:-https://api.example.com/v1}"
+        api_key: "${AI_API_KEY}"
+```
+
+常用变量（在 `config.yaml` 里引用）：`PORT`、`STATIC_DIR`、`DB_PATH`、`LOG_DIR`、`ALLOW_SYMLINK`、`ADMIN_SETUP_TOKEN`、`WORKBENCH_SITE_URL`、`AI_API_KEY`、`AI_BASE_URL`、`AI_MODEL`、`AI_EMBEDDING_*`、`SMTP_HOST`、`EMAIL_USER`、`EMAIL_PASS`、`MCP_EXA_URL`、`EXA_API_KEY`、`TVLY_API_KEY`。占位符都带默认值，所以不 export 也能直接跑。
 
 ## 4. 功能启用矩阵
 
@@ -61,7 +79,7 @@
 | 定时调度 | `schedule.enabled: true` | 不启动 cron，任务提醒、定时任务与通用触发规则（job）都不执行 |
 | 通用定时触发 | `schedule.enabled: true` + 任务 `enabled=true` + 合法 `cronExpr` + 目标任务存在且归属当前身份 | `cron_triggers_runner` 不扫描或跳过该规则；任务详情页「立即执行」与 `POST /api/pipeline/run` 直调不受影响 |
 | 邮件通知 | `notify.email.enabled: true` **且** `schedule.enabled: true`，`host`/`user` 非空、`EMAIL_PASS` 已注入 | 事件照常发布但无订阅者；配置缺失时启动直接报错 |
-| 信件式结果邮件 | 上述条件 + `ai.chat.api_key` / `base_url` 已配置（AI 排版器可用） | 排版报错或 60s 超时 → 降级为卡片式模板 + `mdToHTML`，邮件照发；`notify_user` 短通知与到期/时刻提醒始终用卡片式 |
+| 信件式结果邮件 | 上述条件 + `ai.chat.api_key` / `base_url` 已配置（AI 排版器可用） | 排版报错或 60s 超时 → 正文降级为 `mdToHTML`，同一信件式模板照发；`notify_user` / `send_email` 的正文本来就走 `mdToHTML`（不调排版器）；到期/时刻提醒邮件始终用卡片式 |
 | 邮件跳转按钮 | `site_url` 为合法 http(s) 地址 | 邮件不含任何链接（避免 `localhost` 死链）；AI 也不会生成站内链接 |
 
 ## 5. RAG 索引运维
@@ -222,10 +240,10 @@ SELECT ts, category, action, status FROM audit_logs
 | 上传成功但目录树看不到 | 命中 `server.hidden`；查看上传响应 `hiddenNames` 或调整 `hidden` |
 | 刷新 `/file`、`/jobs` 等返回 401 | `config.yaml` 的 `routes` 未把该路径注册为 `__spa__` |
 | 定时任务（含编排型）没执行 | 依次查 `schedule.enabled` → `cronExpr` 合法性 → 任务 / 规则 `enabled` → `lastRunAt` / `lastStatus`（未知 `target_type` / 目标不存在会写 `error: ...`）→ 目标任务归属与是否被删 → 15 分钟单次超时 → 分钟键防重 → 删任务时的级联清理；任务增删改下一分钟生效 |
-| AI 提示词任务没调工具 / 工具报错 | 依次查「静态预授权」框是否填了工具名（留空即不调工具，仍是单次文本生成）→ 工具名是否存在、是否命中黑名单、是否误填了 `api/<path>` → 上游是否支持非流式 `tools` / `tool_calls`（不支持时不会发起调用）→ 写类工具是否已列入白名单（填写即预授权）→ 日志 `scheduled job agent tool` 与 `pipeline_runs` 步骤结果；模型最多 5 轮，轮次用尽会强制输出文本 |
+| AI 提示词任务没调工具 / 工具报错 | 依次查「静态预授权」框是否填了工具名（留空即不调工具，仍是单次文本生成）→ 工具名是否存在、是否命中黑名单、是否误填了 `api/<path>` → 上游是否支持非流式 `tools` / `tool_calls`（不支持时不会发起调用）→ 写类工具是否已列入白名单（填写即预授权）→ 日志 `scheduled job agent tool` 与 `pipeline_runs` 步骤结果；轮次上限可配（llm 步 `with.maxRounds`，默认 5、上限 20），轮次用尽会强制输出文本 |
 | 「立即执行」后流程图长时间不更新 | 进度按 DAG 层推送：慢步骤（如 `llm`，单步最长 5min）期间无新事件属正常；SSE 每 15s 发一条心跳注释行，超过 ~1min 无任何字节到达说明连接被中间层掐断（确认反代 `proxy_buffering off` / `proxy_read_timeout`），前端断流会自动降级拉取最终结果 |
 | 收不到提醒邮件 | 依次查 `schedule.enabled`、`notify.email.enabled` + `host`/`user`、`EMAIL_PASS`、用户邮箱、任务是否 `done`、当天是否已去重（去重在发布前，SMTP 失败不重投） |
-| 定时任务邮件是卡片式而非信件式 | 查 `ai.chat.api_key`/`base_url` 是否配置、上游是否支持非流式生成、日志 `email notify: AI format failed`；60s 超时或返回空会降级，邮件仍会投递 |
+| 定时任务结果邮件正文排版乱 / 没有样式 | 查 `ai.chat.api_key`/`base_url` 是否配置、上游是否支持非流式生成、日志 `email notify: AI format failed`；60s 超时或返回空会降级为 `mdToHTML` 正文（模板不变），邮件仍会投递 |
 | 邮件正文里的外链 / 图片 / 脚本不见了 | 消毒层只放行语义标签与 `site_url` 同域链接，脚本/图片/表单整棵丢弃、外链降级为纯文字；属预期行为 |
 | 邮件里没有跳转按钮 | `site_url` 未配置或不是 http(s) |
 | AI 入口不显示 | `GET /api/ai/status` 的 `enabled`；检查 `AI_API_KEY` 与 `base_url` |

@@ -1,6 +1,6 @@
 # Workbench 文档中心
 
-> 文档版本：`docs v2.14`｜ 更新日期：2026-12-02 ｜ 状态：现行
+> 文档版本：`docs v2.16`｜ 更新日期：2026-12-03 ｜ 状态：现行
 > 本文件是 `docs/` 的 **00 号入口**：统一组织全部文档，定义编号规则、目录结构、版本说明、更新记录与维护规范。
 
 ## 1. 文档编号规则
@@ -60,10 +60,10 @@ workbench/
 
 | 项 | 值 |
 |---|---|
-| 文档版本 | `docs v2.14`（2026-12-02；v1.4.2 发版：会话瘦身、64KB 请求修复、Windows 交叉编译） |
+| 文档版本 | `docs v2.16`（2026-12-03；`notify_user` / `send_email` 共用发信路径，邮件模板统一为信件式） |
 | 代码基线 | `v1.4.2`（发版基线）+ 迁移 `000007`–`000013`（000007 会话摘要、000008 标签、000009 精确提醒、000010 站内信与审计、000011 重复规则、000012 审计分类/网段、000013 审计目标名） |
-| 工作树增量 | 无（v1.4.2 已归档，工作树干净） |
-| 撰写结束后新增 | 000021 已纳入 v2.3；000022–000026 随定时任务改造纳入；000027 随 v2.4 模板移除纳入；SSE 进度流与两处修复随 v2.5 纳入；AI 提示词工具白名单与 Agent 循环随 v2.6 纳入；信件式结果邮件与 AI 排版随 v2.7 纳入；trace / 上下文分项 / 长会话压缩 / DAG 动效随 v2.8 纳入；写工具会话级放行随 v2.9 纳入；编排 llm 步流式化与步骤日志随 v2.10 纳入；站内信 / 全平台审计 / 桌面工作台随 v2.11 纳入；Todo 四类日历视图与手势、README 目标名（000013）、提醒规则统一随 v2.12 纳入。`07` 的 3.5 Fork 会话与 3.6 历史提问全文检索仍待做 |
+| 工作树增量 | 预览面统一（行号/JSON/XML/Markdown 共用 `pv-*` 操作区，信息进状态栏，关联任务收进状态栏悬框）；SVG MIME 修复；无扩展名文件走代码预览；配置统一 `${VAR}` 引用环境变量；`notify_user` / `send_email` 共用发信核心、邮件模板统一为信件式 |
+| 撰写结束后新增 | 000021 已纳入 v2.3；000022–000026 随定时任务改造纳入；000027 随 v2.4 模板移除纳入；SSE 进度流与两处修复随 v2.5 纳入；AI 提示词工具白名单与 Agent 循环随 v2.6 纳入；信件式结果邮件与 AI 排版随 v2.7 纳入；trace / 上下文分项 / 长会话压缩 / DAG 动效随 v2.8 纳入；写工具会话级放行随 v2.9 纳入；编排 llm 步流式化与步骤日志随 v2.10 纳入；站内信 / 全平台审计 / 桌面工作台随 v2.11 纳入；Todo 四类日历视图与手势、README 目标名（000013）、提醒规则统一随 v2.12 纳入；`notify_user` / `send_email` 发信路径与邮件模板统一随 v2.16 纳入。`07` 的 3.5 Fork 会话与 3.6 历史提问全文检索仍待做 |
 | 最近已发布版本 | `v1.4.2`（2026-12-02） |
 | 数据库迁移基线 | `000013_audit_target_label`（13 个版本 / 26 个脚本；`000001`–`000006` 为按域合并的 baseline，`baselineVersion = 6`） |
 | 内置 AI 工具 | 18 个入口（含 `run_pipeline`、`run_job`；10 个需审批） |
@@ -78,7 +78,10 @@ workbench/
 
 | 版本 | 日期 | 变更 | 对应代码基线 |
 |---|---|---|---|
+| `docs v2.16` | 2026-12-03 | **`notify_user` / `send_email` 共用发信路径 + 邮件模板统一**：`aitools.go` 抽出 `(*Server).sendEmail`（收件人预授权 → 发布 `user.notify` → 记 `notify.email`，detail 增 `source`），`notify_user` 保留站内信与 `notify.inbox` 后以本人邮箱委派；`UserNotifyEvent` 增 `To`（修 send_email 覆盖收件人不生效）与 `UserName`；`notifyUserBody` 统一用信件式模板，`JobName` 只决定是否 AI 排版，其余走 `mdToHTML`（不增 LLM 调用），模板增 `Footer` / `ActionLabel`；`task.due` / `task.reminder` 仍为卡片式；同步 `02` §8.3/§10、`03` §5.8 事件分发图、`05` §4 依赖表与 §9 排查表、`08` §6、原型 `docs/notify-email-prototype.html`（改为已实现表述）、根 `CHANGELOG.md`；删除旧原型 `docs/notify-email-prototype.svg` 与 `docs/email-template-preview.html` | 当前代码 + 工作树 |
+| `docs v2.15` | 2026-12-02 | **配置改用 `${VAR}` 引用环境变量**：`config.Load` 解析前统一展开 `${VAR}`（未设置展开为空、裸 `$` 保留），`ApplyEnv` 只保留 `PORT`/`STATIC_DIR`/`DB_PATH`/`LOG_DIR`/`ALLOW_SYMLINK`/`ADMIN_SETUP_TOKEN`；`notify.email` 新增 `password`（`${EMAIL_PASS}`，缺省回退同名环境变量）；同步 `05` §1/§2/§3 环境变量与配置表、`01` §凭据说明、根 `README.md` 配置示例与环境变量表 | 当前代码 |
 | `docs v2.14` | 2026-12-02 | **v1.4.2 发版归档**：`CHANGELOG.md` 的 `[Unreleased]` 归档为 `[1.4.2] - 2026-12-02`（AI 会话消息瘦身、64KB 请求体被审计中间件截断的修复、Windows 交叉编译 target 修正、仓库全量脱敏并重写历史）；本文件 §3.2 基线更新为代码 `v1.4.2`、工作树增量清零 | `v1.4.2`（2026-12-02） |
+| `docs v2.14` | 2026-12-03 | **AI 工具层基础能力 + LLM 底座可配**：`GET /api/jobs/{id}` 单条查询（列表改摘要，`list_jobs` 增 `jobId`）、`run_pipeline` 回传 `output`/`returnStep`（rune 边界按 3KB 预算截断）、工具结果超限降级（4KB 上限不变，数组字段只回前 N 条 + `total`/`returned`/`remain`）、底座 `maxRounds` 可配（默认 5 / 上限 20；pipeline `with.maxRounds`、chat 请求 `maxRounds`、设置面板）、`reasoning` 自省模式（pipeline `with.reasoning` 与对话 `reasoning=true`；对话侧草稿与修订经 `refine`/`refine_delta` 进过程块，正文与 `run.content` 只留最终稿；PC 与移动端共用「深度思考」开关）；新增 `docs/platform-improvement-suggestions.md`；同步 `02` §8.2/§8.3/§9.2/§9.3/§9.4/§10、`03` 接口表与轮次说明、`04` §6 单测覆盖、`05` 排查表、根 `README.md`（工具清单 16 → 18、深度思考）与 `CHANGELOG.md` | 同一代码基线 + 工作树（未提交） |
 | `docs v2.13` | 2026-12-02 | **README 截图 + 发版准备**：根 `README.md` 新增 Screenshots（桌面 7 张、移动 4 张，取自 `frontend/prototype/*-light.html` 静态原型并注明示例数据）、快速开始示例账号与 SMTP 账号脱敏（`acme`/`alice`、`workbench@example.com`）、`config.yaml` 的 `site_url` 与 SMTP user 改占位值；新增 `EMAIL_USER`/`EMAIL_FROM` 环境变量覆盖（部署侧注入真实账号）；`CHANGELOG.md` 的 `[Unreleased]` 归档为 `[1.4.0] - 2026-12-02`；同步 `docs/05` §1 环境变量表与配置段说明 | `v1.4.0`（待打 tag） |
 | `docs v2.12` | 2026-12-02 | **Todo 视图口径 + 审计目标名 + 提醒规则统一**：`02` 新增 §7.3 视图与交互（四象限判定、看板列规则、日历日/周/月/列表、月视图 6 周固定条带与「+N more」、拖拽 60px 与 ←/→ 切换）、§7.1 补 `tags`/`reminders`/`repeatRule`、§7.2 提醒改「显式优先 + 09:00 + 逾期 7 天 + 基准回退」、§8.3 工具 16 → 18（补 `send_email`/`run_job`）、§10 接口补 `POST /api/jobs/{id}/run`、§10.2 目标名快照与短 id 规则、§12 移动端 Todo 能力；`03` §4.1 迁移数 20 → 26、§4.2 恢复 `triggerJob`/`runJobTool` 与 MCP 审批、§6.1 补 `000013`、§6.2 `tasks` 补三列、§7.2 补站内信/审计接口并拆分 `index-status`、§9 工具数；`05` §2 配置表补 `ai.chat.default`/`gateways[]`/`thinking` 与示例项、§7 迁移基线改 `000013`；`06` §9 补提醒口径变更说明；`07` §2 现状表把已实施四项改为「已实施」；本文件头/§3.2/§4/§6 同步；根 `CHANGELOG.md` 记 MCP 审批恢复与提醒规则 | `2ac0c57` + 工作树 |
 
@@ -201,7 +204,7 @@ workbench/
 | D16 | 提交 `c0577c4`（000017 编排引擎） | v2.0 撰写时属未提交的工作树增量 | `02` §9、`03` §3/§5.9/§6/§10 已纳入；000017 已随 `c0577c4` 提交 | **已提交并复核（docs v2.2）** |
 | D17 | 根 `README.md` Features / API Endpoints | 未覆盖后台运行、编排模板/定时触发、断点恢复等新能力 | `docs v2.3` 已补 Features（编排、定时任务四类执行对象）、AI 工具 16 个、编排 / 模板版本 / 通用触发 API；断点恢复见 `02` §8.5 | **已补充（docs v2.3）** |
 | D18 | 提交 `c0577c4`（000018–000020 编排模板与通用定时触发） | v2.0 正文未包含（`pipeline_templates` 表、HTTP 直调入口、cron 触发模板、共享 `runPipeline` 核心） | 模板只存 Definition，cron/启停/状态已迁至 `schedule_triggers`（000019/000020）；`docs v2.2` 已写入 `02` §9、`03` §5.9/§6/§7.2、`05` §4/§7 | **已同步（docs v2.2）** |
-| D19 | `internal/notify/email_template.go` 注释、根 `CHANGELOG.md` 历史条目 | 仍写 `docs/email-template-preview.html` 及旧 `design.md` / 迁移基线 000015 路径 | 邮件模板预览与两份历史设计稿已删除；`CHANGELOG.md` 历史条目按「不删历史行」保留 | 代码注释待修正 |
+| D19 | `internal/notify/email_template.go` 注释、根 `CHANGELOG.md` 历史条目 | 仍写 `docs/email-template-preview.html` 及旧 `design.md` / 迁移基线 000015 路径 | 邮件模板预览与两份历史设计稿已删除；`CHANGELOG.md` 历史条目按「不删历史行」保留 | **已修正（docs v2.16，`email_template.go` 头注释改指 `notify-email-prototype.html` 并说明卡片式只服务提醒邮件）** |
 | D20 | 本文件 §3.2 / `03` §6.1 / `05` §7 迁移基线 | `docs v2.2` 写 `000020_pipeline_templates_pure`（20 个版本 / 40 个脚本）；`docs v2.11` 写 `000012`（12 个版本 / 24 个脚本）、`03` §4.1 写「20 个内嵌迁移」 | squash 后现行 **13 个版本 / 26 个脚本**，最高 `000013_audit_target_label`；§3.2、`03` §4.1/§6.1、`05` §7 已同步 | **已修正（docs v2.12）** |
 
 | D21 | `02`/`03`/`05`/`06`/根 `README.md` 的编排模板描述 | `docs v2.2`/`v2.3` 把编排模板写成独立功能（`/pipelines` 页、模板表/版本表、模板 CRUD API、`pipeline_template` 触发目标） | 000027 已整体移除模板概念：编排 Definition 内联进 `jobs.target_json`，流程图能力并入 `/jobs`；`06` 转为设计决策记录并加顶部现行状态说明，`02`/`03`/`05`/根 `README.md` 同批同步；结果为邮件跳转死链 `/pipelines?run=` 改 `/jobs?id=` | **已同步（docs v2.4）** |

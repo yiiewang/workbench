@@ -49,6 +49,13 @@ func (w *sseStreamWriter) Flush() {
 	}
 }
 
+// discardStreamWriter 吞掉上游原始分片：自省模式的草稿轮只经 refine_delta
+// 下发，不能把 OpenAI 兼容增量直接转给前端（那会被当成正文拼进回答）。
+type discardStreamWriter struct{}
+
+func (discardStreamWriter) Write(p []byte) (int, error) { return len(p), nil }
+func (discardStreamWriter) Flush()                      {}
+
 // sseWriteEvent 向 SSE 流写一个自定义事件（event + data 两行 + 空行）
 func sseWriteEvent(w aiStreamWriter, event string, v any) {
 	b, err := json.Marshal(v)

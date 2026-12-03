@@ -55,9 +55,6 @@ func run() error {
 	// 按配置级别重建 logger
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: parseLogLevel(cfg.Logging.Level)})))
 
-	// 环境变量覆盖
-	config.ApplyEnv(cfg)
-
 	// 解析路径
 	staticDir := config.ResolvePath(cfg.Server.StaticDir)
 	dbPath := config.ResolvePath(cfg.DB.Path)

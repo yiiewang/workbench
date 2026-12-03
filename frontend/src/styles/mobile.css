@@ -17,7 +17,7 @@
    PC 端两类都不存在，仍用全局浅色变量，不受影响。 */
 .m-app,
 .aurora-theme {
-  --bg: #f3f4f7;
+  --bg: #f2f2f7;
   --sidebar-bg: #f7f8fa;
   --header-bg: #f3f4f7;
   --text: #16181f;
@@ -25,8 +25,8 @@
   --text-muted: rgba(22, 25, 34, .46);
   --hover: rgba(22, 25, 34, .05);
   --active: rgba(92, 117, 151, .10);
-  --selected: #4f6785;
-  --accent: #4f6785;
+  --selected: #5856d6;
+  --accent: #5856d6;
   --border: rgba(22, 25, 34, .10);
   --code-bg: #f6f7fa;
   --preview-bg: #ffffff;
@@ -44,22 +44,22 @@
 @media (prefers-color-scheme: dark) {
   .m-app,
   .aurora-theme {
-    --bg: #0b0e14;
+    --bg: #000000;
     --sidebar-bg: #10131b;
-    --header-bg: #0b0e14;
-    --text: #d6d9e2;
-    --text-dim: rgba(214, 217, 226, .68);
-    --text-muted: rgba(214, 217, 226, .46);
+    --header-bg: #000000;
+    --text: #f2f2f7;
+    --text-dim: #c7c7cc;
+    --text-muted: #8e8e93;
     --hover: rgba(255, 255, 255, .06);
     --active: rgba(124, 92, 255, .18);
-    --selected: #8ea7c6;
-    --accent: #9db2cc;
-    --border: rgba(255, 255, 255, .10);
+    --selected: #7d7aff;
+    --accent: #7d7aff;
+    --border: rgba(84, 84, 88, .55);
     --code-bg: rgba(255, 255, 255, .05);
     --preview-bg: #12151d;
     --grad: linear-gradient(135deg, #6d87a8, #67958d);
-    --glass: rgba(255, 255, 255, .06);
-    --glass-panel: rgba(18, 21, 29, .88);
+    --glass: #1c1c1e;
+    --glass-panel: rgba(28, 28, 30, .92);
     --glass-hl: rgba(255, 255, 255, .08);
     --ring: rgba(11, 14, 20, .9);
     color: var(--text);
@@ -278,12 +278,9 @@
 }
 :is(.m-app, .aurora-theme) .markdown-body .md-table-scroll tbody tr:nth-child(even) { background: var(--hover); }
 :is(.m-app, .aurora-theme) .markdown-body .md-table-scroll tbody tr:hover { background: rgba(92, 117, 151, .08); }
+/* 首列不吸左：单元格底色透明，直接透出所在行的斑马纹 / hover */
 :is(.m-app, .aurora-theme) .markdown-body .md-table-scroll tbody th:first-child,
-:is(.m-app, .aurora-theme) .markdown-body .md-table-scroll td:first-child { background: var(--bg); }
-:is(.m-app, .aurora-theme) .markdown-body .md-table-scroll tbody tr:nth-child(even) th:first-child,
-:is(.m-app, .aurora-theme) .markdown-body .md-table-scroll tbody tr:nth-child(even) td:first-child { background: #f0f2f6; }
-:is(.m-app, .aurora-theme) .markdown-body .md-table-scroll tbody tr:hover th:first-child,
-:is(.m-app, .aurora-theme) .markdown-body .md-table-scroll tbody tr:hover td:first-child { background: #e8edf3; }
+:is(.m-app, .aurora-theme) .markdown-body .md-table-scroll td:first-child { background: transparent; }
 
 /* highlight.js 配色：浅底上把亮度全部压到深色端，保持与正文同一对比度 */
 :is(.m-app, .aurora-theme) .hljs { color: #2b3040; background: transparent; }
@@ -304,96 +301,92 @@
 :is(.m-app, .aurora-theme) .hljs-tag,
 :is(.m-app, .aurora-theme) .hljs-name { color: #a8414c; }
 
-/* ===== 移动端 Markdown 阅读排版（文件预览）=====
-   与 AI 对话正文（ai-chat.css 的 .ai-md）同一套口径：正文 13px/1.65、
-   h1–h4 14px/600、行内码与代码块 12px、表格 12px；预览卡与助手消息卡同圆角同内边距。 */
+/* ===== 移动端 Markdown 预览：与 PC 文档同一套排版口径 =====
+   手机走单栏分支（没有 .md-split），直接作用于 .markdown-body；
+   平板/横屏走双栏分支时只补布局。 */
 :is(.m-app, .aurora-theme) .md-split {
   display: flex;
   flex-direction: column;
   min-height: 100%;
 }
-:is(.m-app, .aurora-theme) .md-split .doc-scroll { flex: 1; padding: 0 18px 20px; }
+:is(.m-app, .aurora-theme) .md-split .doc-scroll { flex: 1; overflow-y: auto; padding: 0; background: var(--glass); }
 :is(.m-app, .aurora-theme) .md-split .doc {
-  flex: 1;
-  margin-top: 10px;
-  padding: 13px 15px;
-  border-radius: 18px;
-  background: #ffffff;
-  border: 1px solid var(--border);
-  box-shadow: 0 1px 3px rgba(22, 25, 34, .05);
+  max-width: 760px; margin: 0 auto; padding: 0;
+  background: none; border: 0; border-radius: 0; box-shadow: none;
 }
-/* 手机没有常驻目录栏的位置（原型仅正文），文档元信息也收进标题区之外 */
 :is(.m-app, .aurora-theme) .md-split .toc-pane { display: none; }
-:is(.m-app, .aurora-theme) .md-split .doc-meta { display: none; }
-:is(.m-app, .aurora-theme) .md-split .markdown-body:not(.markdown-body-compact) {
-  padding: 0;
-  font-size: 13px;
-  line-height: 1.65;
+
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 18px 20px 48px;
+  font-size: 15px;
+  line-height: 1.8;
   color: var(--text);
 }
-:is(.m-app, .aurora-theme) .md-split .markdown-body h1,
-:is(.m-app, .aurora-theme) .md-split .markdown-body h2,
-:is(.m-app, .aurora-theme) .md-split .markdown-body h3,
-:is(.m-app, .aurora-theme) .md-split .markdown-body h4 {
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.5;
-  margin: 8px 0 4px;
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) h1 {
+  font-size: 24px; font-weight: 700; letter-spacing: -.01em;
+  margin: 0 0 14px; padding: 0; border-bottom: none; color: var(--text);
 }
-:is(.m-app, .aurora-theme) .md-split .markdown-body h1 {
-  margin-top: 0;
-  padding-bottom: 0;
-  border-bottom: none;
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) h2 {
+  font-size: 17px; font-weight: 650; margin: 26px 0 10px; padding-bottom: 8px;
+  border-bottom: 1px solid var(--border); color: var(--text);
 }
-:is(.m-app, .aurora-theme) .md-split .markdown-body h4,
-:is(.m-app, .aurora-theme) .md-split .markdown-body h5,
-:is(.m-app, .aurora-theme) .md-split .markdown-body h6 {
-  font-size: 13px;
-  margin: 8px 0 4px;
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) h3 {
+  font-size: 15.5px; font-weight: 600; margin: 20px 0 8px; color: var(--text);
 }
-:is(.m-app, .aurora-theme) .md-split .markdown-body p {
-  margin: 0 0 6px;
-  color: inherit;
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) h4,
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) h5,
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) h6 {
+  font-size: 15px; font-weight: 600; margin: 16px 0 6px;
 }
-:is(.m-app, .aurora-theme) .md-split .markdown-body p:last-child { margin-bottom: 0; }
-:is(.m-app, .aurora-theme) .md-split .markdown-body ul,
-:is(.m-app, .aurora-theme) .md-split .markdown-body ol {
-  padding-left: 20px;
-  margin: 4px 0;
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) p {
+  margin: 8px 0; font-size: 15px; line-height: 1.8; color: var(--text);
 }
-:is(.m-app, .aurora-theme) .md-split .markdown-body li { margin: 2px 0; }
-:is(.m-app, .aurora-theme) .md-split .markdown-body blockquote {
-  margin: 6px 0;
-  padding: 2px 10px;
-  border-left: 3px solid var(--border);
-  border-radius: 0;
-  background: none;
-  font-size: inherit;
-  color: var(--text-dim);
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) ul,
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) ol {
+  margin: 8px 0 8px 20px; padding-left: 0;
 }
-:is(.m-app, .aurora-theme) .md-split .markdown-body code {
-  padding: 0 4px;
-  border-radius: 3px;
-  font-size: 12px;
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) li {
+  margin: 4px 0; font-size: 15px; line-height: 1.75;
 }
-:is(.m-app, .aurora-theme) .md-split .markdown-body pre {
-  margin: 6px 0;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-size: 12px;
-  line-height: 1.5;
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) strong { font-weight: 600; }
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) a { color: var(--accent); }
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) code {
+  padding: 1px 5px; border-radius: 4px; font-size: 13px; background: var(--code-bg);
 }
-:is(.m-app, .aurora-theme) .md-split .markdown-body pre code {
-  padding: 0;
-  font-size: 12px;
-  line-height: 1.5;
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) pre {
+  margin: 10px 0; padding: 12px 14px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--code-bg); font-size: 13px; line-height: 1.6;
 }
-:is(.m-app, .aurora-theme) .md-split .markdown-body table { font-size: 12px; }
-:is(.m-app, .aurora-theme) .md-split .markdown-body th,
-:is(.m-app, .aurora-theme) .md-split .markdown-body td { padding: 4px 8px; }
-:is(.m-app, .aurora-theme) .md-split .markdown-body hr {
-  margin: 8px 0;
-  border-top-color: var(--border);
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) pre code {
+  padding: 0; font-size: 13px; line-height: 1.6; background: none;
 }
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) blockquote {
+  margin: 12px 0; padding: 4px 12px; border-left: 3px solid var(--border);
+  border-radius: 0; background: none; font-size: 15px; color: var(--text-dim);
+}
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) table { font-size: 13.5px; }
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) th,
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) td { padding: 6px 10px; }
+/* 窄屏表格：首列与表头不折行，超宽由 .md-table-scroll 横向滚动 */
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) th,
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) td:first-child { white-space: nowrap; }
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) hr {
+  margin: 20px 0; border-top-color: var(--border);
+}
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) img { max-width: 100%; height: auto; }
 
+/* 手机端表格不吸顶、首列不吸左：桌面靠 .md-table-scroll 的 max-height + sticky 表头/首列做内部滚动，
+   手机屏幕小，冻结的表头占高、首列占宽，反而把内容挤成窄带；这里改为整页纵向滚动、横向整表一起滚。 */
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) .md-table-scroll {
+  max-height: none;
+  overflow-x: auto;
+  overflow-y: visible;
+}
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) .md-table-scroll thead th,
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) .md-table-scroll tbody th:first-child,
+:is(.m-app, .aurora-theme) .markdown-body:not(.markdown-body-compact) .md-table-scroll td:first-child {
+  position: static;
+  z-index: auto;
+}

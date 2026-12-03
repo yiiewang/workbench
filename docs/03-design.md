@@ -12,7 +12,7 @@
 | 阅读路径 | §2 架构 → §4 启动装配 → §6 数据模型 / §7 接口 → §5 流程 → §9 扩展点 |
 | 引用约定 | 「文件路径 + 函数/类型/常量名」，不写行号 |
 
-2026-08-21 的 RBAC / 迁移方案设计稿与旧邮件模板预览已从 `docs/` 移除（现行原型稿为 `docs/email-template-preview.html`）；其中的 `CGO_ENABLED=0` + modernc、`org_features`、自愈式迁移等结论早已被取代，本文件只描述现行实现，历史决策见根 `CHANGELOG.md`。
+2026-08-21 的 RBAC / 迁移方案设计稿与旧邮件模板预览已从 `docs/` 移除（现行原型稿为 `docs/notify-email-prototype.html`）；其中的 `CGO_ENABLED=0` + modernc、`org_features`、自愈式迁移等结论早已被取代，本文件只描述现行实现，历史决策见根 `CHANGELOG.md`。
 
 ## 2. 架构总览
 
@@ -307,8 +307,10 @@ Scheduler（整分钟 ticker，Vixie cron bitset 匹配）
 
 EventBus.Publish → 每 handler 独立 goroutine（panic recover）
   → EmailNotifier.onTaskDue / onTaskReminder / onUserNotify
-  → onUserNotify：JobName 非空 → BodyFormatter（60s，AI 排版任意格式正文）
-       → sanitizeAIHTML → 信件式模板；失败/未配置/短通知 → mdToHTML → 卡片式模板
+  → onUserNotify：To 非空用该地址，否则查 UserID 本人邮箱
+     JobName 非空 → BodyFormatter（60s，AI 排版任意格式正文）→ sanitizeAIHTML
+     失败/未配置/非定时任务通知 → mdToHTML
+     两者都嵌入同一封信件式模板（notify_user / send_email 外观一致）
   → GetUserEmail（空跳过）→ SMTP STARTTLS → multipart/alternative（text + html）
 ```
 
@@ -344,7 +346,7 @@ triggerJob（定时任务：读 jobs.target_json 里的内联 Definition，
          llm         → aiChatOnce 单轮（上游按流读取、后台汇总）；
                         with.tools 有白名单时走 aiChatAgent（流式
                         tool_calls → 工具执行 → role:"tool" 结果回灌，
-                        最多 5 轮）。两条路径都把轮次/首字/耗时/工具
+                        最多 maxRounds 轮，默认 5）。两条路径都把轮次/首字/耗时/工具
                         调用与返回大小写进 RunContext 步骤日志
        execWithRetry：retry ≤5、固定退避 200ms×次数、每步 5min 超时
   → 每次步骤状态迁移 onStep 回调 → 更新内存态 pipelineLive 并广播给订阅的
@@ -360,7 +362,9 @@ triggerJob（定时任务：读 jobs.target_json 里的内联 Definition，
     分块合并（相邻同步聚成一块，可按步骤过滤、复制、运行中自动跟底）。
     进入方式统一：立即执行 / 执行记录「查看运行日志」/ 进页面自动跟随最近的
     running 执行；同一个 SSE 订阅同时驱动 DAG 与日志，执行记录不再轮询
-  → 工具只回步骤摘要；直调返回 runId；完整输出 GET /api/pipeline/runs/{id}
+  → 工具回步骤摘要 + 指定步骤产出（默认最后一步，returnStep 取中间；
+    rune 边界按 3KB 预算截断）；直调返回 runId；完整输出走
+    GET /api/pipeline/runs/{id}
     （运行中该接口把内存态步骤覆盖到库里的行上）
   → GET /api/pipeline/runs/{id}/stream（SSE）：订阅内存态，状态迁移即推
     progress（整份快照），日志按 200ms 合批推 log（{step,text}；订阅时先
@@ -478,7 +482,8 @@ RAG 五表 ← 按 (org_id,user_id) 分区，vec0 用 owner PARTITION KEY
 | GET | `/api/ai/reindex/status` | 重建进度：阶段、已处理/总数、`pruned` 孤儿数、`currentPath` |
 | GET | `/api/ai/index-status` | 文件索引快照 `{summary, items}`（按 owner 统计已索引/失败/待索引） |
 | GET | `/api/ai/runs` · `/api/ai/runs/{id}?offset=` | 后台运行列表（不含 events）/ 详情（含 events，按 `offset` 切出 `delta` 与新游标） |
-| GET · POST | `/api/jobs` | 定时任务列表 / 创建（`target` 四类执行对象；老 `prompt` 兼容） |
+| GET · POST | `/api/jobs` | 定时任务列表（含完整 Definition；模型侧的 `list_jobs` 另走摘要）/ 创建（`target` 四类执行对象；老 `prompt` 兼容） |
+| GET | `/api/jobs/{id}` | 单条详情（含完整 Definition / prompt 原文；模型侧用 `list_jobs` 的 `jobId` 调它） |
 | PUT · DELETE | `/api/jobs/{id}` | 更新 / 删除（同步 `/api/schedule/triggers` 的 job 规则） |
 | GET | `/api/jobs/{id}/runs` | 执行历史（含 targetType / pipelineRunId / stepsSummary / durationMs） |
 | POST | `/api/jobs/{id}/run` | 立即执行一次（列表/详情「立即执行」；写 `job_runs` 与通知，不经过 cron） |
@@ -542,7 +547,7 @@ RAG 五表 ← 按 (org_id,user_id) 分区，vec0 用 owner PARTITION KEY
 | 路径 | `safeJoin` + `resolveUserPathSafe`（`EvalSymlinks` 双校验）+ `sanitizeUploadName`；软链接条目只操作链接 |
 | 后台 run / 编排数据 | `ai_runs` / `pipeline_runs` / `jobs` / `schedule_triggers` 按 org+user 隔离；断连后写工具跳过；审批绑定用户且一次性 |
 | 编排 | `run_pipeline` 一次确认覆盖整条流程；`allowWrite` 显式预授权；`api/<path>` 限站内 `/api/*`，自签短期 token 带当前身份 |
-| 定时任务 | 创建 / 更新时按 Definition 预检 `allowWrite`；执行不进审批分支；拒绝 `tool/run_pipeline`、任务自修改工具、`api/ai/chat`、非 GET `api/jobs`、`api/pipeline/*`；外部 MCP 仅白名单；`ai` 类型按工具白名单限制模型可见能力（填写即预授权、最多 5 轮），执行时再拦截白名单外的工具名 |
+| 定时任务 | 创建 / 更新时按 Definition 预检 `allowWrite`；执行不进审批分支；拒绝 `tool/run_pipeline`、任务自修改工具、`api/ai/chat`、非 GET `api/jobs`、`api/pipeline/*`；外部 MCP 仅白名单；`ai` 类型按工具白名单限制模型可见能力（填写即预授权、轮数由 `with.maxRounds` 控制，默认 5、上限 20），执行时再拦截白名单外的工具名 |
 | 通用触发 | 创建规则时校验 `target_type` 白名单（当前仅 `job`）与目标归属，创建后目标绑定不可变；任务 / 规则详情跨身份返回 `40401`，不泄露存在性 |
 | 凭据 | AI keys / SMTP 授权码 / MCP header token 走环境变量（`${ENV_VAR}` 展开），不落仓库 |
 | 渲染 | Markdown 经 DOMPurify；HTML 预览用无 `allow-same-origin` 沙箱 iframe + null-origin CORS |
@@ -585,7 +590,7 @@ RAG 五表 ← 按 (org_id,user_id) 分区，vec0 用 owner PARTITION KEY
 | 列表摘要化 | `content` 不下发；长正文 24 字 `contentPreview` + `GET /api/tasks/{id}` 详情 | 压缩已把重复键名吃掉，中文预览是高熵大头，缩短/省略才能降传输 | `PATCH` 必须实现「缺省保留」语义；短正文卡片无备注 |
 | **对话与请求解耦** | 后台 run（`runCtx` 15min + `aiRunWriter` 镜像输出） | 断网/关面板不掐断 Agent 循环，结果可查 | 状态不跨进程重启；断连后写类工具跳过；15min 总超时 |
 | **断连恢复** | `run_id` + 300ms 游标轮询 `/api/ai/runs/{id}?offset=` | 无需 WebSocket/推送，改动集中在一个 composable，多个会话可并行恢复 | 轮询上限 15min、本地 runId 30min 过期保护；静默断流需与 `[DONE]` 区分；刷新中断判为可恢复，SSE `error` 带 `business` 才是业务错误 |
-| **编排 vs 改造 Agent** | 声明式纯数据 `Definition` + 独立 Runner（编排）；定时任务另给 `ai` target 加白名单驱动的非流式 Agent 循环 | 编排由模型自主规划多步且逐步可观测；定时侧复用同一套工具执行与预授权判定，对话侧 SSE Agent 循环零改动；借鉴 GitLab CI 逐步状态、GitHub Actions `uses`/`with`/插值 | Definition 由模型生成需校验；写步骤须 `allowWrite` 预授权；定时侧模型仅可见白名单工具、最多 5 轮 |
+| **编排 vs 改造 Agent** | 声明式纯数据 `Definition` + 独立 Runner（编排）；定时任务另给 `ai` target 加白名单驱动的非流式 Agent 循环 | 编排由模型自主规划多步且逐步可观测；定时侧复用同一套工具执行与预授权判定，对话侧 SSE Agent 循环零改动；借鉴 GitLab CI 逐步状态、GitHub Actions `uses`/`with`/插值 | Definition 由模型生成需校验；写步骤须 `allowWrite` 预授权；定时侧模型仅可见白名单工具、轮数由 maxRounds 控制 |
 | **DAG 分层并行** | `needs` 缺省依赖前一步（默认顺序），显式 `needs` 拓扑分层 + 同层并发 4 | 保留旧定义的顺序语义，同时支持并行；`when`/`retry` 补条件与补偿 | 插值在启动 goroutine 前完成，层内不共享写；每层落一次全量快照 |
 | **编排内联在任务里** | Definition 存 `jobs.target_json`（000027 删独立模板表） | 编排只是定时任务的一种可执行对象，AI 直接生成复杂流程，无需模板库与版本历史；调度不绑定业务对象，直调 / 定时共用同一 `runPipeline` | Definition 由模型生成需校验；任务删除需级联清规则 |
 | **通用定时触发** | `cron_triggers_runner` + `TriggerHandler` 按 `target_type` 分发 | `schedule` 包零业务依赖，新增领域只需装配层注册 | `ClaimCronTrigger` CAS 租约（同分钟 + 长任务跨分钟防重）、15min 独立超时、无持久化队列 |

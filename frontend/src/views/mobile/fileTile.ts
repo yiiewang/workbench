@@ -8,7 +8,7 @@ export interface FileTile { text: string; tone: 'c' | 'v' | 'y' | 'p' }
 
 export function fileTile(name: string): FileTile {
   const ext = (name.split('.').pop() || '').toLowerCase()
-  if (!name.includes('.')) return { text: 'FILE', tone: 'y' }
+  if (!name.includes('.')) return { text: 'TXT', tone: 'y' }
   if (ext === 'pdf') return { text: 'PDF', tone: 'c' }
   if (CODE_EXTS.includes(ext)) return { text: ext.toUpperCase().slice(0, 3), tone: 'c' }
   if (DOC_EXTS.includes(ext)) return { text: ext === 'markdown' ? 'MD' : ext.toUpperCase().slice(0, 3), tone: 'v' }

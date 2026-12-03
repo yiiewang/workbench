@@ -121,9 +121,9 @@ CREATE INDEX idx_audit_category ON audit_logs(org_id, category, id DESC);
 3. 新工具 `send_email`（`aitools.go` 注册）
    - 参数：`subject`（必填）、`body`（必填）、`to`（可选，缺省本人邮箱）。
    - 属性：`NeedApproval: true`（交互式会话需确认；定时执行需把 `send_email` 列入静态预授权，否则 `execPipelineTool` 直接拒绝）。
-   - 执行：写审计 `notify.email`（detail 记 subject / to），发布 `TopicUserNotify`（沿用现有排版与模板）。
+   - 执行：写审计 `notify.email`（detail 记 subject / to / source），发布 `TopicUserNotify`（沿用现有排版与模板）。`notify_user` 复用这段发信核心，`notify.email` 只在这里产生一次。
    - 收件人参数级预授权（P2 已实现）：`execPipelineTool` 把 `def.AllowWrite` 放进工具上下文，`execSendEmail` 用 `emailRecipientAllowed` 校验——本人邮箱直接放行，其他地址必须精确列出 `email:<地址>`（大小写不敏感），否则报错要求补授权。
-4. `notify_user` 工具：额外落一条站内信（审计记 `notify.inbox` + `notify.email`），邮件行为不变。
+4. `notify_user` 工具：额外落一条站内信（审计记 `notify.inbox`），再以「收件人＝本人」调 `send_email` 的发信核心，`notify.email` 由该核心统一记一次（detail 带 `source=notify_user`），邮件外观与 `send_email` 完全一致。
 5. 全局任务：`runAIJobOnce` 已经按用户展开，站内信/审计按 `job.UserID` 写入；`audit_logs.user_id` 记录被展开的用户，`target_id` 仍是 job id，靠 `detail` 里的 `pipeline_run_id` 区分。
 
 ## 7. 接口

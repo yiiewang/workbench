@@ -1,12 +1,15 @@
 <script setup lang="ts">
-// Recursive JSON tree viewer — replaces renderJson / renderJsonNode innerHTML
+// JSON 预览：默认与代码预览一致（行号 + 语法高亮 + 折叠），可切到树视图逐层展开。
+// 行号面板复用 CodePreview（工具栏样式走 style.css 的 pv-* 公共类）。
 import { ref, watch } from 'vue'
 import { copyToClipboard, showToast } from '../../lib/common'
+import { useEditorActionsHost } from '../../composables/useEditorActionsHost'
 import JsonNode from './JsonNode.vue'
+import CodePreview from './CodePreview.vue'
 
 const props = defineProps<{ text: string }>()
 
-const mode = ref<'viewer' | 'raw'>('viewer')
+const mode = ref<'code' | 'tree'>('code')
 const parsed = ref<any>(null)
 const parseError = ref('')
 
@@ -27,42 +30,43 @@ function reparse() {
 }
 watch(() => props.text, reparse, { immediate: true })
 
+const actionsHost = useEditorActionsHost()
+
 function onCopy() {
   if (props.text) { copyToClipboard(props.text); showToast('JSON copied to clipboard') }
-}
-
-function onToggleMode() {
-  mode.value = mode.value === 'viewer' ? 'raw' : 'viewer'
 }
 </script>
 
 <template>
   <div class="json-container">
-    <div class="json-toolbar">
-      <button class="json-btn" @click="onCopy">📋 Copy raw</button>
-      <button class="json-btn" @click="onToggleMode">
-        {{ mode === 'viewer' ? '{ } Raw view' : '▼ Tree view' }}
-      </button>
-    </div>
-    <div class="json-content">
-      <div v-if="parseError" class="viewer-error">
-        Invalid JSON: {{ parseError }}
-        <pre class="text-preview" style="margin-top:8px;">{{ text }}</pre>
+    <CodePreview v-if="mode === 'code'" :text="text" ext="json">
+      <template #actions>
+        <span v-if="parseError" class="json-invalid">Invalid JSON</span>
+        <button class="pv-btn" :disabled="!!parseError" @click="mode = 'tree'">Tree view</button>
+      </template>
+    </CodePreview>
+
+    <template v-else>
+      <Teleport :to="actionsHost ?? '#editor-actions'" :disabled="!actionsHost">
+        <div class="pv-actions">
+          <button class="pv-btn" @click="onCopy">Copy</button>
+          <button class="pv-btn" @click="mode = 'code'">Code view</button>
+        </div>
+      </Teleport>
+      <div class="json-content">
+        <div v-if="parseError" class="viewer-error">Invalid JSON: {{ parseError }}</div>
+        <div v-else class="json-viewer">
+          <JsonNode :value="parsed" :key-name="'$'" :depth="0" />
+        </div>
       </div>
-      <div v-else-if="mode === 'viewer'" class="json-viewer">
-        <JsonNode :value="parsed" :key-name="'$'" :depth="0" />
-      </div>
-      <pre v-else class="text-preview">{{ text }}</pre>
-    </div>
+    </template>
   </div>
 </template>
 
 <style scoped>
-.json-container { display: flex; flex-direction: column; height: 100%; }
-.json-toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 16px; border-bottom: 1px solid var(--tab-border, #ddd); background: var(--header-bg, #f5f5f5); font-size: 12px; }
-.json-btn { padding: 3px 10px; cursor: pointer; border: 1px solid var(--tab-border, #ddd); border-radius: 8px; background: var(--bg, #fff); color: var(--text, #333); }
+.json-container { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .json-content { flex: 1; overflow: auto; }
 .json-viewer { padding: 8px 0; }
 .viewer-error { padding: 20px; color: #d00; }
-.text-preview { margin: 0; padding: 16px 24px; white-space: pre-wrap; word-break: break-all; font-size: 13px; font-family: var(--font-mono, monospace); }
+.json-invalid { color: #d00; font-size: 12px; }
 </style>

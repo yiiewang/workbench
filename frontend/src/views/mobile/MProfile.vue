@@ -93,6 +93,10 @@ function doLogout() {
 
 <template>
 <div class="m-profile">
+  <header class="m-page-header">
+    <div class="m-page-title">我的</div>
+  </header>
+
   <!-- 用户卡片 -->
   <div class="m-user-card">
     <div class="m-p-row">
@@ -163,127 +167,87 @@ function doLogout() {
 
 <style scoped>
 .m-profile {
-  padding: 4px 18px 20px;
-  max-width: 640px;
-  margin: 0 auto;
+  padding: 0 0 24px;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-/* 用户卡片 */
-.m-user-card {
-  position: relative;
-  overflow: hidden;
-  padding: 18px;
-  border-radius: 24px;
-  background: linear-gradient(150deg, rgba(120, 140, 175, .20), var(--glass) 62%);
-  border: 1px solid var(--border);
-  box-shadow: 0 10px 30px rgba(22, 25, 34, .08);
-  margin-bottom: 2px;
-}
-.m-p-row { display: flex; align-items: center; gap: 12px; }
-.m-avatar {
-  width: 52px;
-  height: 52px;
-  border-radius: 18px;
-  background: radial-gradient(circle at 30% 25%, #ffffff, #dde3ec 55%, #b3bfd0);
-  color: #16181f;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 20px;
-  font-weight: 700;
-  flex-shrink: 0;
-}
-.m-user-meta { min-width: 0; }
-.m-user-name { font-size: 17px; font-weight: 700; color: var(--text); }
-.m-user-org { font-size: 11px; color: var(--text-dim); margin: 4px 0 7px; }
-.m-role-tag {
-  display: inline-block;
-  font-size: 10.5px;
-  color: var(--text-dim);
-  background: var(--glass);
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  padding: 1px 8px;
-}
+.m-page-header { padding: 4px 12px 10px; }
+.m-page-title { text-align: center; font-size: 17px; font-weight: 600; }
 
-.m-stats { display: flex; gap: 8px; margin-top: 12px; }
-.m-stat {
-  flex: 1;
-  padding: 9px 10px;
+/* 用户卡片：素卡，无渐变 */
+.m-user-card {
+  margin: 0 16px;
+  padding: 16px;
   border-radius: 14px;
   background: var(--glass);
-  border: 1px solid var(--border);
 }
-.m-stat b { display: block; font-size: 15px; color: var(--text); }
-.m-stat span { font-size: 9.5px; color: var(--text-muted); }
+.m-p-row { display: flex; align-items: center; gap: 14px; }
+.m-avatar {
+  width: 52px; height: 52px; border-radius: 50%; flex-shrink: 0;
+  background: rgba(88, 86, 214, .12); color: var(--accent);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 20px; font-weight: 700;
+}
+.m-user-meta { min-width: 0; }
+.m-user-name { font-size: 17px; font-weight: 600; color: var(--text); }
+.m-user-org { font-size: 12px; color: var(--text-muted); margin: 3px 0 7px; }
+.m-role-tag {
+  display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 6px;
+  background: var(--hover); color: var(--text-dim);
+}
+
+/* 统计行：贴在用户卡底部，用发丝线分隔 */
+.m-stats { display: flex; margin-top: 14px; padding-top: 12px; border-top: .5px solid var(--border); }
+.m-stat { flex: 1; text-align: center; }
+.m-stat + .m-stat { border-left: .5px solid var(--border); }
+.m-stat b { display: block; font-size: 17px; font-weight: 600; color: var(--text); }
+.m-stat span { font-size: 11px; color: var(--text-muted); }
+
+/* 分组标题 / 卡片 */
+.m-sec { display: flex; align-items: center; gap: 8px; margin: 8px 20px -4px; }
+.m-sec-t { font-size: 12px; font-weight: 600; letter-spacing: .06em; color: var(--text-muted); text-transform: uppercase; }
+.m-sec-n { font-size: 11px; color: var(--text-muted); border: 0; background: none; padding: 0; }
+
+.m-card-list { margin: 0 16px; background: var(--glass); border-radius: 14px; overflow: hidden; }
 
 /* 设置行 */
 .m-set-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 11px 14px;
+  display: flex; align-items: center; gap: 12px; padding: 12px 16px; position: relative;
 }
-.m-set-row + .m-set-row { border-top: 1px solid var(--border); }
+.m-set-row + .m-set-row::before {
+  content: ""; position: absolute; left: 16px; right: 0; top: 0; height: .5px; background: var(--border);
+}
 .m-set-row.is-clickable { cursor: pointer; }
 .m-set-row.is-clickable:active { background: var(--hover); }
 .m-set-row.active .m-set-tx { color: var(--text); }
-.m-set-tx { flex: 1; min-width: 0; font-size: 12.5px; color: var(--text); }
-.m-set-tx small { display: block; font-size: 10.5px; color: var(--text-muted); margin-top: 3px; }
+.m-set-tx { flex: 1; min-width: 0; font-size: 15px; color: var(--text); }
+.m-set-tx small { display: block; font-size: 12px; color: var(--text-muted); margin-top: 2px; }
 .m-set-val {
-  font-size: 11px;
-  color: var(--text-muted);
-  max-width: 42%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 13px; color: var(--text-muted); max-width: 45%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.m-set-val.check { color: var(--accent); font-size: 13px; font-weight: 700; }
+.m-set-val.check { color: var(--accent); font-size: 14px; font-weight: 700; }
 
 /* 邮箱行内编辑 */
-.m-inline-edit {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 14px 13px;
-}
+.m-inline-edit { display: flex; align-items: center; gap: 8px; padding: 0 16px 12px; }
 .m-inline-input {
-  flex: 1;
-  min-width: 0;
-  height: 38px;
-  padding: 0 12px;
-  border: 1px solid rgba(92, 117, 151, .35);
-  border-radius: 12px;
-  background: var(--glass);
-  color: var(--text-dim);
-  font-size: 12.5px;
-  outline: none;
+  flex: 1; min-width: 0; height: 38px; padding: 0 12px;
+  border: .5px solid var(--border); border-radius: 10px;
+  background: var(--bg); color: var(--text); font-size: 16px; outline: none;
 }
-.m-inline-input:focus { border-color: rgba(92, 117, 151, .7); }
+.m-inline-input:focus { border-color: var(--accent); }
 .m-inline-btns { display: flex; gap: 6px; }
 .m-btn-s {
-  padding: 6px 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--glass);
-  color: var(--text-dim);
-  font-size: 11.5px;
-  cursor: pointer;
+  padding: 6px 14px; border: .5px solid var(--border); border-radius: 10px;
+  background: var(--glass); color: var(--text-dim); font-size: 13px; cursor: pointer;
 }
-.m-btn-s.pri { background: var(--text); color: var(--bg); border-color: transparent; }
+.m-btn-s.pri { background: var(--accent); color: #fff; border-color: transparent; }
 
 .m-logout {
-  margin-top: 2px;
-  height: 42px;
-  border: 1px solid rgba(138, 106, 116, .34);
-  background: rgba(138, 106, 116, .10);
-  color: #8a4f5f;
-  border-radius: 16px;
-  font-size: 12.5px;
-  cursor: pointer;
+  margin: 6px 16px 0; height: 50px; border: 0; border-radius: 14px;
+  background: var(--glass); color: #d12f2f; font-size: 15px; cursor: pointer;
 }
-.m-logout:active { background: rgba(138, 106, 116, .16); }
+.m-logout:active { background: var(--hover); }
 </style>

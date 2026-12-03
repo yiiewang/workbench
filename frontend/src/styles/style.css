@@ -996,3 +996,23 @@ body {
     padding: 16px;
   }
 }
+
+/* ============================================================
+   预览面板公共操作按钮：代码 / JSON / XML / Markdown 共用一套
+   （桌面端挂进面包屑行右侧 #editor-actions，移动端就地渲染成一条窄条；
+     主题差异在 desktop.css 里按 .pv-* 覆盖）
+   ============================================================ */
+/* 预览操作组：桌面挂在面包屑行右侧，移动端就地渲染成一条窄条 */
+.pv-actions { display: flex; align-items: center; gap: 6px; }
+.pv-btn {
+  padding: 2px 8px;
+  cursor: pointer;
+  font-size: 12px;
+  border: 1px solid var(--tab-border, #ddd);
+  border-radius: 8px;
+  background: var(--bg, #fff);
+  color: var(--text, #333);
+}
+.pv-btn:hover { background: var(--hover, #e8e8e8); }
+.pv-btn.active { background: var(--active, #e4e6f1); border-color: var(--accent, #007acc); }
+.pv-btn:disabled { opacity: .45; cursor: default; }

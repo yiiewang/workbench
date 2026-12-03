@@ -280,3 +280,69 @@ func TestForwardAIStreamTTFTWithReasoning(t *testing.T) {
 		t.Fatalf("TTFT must be measured from the reasoning delta, got %dms", res.TTFTMs)
 	}
 }
+
+// 自省模式（无工具的"深度思考"）：初稿与修订只经 refine_delta 进过程块，
+// 最终稿才写正文缓冲——否则断连恢复会把多稿拼在一起。
+func TestHandleAIChat_Refine(t *testing.T) {
+	stages := []string{"初稿内容", "修订内容", "最终稿"}
+	var payloads []map[string]any
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&p)
+		idx := len(payloads)
+		payloads = append(payloads, p)
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, sseLines(
+			`data: {"choices":[{"delta":{"content":"`+stages[idx]+`"},"finish_reason":"stop"}]}`,
+			`data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`,
+			`data: [DONE]`,
+		))
+	}))
+	defer upstream.Close()
+
+	e, d, secret, _ := setupTestServerWith(t, func(cfg *config.Config) {
+		cfg.AI.Chat.Gateways = []config.ChatGateway{{ID: "g1", BaseURL: upstream.URL, APIKey: "k", Model: "m1"}}
+	})
+	orgID, userID := createTestOrgUser(t, d)
+	auth := authHeader(GenerateToken(userID, secret, 30))
+
+	resp := e.POST("/api/ai/chat").WithHeader("Authorization", auth).
+		WithJSON(map[string]any{
+			"messages":  []map[string]any{{"role": "user", "content": "写报告"}},
+			"reasoning": true,
+		}).Expect().Status(http.StatusOK).Raw()
+	body := readTestBody(t, resp)
+
+	if len(payloads) != aiReasoningRounds {
+		t.Fatalf("upstream called %d times, want %d", len(payloads), aiReasoningRounds)
+	}
+	// 修订轮必须带上上一稿与修订指令，否则模型无从审阅
+	msgs, _ := payloads[1]["messages"].([]any)
+	if len(msgs) != 3 {
+		t.Fatalf("second round messages = %d, want 3 (question + draft + instruction)", len(msgs))
+	}
+	if n := strings.Count(body, "event: refine\n"); n != aiReasoningRounds {
+		t.Fatalf("refine events = %d, want %d:\n%s", n, aiReasoningRounds, body)
+	}
+	if n := strings.Count(body, "event: refine_delta"); n != aiReasoningRounds-1 {
+		t.Fatalf("refine_delta events = %d, want %d", n, aiReasoningRounds-1)
+	}
+	if !strings.Contains(body, `"phase":"draft"`) || !strings.Contains(body, `"phase":"revise"`) {
+		t.Fatalf("missing stage phases:\n%s", body)
+	}
+	if !strings.Contains(body, "data: [DONE]") {
+		t.Fatal("stream must end with [DONE]")
+	}
+
+	// 正文缓冲只保留最终稿：断连恢复（按游标续读）不会再看到草稿
+	runs, err := d.ListAIRuns(context.Background(), orgID, userID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 || runs[0].Status != "done" {
+		t.Fatalf("run not persisted as done: %+v", runs)
+	}
+	if runs[0].Result != "最终稿" {
+		t.Fatalf("run result = %q, want only the final draft", runs[0].Result)
+	}
+}

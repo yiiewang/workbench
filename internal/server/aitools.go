@@ -16,10 +16,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -47,10 +49,7 @@ type aiTool struct {
 	// NeedApproval 写类工具标记：执行前需经用户确认（见 aiapproval.go），
 	// 审批不通过时模型收到的结果是拒绝说明，由模型向用户解释。
 	NeedApproval bool
-	// AlwaysConfirm 即使本会话已放行该工具也要逐次确认（删除类）：
-	// 一次「本会话内允许」不应覆盖破坏性或越出本系统范围的操作。
-	AlwaysConfirm bool
-	Exec          func(s *Server, ctx iris.Context, args map[string]any) any
+	Exec         func(s *Server, ctx iris.Context, args map[string]any) any
 }
 
 // aiTools 工具注册表：顺序稳定（tools payload 顺序会影响模型选择倾向）
@@ -214,10 +213,15 @@ var aiTools = []aiTool{
 	},
 	{
 		Name: "list_jobs",
-		Desc: "列出当前用户的定时任务（含系统公共任务）：返回 id、名称、cron、启用状态、retry、最近执行；target 为任务定义（pipeline）",
+		Desc: "列出当前用户的定时任务（含系统公共任务）：默认只返回摘要（id、名称、cron、启用状态、retry、最近执行），不含 pipeline 定义；传 jobId 只返回该任务的完整定义（含 steps 与 prompt 原文）",
 		Params: map[string]any{
-			"type":       "object",
-			"properties": map[string]any{},
+			"type": "object",
+			"properties": map[string]any{
+				"jobId": map[string]any{
+					"type":        "integer",
+					"description": "可选：只返回该任务的完整定义（含 steps 与 prompt 原文），用于查看/修改任务提示词",
+				},
+			},
 		},
 		Exec: execListAIJobs,
 	},
@@ -295,13 +299,12 @@ var aiTools = []aiTool{
 			},
 			"required": []string{"jobId"},
 		},
-		NeedApproval:  true,
-		AlwaysConfirm: true,
-		Exec:          execDeleteAIJob,
+		NeedApproval: true,
+		Exec:         execDeleteAIJob,
 	},
 	{
 		Name: "notify_user",
-		Desc: "向当前用户发送一条自定义通知（经事件总线投递，邮件渠道需用户已配置邮箱；执行前需要用户在界面上确认）",
+		Desc: "向当前用户发送一条自定义通知（写站内信，并发邮件到本人邮箱；用户未配置邮箱时只写站内信；执行前需要用户在界面上确认）",
 		Params: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -370,7 +373,7 @@ var aiTools = []aiTool{
 func pipelineTool() aiTool {
 	return aiTool{
 		Name: "run_pipeline",
-		Desc: "按依赖编排执行一组能力：每步可以是现有 AI 工具、站内 API 或 LLM 生成。字符串参数支持 {{ steps.<id>.output }} 引用上一步输出；steps[].needs 声明依赖（缺省=依赖前一步即顺序执行，显式 []=无依赖可并行，填 id 列表组成 DAG），主流程失败即停；steps[].when 控制条件（on_success 默认 / on_failure / always，可写失败补偿步骤），steps[].retry 指定失败重试次数（0-5）。整条流程只需一次界面确认；写类工具与非 GET 的 api 步骤必须在 allowWrite 里显式授权。执行状态写入 pipeline_runs，可用 GET /api/pipeline/runs/{id} 查每步完整输出；传 jobId 可把本次执行同时写入该任务的运行历史（不读取任务 Definition）",
+		Desc: "按依赖编排执行一组能力：每步可以是现有 AI 工具、站内 API 或 LLM 生成。字符串参数支持 {{ steps.<id>.output }} 引用上一步输出；steps[].needs 声明依赖（缺省=依赖前一步即顺序执行，显式 []=无依赖可并行，填 id 列表组成 DAG），主流程失败即停；steps[].when 控制条件（on_success 默认 / on_failure / always，可写失败补偿步骤），steps[].retry 指定失败重试次数（0-5）。整条流程只需一次界面确认；写类工具与非 GET 的 api 步骤必须在 allowWrite 里显式授权。执行状态写入 pipeline_runs；返回结果含最后一步的 output（可用 returnStep 指定别的步骤，超长会截断）。传 jobId 可把本次执行同时写入该任务的运行历史（不读取任务 Definition）",
 		Params: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -383,6 +386,10 @@ func pipelineTool() aiTool {
 				"jobId": map[string]any{
 					"type":        "integer",
 					"description": "可选：关联一个已有的定时任务（只能关联自己的），本次执行会写入该任务的运行历史；不读取任务本身的 Definition",
+				},
+				"returnStep": map[string]any{
+					"type":        "string",
+					"description": "可选：回传哪一步的产出作为 output（步骤 id）；不填回传最后一个成功步骤",
 				},
 				"steps": map[string]any{
 					"type": "array",
@@ -405,7 +412,7 @@ func pipelineTool() aiTool {
 								"description": "失败重试次数 0-5，按 200ms×次数退避",
 							},
 							"uses": map[string]any{"type": "string", "description": "tool/<工具名> | api/<站内 api 路径，如 ai/reindex/status> | llm"},
-							"with": map[string]any{"type": "object", "description": "步骤参数；llm 用 prompt，可选 tools 传工具名白名单让该步自主调工具（最多 5 轮）；api 可用 method/body，字符串值支持 {{ steps.<id>.output }}"},
+							"with": map[string]any{"type": "object", "description": "步骤参数；llm 用 prompt，可选 tools 传工具名白名单让该步自主调工具（轮数用 maxRounds 调整，默认 5、上限 20）；不带 tools 时传 reasoning:true 走多轮自省（默认 3 轮，同样用 maxRounds 调整）；api 可用 method/body，字符串值支持 {{ steps.<id>.output }}"},
 						},
 						"required": []string{"id", "uses"},
 					},
@@ -539,13 +546,100 @@ func (s *Server) execAITool(ctx iris.Context, call aiToolCall) (result any) {
 	result = tool.Exec(s, ctx, args)
 	s.auditToolCall(ctx, tool.Name, args, result, start)
 	if b, err := json.Marshal(result); err == nil && len(b) > aiToolMaxResult {
-		return map[string]any{
-			"error":     "tool result too large, please narrow the query",
-			"bytes":     len(b),
-			"truncated": string(b[:aiToolMaxResult]),
-		}
+		return degradeToolResult(result, len(b))
 	}
 	return result
+}
+
+// degradeToolResult 工具结果超限时的降级：结果是「map 里一个大数组」时只回
+// 前 N 条（二分出能装下的条数），并带 total/returned，让模型知道还有多少没取到、
+// 据此收窄查询；其它形状退回「错误 + 前 4KB 原文 + 未返回字节数」。
+// 直接硬报错会让调用方在同一处反复重试（见 list_jobs 的踩坑）。
+func degradeToolResult(result any, total int) any {
+	m, ok := result.(map[string]any)
+	if !ok {
+		return toolResultTooLarge(result, total)
+	}
+	key, arr, count := largestSliceField(m)
+	if count == 0 {
+		return toolResultTooLarge(m, total)
+	}
+	// 二分找能装下的最大条数：数组元素大小不均（长 prompt、长日志），
+	// 按平均数估不靠谱，直接按序列化后的实际大小二分
+	lo, hi, best := 0, count, 0
+	for lo <= hi {
+		mid := (lo + hi) / 2
+		if toolResultSize(withSlicedField(m, key, arr, mid)) <= aiToolMaxResult {
+			best, lo = mid, mid+1
+		} else {
+			hi = mid - 1
+		}
+	}
+	if best == 0 {
+		// 单条都装不下（元素本身巨大）：没有可用的"部分结果"，退回原文前缀
+		return toolResultTooLarge(m, total)
+	}
+	out := withSlicedField(m, key, arr, best)
+	out["truncated"] = true
+	out["total"] = count
+	out["returned"] = best
+	out["bytes"] = total
+	return out
+}
+
+// largestSliceField 找出 map 中序列化后最大的数组字段（无数组时 count=0）。
+func largestSliceField(m map[string]any) (key string, arr reflect.Value, count int) {
+	size := -1
+	for k, v := range m {
+		rv := reflect.ValueOf(v)
+		if rv.Kind() != reflect.Slice || rv.IsNil() {
+			continue
+		}
+		n := rv.Len()
+		if n == 0 {
+			continue
+		}
+		if s := len(mustJSON(v)); s > size {
+			key, arr, count, size = k, rv, n, s
+		}
+	}
+	return key, arr, count
+}
+
+// withSlicedField 复制 map 并把指定数组字段截到前 n 条（不改动原 map）。
+func withSlicedField(m map[string]any, key string, arr reflect.Value, n int) map[string]any {
+	out := make(map[string]any, len(m)+4)
+	for k, v := range m {
+		out[k] = v
+	}
+	out[key] = arr.Slice(0, n).Interface()
+	return out
+}
+
+// toolResultTooLarge 兜底：错误 + 原文前缀 + 未返回字节数。
+func toolResultTooLarge(result any, total int) any {
+	b := mustJSON(result)
+	if total <= 0 {
+		total = len(b)
+	}
+	prefix := string(b[:clipRuneBoundary(string(b), aiToolMaxResult)])
+	return map[string]any{
+		"error":     "tool result too large, please narrow the query",
+		"bytes":     total,
+		"remain":    total - len(prefix),
+		"truncated": prefix,
+	}
+}
+
+// toolResultSize 序列化后的字节数（失败按 0 处理，只用于比较大小）。
+func toolResultSize(v any) int { return len(mustJSON(v)) }
+
+func mustJSON(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	return b
 }
 
 // ============================================================
@@ -825,8 +919,34 @@ func execRunJob(s *Server, ctx iris.Context, args map[string]any) any {
 	}
 }
 
+// aiJobToolDetail 工具侧的完整任务定义（含 pipeline steps 与 prompt 原文）。
+func aiJobToolDetail(j *db.AIJob) map[string]any {
+	return map[string]any{
+		"id": j.ID, "name": j.Name, "cron": j.CronExpr,
+		"enabled": j.Enabled, "isGlobal": j.IsGlobal,
+		"targetType": j.TargetType, "target": j.Target,
+		"prompt": j.Prompt, "allowWrite": j.AllowWrite, "retry": j.Retry,
+		"lastRunAt": j.LastRunAt, "lastStatus": j.LastStatus,
+	}
+}
+
+// execListAIJobs 默认返回摘要：不带 target 全文。几条复杂任务的 pipeline
+// 定义就能顶满工具结果上限，把排在后面的任务整条挤掉（这正是最初
+// "想改某个任务的 prompt 却看不到它"的原因）；需要完整定义时用 jobId 查单条。
 func execListAIJobs(s *Server, ctx iris.Context, args map[string]any) any {
-	jobs, err := s.db.ListAIJobs(aiToolRunCtx(ctx), currentOrgID(ctx), currentUserID(ctx))
+	orgID, userID := currentOrgID(ctx), currentUserID(ctx)
+	if id := aiJobIDFromArgs(args["jobId"]); id > 0 {
+		job, err := s.db.GetAIJobAny(aiToolRunCtx(ctx), id)
+		if err != nil {
+			return map[string]any{"error": "load job failed"}
+		}
+		// GetAIJobAny 不校验归属：全局任务同 org 内可读，私有任务仅归属人
+		if job == nil || job.OrgID != orgID || (!job.IsGlobal && int64(job.UserID) != userID) {
+			return map[string]any{"error": fmt.Sprintf("job %d not found", id)}
+		}
+		return map[string]any{"job": aiJobToolDetail(&job.AIJob)}
+	}
+	jobs, err := s.db.ListAIJobs(aiToolRunCtx(ctx), orgID, userID)
 	if err != nil {
 		return map[string]any{"error": "list ai jobs failed"}
 	}
@@ -835,12 +955,14 @@ func execListAIJobs(s *Server, ctx iris.Context, args map[string]any) any {
 		items = append(items, map[string]any{
 			"id": j.ID, "name": j.Name, "cron": j.CronExpr,
 			"enabled": j.Enabled, "isGlobal": j.IsGlobal,
-			"targetType": j.TargetType, "target": j.Target, "allowWrite": j.AllowWrite,
-			"retry":     j.Retry,
+			"targetType": j.TargetType, "retry": j.Retry,
 			"lastRunAt": j.LastRunAt, "lastStatus": j.LastStatus,
 		})
 	}
-	return map[string]any{"jobs": items}
+	return map[string]any{
+		"jobs": items,
+		"note": "摘要不含 pipeline 定义；需要某条任务的 steps/prompt 原文时用 jobId 查询",
+	}
 }
 
 // ============================================================
@@ -1008,9 +1130,9 @@ func execListEvents(s *Server, ctx iris.Context, args map[string]any) any {
 	return map[string]any{"events": events}
 }
 
-// execNotifyUser 发布用户自定义通知事件（写类，经审批后执行）：
-// 发布是异步的（订阅者各自 goroutine 处理），工具返回即"已受理"，
-// 实际投递结果由 EmailNotifier 记日志。收件人 = 当前用户邮箱。
+// execNotifyUser 用户通知（写类，经审批后执行）：写站内信 + 记 notify.inbox，
+// 再以 to=本人 调 sendEmail 发邮件（邮件模板与 notify.email 审计都由 sendEmail 统一负责）。
+// 用户未配置邮箱时只发站内信。
 func execNotifyUser(s *Server, ctx iris.Context, args map[string]any) any {
 	if s.bus == nil {
 		return map[string]any{"error": "event bus not available"}
@@ -1024,20 +1146,6 @@ func execNotifyUser(s *Server, ctx iris.Context, args map[string]any) any {
 	if len(body) > 32*1024 {
 		return map[string]any{"error": "body too large (max 32KB)"}
 	}
-	// 发布事件用独立 ctx：Publish 的订阅者各自 goroutine 异步执行，
-	// runCtx/请求 ctx 在工具返回后即被取消，会导致订阅者查库报 context canceled
-	// （与 aijob_trigger.go 同一处理方式）。
-	s.bus.Publish(context.Background(), schedule.Event{
-		Topic: schedule.TopicUserNotify,
-		Payload: schedule.UserNotifyEvent{
-			UserID:  currentUserID(ctx),
-			OrgID:   currentOrgID(ctx),
-			Subject: subject,
-			Body:    body,
-		},
-	})
-	slog.Info("ai tool publish user.notify", "user", currentUserID(ctx), "subject", subject)
-	// 站内信同步落库：通知不再依赖邮件渠道（docs/08：默认站内信，邮件显式）
 	if s.db != nil {
 		uid, oid := currentUserID(ctx), currentOrgID(ctx)
 		if _, ierr := s.db.InsertInboxMessage(context.Background(), db.InboxMessage{
@@ -1054,11 +1162,14 @@ func execNotifyUser(s *Server, ctx iris.Context, args map[string]any) any {
 			Detail: `{"subject":` + strconv.Quote(subject) + `}`,
 		})
 	}
-	return map[string]any{
-		"ok":    true,
-		"topic": schedule.TopicUserNotify,
-		"note":  "事件已发布，投递异步进行（用户未配置邮箱时跳过）",
+	recipient, err := s.sendEmail(ctx, subject, body, "", "notify_user")
+	if errors.Is(err, errNoUserEmail) {
+		return map[string]any{"ok": true, "channels": "inbox", "note": "已写站内信（用户未配置邮箱，跳过邮件）"}
 	}
+	if err != nil {
+		return map[string]any{"error": err.Error()}
+	}
+	return map[string]any{"ok": true, "channels": "inbox,email", "to": recipient, "note": "已写站内信；邮件已入队（SMTP 异步投递）"}
 }
 
 // send_email 显式发邮件工具：定时任务默认不发邮件（docs/08），
@@ -1077,37 +1188,53 @@ func execSendEmail(s *Server, ctx iris.Context, args map[string]any) any {
 	if len(body) > 64*1024 {
 		return map[string]any{"error": "body too large (max 64KB)"}
 	}
-	uid, oid := currentUserID(ctx), currentOrgID(ctx)
-	if s.db == nil {
-		return map[string]any{"error": "database not available"}
+	to, _ := args["to"].(string)
+	recipient, err := s.sendEmail(ctx, subject, body, to, "send_email")
+	if err != nil {
+		return map[string]any{"error": err.Error()}
 	}
+	return map[string]any{"ok": true, "to": recipient, "note": "邮件已入队（SMTP 异步投递）"}
+}
+
+// errNoUserEmail 当前用户未配置邮箱且未指定收件人
+var errNoUserEmail = errors.New("当前用户未配置邮箱，无法发送邮件")
+
+// sendEmail 平台唯一发信路径（send_email / notify_user 共用）：
+// 收件人预授权 → 发布 user.notify → 记 notify.email 审计（唯一产生点）。
+// to 为空时发往本人邮箱；source 写入审计 detail，区分调用来源。返回实际收件人。
+func (s *Server) sendEmail(ctx iris.Context, subject, body, to, source string) (string, error) {
+	if s.db == nil {
+		return "", errors.New("database not available")
+	}
+	uid, oid := currentUserID(ctx), currentOrgID(ctx)
 	own, err := s.db.GetUserEmail(ctx, uid)
 	if err != nil {
-		return map[string]any{"error": "get user email failed: " + err.Error()}
+		return "", fmt.Errorf("get user email failed: %w", err)
 	}
 	var allowWrite []string
 	if v, ok := ctx.Values().Get("jobAllowWrite").([]string); ok {
 		allowWrite = v
 	}
-	to, _ := args["to"].(string)
 	to = strings.TrimSpace(to)
 	if own == "" && to == "" {
-		return map[string]any{"error": "当前用户未配置邮箱，无法发送邮件"}
+		return "", errNoUserEmail
 	}
 	if rerr := emailRecipientAllowed(to, own, allowWrite); rerr != nil {
-		return map[string]any{"error": rerr.Error()}
+		return "", rerr
 	}
 	recipient := own
 	if to != "" {
 		recipient = to
 	}
+	// 发布事件用独立 ctx：订阅者各自 goroutine 异步执行，请求 ctx 在工具返回后即被取消。
 	s.bus.Publish(context.Background(), schedule.Event{
 		Topic: schedule.TopicUserNotify,
 		Payload: schedule.UserNotifyEvent{
-			UserID: uid, OrgID: oid, Subject: subject, Body: body,
+			UserID: uid, OrgID: oid, Subject: subject, Body: body, To: recipient,
+			UserName: currentUserName(ctx),
 		},
 	})
-	detail, _ := json.Marshal(map[string]any{"subject": subject, "to": recipient})
+	detail, _ := json.Marshal(map[string]any{"subject": subject, "to": recipient, "source": source})
 	_ = s.db.InsertAuditLog(context.Background(), db.AuditLog{
 		OrgID: oid, UserID: uid, Action: "notify.email",
 		TargetType: "user", TargetID: fmt.Sprint(uid),
@@ -1115,8 +1242,8 @@ func execSendEmail(s *Server, ctx iris.Context, args map[string]any) any {
 		Status:      "ok", Channels: "email",
 		Detail: string(detail),
 	})
-	slog.Info("ai tool send_email", "user", uid, "to", recipient, "subject", subject)
-	return map[string]any{"ok": true, "to": recipient, "note": "邮件已入队（SMTP 异步投递）"}
+	slog.Info("ai tool send email", "source", source, "user", uid, "to", recipient, "subject", subject)
+	return recipient, nil
 }
 
 // emailRecipientAllowed 参数级收件人预授权：空地址或本人邮箱直接放行；

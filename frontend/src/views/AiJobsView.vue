@@ -18,8 +18,8 @@ import { cronNextLabel } from '../lib/cronNext'
 import { useAIJobForm, emptyAIJobForm, CRON_PRESETS } from '../composables/useAIJobForm'
 import { useJobRuns } from '../composables/useJobRuns'
 import { useNow } from '../composables/useNow'
-import PipelineGraph from '../components/pipeline/PipelineGraph.vue'
 import PageTopbar from '../components/shell/PageTopbar.vue'
+import PipelineBoard from '../components/pipeline/PipelineBoard.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -856,12 +856,8 @@ const headSubtitle = computed(() => {
           </div>
           <div class="form-row">
             <label>Definition（编排流程，由 AI 生成或手动编辑）</label>
-            <textarea v-model="form.definition" class="form-input mono def-textarea" rows="8" spellcheck="false"></textarea>
-            <p class="form-hint">
-              uses 支持 tool/&lt;工具名&gt;、api/&lt;站内路径&gt;、llm；needs 不填 = 依赖前一步，
-              填 [] = 同层并行，填 id 列表 = DAG；when 可选 on_success / on_failure / always，retry 为 0–5；
-              写类工具与非 GET 的 api 步骤须列入静态预授权。运行后可在编排运行视图查看 DAG。
-            </p>
+            <PipelineBoard v-model="form.definition" />
+            <p class="form-hint">运行后可在编排运行视图查看 DAG。</p>
           </div>
 
           <div class="form-row form-row-cols">
@@ -889,29 +885,14 @@ const headSubtitle = computed(() => {
         </div>
       </section>
 
-      <!-- 编排流程图 + 节点 Inspector（仅运行视图；详情页编辑 Definition JSON） -->
+      <!-- 编排流程图 + 节点 Inspector（运行视图；与详情页共用 PipelineBoard） -->
       <div v-if="activeRunId" class="pipe-main">
-        <section class="pipe-board">
-          <div class="pipe-board-head">
-            <span class="aijobs-card-title">流程图</span>
-            <div class="pipe-board-tools">
-              <span v-if="streaming" class="pill cool"><span class="dot"></span>运行中</span>
-              <span v-if="totalSteps" class="pill">{{ doneSteps }} / {{ totalSteps }} 步完成</span>
-              <button class="pipe-tool" :class="{ 'pipe-tool-on': showJson }" @click="showJson = !showJson">
-                {{ showJson ? '返回流程图' : '查看 / 编辑 JSON' }}
-              </button>
-            </div>
-          </div>
-          <div v-if="showJson" class="pipe-json">
-            <textarea v-model="form.definition" class="form-input mono" rows="16" spellcheck="false"></textarea>
-            <p class="form-hint">
-              uses 支持 tool/&lt;工具名&gt;、api/&lt;站内路径&gt;、llm；needs 不填 = 依赖前一步，
-              填 [] = 同层并行，填 id 列表 = DAG；when 可选 on_success / on_failure / always，retry 为 0–5；
-              写类工具与非 GET 的 api 步骤须列入静态预授权。
-            </p>
-          </div>
-          <PipelineGraph v-else :definition="form.definition" :steps="runSteps" @select="onInspect" />
-        </section>
+        <PipelineBoard v-model="form.definition" v-model:json="showJson" :steps="runSteps" @select="onInspect">
+          <template #tools>
+            <span v-if="streaming" class="pill cool"><span class="dot"></span>运行中</span>
+            <span v-if="totalSteps" class="pill">{{ doneSteps }} / {{ totalSteps }} 步完成</span>
+          </template>
+        </PipelineBoard>
 
         <aside class="pipe-inspector">
           <div class="aijobs-card-title">节点详情</div>
@@ -1113,10 +1094,7 @@ const headSubtitle = computed(() => {
 .form-row label { display: block; font-size: 11px; color: var(--text-dim); margin-bottom: 5px; font-weight: 600; letter-spacing: .3px; }
 /* .form-input 外观由 styles/desktop.css 的 .d-shell .form-input 统一提供，
    这里只保留本页特有的宽度约束与 Definition 编辑面高度 */
-.aijob-form .form-input,
-.pipe-json .form-input { width: 100%; }
-/* Definition JSON 编辑面（原型 14 屏 .def-box）：紧凑高度，长流程内部滚动 */
-.def-textarea { min-height: 0; max-height: 220px; font-size: 12px; }
+.aijob-form .form-input { width: 100%; }
 .cron-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .preset-btn {
   border: 1px solid var(--border); background: none; border-radius: 8px;
@@ -1207,30 +1185,6 @@ const headSubtitle = computed(() => {
    侧栏 + activity bar 会吃掉 ~290px，视口宽度不能代表这里可用宽度。 */
 .pipe-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 @media (min-width: 1700px) { .pipe-main { grid-template-columns: minmax(0, 1fr) 280px; } }
-.pipe-board {
-  border: 1px solid var(--border); border-radius: 12px; background: var(--bg);
-  display: flex; flex-direction: column; min-width: 0; height: 320px; overflow: hidden;
-}
-.pipe-board-head {
-  display: flex; align-items: center; gap: 10px; padding: 10px 14px;
-  border-bottom: 1px solid var(--border); background: var(--code-bg);
-}
-.pipe-board-tools { margin-left: auto; display: flex; gap: 6px; align-items: center; }
-.pipe-live {
-  color: var(--text-dim); font-size: 11px; white-space: nowrap;
-}
-.pipe-live::before {
-  content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
-  background: var(--accent); margin-right: 5px; vertical-align: 1px;
-  animation: pipe-live-blink 1.2s ease-in-out infinite;
-}
-@keyframes pipe-live-blink { 50% { opacity: 0.25; } }
-.pipe-tool {
-  border: 1px solid var(--border); background: var(--bg); color: var(--text-dim);
-  border-radius: 8px; padding: 3px 10px; font-size: 11px; cursor: pointer; white-space: nowrap;
-}
-.pipe-tool:hover, .pipe-tool-on { color: var(--accent); border-color: var(--accent); }
-.pipe-json { padding: 14px; overflow: auto; }
 
 /* 运行控制台：与流程图同宽，日志按步骤分块、按到达顺序排列 */
 .pipe-console {

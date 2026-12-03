@@ -95,56 +95,104 @@ func TestResolvePath(t *testing.T) {
 	}
 }
 
-func TestApplyEnv(t *testing.T) {
-	cfg := DefaultConfig()
-	t.Setenv("PORT", "12345")
-	t.Setenv("STATIC_DIR", "/srv/static")
-	t.Setenv("DB_PATH", "/srv/db.sqlite")
-	t.Setenv("LOG_DIR", "/srv/logs")
-	t.Setenv("ALLOW_SYMLINK", "true")
-	ApplyEnv(cfg)
+// 配置文件里的 ${VAR} 在 Load 阶段展开：凭据只声明引用，代码不内置环境变量名。
+func TestLoadExpandsEnvRefs(t *testing.T) {
+	t.Setenv("WB_TEST_KEY", "sk-test-123")
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	raw := `ai:
+  chat:
+    gateways:
+      - id: a
+        base_url: http://example.test/v1
+        model: chat$model
+        api_key: "${WB_TEST_KEY}"
+  embedding:
+    api_key: "${WB_TEST_MISSING}"
+`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.AI.Chat.Gateways[0].APIKey; got != "sk-test-123" {
+		t.Fatalf("gateway key = %q, want expanded value", got)
+	}
+	if got := cfg.AI.Embedding.APIKey; got != "" {
+		t.Fatalf("missing env should expand to empty, got %q", got)
+	}
+	// 裸 $ 不参与展开，避免误伤模型名、正则或密码
+	if got := cfg.AI.Chat.Gateways[0].Model; got != "chat$model" {
+		t.Fatalf("bare $ should stay literal, got %q", got)
+	}
+}
 
-	if cfg.Server.Port != 12345 {
-		t.Fatalf("port = %d, want 12345", cfg.Server.Port)
+// ${VAR:-默认值}：未设置时用默认值，让仓库里的 config.yaml 直接可跑；设置了则以环境变量为准。
+func TestLoadEnvRefDefault(t *testing.T) {
+	if err := os.Unsetenv("WB_TEST_ABSENT"); err != nil {
+		t.Fatal(err)
 	}
-	if cfg.Server.StaticDir != "/srv/static" {
-		t.Fatalf("static = %q", cfg.Server.StaticDir)
+	t.Cleanup(func() { _ = os.Unsetenv("WB_TEST_ABSENT") })
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	raw := `site_url: "${WB_TEST_ABSENT:-https://fallback.test}"
+server:
+  port: ${WB_TEST_PORT:-9000}
+`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if cfg.DB.Path != "/srv/db.sqlite" {
-		t.Fatalf("db = %q", cfg.DB.Path)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if cfg.Logging.Dir != "/srv/logs" {
-		t.Fatalf("log dir = %q", cfg.Logging.Dir)
+	if cfg.SiteURL != "https://fallback.test" {
+		t.Fatalf("site_url = %q, want default value", cfg.SiteURL)
+	}
+	if cfg.Server.Port != 9000 {
+		t.Fatalf("port = %d, want default 9000", cfg.Server.Port)
+	}
+
+	t.Setenv("WB_TEST_ABSENT", "https://env.test")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SiteURL != "https://env.test" {
+		t.Fatalf("env should win over default, got %q", cfg.SiteURL)
+	}
+}
+
+// 所有配置项都支持 ${...}：数字/布尔字段用不带引号的占位符，默认值里还能嵌套引用。
+func TestLoadEnvRefAnyField(t *testing.T) {
+	t.Setenv("WB_TEST_PORT", "9123")
+	t.Setenv("WB_TEST_ON", "true")
+	t.Setenv("WB_TEST_BASE", "https://b.test")
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	raw := `site_url: "${WB_TEST_MISSING:-${WB_TEST_BASE}}"
+server:
+  port: ${WB_TEST_PORT}
+  allow_symlink: ${WB_TEST_ON}
+schedule:
+  enabled: ${WB_TEST_OFF:-${WB_TEST_ALSO_OFF:-false}}
+`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SiteURL != "https://b.test" {
+		t.Fatalf("nested default = %q, want inner var value", cfg.SiteURL)
+	}
+	if cfg.Server.Port != 9123 {
+		t.Fatalf("port = %d, want 9123", cfg.Server.Port)
 	}
 	if !cfg.Server.AllowSymlink {
-		t.Fatal("AllowSymlink should be true")
+		t.Fatal("bool placeholder should parse as true")
 	}
-}
-
-func TestApplyEnv_InvalidPort(t *testing.T) {
-	t.Setenv("PORT", "abc")
-	cfg := DefaultConfig()
-	ApplyEnv(cfg)
-	if cfg.Server.Port != 8080 {
-		t.Fatalf("invalid port should keep default, got %d", cfg.Server.Port)
-	}
-}
-
-func TestApplyEnv_AllowSymlinkVariants(t *testing.T) {
-	cases := map[string]bool{
-		"true":  true,
-		"1":     true,
-		"false": false,
-		"":      false,
-	}
-	for val, want := range cases {
-		t.Run(val, func(t *testing.T) {
-			t.Setenv("ALLOW_SYMLINK", val)
-			cfg := DefaultConfig()
-			ApplyEnv(cfg)
-			if cfg.Server.AllowSymlink != want {
-				t.Fatalf("ALLOW_SYMLINK=%q -> %v, want %v", val, cfg.Server.AllowSymlink, want)
-			}
-		})
+	if cfg.Schedule.Enabled {
+		t.Fatal("nested default for bool should parse as false")
 	}
 }

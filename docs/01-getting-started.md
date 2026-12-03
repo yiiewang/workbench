@@ -79,7 +79,7 @@ client ──HTTPS──> nginx (443, TLS) ──HTTP──> workbench (127.0.0.
 - 后端只绑定回环地址，不要直接暴露明文端口。
 - nginx：`client_max_body_size 512m`（对齐上传上限）、`proxy_buffering off`（SSE 流式对话必需）、`proxy_read_timeout 3600s`。
 - 无域名时可用 `acme.sh --issue -d <ip> --cert-profile shortlived` 申请 IP 证书；国内未备案主机需确认 443 可用性。
-- 密钥一律环境变量注入，不写进 `config.yaml`：`AI_API_KEY`、`AI_EMBEDDING_API_KEY`、`EMAIL_PASS`、`ADMIN_SETUP_TOKEN`、MCP header 的 `${ENV_VAR}` 对应变量。误入 git 历史视为泄漏，先到提供方吊销。
+- 密钥不写进 `config.yaml` 的字面值：配置里只用 `${VAR}` 引用（`api_key: "${AI_API_KEY}"`、`password: "${EMAIL_PASS}"`、MCP header 等），加载时统一展开；`ADMIN_SETUP_TOKEN` 也走 `admin_setup_token: "${ADMIN_SETUP_TOKEN}"`。误把真实值写进配置并提交视为泄漏，先到提供方吊销。
 - 配置 `site_url`（或 `WORKBENCH_SITE_URL`）为对外 https 地址，邮件才会带跳转按钮。
 
 ## 8. 验证与下一步

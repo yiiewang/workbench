@@ -36,7 +36,7 @@ func TestNotifyUserBodyAIFormat(t *testing.T) {
 			`<a href="https://evil.example.com">外链</a></p>`, nil
 	})
 	text, html := n.notifyUserBody(context.Background(), jobNotifyEvent("原始正文 Markdown"),
-		"WORKBENCH · AI 定时任务", "每日工作总结", "", "管理定时任务")
+		"", "管理定时任务")
 
 	for _, want := range []string{"建议", "逾期项", "看板"} {
 		if !strings.Contains(text, want) {
@@ -56,20 +56,22 @@ func TestNotifyUserBodyAIFormat(t *testing.T) {
 	}
 }
 
+// AI 排版失败时不回退到卡片式，而是用 mdToHTML 正文继续走同一套信件式模板。
 func TestNotifyUserBodyFallback(t *testing.T) {
 	n := testFormatNotifier(func(_ context.Context, _, _, _ string) (string, error) {
 		return "", errors.New("upstream down")
 	})
 	text, html := n.notifyUserBody(context.Background(), jobNotifyEvent("原始正文"),
-		"WORKBENCH · AI 定时任务", "每日工作总结", "", "管理定时任务")
-	if !strings.Contains(html, "WORKBENCH · AI 定时任务") || strings.Contains(html, "艺，你好！") {
-		t.Fatalf("should fall back to card template: %s", html)
+		"", "管理定时任务")
+	if !strings.Contains(html, "艺，你好！") || !strings.Contains(html, "原始正文") {
+		t.Fatalf("fallback should keep letter shell with markdown body: %s", html)
 	}
 	if !strings.Contains(text, "原始正文") {
 		t.Fatalf("fallback text lost: %q", text)
 	}
 }
 
+// 非定时任务通知（JobName 空）不调用 AI 排版，但外观仍是信件式模板。
 func TestNotifyUserBodyShortNoticeSkipsAI(t *testing.T) {
 	called := false
 	n := testFormatNotifier(func(_ context.Context, _, _, _ string) (string, error) {
@@ -78,12 +80,17 @@ func TestNotifyUserBodyShortNoticeSkipsAI(t *testing.T) {
 	})
 	ev := schedule.UserNotifyEvent{UserID: 1, Subject: "提醒", Body: "买牛奶"}
 	text, html := n.notifyUserBody(context.Background(), ev,
-		"WORKBENCH · 用户通知", "提醒", "", "打开 Workbench")
+		"https://wb.example.com/todo", "打开 Workbench")
 	if called {
 		t.Fatal("short notice should not invoke AI formatter")
 	}
-	if !strings.Contains(html, "WORKBENCH · 用户通知") || !strings.Contains(text, "买牛奶") {
-		t.Fatalf("short notice body mismatch: %q / %s", text, html)
+	for _, want := range []string{"你好！", "买牛奶", "Workbench 团队", "本邮件由 Workbench 自动发出", "打开 Workbench"} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("html missing %q", want)
+		}
+	}
+	if !strings.Contains(text, "买牛奶") || !strings.Contains(text, "打开 Workbench：https://wb.example.com/todo") {
+		t.Fatalf("short notice text mismatch: %q", text)
 	}
 }
 
@@ -92,7 +99,7 @@ func TestNotifyUserBodyScriptSanitized(t *testing.T) {
 		return `<p>正文</p><script>alert(1)</script><img src="https://evil.example.com/p.png">`, nil
 	})
 	_, html := n.notifyUserBody(context.Background(), jobNotifyEvent("原始正文"),
-		"WORKBENCH · AI 定时任务", "每日工作总结", "", "管理定时任务")
+		"", "管理定时任务")
 	for _, bad := range []string{"<script", "alert", "<img", "evil.example.com"} {
 		if strings.Contains(html, bad) {
 			t.Fatalf("unsafe %q survived: %s", bad, html)
@@ -101,4 +108,18 @@ func TestNotifyUserBodyScriptSanitized(t *testing.T) {
 	if !strings.Contains(html, "正文") {
 		t.Fatalf("text lost: %s", html)
 	}
+}
+
+// 事件带 To（send_email 覆盖收件人）时直接用该地址，不再查用户本人邮箱；
+// db 为 nil 可验证这一点（查库会 panic）。
+func TestOnUserNotifyUsesEventRecipient(t *testing.T) {
+	n := &EmailNotifier{siteURL: "https://wb.example.com"}
+	ev := schedule.UserNotifyEvent{UserID: 1, To: "boss@x.dev", Subject: "汇报", Body: "正文"}
+	// 未配置 SMTP 会返回错误，但收件人解析在前，nil db 下能走到发信即说明未查库。
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("panicked on nil db, recipient lookup not skipped: %v", r)
+		}
+	}()
+	n.onUserNotify(context.Background(), schedule.Event{Payload: ev})
 }

@@ -10,14 +10,13 @@ func TestMCPToolName(t *testing.T) {
 
 func TestMCPToolsMerge(t *testing.T) {
 	s := &Server{mcpTools: []aiTool{{
-		Name:          "mcp_demo_echo",
-		Desc:          "[MCP: demo] echo",
-		Params:        map[string]any{"type": "object"},
-		NeedApproval:  true,
-		AlwaysConfirm: true,
+		Name:         "mcp_demo_echo",
+		Desc:         "[MCP: demo] echo",
+		Params:       map[string]any{"type": "object"},
+		NeedApproval: true,
 	}}}
-	// 外部 MCP 工具一律需审批，且不参与「本会话内允许」放行（见 initMCPTools）
-	if tool := s.aiToolByName("mcp_demo_echo"); tool == nil || !tool.NeedApproval || !tool.AlwaysConfirm {
+	// 外部 MCP 工具一律需审批（见 initMCPTools）
+	if tool := s.aiToolByName("mcp_demo_echo"); tool == nil || !tool.NeedApproval {
 		t.Fatal("mcp tool missing or approval not required")
 	}
 	if s.aiToolByName("list_dir") == nil {

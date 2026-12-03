@@ -115,6 +115,7 @@ func (s *Server) registerAIAPIRoutes(api iris.Party, auth iris.Handler) {
 	// AI 定时任务 CRUD（用户自建"到点让 AI 执行 prompt"）
 	api.Get("/jobs", auth, s.handleAIJobsList)
 	api.Post("/jobs", auth, s.handleAIJobCreate)
+	api.Get("/jobs/{id}", auth, s.handleAIJobGet)
 	api.Post("/jobs/{id}/run", auth, s.handleAIJobRun)
 	api.Get("/jobs/{id}/runs", auth, s.handleAIJobRuns)
 	api.Put("/jobs/{id}", auth, s.handleAIJobUpdate)

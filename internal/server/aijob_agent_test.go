@@ -253,7 +253,7 @@ func TestAIJobAgentLoop(t *testing.T) {
 	defer closeSrv()
 
 	out, _, err := s.aiChatAgent("run", context.Background(), "请汇总", []string{"agent_echo"},
-		pipeline.Definition{}, pipeline.NewRunContext(1, 2))
+		pipeline.Definition{}, pipeline.NewRunContext(1, 2), 0)
 	if err != nil {
 		t.Fatalf("agent loop: %v", err)
 	}
@@ -286,7 +286,7 @@ func TestAIJobAgentRoundLimit(t *testing.T) {
 	defer closeSrv()
 
 	out, _, err := s.aiChatAgent("run", context.Background(), "请汇总", []string{"agent_echo"},
-		pipeline.Definition{}, pipeline.NewRunContext(1, 2))
+		pipeline.Definition{}, pipeline.NewRunContext(1, 2), 0)
 	if err != nil {
 		t.Fatalf("agent loop: %v", err)
 	}
@@ -314,7 +314,7 @@ func TestAIJobAgentRejectsToolOutsideWhitelist(t *testing.T) {
 	defer closeSrv()
 
 	out, _, err := s.aiChatAgent("run", context.Background(), "请汇总", []string{"agent_echo"},
-		pipeline.Definition{}, pipeline.NewRunContext(1, 2))
+		pipeline.Definition{}, pipeline.NewRunContext(1, 2), 0)
 	if err != nil || out != "已说明" {
 		t.Fatalf("out=%q err=%v", out, err)
 	}
@@ -407,7 +407,7 @@ func TestAIJobAgentEmptyResponse(t *testing.T) {
 	defer closeSrv()
 
 	_, _, err := s.aiChatAgent("run", context.Background(), "请汇总", []string{"agent_echo"},
-		pipeline.Definition{}, pipeline.NewRunContext(1, 2))
+		pipeline.Definition{}, pipeline.NewRunContext(1, 2), 0)
 	if err == nil || !strings.Contains(err.Error(), "empty model response") {
 		t.Fatalf("err = %v, want empty model response", err)
 	}

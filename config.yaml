@@ -1,15 +1,15 @@
 # Workbench configuration
 
-# 站点对外根地址（邮件内跳转链接用；也可用 WORKBENCH_SITE_URL 注入）
-# 需带 scheme，如 https://wb.example.com；不配置则邮件不含跳转链接
-site_url: "https://workbench.example.com"
+# 站点对外根地址（邮件内跳转链接用）
+# 需带 scheme；${VAR:-默认值} 表示环境变量未设置时用默认值，下同
+site_url: "${WORKBENCH_SITE_URL:-https://workbench.example.com}"
 
 server:
-  port: 8001
-  static_dir: ./preview  # 用户文件目录（UI 资源 index.html/css/js/todo.html 走 embed，不在此服务）
+  port: ${PORT:-8001}
+  static_dir: "${STATIC_DIR:-./preview}"  # 用户文件目录（UI 资源 index.html/css/js/todo.html 走 embed，不在此服务）
   # 严格校验资源路径：符号链接指向 static_dir 外的文件时返回 404
   # 默认关闭符号链接支持，需通过环境变量 ALLOW_SYMLINK=true 开启
-  allow_symlink: false
+  allow_symlink: ${ALLOW_SYMLINK:-false}
   hidden:
     # - "index.html"
     # - ".*"
@@ -18,10 +18,12 @@ server:
     # - "todo.html"
 
 database:
-  path: ./data/workbench.db
+  path: "${DB_PATH:-./data/workbench.db}"
 
 auth:
-  token_expiry_days: 7  # 短有效期：泄漏窗口小；改短后旧 token 仍按签发时的有效期到期
+  token_expiry_days: ${TOKEN_EXPIRY_DAYS:-7}  # 短有效期：泄漏窗口小；改短后旧 token 仍按签发时的有效期到期
+  # 首次初始化引导码（一次性）：openssl rand -hex 16，部署时 export ADMIN_SETUP_TOKEN
+  admin_setup_token: "${ADMIN_SETUP_TOKEN}"
 
 # Route mapping: request path -> target
 #   "/xxx"         -> 302 redirect to target path
@@ -46,73 +48,74 @@ routes:
   "/todo.html": "Todo Board"
 
 logging:
-  dir: logs
+  dir: "${LOG_DIR:-logs}"
   level: info  # debug | info | warn | error
 
 # AI（OpenAI 兼容协议，key 只留在后端，前端经 /api/ai/chat 代理访问）
 # chat / embedding 两个子段互相独立——常指向不同服务（聊天网关 + 向量模型）。
-# 敏感凭据不进仓库：启动前 export AI_API_KEY=... / AI_EMBEDDING_API_KEY=...（见 README）
+# 敏感凭据不进仓库：api_key 用 ${VAR} 引用环境变量，启动前 export 即可（见 README）
 ai:
   # 聊天模型：多网关；default 指定默认网关，前端对话设置里可切换。
-  # 凭据优先读网关自己的 api_key，留空时回落到环境变量 AI_API_KEY
+  # 凭据不落仓库：api_key 写 ${VAR} 引用环境变量（启动前 export），未设置时展开为空
   chat:
     default: llm-gateway
     tools: true
     thinking: true
     gateways:
       - id: llm-gateway
-        name: chat-model
-        base_url: https://llm-gateway.example.com/openapi/v1/chat/completions
-        api_key: ""   # 留空则由 AI_API_KEY 填充
-        model: chat-model
+        name: "${AI_GATEWAY_NAME:-chat-model}"
+        base_url: "${AI_BASE_URL:-https://llm-gateway.example.com/openapi/v1/chat/completions}"
+        api_key: "${AI_API_KEY}"   # 引用环境变量（不落仓库）
+        model: "${AI_MODEL:-chat-model}"
       # 示例：再挂一个网关（真实地址与 key 由部署侧注入，仓库只留占位值）
       - id: gateway-example
-        name: example-model
-        base_url: https://api.example.com/v1/chat/completions
-        api_key: ""   # 留空则由 AI_API_KEY 填充
-        model: example-model
+        name: "${AI_GATEWAY2_NAME:-example-model}"
+        base_url: "${AI_GATEWAY2_BASE_URL:-https://api.example.com/v1/chat/completions}"
+        api_key: "${AI_GATEWAY2_API_KEY}"   # 想复用同一个 key 就 export 成相同值（不支持嵌套引用）
+        model: "${AI_GATEWAY2_MODEL:-example-model}"
   # 向量模型（RAG 文件语义检索）：base_url + model 配置后启用。
   # 文件写入（上传/编辑保存/AI 写文件）自动建索引，AI 对话时自动检索相关片段
   # 注入上下文（零手动 @ 引用）。本地部署（vLLM/Ollama）api_key 可留空。
   # dim 为 Matryoshka 降维目标（Qwen3-Embedding 原生 4096，默认 1024）；
   # 改动 dim 会使全部向量作废，需 POST /api/ai/reindex 全量重建。
-  # 凭据走环境变量 AI_EMBEDDING_API_KEY；另有 AI_EMBEDDING_BASE_URL / AI_EMBEDDING_MODEL / AI_EMBEDDING_DIM
+  # 凭据同样用 ${VAR} 引用：base_url / model / dim 需要换值时直接改本文件或替换成 ${VAR}
   embedding:
-    base_url: https://api.example.com/v1  # 兼容网关根（自动追加 /embeddings）或完整端点两种写法
-    api_key: ""  # 留空 = 凭据走环境变量 AI_EMBEDDING_API_KEY（不落仓库）
-    model: Qwen3-Embedding-8B
+    base_url: "${AI_EMBEDDING_BASE_URL:-https://api.example.com/v1}"  # 兼容网关根（自动追加 /embeddings）或完整端点两种写法
+    api_key: "${AI_EMBEDDING_API_KEY}"  # 引用环境变量（本地 vLLM/Ollama 可留空）
+    model: "${AI_EMBEDDING_MODEL:-Qwen3-Embedding-8B}"
     dim: 1024
     # max_distance: 0.9            # 相关度阈值（默认 0.9），按 rag 日志的 distance 分布微调
-    judge_model: deepseek-flash  # LLM 相关性预判（可选）：距离阈值后批量过滤无关命中，留空关闭
-    digest_model: deepseek-flash # 文件级摘要卡（可选）：索引时 LLM 生成语义摘要与原文块一起向量化，
+    judge_model: "${AI_EMBEDDING_JUDGE_MODEL:-deepseek-flash}"  # LLM 相关性预判（可选）：距离阈值后批量过滤无关命中，留空关闭
+    digest_model: "${AI_EMBEDDING_DIGEST_MODEL:-deepseek-flash}" # 文件级摘要卡（可选）：索引时 LLM 生成语义摘要与原文块一起向量化，
     #                               # 宏观问题命中摘要（省 token），细节走原文；文件变更时才重新生成
   # MCP 外部工具（HTTP 型无状态服务）：启动时 tools/list 拉取，工具以 mcp_<name>_<tool> 暴露；
-  # 外部系统操作一律逐次弹审批、不参与「本会话内允许」放行；headers 值支持 ${ENV_VAR} 展开，凭据不落仓库。
+  # 外部系统操作一律逐次弹审批、不参与「本会话内允许」放行；url 与 headers 都支持 ${ENV_VAR} 展开。
   mcp:
     servers:
       - name: exa-websearch
-        url: http://mcp.example.com:8080/mcp
+        url: "${MCP_EXA_URL:-https://mcp.exa.ai/mcp}"
         headers:
-          x-exa-api-key: "${EXA_API_KEY}"  # 启动前 export EXA_API_KEY=...（不落仓库）
+          x-api-key: "${EXA_API_KEY}"  # Exa 托管服务认 x-api-key（也支持 Authorization: Bearer / ?exaApiKey=）
       - name: tavily
-        url: https://mcp.tavily.com/mcp/
+        url: "${MCP_TAVILY_URL:-https://mcp.tavily.com/mcp/}"
         headers:
-          Authorization: "Bearer ${TVLY_API_KEY}"  # url 不做环境变量展开，凭据只能走 headers
+          Authorization: "Bearer ${TVLY_API_KEY}"  # 整个 url / header 都走 ${VAR}，凭据不落仓库
 
 # 定时调度（cron 引擎 + 进程内事件总线，internal/schedule）
 schedule:
-  enabled: true            # 开启后启动调度器
+  enabled: ${SCHEDULE_ENABLED:-true}  # 开启后启动调度器
   timezone: Asia/Shanghai   # cron 表达式求值时区（IANA 名）
   todo_due_cron: "*/5 * * * *"  # Todo 到期扫描频率（5 段标准表达式）
 
 # 通知渠道（订阅事件总线；任务到期提醒发给任务归属用户的邮箱）
 notify:
   email:
-    enabled: true          # 开启邮件通知
-    host: smtp.qq.com       # SMTP 服务器（587 STARTTLS；465 出站常被云厂商干预不可用）
+    enabled: ${EMAIL_ENABLED:-true}  # 开启邮件通知
+    host: "${SMTP_HOST:-smtp.qq.com}"  # SMTP 服务器（587 STARTTLS；465 出站常被云厂商干预不可用）
     port: 587
-    user: "workbench@example.com" # SMTP 认证用户名（QQ 邮箱为完整地址；个人邮箱同时兼作发件地址）
+    user: "${EMAIL_USER:-workbench@example.com}"  # SMTP 认证用户名（QQ 邮箱为完整地址；默认占位值，真实账号由部署注入）
+    password: "${EMAIL_PASS}" # SMTP 授权码（不落仓库）
     # from: ""              # 系统发件邮箱，可选：缺省用 user（仅企业邮局/代发服务需要不同值时配置）
-    from_name: "Workbench Robot" # 发件人显示名，缺省 "Workbench"
+    from_name: "${EMAIL_FROM_NAME:-Workbench Robot}" # 发件人显示名，缺省 "Workbench"
     # 收件人（to）= 任务归属用户的 email（用户管理/移动端「我的」页配置），无需在此配置
-    # 账号与授权码不落配置：启动前 export EMAIL_USER=... EMAIL_PASS=...（QQ 邮箱为完整地址 + SMTP 授权码）
+    # 账号与授权码不落配置：user 引用 ${EMAIL_USER}，授权码走 ${EMAIL_PASS}（QQ 邮箱为完整地址 + SMTP 授权码）

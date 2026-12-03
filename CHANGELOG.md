@@ -3,6 +3,141 @@
 本项目的所有显著变更记录在此文件中。
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/)。
 
+## [Unreleased]
+
+### Added
+
+- **AI 工具层补三个基础能力：单资源查询 / 编排结果回传 / 超限降级**（对应 `docs/platform-improvement-suggestions.md` A1–A3）
+  - `GET /api/jobs/{id}`：单条任务详情（含完整 Definition），归属规则同 `/jobs/{id}/runs`——全局任务同 org 可读、私有任务仅归属人，其余 `404`；列表接口语义不变
+  - `list_jobs` 拆成两种形态：不传参只回摘要（`id/name/cron/enabled/isGlobal/targetType/retry/lastRunAt/lastStatus`），传 `jobId` 回单条完整定义（`target` + `prompt` + `allowWrite`）。此前每条都带 `target` 全文，几条大任务就把结果顶到 4KB 上限、排在后面的任务被整条丢掉——这是「想改某个任务的 prompt 却看不到它」的根因
+  - `run_pipeline` 结果新增 `output` / `outputStep` / `outputBytes` / `outputTruncated`：默认回传最后一个成功步骤的产出，`returnStep` 指定中间步骤（执行前校验，写错 id 不会白跑一遍）。此前只回 `status/error/durationMs`，`note` 指向的 `GET /api/pipeline/runs/{id}` 自己也要经 pipeline 跑、跑完同样拿不到输出，形成死循环
+  - 步骤产出按 `aiToolMaxResult - 1KB` 预算并在 rune 边界截断，避免整条工具结果被降级替换成错误说明
+  - 工具结果超限改为降级：map 里有数组字段时二分出能装下的条数，只回前 N 条 + `truncated: true` + `total` + `returned` + `bytes`；其它形状保留「错误 + 前 4KB 原文」并补 `remain`（未返回字节数）。上限仍是 4KB，不抬高
+  - 文档：`docs/03-design.md` 接口表补单条查询，`docs/platform-improvement-suggestions.md` 按核对结果重写；`docs/02` §8.3/§9.2 增 `returnStep` 与产出回传、§9.4 增结果长度上限、§8.2 增对话侧`maxRounds`/`reasoning`；`docs/04` §6 补新增单测覆盖；根 `README.md` 工具清单 16 → 18（补 `send_email`/`run_job`）并说明轮次可配与深度思考
+
+### Changed
+
+- **工具轮次与自省能力下沉到 LLM 底座，pipeline 与 chat 同源可配**
+  - `aiMaxToolRounds` 保留为默认值，新增 `aiMaxToolRoundsLimit = 20` 与 `normalizeMaxRounds`
+  - 编排 llm 步支持 `with.maxRounds`（透传 `aiChatAgent`）；对话请求体新增 `maxRounds`（`0` = 默认 5）。两条链路共用同一个归一化，不再各自魔改
+  - 无工具的 llm 步支持 `with.reasoning: true`：新增 `aiChatRefine`，第 1 轮出初稿，之后每轮「审阅并输出改进后的完整版本」，默认 3 轮、上限 8 轮，修订失败沿用上一稿（宁可交付初稿也不整步失败）
+  - 对话侧同时接上：新增 `streamAIChatRefine`（`POST /api/ai/chat` 的 `reasoning=true`，无工具时生效）。草稿与修订经 `refine` / `refine_delta` 事件下发、由前端放进可折叠过程块并按「【初稿】/【修订 1/2】」分段，最终稿才走正文增量——`run.content` 始终只有最终稿，断连按游标恢复不会出现多稿拼接；草稿轮用 `discardStreamWriter` 吞掉上游原始分片，避免被当成正文
+  - 前端：设置弹层新增「深度思考」开关（`ModelSettings.deepThink`）与「工具轮次上限」（默认 5 / 10 / 20，深度思考时不下发、交给后端默认 3），均随 `ai.chat.model-settings` 存 localStorage；`chatStream` 透传 `reasoning` / `maxRounds` 并消费 `refine` / `refine_delta`；草稿走思考通道，沿用 `keepReasoningTail` 的 4k 上限，不额外撑大会话快照；移动端 `/m/ai` 顶栏补设置入口，底部弹层复用同一面板（此前移动端没有任何模型设置入口）
+  - 校验：`go build ./...`；`CGO_ENABLED=1 go test -tags sqlite_fts5 ./internal/server/ ./internal/pipeline/ ./internal/db/` 通过（新增 `TestHandleAIJobGetOwnership`、`TestExecListAIJobsSummaryAndSingle`、`TestDegradeToolResultTruncatesLargestSlice`、`TestDegradeToolResultFallsBackToPrefix`、`TestLargestSliceField`、`TestClipPipelineOutput`、`TestPickPipelineStep`、`TestDefinitionHasStep`、`TestExecRunPipelineRejectsUnknownReturnStep`、`TestExecRunPipelineReturnsStepOutput`、`TestArgInt`、`TestNormalizeMaxRounds`、`TestNormalizeRefineRounds`、`TestHandleAIChat_Refine`）；`npx vue-tsc --noEmit` 通过
+
+- **`notify_user` 与 `send_email` 共用一条发信路径，邮件模板统一为信件式**：
+  - 现象：`notify_user` 与 `send_email` 发出去的都是卡片式邮件（类型行 + 标题 + 灰底卡片 + 按钮），只有定时任务结果邮件（带 `JobName`）才走 AI 排版 + 信件式模板；同样是「发一条通知」，外观却分两套
+  - 发信核心：`server/aitools.go` 抽出 `(*Server).sendEmail(ctx, subject, body, to, source)`——收件人预授权 → 发布 `user.notify` → 记 `notify.email` 审计；`execSendEmail` 与 `execNotifyUser` 都调它，`notify.email` 只有一个产生点，detail 新增 `source`（`send_email` / `notify_user`）供审计区分来源
+  - `notify_user`：站内信与 `notify.inbox` 仍留在本工具（`send_email` 不写站内信），随后以「`to`＝本人邮箱」调发信核心；用户未配置邮箱时只写站内信，返回 `channels: inbox`，不再发布一条注定被跳过的空转事件
+  - 模板统一（`notify/email.go`）：所有 `user.notify` 邮件都走 `email_letter.go` 的信件式模板；仅 `JobName` 非空时交给 AI 排版器，`notify_user` / `send_email` / 排版失败 / 未配置 AI 时正文用 `mdToHTML` 渲进同一模板，不额外产生 LLM 调用。模板新增 `Footer` 字段，非定时任务邮件页脚写「本邮件由 Workbench 自动发出…」
+  - 问候名：`UserNotifyEvent` 增加 `UserName`，由工具上下文（`withToolContext` 已按 id 反查补齐）传入，`notify_user` / `send_email` 邮件同样显示「<名字>，你好！」
+  - `task.due` / `task.reminder` 提醒邮件仍是卡片式模板，不在本次范围
+  - 文档：`docs/02`（通知链路 / 结果邮件排版 / 留痕 / 排查表）、`docs/03`（事件分发图）、`docs/08`（`notify_user` 审计与模板）同步为新结论
+  - 校验：新增 `TestNotifyUserSendsViaSendEmail`、`TestNotifyUserWithoutEmailSkipsMail`、`TestOnUserNotifyUsesEventRecipient`，改写 4 个模板断言；`go test -tags sqlite_fts5 ./internal/notify/ ./internal/server/ ./internal/schedule/` 通过
+
+- **移动端首页 + 底部导航按 v2 原型重做（克制 / 系统原生）**：`frontend/prototype/mobile-ui-v2.html` 的 13 屏原型落到真实页面
+  - `MobileLayout`：去掉极光背景层与居中悬浮 AI 球，底部导航改为平铺 5 项（首页/文件/AI/待办/我的）+ 顶部发丝线，高度含 `safe-area-inset-bottom`
+  - `MHome`：问候改为 28px 大标题 + 组织副标题 + 铃铛；AI 入口由渐变 Hero 换成素卡（状态点 + 一句说明 + 主/次按钮）；快捷入口与最近文件改为系统分组列表（白卡、0.5px 分割线、32px 图标块、右侧类型徽标）
+  - `MFiles`：标题居中、图标按钮去掉边框；面包屑下移到 13px；目录/文件改为分组卡片 + 发丝线，文件行右侧显示类型徽标
+  - `MFileView`：顶栏加只读徽标；底部新增状态条（语言 · 行数 · 体积，取自 `FileViewer` 的 `meta` 事件），正文底色改为卡片白
+  - `MTodo`：顶栏标题居中（17px）并改叫「待办」；去掉完成度渐变色环（计数已在分段控件里），分段改为 iOS 样式（灰轨道 + 白色滑块），任务行改为整块白卡 + 发丝线，去左侧色条与头像圆圈，优先级用浅色 pill，文件数改用文字
+  - `MAI`：顶栏标题与模型行居中、右上历史/新对话；历史会话由左侧抽屉改为底部弹层（把手 + 15px 行 + 发丝线）；输入卡去掉毛玻璃与阴影，发送按钮改主色；用户气泡改主色底
+  - Markdown 预览：去掉手机端「白卡 + 13px 压平标题」那套，改成与 PC 文档同构——h1 24px、h2 17px 带下边框、正文 15px/1.8、行内码/代码块 13px、表格 13.5px 且首列不折行；手机走单栏直接作用于 `.markdown-body`，平板双栏只补布局
+  - 手机端表格不吸顶、首列不吸左：桌面靠 `.md-table-scroll` 的 `max-height: 70vh` + sticky 表头 / 首列做内部滚动；手机上冻结的表头占高、首列占宽，把内容挤成窄带。改为 `max-height: none` 整页纵向滚动、横向整表一起滚（`thead th` 与首列 `position: static`），首列的几层不透明遮罩底色改为透明，直接透出所在行的斑马纹 / hover
+  - `MobileLayout` 补 `#fab-dock` 悬浮按钮区（fixed 右下角，压在底部导航 / 预览页底部状态条之上，`z-index: 10`），与桌面 `DefaultLayout` 同 id，Markdown 目录按钮在手机上可用
+  - `MProfile`：补页面标题「我的」（居中）；用户卡去掉渐变与阴影改为素卡，头像改圆形强调色底、角色徽标改为浅底色；统计行用发丝线分隔；账户/组织改为标准分组卡；退出登录改为白卡红字
+  - 令牌：移动端浅色底 `#f2f2f7`、主色 `#5856d6`；深色底 `#000`、卡片 `#1c1c1e`、主色 `#7d7aff`、发丝线 `rgba(84,84,88,.55)`，跟随系统
+  - 预览页沉浸式：进入 `/m/file` 不显示底部导航（同时修掉「隐藏 5 项导航后误显示登录条」的 v-if/v-else 漏洞）；无扩展名文件类型徽标由 `FILE` 改 `TXT`
+  - 截图比对：按 390×844 逐页验证首页 / 文件 / 预览 / AI / 待办 / 我的 / Markdown 文档；修掉文件页底栏错位、我的缺标题、待办标题左对齐、Markdown 排版口径与 PC 不一致
+  - 校验：`vue-tsc`、`vite build` 通过
+
+- **普通文本文件预览默认带行号（对齐 VS Code，不再裸 `<pre>` 展示原文）**：
+  - 现象：`Makefile` / `LICENSE` / `.env` 这类无扩展名文件走的是 `<pre class="text-preview">`，只有原文、没有行号，长行直接横向溢出
+  - 修复：`FileViewer.vue` 的文本兜底统一改为 `CodePreview`——无扩展名与未知扩展名文件也享受行号槽、折叠、复制、Wrap 开关；超大文件仍由组件内部降级（>512KB 或 >5000 行）
+  - 顺带清理：`highlighter.ts` 里只为这条分支服务的 `isCodeExt` / `CODE_EXTS` 删除（已无消费者），`FileViewer` 的 `.text-preview` 样式删除
+  - 行号槽对齐 VS Code：去掉行号与代码之间的竖分隔线（`border-right`），行号右留白 14px、代码左留白 14px，正文不再贴着分隔线
+  - 校验：`vue-tsc`、`vite build` 通过
+
+- **预览面板基础 UI 收口：一套 `pv-*` 操作按钮 + 文件信息进状态栏**：
+  - 现象：JSON 是树视图 + `📋 Copy raw` / `{ } Raw view` 两个大药丸，XML 是另一套反色按钮，Markdown 有独立药丸行，音视频又有自己的顶栏；代码预览再单独占一行显示语言/行数/体积，和底部状态栏完全重复
+  - 公共层：`style.css` 只保留 `.pv-btn` / `.pv-actions`（`.pv-toolbar` / `.pv-title` / `.pv-meta` / `.pv-spacer` 已删），桌面主题在 `desktop.css` 覆盖同一组类
+  - 布局：预览区顶部的独立工具栏整行去掉；操作按钮（Copy / Collapse all / Expand all / Wrap / Tree view / Code view）用 `Teleport` 挂到面包屑行右侧 `#editor-actions`，移动端没有该容器时自动就地渲染成一条窄条
+  - 状态栏：`语言 · N lines · UTF-8 … 体积`，行数与字节由 `FileViewer` 上报（文本分支按解码后内容算，媒体/二进制回落到 tab 记录的体积）
+  - JSON / XML：默认代码视图（行号 + 高亮 + 折叠 + Wrap），树视图与代码视图互切；JSON 解析失败在操作区标注 `Invalid JSON` 并禁用树视图；XML 解析改为随 `text` 重新解析（原来只在 setup 跑一次）
+  - Markdown：已分享等徽标并入面包屑操作区，删掉无数据来源的「AI 摘要已生成」；音视频去掉独立顶栏（名称/类型/体积在面包屑与状态栏）
+  - 原型同步：`desktop-ui.html` / `desktop-ui-light.html` 面包屑加 `.crumb-actions`（Copy / Collapse all / Expand all / Wrap）、状态栏加 `211 lines`、Markdown 页移除文档内药丸行
+  - 校验：`vue-tsc`、`vite build` 通过；本地实例实测 Go / JSON / Markdown 三种预览与移动端就地渲染，浅色深色都看过
+
+- **关联任务从编辑器顶部横栏收进状态栏悬框**：
+  - 现象：`关联任务 N | ＋ 挂到任务` 常驻占掉一条 40px 横栏，多数文件关联数为 0 时纯属浪费，且把预览内容整体下压
+  - 改动：横栏删除，改为状态栏右侧的 `● 关联任务 N`（有任务时圆点高亮）；鼠标悬停即在上方弹出浮层（任务状态 / 标题 / 截止），移出后自动消失（不做点击钉住）；浮层右上角是「＋ 挂到任务」，点任务行仍跳 Todo 看板
+  - 悬停细节：关闭留 140ms 缓冲、浮层底部用伪元素补上 8px 视觉空隙，鼠标从状态栏移进浮层不会中途消失（否则点不到里面的按钮）；浮层本体不裁剪，滚动交给内部列表，避免桥接条撑出一条多余的竖向滚动条
+  - 切换文件自动收起悬框；分享访问页不显示该入口
+  - 原型同步：`desktop-ui.html` / `desktop-ui-light.html` 状态栏加入 `关联任务 2` 与纯 CSS `:hover` 浮层
+  - 校验：本地实例造两条关联任务实测悬停/点击/挂到任务入口，浮层定位与深色主题正常
+
+- **配置统一用 `${VAR}` 引用环境变量（不再由代码硬编码环境变量名）**：
+  - 加载：`config.Load` 解析 YAML 前先把文本里的 `${VAR}` / `${VAR:-默认值}` 展开一次（docker-compose 同款写法），只认 `${...}`，裸 `$` 与 `$VAR` 原样保留；未设置时用默认值，无默认值则空串
+  - 收敛：`ApplyEnv` 整体删除（含 `main` 里的调用），程序不再直接读任何环境变量——`PORT` / `STATIC_DIR` / `DB_PATH` / `LOG_DIR` / `ALLOW_SYMLINK` / `ADMIN_SETUP_TOKEN` 也改为在 `config.yaml` 里写 `${VAR:-默认值}`
+  - 基本能力：所有配置项（字符串、路径、端口、布尔、数组元素、`routes` 键值、MCP `url`/`headers`）都支持 `${...}`；支持 `${VAR:-${OTHER:-默认}}` 嵌套默认值（最多 8 层）；非字符串字段的占位符不加引号
+  - 顺带修复：`mergeConfig` 漏合并 `server.allow_symlink` 与 `notify.email.password`——之前 YAML 里写 `allow_symlink: true` 会被静默忽略（只有环境变量生效）
+  - SMTP：`notify.email` 新增 `password` 字段，配置写 `password: "${EMAIL_PASS}"`；未配置时仍回落到环境变量 `EMAIL_PASS`（兼容旧部署）
+  - 取消 MCP 客户端的逐请求 `os.ExpandEnv`（已由配置层统一展开，避免二次展开把密钥里的 `$` 吃掉）
+  - `config.yaml`：密钥、账号之外，把**部署地址与模型名**也改成引用——`site_url`、网关 `base_url`/`name`/`model`、`ai.embedding.base_url`/`model`/`judge_model`/`digest_model`、MCP `url`、SMTP `host`/`from_name`，都写成 `${VAR:-默认值}`，仓库配置保持开箱可跑而真实地址由部署侧注入
+  - 本地 `.env`：仓库生成 `.env` 覆盖 `config.yaml` 引用的全部 31 个变量并加入 `.gitignore`；启动前手动 `set -a; source .env; set +a`，程序不自动读取（避免二进制悄悄改环境）
+  - 校验：新增 `TestLoadExpandsEnvRefs`（展开、缺失为空、裸 `$` 保留）、`TestLoadEnvRefDefault`（默认值 + 环境变量优先）、`TestLoadEnvRefAnyField`（数字/布尔 + 嵌套默认值）；`go test ./internal/config/ ./internal/notify/ ./internal/mcpclient/` 通过
+
+- **定时任务详情页与运行视图共用同一个编排流程图卡片**：两处原本各写一套——详情页是「JSON 文本框 + 下方可收起的 `def-graph` 预览」，运行视图是 `pipe-board` 卡片 + 右上角 JSON 切换，外观、高度、交互都不一致。
+  - 抽出 `frontend/src/components/pipeline/PipelineBoard.vue`：头部固定「流程图」标题 + 右侧切换按钮（`查看 / 编辑 JSON` ⇄ `返回流程图`），主体在 `PipelineGraph` 与占满卡片的 JSON 文本域之间切换，JSON 模式下 uses 语法说明贴底
+  - 接口：`v-model` 绑 Definition、`v-model:json` 绑当前是否 JSON 态、`steps` 可选（运行视图传运行结果叠加状态）、`@select` 透传节点点击；头部状态徽标（运行中 / N/M 步完成）经 `tools` 插槽注入，详情页不传即为空
+  - 详情页：Definition 行换成 `<PipelineBoard v-model="form.definition" />`，删除 `showDefGraph` 开关与 `def-textarea` / `def-graph` 系列样式；卡片高度由 280px 统一为 360px（沿用 `desktop.css` 的 `.pipe-board` 规格）
+  - 运行视图：改为 `<PipelineBoard v-model:json="showJson" :steps="runSteps" @select="onInspect">`，删掉视图内重复的 `pipe-board` / `pipe-board-head` / `pipe-tool` / `pipe-json` 样式
+  - 校验：`vue-tsc --noEmit` 通过
+
+- **定时任务详情页增加 DAG 预览**：`Definition` 编辑框下方直接渲染 `PipelineGraph`（默认展开、可收起），跟随 JSON 实时重绘；JSON 非法或没有步骤时组件内提示，不必先跑一次才能在运行视图看到流程图
+
+- **所有需审批的 AI 工具都支持「本会话内允许」**：此前删除类工具（`delete_job`）与外部 MCP 工具标记 `AlwaysConfirm`，只能逐次确认
+  - 后端：删除 `aiTool.AlwaysConfirm` 字段；`aiApprovalHub.create` 去掉 `rememberable` 参数，是否可记住只看对话有无会话 ID（`sessionKey != ""`）；`approval_request` 事件的 `rememberable` 改为 `scope != ""`；无会话 ID 的对话勾选放行仍降级为本次批准
+  - 前端：`ToolCallList.vue` 按钮提示去掉「删除类工具不适用」，`api/ai.ts` 相关注释同步
+  - 校验：删除 `TestAIToolAlwaysConfirm`；`TestAIApprovalHubSessionAllow` 改为断言 `delete_job` 可被放行；`CGO_ENABLED=1 go test -tags sqlite_fts5 ./internal/server/` 通过
+
+### Fixed
+
+- **移动端打开带标题的 Markdown 文档，每次滚动都抛 `nextSibling` / `__vnode` 为 null**：
+  - 现象：`/m/file` 预览多标题文档时控制台先报 `Failed to locate Teleport target with selector "#fab-dock"`，随后大纲更新与每次 scroll 各抛一次 `TypeError`，刷屏
+  - 根因：`FileViewer` 写死 `toc`，窄屏走单栏分支渲染 `MarkdownToc` 的默认 `fab` 形态，经 `<Teleport to="#fab-dock">` 挂到全局悬浮区；而 `#fab-dock` 只在桌面 `DefaultLayout` 里，`MobileLayout` 没有。目标缺失时 Vue 只告警不挂载子节点，之后每次 patch 这批未挂载节点都抛错
+  - 修复：`MobileLayout` 补 `#fab-dock` 容器（定位见 Changed），手机上 Markdown 目录按钮恢复可用：点开为 280px 面板，点标题定位后自动收起
+  - 校验：390×844 下打开 5 标题 + 宽表格文档，连续滚动 8 次控制台 0 条 warn/error；`vue-tsc`、`vite build` 通过
+
+- **`send_email` 覆盖收件人实际不生效（邮件仍投给本人邮箱）**：
+  - 现象：`allowWrite` 里有 `email:<地址>` 时调用 `send_email` 指定 `to`，工具返回与审计都记的是该地址，但订阅者仍按事件 `userID` 查本人邮箱投递——本人无邮箱时直接跳过，指定收件人收不到
+  - 根因：`execSendEmail` 只把 `to` 写进返回值与审计，`schedule.UserNotifyEvent` 没有收件人字段，`EmailNotifier.onUserNotify` 一律 `GetUserEmail(ev.UserID)`
+  - 修复：`UserNotifyEvent` 新增 `To`，发信核心填入实际收件人，`onUserNotify` 优先用 `ev.To`，为空才查库；`TestOnUserNotifyUsesEventRecipient` 用 nil `db` 断言收件人来自事件（查库会 panic）
+
+- **编排运行视图「查看 / 编辑 JSON」文本域被压成一行高**：
+  - **现象**：运行视图切到 JSON 后，Definition 文本域只有约 30px 高，只露出首行 `{`
+  - **原因**：`desktop.css` 的 `.d-shell .form-input { height: 30px }` 同时命中 `textarea.form-input`，`rows` 失效
+  - **修复**：补 `.d-shell textarea.form-input { height: auto; }`，文本域高度交还 `rows`（详情编辑页 Definition 同样受益）；运行视图 `.pipe-json` 改为纵向 flex 撑满流程图卡片，JSON 文本域 `flex: 1` 占满剩余高度（`resize: none`，内容超长内部滚动），提示文字贴底，不再留大片空白
+
+- **侧栏/标签页里 Go 文件等图标不显示（SVG 被当成 `application/octet-stream` 下发）**：
+  - **现象**：文件树里 `.go` 行图标位置整片空白，文件夹、Makefile（通用文本）却有图标
+  - **根因**：`internal/server/static.go` 的 `mimeTypeByExt` 只映射 html/css/js/字体，`.svg` 落到 `application/octet-stream`。浏览器只在 MIME 为 `image/svg+xml` 时把 SVG 当图片渲染，`background-image` 静默失败
+  - **为何只有部分图标中招**：Vite 默认把 <4KB 的资源内联成 data URI（文件夹、Markdown、HTML、YAML、通用文本都走的这条），只有 `go.svg`（8.5KB）被单独发出成 `/assets/go-<hash>.svg`，要求网络加载
+  - **修复**：`mimeTypeByExt` 补 `.svg` → `image/svg+xml`，顺带补 `.png`/`.jpg`/`.jpeg`/`.gif`/`.webp`/`.ico`；新增 `TestMimeTypeByExtUIImages`
+  - 校验：本地起服务 `curl -I /assets/go-*.svg` 返回 `200 image/svg+xml`；测试通过
+
+### Removed
+
+- **删除两个被取代的原型文件**：
+  - `docs/notify-email-prototype.svg`：静态矢量版停留在「卡片式 vs 信件式对照 / 不建议封装」的旧立论，与现行「一条发信路径、一个模板」相反，留着只会误导
+  - `docs/email-template-preview.html`：信件式模板的旧样张，外观已由 `docs/notify-email-prototype.html`（含结构标注与真实效果切换）覆盖；`docs/03` 此前已按「预览已移除」记述，本次让文件与记述一致
+  - `docs/notify-email-prototype.html` 同步改为「已实现」表述：去掉待确认清单与旧版脚注，③ 段改为四条实现记录；页脚依据改指向代码与章节号（不再用易漂移的行号）
+
+### Security
+
+- **提交历史脱敏（作者/提交者邮箱）**：全部 118 个提交的 author/committer 都是公司邮箱，公开仓库可直接看到。用 `git filter-repo --email-callback` 统一改成 `yiiewang@qq.com`，所有提交与 `v1.1.x`–`v1.4.x` 标签哈希再次变化并强推；仓库本地 `user.email` 同步改为该地址（全局配置仍指向公司邮箱，是否改由你决定）
+- 复核：从远端重新镜像克隆后，`git log --all --format='%ae|%ce'` 只剩 `yiiewang@qq.com`，历史 diff 中 `tencent.com` 命中数为 0
+
 ## [1.4.2] - 2026-12-02
 
 ### Changed

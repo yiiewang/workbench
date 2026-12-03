@@ -965,6 +965,13 @@
     border: 1px solid var(--dw-line);
     background: rgba(var(--dw-w), .04);
   }
+  /* 预览操作（Copy / Wrap / 树视图…）：挂在面包屑右侧，不再单独占一行 */
+  .d-shell .breadcrumb .crumb-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
 
   .d-shell .statusbar {
     height: 26px;
@@ -1014,17 +1021,8 @@
   .d-shell .rt-extract-btn:hover { border-color: rgba(124, 92, 255, .45); }
 
   /* ---- 代码预览：行号槽 + 语法色 ---- */
-  .d-shell .editor-area .code-toolbar {
-    height: 30px;
-    padding: 0 16px;
-    gap: 8px;
-    border-bottom: 1px solid var(--dw-line-soft);
-    background: transparent;
-    font-size: 10px;
-    color: var(--dw-mute);
-  }
-  .d-shell .editor-area .code-lang { color: var(--dw-dim); font-weight: 500; font-size: 10px; }
-  .d-shell .editor-area .code-btn {
+  /* 预览面板公共操作按钮（代码 / JSON / XML / Markdown 共用） */
+  .d-shell .editor-area .pv-btn {
     height: 20px;
     padding: 0 7px;
     font-size: 9.5px;
@@ -1033,8 +1031,8 @@
     background: rgba(var(--dw-w), .03);
     color: var(--dw-dim);
   }
-  .d-shell .editor-area .code-btn:hover { background: rgba(var(--dw-w), .07); color: var(--dw-text); }
-  .d-shell .editor-area .code-btn.active {
+  .d-shell .editor-area .pv-btn:hover { background: rgba(var(--dw-w), .07); color: var(--dw-text); }
+  .d-shell .editor-area .pv-btn.active {
     background: rgba(124, 92, 255, .16);
     border-color: rgba(124, 92, 255, .4);
     color: var(--dw-text);
@@ -1047,16 +1045,15 @@
     line-height: 22px;
   }
   .d-shell .editor-area .code-gutter {
-    width: 52px;
-    padding: 0 10px 0 0;
+    width: 58px;
+    padding: 0 14px 0 0;
     background: transparent;
-    border-right: 1px solid var(--dw-line-soft);
-    color: rgba(var(--dw-w), .2);
+    color: rgba(var(--dw-w), .22);
     font-size: 11px;
     line-height: 22px;
   }
   .d-shell .editor-area .code-line {
-    padding-right: 18px;
+    padding: 0 18px 0 14px;
     color: var(--dw-code-base);
   }
   .d-shell .editor-area .code-fold-hint {
@@ -1278,12 +1275,6 @@
   padding: 0 0 40px;
 }
 
-.d-shell .doc-meta {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 14px;
-}
 .d-shell .pill,
 .modal-mask:not(.aurora-theme) .pill {
   display: inline-flex;
@@ -2840,6 +2831,7 @@
   height: 30px; border-radius: 8px; font-size: 12px;
   border-color: var(--dw-line); background: rgba(var(--dw-w), .03);
 }
+.d-shell textarea.form-input { height: auto; }
 .d-shell .form-input:focus { border-color: var(--dw-v); }
 .d-shell .form-input.mono { font-family: var(--dw-mono); font-size: 11px; }
 .d-shell .preset-btn { font-size: 10px; border-radius: 8px; border-color: var(--dw-line); }

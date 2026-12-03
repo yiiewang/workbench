@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -69,7 +68,7 @@ type Client struct {
 	session string
 }
 
-// New 构造客户端（headers 的值在每次请求时用 os.ExpandEnv 展开）。
+// New 构造客户端（headers 里的 ${VAR} 已在 config.Load 阶段展开，这里直接用字面值）。
 func New(name, url string, headers map[string]string) *Client {
 	return &Client{
 		name:    name,
@@ -191,7 +190,7 @@ func (c *Client) send(ctx context.Context, body []byte) (*http.Response, error) 
 		req.Header.Set("Mcp-Session-Id", session)
 	}
 	for k, v := range c.headers {
-		req.Header.Set(k, os.ExpandEnv(v))
+		req.Header.Set(k, v)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {

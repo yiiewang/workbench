@@ -102,7 +102,7 @@ function approvalBadge(c: ToolCallView): string {
         <button
           v-if="c.rememberable"
           class="ai-tool-btn is-allow"
-          title="本会话内不再询问该工具（删除类工具不适用）"
+          title="本会话内不再询问该工具"
           @click="emit('approve', c.id, true, true)"
         >本会话内允许</button>
         <button class="ai-tool-btn is-ok" @click="emit('approve', c.id, true)">批准</button>

@@ -24,6 +24,12 @@ const MAX_TOKENS_OPTIONS = [
   { label: '4096', value: 4096 },
   { label: '8192', value: 8192 },
 ]
+// 工具轮次：0 = 后端默认 5；复杂研究任务可放开，后端上限 20
+const ROUNDS_OPTIONS = [
+  { label: '默认 5', value: 0 },
+  { label: '10', value: 10 },
+  { label: '20', value: 20 },
+]
 </script>
 
 <template>
@@ -50,6 +56,23 @@ const MAX_TOKENS_OPTIONS = [
         <button v-for="o in REASONING_OPTIONS" :key="o.value" class="ai-settings-option"
           :class="{ active: settings.reasoningEffort === o.value }"
           @click="emit('change', { reasoningEffort: o.value })">{{ o.label }}</button>
+      </div>
+    </div>
+    <div class="ai-settings-group">
+      <div class="ai-settings-label">深度思考（先草稿再修订，工具开启时不生效）</div>
+      <div class="ai-settings-options">
+        <button class="ai-settings-option" :class="{ active: !settings.deepThink }"
+          @click="emit('change', { deepThink: false })">关</button>
+        <button class="ai-settings-option" :class="{ active: settings.deepThink }"
+          @click="emit('change', { deepThink: true })">开</button>
+      </div>
+    </div>
+    <div class="ai-settings-group">
+      <div class="ai-settings-label">工具轮次上限</div>
+      <div class="ai-settings-options">
+        <button v-for="o in ROUNDS_OPTIONS" :key="o.value" class="ai-settings-option"
+          :class="{ active: settings.maxRounds === o.value }"
+          @click="emit('change', { maxRounds: o.value })">{{ o.label }}</button>
       </div>
     </div>
     <div class="ai-settings-group">

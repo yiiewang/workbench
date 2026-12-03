@@ -114,12 +114,12 @@ func stripToolMarkers(text string) string {
 	return strings.TrimSpace(text)
 }
 
-// aiChatAgent 按白名单驱动工具循环，最多 aiMaxToolRounds 轮；
+// aiChatAgent 按白名单驱动工具循环，最多 maxRounds 轮（默认 aiMaxToolRounds）；
 // 最后一轮不带 tools，强制模型用已有结果给出文本回答。
 // 返回值带完整 reasoning：定时任务没有流式通道，思考过程只能随响应一次落库。
 // 每轮的首字/耗时/工具调用都写进步骤日志（stepID），慢任务能看出卡在哪一轮。
 // 空正文视为失败——否则 runPipeline 记 ok，邮件只剩步骤列表（实测 job 9）。
-func (s *Server) aiChatAgent(stepID string, ctx context.Context, prompt string, names []string, def pipeline.Definition, rctx *pipeline.RunContext) (string, string, error) {
+func (s *Server) aiChatAgent(stepID string, ctx context.Context, prompt string, names []string, def pipeline.Definition, rctx *pipeline.RunContext, maxRounds int) (string, string, error) {
 	tools := s.scheduledAgentTools(names)
 	if len(tools) == 0 {
 		return "", "", fmt.Errorf("no usable tools in whitelist")
@@ -128,6 +128,7 @@ func (s *Server) aiChatAgent(stepID string, ctx context.Context, prompt string, 
 	if !ok {
 		return "", "", fmt.Errorf("AI not configured (ai.chat.gateways)")
 	}
+	maxRounds = normalizeMaxRounds(maxRounds)
 	stepDef := def
 	stepDef.AllowWrite = mergeAllowWrite(def.AllowWrite, names)
 	msgs := []aiMessage{
@@ -139,19 +140,19 @@ func (s *Server) aiChatAgent(stepID string, ctx context.Context, prompt string, 
 			"4. 正文即交付物：不要输出工具调用标记、检索过程或「我将要…」之类的说明。"},
 		{Role: "user", Content: prompt},
 	}
-	rctx.Logf(stepID, "工具轮次上限 %d，模型 %s", aiMaxToolRounds, gw.Model)
+	rctx.Logf(stepID, "工具轮次上限 %d，模型 %s", maxRounds, gw.Model)
 	toolCallsUsed := 0
 	var reasoning strings.Builder
 	var usage aiUsage
 	for round := 0; ; round++ {
-		forceAnswer := round >= aiMaxToolRounds
+		forceAnswer := round >= maxRounds
 		// 工具轮之间显式告知剩余轮次：该路径没有对话侧的 UI 提示，
-		// 模型容易在 5 轮里反复换 query 拼数据。
+		// 模型容易在有限轮次里反复换 query 拼数据。
 		payloadMsgs := msgs
 		if !forceAnswer && round > 0 {
 			payloadMsgs = append(append([]aiMessage{}, msgs...), aiMessage{Role: "system", Content: fmt.Sprintf(
 				"工具轮次预算：剩余 %d 轮（已调用 %d 次工具）。信息足够时直接给出最终回答。",
-				aiMaxToolRounds-round, toolCallsUsed)})
+				maxRounds-round, toolCallsUsed)})
 		}
 		payload := map[string]any{
 			"messages": payloadMsgs,

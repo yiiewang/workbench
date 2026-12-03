@@ -4,11 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/kataras/iris/v12"
+	"github.com/kataras/iris/v12/httptest"
 	"github.com/yiiewang/workbench/internal/config"
 	"github.com/yiiewang/workbench/internal/db"
 )
@@ -179,5 +184,105 @@ func TestSaveAIJobPreflightRejects(t *testing.T) {
 	}
 	if len(jobs) != 0 {
 		t.Fatalf("preflight failure should not persist job, got %d", len(jobs))
+	}
+}
+
+// GET /api/jobs/{id}：列表只给摘要，完整 Definition 单独查这一条；
+// 归属规则同 /jobs/{id}/runs（全局任务同 org 可读，私有任务仅归属人）。
+func TestHandleAIJobGetOwnership(t *testing.T) {
+	srv, d := newAIJobSaveTestServer(t)
+	e := httptest.New(t, srv.App())
+	secret := []byte("test-secret-key")
+	ctx := context.Background()
+
+	orgID, err := d.EnsureOrg(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceID, err := d.UpsertUser(ctx, orgID, "alice", "hash", db.RoleIDUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobID, err := d.UpsertUser(ctx, orgID, "bob", "hash", db.RoleIDUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := srv.saveAIJob(ctx, orgID, aliceID, &aiJobBody{
+		Name:     "日报",
+		CronExpr: "0 9 * * *",
+		Target:   json.RawMessage(`{"type":"pipeline","definition":{"steps":[{"id":"s1","uses":"llm","with":{"prompt":"写日报"}}]}}`),
+	}, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	alice := authHeader(GenerateToken(aliceID, secret, 30))
+	raw := readTestBody(t, e.GET(fmt.Sprintf("/api/jobs/%d", id)).
+		WithHeader("Authorization", alice).Expect().Status(http.StatusOK).Raw())
+	if !strings.Contains(raw, "写日报") || !strings.Contains(raw, "s1") {
+		t.Fatalf("detail should carry full definition, got %s", raw)
+	}
+
+	bob := authHeader(GenerateToken(bobID, secret, 30))
+	e.GET(fmt.Sprintf("/api/jobs/%d", id)).
+		WithHeader("Authorization", bob).Expect().Status(http.StatusNotFound)
+	e.GET("/api/jobs/999999").
+		WithHeader("Authorization", alice).Expect().Status(http.StatusNotFound)
+}
+
+// list_jobs：默认摘要（不含 target 全文），jobId 才返回完整定义。
+func TestExecListAIJobsSummaryAndSingle(t *testing.T) {
+	srv, d := newAIJobSaveTestServer(t)
+	ctx := context.Background()
+	orgID, err := d.EnsureOrg(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceID, err := d.UpsertUser(ctx, orgID, "alice", "hash", db.RoleIDUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobID, err := d.UpsertUser(ctx, orgID, "bob", "hash", db.RoleIDUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := srv.saveAIJob(ctx, orgID, aliceID, &aiJobBody{
+		Name:     "开盘快报",
+		CronExpr: "0 9 * * *",
+		Target:   json.RawMessage(`{"type":"pipeline","definition":{"steps":[{"id":"s1","uses":"llm","with":{"prompt":"写快报"}}]}}`),
+	}, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	list := func(userID int64, args map[string]any) map[string]any {
+		out := srv.withToolContext(ctx, orgID, userID, func(ictx iris.Context) any {
+			return execListAIJobs(srv, ictx, args)
+		})
+		m, ok := out.(map[string]any)
+		if !ok {
+			t.Fatalf("unexpected tool result: %+v", out)
+		}
+		return m
+	}
+
+	m := list(aliceID, map[string]any{})
+	jobs, _ := m["jobs"].([]map[string]any)
+	if len(jobs) != 1 || jobs[0]["name"] != "开盘快报" {
+		t.Fatalf("summary list = %+v", m)
+	}
+	if _, has := jobs[0]["target"]; has {
+		t.Fatal("summary must not include the full target definition")
+	}
+
+	detail := list(aliceID, map[string]any{"jobId": float64(id)})
+	job, ok := detail["job"].(map[string]any)
+	if !ok || job["target"] == nil || !strings.Contains(string(mustJSON(job["target"])), "写快报") {
+		t.Fatalf("single job detail = %+v", detail)
+	}
+
+	// 别人的私有任务只能看到错误，不区分「不存在」与「无权限」
+	if got := list(bobID, map[string]any{"jobId": float64(id)}); got["error"] == nil {
+		t.Fatalf("cross-user read should fail, got %+v", got)
 	}
 }

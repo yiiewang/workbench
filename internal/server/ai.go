@@ -212,6 +212,12 @@ type aiChatRequest struct {
 	MaxTokens int `json:"maxTokens,omitempty"`
 	// ReasoningEffort 推理强度（low/medium/high/max）；上游不支持时忽略
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
+	// MaxRounds 本次提问的工具轮次上限（0 = 默认 5，上限 aiMaxToolRoundsLimit）；
+	// 复杂研究任务可在前端放开（"深度研究"），与编排 llm 步的 with.maxRounds 同源
+	MaxRounds int `json:"maxRounds,omitempty"`
+	// Reasoning 自省模式（"深度思考"）：无工具时先出初稿、再逐轮审阅修订，
+	// 轮数同样取 MaxRounds（默认 3）。工具开启时忽略，多轮交给 Agent 循环
+	Reasoning bool `json:"reasoning,omitempty"`
 	// Gateway 模型网关 id；空 = 默认网关
 	Gateway string `json:"gateway,omitempty"`
 }
@@ -575,8 +581,23 @@ func (s *Server) handleAIRunGet(ctx iris.Context) {
 //      循环结束后统一补发。
 // ============================================================
 
-// aiMaxToolRounds 单次对话允许的最大工具轮数（防模型无限循环调用）
+// aiMaxToolRounds 单次对话允许的最大工具轮数（默认值，防模型无限循环调用）。
 const aiMaxToolRounds = 5
+
+// aiMaxToolRoundsLimit 可配置轮数的上限：轮数越多，单次调用的耗时与 token 越高。
+const aiMaxToolRoundsLimit = 20
+
+// normalizeMaxRounds 轮次参数归一化：未配置取默认值，超上限按上限。
+// 对话侧（请求体 maxRounds）与编排侧（llm 步 with.maxRounds）共用。
+func normalizeMaxRounds(v int) int {
+	if v <= 0 {
+		return aiMaxToolRounds
+	}
+	if v > aiMaxToolRoundsLimit {
+		return aiMaxToolRoundsLimit
+	}
+	return v
+}
 
 // aiSystemPrompt Agent 模式的系统提示：角色 + 当前时间 + 思考/执行协议。
 // 只放模型无法从工具描述获得的约束：任务时间参数在 create_task/update_task，
@@ -696,6 +717,59 @@ func (s *Server) aiChatOnce(ctx context.Context, prompt string, onDelta func(kin
 		return "", err
 	}
 	return msg.Content, nil
+}
+
+// aiReasoningRounds 自省模式默认轮次（初稿 + 两轮修订）与上限。
+const (
+	aiReasoningRounds      = 3
+	aiReasoningRoundsLimit = 8
+)
+
+// normalizeRefineRounds 自省轮次归一化：少于 2 轮退化为默认值（1 轮等于不走自省），
+// 超上限按上限——每轮都是完整上下文的模型调用，轮数直接决定耗时与成本。
+func normalizeRefineRounds(v int) int {
+	if v < 2 {
+		return aiReasoningRounds
+	}
+	if v > aiReasoningRoundsLimit {
+		return aiReasoningRoundsLimit
+	}
+	return v
+}
+
+// aiChatRefine 无工具场景的自省式生成：第 1 轮出初稿，之后每轮以上一稿为输入
+// 做「审阅并直接输出改进后的完整版本」，共 rounds 轮后返回末稿。
+// 修订失败不丢弃已有稿（宁可交付初稿也不要整步失败）；logf 可为 nil。
+func (s *Server) aiChatRefine(ctx context.Context, prompt string, rounds int, logf func(format string, args ...any)) (string, error) {
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	current, err := s.aiChatOnce(ctx, prompt, nil)
+	if err != nil {
+		return "", err
+	}
+	logf("初稿 %d 字", len([]rune(current)))
+	total := normalizeRefineRounds(rounds)
+	for round := 2; round <= total; round++ {
+		start := time.Now()
+		revised, rerr := s.aiChatOnce(ctx, refinePrompt(prompt, current), nil)
+		if rerr != nil {
+			logf("第 %d 轮修订失败（%s），沿用上一稿：%v", round, formatLogDuration(time.Since(start)), rerr)
+			return current, nil
+		}
+		logf("第 %d 轮修订（%s）：%d 字 → %d 字", round, formatLogDuration(time.Since(start)),
+			len([]rune(current)), len([]rune(revised)))
+		current = revised
+	}
+	return current, nil
+}
+
+// refinePrompt 自省模式的修订指令：保留原任务，要求输出完整替换稿。
+// 只给差异（"改了哪几处"）会让调用方拿到半篇，下游仍要自己拼。
+func refinePrompt(prompt, draft string) string {
+	return "以下是一份针对同一任务的草稿。请审阅它的遗漏、错误与表述问题，然后直接输出改进后的完整版本：" +
+		"不要复述修改说明，不要只写差异段落，输出即最终交付物。\n\n" +
+		"【原任务】\n" + prompt + "\n\n【草稿】\n" + draft
 }
 
 // truncateStr 字符串截断（错误信息拼装用）
@@ -840,6 +914,26 @@ func (s *Server) handleAIJobsList(ctx iris.Context) {
 	writeOK(ctx, map[string]any{"jobs": jobs})
 }
 
+// handleAIJobGet 单条任务详情（GET /api/jobs/{id}）：列表只给摘要，
+// 需要完整 Definition（steps 与 prompt 原文）时查这一条。
+// 归属：全局任务（user_id IS NULL）同 org 内可读，私有任务仅归属人。
+func (s *Server) handleAIJobGet(ctx iris.Context) {
+	id, ok := pathID(ctx)
+	if !ok {
+		return
+	}
+	job, err := s.db.GetAIJobAny(ctx.Request().Context(), id)
+	if err != nil {
+		serverError(ctx, "get ai job failed", err)
+		return
+	}
+	if job == nil || job.OrgID != currentOrgID(ctx) || (!job.IsGlobal && int64(job.UserID) != currentUserID(ctx)) {
+		writeFail(ctx, iris.StatusNotFound, CodeNotFound)
+		return
+	}
+	writeOK(ctx, job.AIJob)
+}
+
 func (s *Server) handleAIJobCreate(ctx iris.Context) {
 	var req aiJobBody
 	if err := readJSON(ctx, &req); err != nil {
@@ -977,13 +1071,12 @@ func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call ai
 	}
 
 	// 审批 ID 直接复用 tool_call ID（一次对话内上游保证唯一）
-	rememberable := !tool.AlwaysConfirm
-	ch := s.aiApprovals.create(call.ID, userID, scope, call.Function.Name, rememberable)
+	ch := s.aiApprovals.create(call.ID, userID, scope, call.Function.Name)
 	sseWriteEvent(w, "approval_request", map[string]any{
 		"id":           call.ID,
 		"name":         call.Function.Name,
 		"arguments":    call.Function.Arguments,
-		"rememberable": rememberable && scope != "",
+		"rememberable": scope != "",
 	})
 
 	var decision aiApprovalDecision
@@ -1006,7 +1099,7 @@ func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call ai
 	}
 
 	resolved := map[string]any{"id": call.ID, "outcome": outcome}
-	if decision == aiApprovalAllowSession && rememberable && scope != "" {
+	if decision == aiApprovalAllowSession && scope != "" {
 		resolved["remembered"] = true
 	}
 	sseWriteEvent(w, "approval_resolved", resolved)
@@ -1024,7 +1117,7 @@ func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call ai
 
 // handleAIApproval POST /api/ai/approval — 用户对写工具调用的审批决定。
 // 请求体 {id, approved, allowSession}；id 为 approval_request 事件携带的 tool_call ID，
-// allowSession=true 表示批准并在本会话内不再询问该工具（删除类工具会降级为本次批准）。
+// allowSession=true 表示批准并在本会话内不再询问该工具（无会话 ID 的对话会降级为本次批准）。
 func (s *Server) handleAIApproval(ctx iris.Context) {
 	var req struct {
 		ID           string `json:"id"`

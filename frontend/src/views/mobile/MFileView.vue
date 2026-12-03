@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // 移动端文件预览：复用 PC 端 FileViewer（markdown/代码/媒体/图片全类型预览），
 // 加返回栏；markdown 内链拦截后仍走移动预览路由。
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { baseName, extFromPath } from '../../lib/common'
+import { baseName, extFromPath, formatSize, copyToClipboard, showToast } from '../../lib/common'
 import FileViewer from '../../components/editor/FileViewer.vue'
 
 const route = useRoute()
@@ -15,6 +15,24 @@ const filePath = computed(() => {
 })
 const fileName = computed(() => baseName(filePath.value))
 const fileExt = computed(() => extFromPath(fileName.value))
+
+// 底部状态条：语言 / 行数 / 体积（FileViewer 上报），与桌面状态栏同一口径
+const metaLines = ref(0)
+const metaBytes = ref(0)
+const metaText = ref('')
+
+function copyContent() {
+  if (!metaText.value) return
+  copyToClipboard(metaText.value)
+  showToast('内容已复制')
+}
+const LANG_LABEL: Record<string, string> = {
+  go: 'Go', md: 'Markdown', markdown: 'Markdown', ts: 'TypeScript', tsx: 'TypeScript',
+  js: 'JavaScript', jsx: 'JavaScript', json: 'JSON', yml: 'YAML', yaml: 'YAML',
+  py: 'Python', sh: 'Shell', bash: 'Shell', css: 'CSS', html: 'HTML', htm: 'HTML',
+  xml: 'XML', sql: 'SQL', toml: 'TOML', txt: 'Text',
+}
+const langLabel = computed(() => LANG_LABEL[fileExt.value] || (fileExt.value ? fileExt.value.toUpperCase() : 'Text'))
 
 // RAG 引用跳转的行定位（query.line，AI 引用卡片 push 而来）
 const locate = computed(() => {
@@ -56,10 +74,21 @@ function onContentClick(e: MouseEvent) {
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
     </button>
     <div class="m-page-title sm" :title="filePath">{{ fileName }}</div>
+    <span class="mv-ro">只读</span>
   </header>
 
   <div class="mv-body" @click="onContentClick">
-    <FileViewer :path="filePath" :name="fileName" :ext="fileExt" :size="0" :locate="locate" />
+    <FileViewer :path="filePath" :name="fileName" :ext="fileExt" :size="0" :locate="locate"
+      @meta="metaLines = $event.lines; metaBytes = $event.bytes; metaText = $event.text" />
+  </div>
+
+  <div v-if="metaLines" class="mv-bar">
+    <span>{{ langLabel }}</span>
+    <span class="mv-sep">·</span>
+    <span>{{ metaLines }} 行</span>
+    <span class="mv-sep">·</span>
+    <span>{{ formatSize(metaBytes) }}</span>
+    <button class="mv-copy" @click="copyContent">Copy</button>
   </div>
 </div>
 </template>
@@ -68,11 +97,33 @@ function onContentClick(e: MouseEvent) {
 /* 宽内容页（预览类）超出公共 640px 限宽 */
 .m-page.wide { max-width: 768px; }
 
+/* 顶栏：更窄的一条（36px），返回 + 居中文件名 + 只读徽标 */
+.m-page-header {
+  padding: 0 10px; height: 36px;
+  display: grid; grid-template-columns: 32px 1fr 56px; align-items: center;
+}
+.m-back-btn { width: 28px; height: 28px; border: 0; background: none; border-radius: 50%; color: var(--accent); }
+.m-back-btn svg { width: 20px; height: 20px; }
+.m-page-title { text-align: center; font-size: 14.5px; font-weight: 600; }
+.mv-ro { justify-self: end; font-size: 10.5px; padding: 1px 6px; border-radius: 5px; background: var(--hover); color: var(--text-dim); }
+
 .mv-body {
   flex: 1;
   min-height: 0;
   overflow: hidden; /* FileViewer 内部自行滚动 */
-  /* 长文/代码预览需要稳定底色，否则极光背景透上来会影响阅读 */
-  background: rgba(243, 244, 247, .92);
+  background: var(--glass);
 }
+
+/* 底部状态条：与桌面状态栏同口径 */
+.mv-bar {
+  flex: none; display: flex; align-items: center; gap: 6px;
+  padding: 6px 16px calc(6px + env(safe-area-inset-bottom, 0px));
+  font-size: 11px; color: var(--text-muted);
+  background: var(--bg); border-top: .5px solid var(--border);
+}
+.mv-sep { color: var(--text-muted); opacity: .5; }
+.mv-copy { margin-left: auto; border: 0; background: none; padding: 0; font-size: 12px; color: var(--accent); font-weight: 500; }
+
+/* 预览页不显示桌面端那排 pv-actions（Copy/Wrap 已在底栏） */
+.mv-body :deep(.pv-actions) { display: none; }
 </style>

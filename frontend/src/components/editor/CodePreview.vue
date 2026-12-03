@@ -7,7 +7,8 @@
 // 超大文件（>512KB 或 >5000 行）降级为整段 <pre>，避免生成上万行 DOM 卡死页面。
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { highlightLines, langForExt, type CodeToken } from '../../lib/highlighter'
-import { copyToClipboard, showToast, formatSize } from '../../lib/common'
+import { copyToClipboard, showToast } from '../../lib/common'
+import { useEditorActionsHost } from '../../composables/useEditorActionsHost'
 
 // locate：外部定位请求（RAG 引用跳转等）。seq 递增保证"同文件同一行重复点击"
 // 也能触发 watch（对象引用变化）；line 为 1-based 行号
@@ -23,6 +24,7 @@ const MAX_LINES = 5000
 const TAB_WIDTH = 4
 
 const lang = computed(() => langForExt(props.ext))
+const actionsHost = useEditorActionsHost()
 const rawText = computed(() => String(props.text || '').replace(/\r\n?/g, '\n'))
 const rawLines = computed(() => rawText.value.split('\n'))
 const tooLarge = computed(() => rawText.value.length > MAX_BYTES || rawLines.value.length > MAX_LINES)
@@ -166,15 +168,16 @@ watch(() => props.text, () => { if (pendingLocate) locateTo(pendingLocate) })
 
 <template>
   <div class="code-container">
-    <div class="code-toolbar">
-      <span class="code-lang">{{ lang || 'Plain Text' }}</span>
-      <span class="code-meta">{{ rawLines.length }} lines · {{ formatSize(rawText.length) }}</span>
-      <span class="code-spacer"></span>
-      <button class="code-btn" @click="onCopy">Copy</button>
-      <button class="code-btn" @click="collapseAll">Collapse all</button>
-      <button class="code-btn" @click="expandAll">Expand all</button>
-      <button class="code-btn" :class="{ active: wrap }" @click="wrap = !wrap">Wrap</button>
-    </div>
+    <!-- 操作按钮：桌面挂到面包屑行右侧（#editor-actions），移动端就地渲染 -->
+    <Teleport :to="actionsHost ?? '#editor-actions'" :disabled="!actionsHost">
+      <div class="pv-actions">
+        <slot name="actions" />
+        <button class="pv-btn" @click="onCopy">Copy</button>
+        <button class="pv-btn" @click="collapseAll">Collapse all</button>
+        <button class="pv-btn" @click="expandAll">Expand all</button>
+        <button class="pv-btn" :class="{ active: wrap }" @click="wrap = !wrap">Wrap</button>
+      </div>
+    </Teleport>
 
     <pre v-if="tooLarge" class="code-plain">{{ rawText }}</pre>
 
@@ -199,21 +202,11 @@ watch(() => props.text, () => { if (pendingLocate) locateTo(pendingLocate) })
 
 <style scoped>
 .code-container { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
-
-.code-toolbar {
-  display: flex; align-items: center; gap: 8px; flex-shrink: 0;
-  padding: 4px 12px; border-bottom: 1px solid var(--border, #e5e5e5);
-  background: var(--header-bg, #f3f3f3); font-size: 12px; color: var(--text-dim, #888);
+/* 仅移动端（没有面包屑容器、Teleport 未生效）出现在容器内的情形 */
+.code-container > .pv-actions {
+  padding: 4px 12px 6px; border-bottom: 1px solid var(--border, #e5e5e5);
+  background: var(--header-bg, #f3f3f3);
 }
-.code-spacer { flex: 1; }
-.code-lang { color: var(--text, #333); font-weight: 600; }
-.code-btn {
-  padding: 2px 8px; cursor: pointer; font-size: 12px;
-  border: 1px solid var(--tab-border, #ddd); border-radius: 8px;
-  background: var(--bg, #fff); color: var(--text, #333);
-}
-.code-btn:hover { background: var(--hover, #e8e8e8); }
-.code-btn.active { background: var(--active, #e4e6f1); border-color: var(--accent, #007acc); }
 
 .code-body {
   flex: 1; overflow: auto; padding: 4px 0;
@@ -236,7 +229,7 @@ watch(() => props.text, () => { if (pendingLocate) locateTo(pendingLocate) })
 .fold-toggle.is-hidden { visibility: hidden; }
 .code-ln { min-width: 24px; }
 
-.code-line { flex: 1; min-height: 1.5em; padding-right: 12px; color: var(--text, #333); }
+.code-line { flex: 1; min-height: 1.5em; padding: 0 12px 0 12px; color: var(--text, #333); }
 .code-fold-hint {
   cursor: pointer; color: var(--text-dim, #888); font-size: 12px;
   background: var(--code-bg, #f5f5f5); border: 1px solid var(--border, #e5e5e5);

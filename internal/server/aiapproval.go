@@ -20,8 +20,7 @@ package server
 //   - 一次性：resolve 后立即删除，重复提交同一 id 返回失败；
 //   - 等待方超时/断开时由 remove 作废，channel 接收方始终只有 create 的调用方；
 //   - 会话级放行（「本会话内允许该工具」）只记在内存里，按用户 + 前端会话 ID
-//     分桶，有效期 aiApprovalAllowTTL；删除类工具永不放行（见
-//     aiTool.AlwaysConfirm）。
+//     分桶，有效期 aiApprovalAllowTTL；所有需审批的工具均可放行。
 
 import (
 	"strconv"
@@ -57,8 +56,6 @@ type aiApproval struct {
 	// sessionKey 放行表键（用户 + 前端会话 ID），空串表示该对话不支持记住
 	sessionKey string
 	toolName   string
-	// rememberable 该工具是否允许被「本会话内允许」记住
-	rememberable bool
 }
 
 // aiAllowEntry 一个会话已放行的工具集合
@@ -86,7 +83,7 @@ func aiApprovalScope(userID int64, sessionID string) string {
 
 // create 注册一个待审批项，返回用于等待决定的 channel。
 // id 直接复用上游模型的 tool_call ID（一次对话内天然唯一）。
-func (h *aiApprovalHub) create(id string, userID int64, sessionKey, toolName string, rememberable bool) <-chan aiApprovalDecision {
+func (h *aiApprovalHub) create(id string, userID int64, sessionKey, toolName string) <-chan aiApprovalDecision {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.pend == nil {
@@ -94,11 +91,10 @@ func (h *aiApprovalHub) create(id string, userID int64, sessionKey, toolName str
 	}
 	ch := make(chan aiApprovalDecision, 1)
 	h.pend[id] = &aiApproval{
-		ch:           ch,
-		userID:       userID,
-		sessionKey:   sessionKey,
-		toolName:     toolName,
-		rememberable: rememberable && sessionKey != "",
+		ch:         ch,
+		userID:     userID,
+		sessionKey: sessionKey,
+		toolName:   toolName,
 	}
 	return ch
 }
@@ -106,7 +102,7 @@ func (h *aiApprovalHub) create(id string, userID int64, sessionKey, toolName str
 // resolve 提交审批决定：校验存在性与用户归属，成功返回 true。
 // 一次性：归属校验通过才删除条目（归属不符时不能作废他人审批），
 // 重复提交同 id 返回 false。决定为「本会话内允许」时顺带写入放行表，
-// 返回 remembered 表示是否真的记住（不可记住的工具降级为本次批准）。
+// 返回 remembered 表示是否真的记住（无会话 ID 的对话降级为本次批准）。
 func (h *aiApprovalHub) resolve(id string, userID int64, decision aiApprovalDecision) (remembered, ok bool) {
 	h.mu.Lock()
 	ap, found := h.pend[id]
@@ -116,7 +112,7 @@ func (h *aiApprovalHub) resolve(id string, userID int64, decision aiApprovalDeci
 	}
 	if found {
 		delete(h.pend, id)
-		if decision == aiApprovalAllowSession && ap.rememberable {
+		if decision == aiApprovalAllowSession && ap.sessionKey != "" {
 			h.rememberLocked(ap.sessionKey, ap.toolName)
 			remembered = true
 		}

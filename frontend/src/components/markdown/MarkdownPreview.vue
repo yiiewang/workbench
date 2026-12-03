@@ -148,7 +148,6 @@ defineExpose({ el: root, outline })
   <div v-if="splitMode" class="md-split">
     <div class="doc-scroll">
       <div class="doc">
-        <div v-if="$slots.meta" class="doc-meta"><slot name="meta" /></div>
         <div ref="root" class="markdown-body" v-html="html" @click="onAnchorClick" />
       </div>
     </div>

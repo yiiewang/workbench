@@ -297,12 +297,12 @@ func assertHelloWritten(t *testing.T, staticDir string) {
 }
 
 // 协调器层面的会话放行规则：归属校验、按工具/会话隔离、过期失效、
-// 不可记住的工具降级为本次批准。
+// 删除类工具同样可放行、无会话 ID 降级为本次批准。
 func TestAIApprovalHubSessionAllow(t *testing.T) {
 	var h aiApprovalHub
 	scope := aiApprovalScope(7, "s1")
 
-	ch := h.create("c1", 7, scope, "write_file", true)
+	ch := h.create("c1", 7, scope, "write_file")
 	if remembered, ok := h.resolve("c1", 7, aiApprovalAllowSession); !ok || !remembered {
 		t.Fatalf("resolve = remembered %v, ok %v; want true/true", remembered, ok)
 	}
@@ -320,21 +320,21 @@ func TestAIApprovalHubSessionAllow(t *testing.T) {
 	}
 
 	// 归属不符：不消费条目，本人仍可提交
-	h.create("c2", 7, scope, "delete_job", false)
+	h.create("c2", 7, scope, "delete_job")
 	if _, ok := h.resolve("c2", 8, aiApprovalApprove); ok {
 		t.Fatal("other user must not resolve the approval")
 	}
 
-	// 不可记住的工具（AlwaysConfirm）：勾选放行也降级为本次批准
-	if remembered, ok := h.resolve("c2", 7, aiApprovalAllowSession); !ok || remembered {
-		t.Fatalf("non-rememberable resolve = remembered %v, ok %v; want false/true", remembered, ok)
+	// 删除类工具同样可以本会话内放行
+	if remembered, ok := h.resolve("c2", 7, aiApprovalAllowSession); !ok || !remembered {
+		t.Fatalf("delete_job resolve = remembered %v, ok %v; want true/true", remembered, ok)
 	}
-	if h.allowed(scope, "delete_job") {
-		t.Fatal("non-rememberable tool must not be remembered")
+	if !h.allowed(scope, "delete_job") {
+		t.Fatal("delete_job should be allowed in the session")
 	}
 
 	// 无会话 ID：无法绑定会话，不放行
-	h.create("c3", 7, "", "write_file", true)
+	h.create("c3", 7, "", "write_file")
 	if remembered, _ := h.resolve("c3", 7, aiApprovalAllowSession); remembered {
 		t.Fatal("approval without session id must not be remembered")
 	}

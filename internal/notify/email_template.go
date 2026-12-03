@@ -1,6 +1,8 @@
 package notify
 
-// HTML 邮件模板（简约版，设计稿见 docs/email-template-preview.html）。
+// HTML 卡片式邮件模板（任务到期 / 精确时刻提醒用；原型见 docs/notify-email-prototype.html）。
+// user.notify 邮件（notify_user / send_email / 定时任务结果）走 email_letter.go 的信件式模板，
+// 与这里的卡片式骨架不是同一套样式。
 //
 // 邮件客户端兼容约束：table 布局 + 内联样式（无 flex/外部 CSS）；
 // 用户内容（任务标题/备注/AI 输出）一律经 html/template 转义防注入。

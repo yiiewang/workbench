@@ -8,7 +8,7 @@ import {
   listAISessions, getAISession, createAISession, appendAISessionMessages, deleteAISession, compactAISession, toTraceSteps,
   type ChatMessage, type AISessionSummary, type AiPayloadMessage,
   type MsgStep, type ToolCallView, type AIRun, type AIGateway,
-  type RagHit, type TokenUsage, type TraceStep,
+  type RagHit, type TokenUsage, type TraceStep, type RefineStage,
 } from '../api/ai'
 import { getFile, createDir, uploadFiles } from '../api/files'
 import { showToast, errMsg, isBinaryExt, extFromPath, copyToClipboard } from '../lib/common'
@@ -67,12 +67,16 @@ export interface ModelSettings {
   maxTokens: number
   /** 推理强度，空 = 不传 */
   reasoningEffort: '' | 'low' | 'medium' | 'high' | 'max'
+  /** 深度思考：无工具时先出草稿再逐轮修订（草稿进过程块，正文为最终稿） */
+  deepThink: boolean
+  /** 工具轮次上限，0 = 后端默认 5；深度思考开启时不生效（自省轮次固定 3） */
+  maxRounds: number
   /** 模型网关 id，空 = 默认网关 */
   gateway: string
 }
 
 const MODEL_SETTINGS_KEY = 'ai.chat.model-settings'
-const DEFAULT_MODEL_SETTINGS: ModelSettings = { contextTokens: 128_000, maxTokens: 0, reasoningEffort: '', gateway: '' }
+const DEFAULT_MODEL_SETTINGS: ModelSettings = { contextTokens: 128_000, maxTokens: 0, reasoningEffort: '', deepThink: false, maxRounds: 0, gateway: '' }
 
 function loadModelSettings(): ModelSettings {
   try {
@@ -83,6 +87,8 @@ function loadModelSettings(): ModelSettings {
       contextTokens: Number(v.contextTokens) > 0 ? Number(v.contextTokens) : DEFAULT_MODEL_SETTINGS.contextTokens,
       maxTokens: Number(v.maxTokens) > 0 ? Number(v.maxTokens) : 0,
       reasoningEffort: ['low', 'medium', 'high', 'max'].includes(v.reasoningEffort) ? v.reasoningEffort : '',
+      deepThink: v.deepThink === true,
+      maxRounds: [5, 10, 20].includes(Number(v.maxRounds)) ? Number(v.maxRounds) : 0,
       gateway: typeof v.gateway === 'string' ? v.gateway : '',
     }
   } catch {
@@ -783,14 +789,23 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
   // 流事件 → 展示态：正文/思考增量、工具卡片与审批状态、usage/RAG 命中。
   // 每个分片即时滚动并节流落库（断连期间库里也能看到增量）。
   function buildStreamHandlers(live: ChatMessage, s: ChatSession, sc: () => void) {
+    // 思考通道：模型自身 reasoning 与自省模式（深度思考）的草稿/修订都走这里。
+    // reasoning 有保留上限，草稿不会把会话快照撑大；正文只留最终稿。
+    const onReasoning = (delta: string) => {
+      live.reasoning = keepReasoningTail((live.reasoning || '') + delta)
+      const step = appendStep(live.steps!, 'reasoning', delta)
+      step.text = keepReasoningTail(step.text || '')
+      sc()
+      throttledPersist(s)
+    }
     return {
-      onReasoning: (delta: string) => {
-        live.reasoning = keepReasoningTail((live.reasoning || '') + delta)
-        const step = appendStep(live.steps!, 'reasoning', delta)
-        step.text = keepReasoningTail(step.text || '')
-        sc()
-        throttledPersist(s)
+      onReasoning,
+      // 每轮开头打一行阶段标记：过程块里就是「【初稿】…【修订 1/2】…」，正文独立
+      onRefine: (st: RefineStage) => {
+        const label = st.phase === 'draft' ? '初稿' : `修订 ${st.round - 1}/${st.total - 1}`
+        onReasoning(`\n【${label}】\n`)
       },
+      onRefineDelta: (text: string) => onReasoning(text),
       onRagHits: (hits: RagHit[]) => {
         live.ragHits = hits
       },
@@ -914,6 +929,9 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
         sessionId: s.sessionId,
         maxTokens: modelSettings.value.maxTokens || undefined,
         reasoningEffort: modelSettings.value.reasoningEffort || undefined,
+        reasoning: modelSettings.value.deepThink || undefined,
+        // 深度思考时后端把 maxRounds 当自省轮次，交给默认值（3），别被工具轮次串味
+        maxRounds: modelSettings.value.deepThink ? undefined : modelSettings.value.maxRounds || undefined,
         gateway: modelSettings.value.gateway || undefined,
         onRunId: (id) => { runId = id; setRunId(s, id) },
         onDone: () => { completed = true },

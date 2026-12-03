@@ -50,26 +50,10 @@ const EXT_LANG: Record<string, string> = {
   sql: 'sql',
 }
 
-/** 走代码预览（行号 + 高亮 + 折叠）的扩展名；json/xml/md/css 等有独立 viewer 的不在内 */
-const CODE_EXTS = new Set([
-  'go', 'py', 'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx',
-  'c', 'h', 'cc', 'cpp', 'cxx', 'hpp', 'hh', 'cs',
-  'java', 'kt', 'kts', 'scala', 'rs', 'rb', 'php', 'swift', 'lua', 'pl', 'pm', 'r', 'm', 'mm',
-  'sh', 'bash', 'zsh', 'fish', 'ps1', 'bat', 'cmd',
-  'yml', 'yaml', 'toml', 'ini', 'cfg', 'conf', 'properties', 'gradle', 'groovy',
-  'sql', 'css', 'scss', 'less', 'scpt',
-  'proto', 'graphql', 'gql', 'tf', 'hcl',
-])
-
 /** 扩展名对应的 hljs 语言名，未注册返回 null（按纯文本渲染） */
 export function langForExt(ext: string): string | null {
   const lang = EXT_LANG[String(ext || '').toLowerCase()]
   return lang && hljs.getLanguage(lang) ? lang : null
-}
-
-/** 该扩展名是否走代码预览组件 */
-export function isCodeExt(ext: string): boolean {
-  return CODE_EXTS.has(String(ext || '').toLowerCase())
 }
 
 export interface CodeToken {

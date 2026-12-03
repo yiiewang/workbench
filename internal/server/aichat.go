@@ -86,9 +86,26 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 	wroteHeader := false
 	usageSum := aiUsage{} // Agent 多轮 token 消耗累加
 	toolCallsUsed := 0    // 已执行的工具调用数（用于每轮预算提示）
+	// 轮次上限：请求体可指定（复杂研究任务），与编排 llm 步共用同一个归一化
+	maxRounds := normalizeMaxRounds(req.MaxRounds)
+
+	// 自省模式（"深度思考"，仅无工具时）：初稿与修订稿走过程块，最终稿才作为正文
+	if req.Reasoning && !prep.toolsOn {
+		opened, aerr := s.streamAIChatRefine(ctx, w, run, &prep, &req, gw, upCtx, &trace)
+		if aerr != nil {
+			if opened {
+				sseWriteEvent(w, "error", map[string]string{"msg": aerr.Error()})
+				return
+			}
+			serverError(ctx, "ai upstream request failed", aerr, "model", gw.Model)
+			return
+		}
+		runStatus = "done"
+		return
+	}
 
 	for round := 0; ; round++ {
-		payload, forceAnswer, ctxParts := s.buildAIChatPayload(prep, &req, gw, round, toolCallsUsed)
+		payload, forceAnswer, ctxParts := s.buildAIChatPayload(prep, &req, gw, round, toolCallsUsed, maxRounds)
 		body, err := json.Marshal(payload)
 		if err != nil {
 			serverError(ctx, "marshal ai payload failed", err)
@@ -168,7 +185,7 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 		// 工具轮：模型请求调工具 → SSE 通知前端 → 后端执行 → 结果回传 → 下一轮
 		if prep.toolsOn && !forceAnswer && res.FinishReason == "tool_calls" && len(res.ToolCalls) > 0 {
 			var failures int
-			prep.msgs, failures = s.runAIChatToolRound(ctx, w, run, prep.msgs, res, round)
+			prep.msgs, failures = s.runAIChatToolRound(ctx, w, run, prep.msgs, res, round, maxRounds)
 			step.ToolFailures = failures
 			trace = append(trace, step)
 			toolCallsUsed += len(res.ToolCalls)
@@ -312,8 +329,8 @@ func (s *Server) prepareAIChat(ctx iris.Context, runCtx context.Context, req *ai
 //
 // 工具轮次用尽后不再携带 tools：模型只能文本回答，否则上限轮模型仍可能请求调工具
 // 被掐断，表现为"只有工具卡片没有回答"。
-func (s *Server) buildAIChatPayload(prep aiChatPrep, req *aiChatRequest, gw config.ChatGateway, round, toolCallsUsed int) (map[string]any, bool, aiContextBreakdown) {
-	forceAnswer := round >= aiMaxToolRounds
+func (s *Server) buildAIChatPayload(prep aiChatPrep, req *aiChatRequest, gw config.ChatGateway, round, toolCallsUsed, maxRounds int) (map[string]any, bool, aiContextBreakdown) {
+	forceAnswer := round >= maxRounds
 
 	// 上下文构成：系统提示词单列；检索片段与工具定义在下面按实际注入量累加；
 	// 其余消息（历史问题、工具调用参数与结果）计入 history
@@ -341,7 +358,7 @@ func (s *Server) buildAIChatPayload(prep aiChatPrep, req *aiChatRequest, gw conf
 	if prep.toolsOn && !forceAnswer && round > 0 {
 		hint := fmt.Sprintf(
 			"工具轮次预算：剩余 %d 轮（已调用 %d 次工具）。信息足够时直接给出最终回答。",
-			aiMaxToolRounds-round, toolCallsUsed)
+			maxRounds-round, toolCallsUsed)
 		payloadMsgs = append(payloadMsgs, aiMessage{Role: "system", Content: hint})
 		bd.System += aiEstimateTokens(hint)
 	}
@@ -426,7 +443,7 @@ func openAIChatStream(ctx iris.Context, w aiStreamWriter, run *aiRunState, prep 
 // runAIChatToolRound 执行一轮工具调用：SSE 通知前端 → 执行（写类工具走审批）→
 // 结果回传下一轮 messages。每个工具轮落一次快照，断连期间也能看到完成到哪一步。
 // 返回值 failures 为返回 error 的调用数（供会话轨迹统计工具失败）。
-func (s *Server) runAIChatToolRound(ctx iris.Context, w aiStreamWriter, run *aiRunState, msgs []aiMessage, res aiRoundResult, round int) ([]aiMessage, int) {
+func (s *Server) runAIChatToolRound(ctx iris.Context, w aiStreamWriter, run *aiRunState, msgs []aiMessage, res aiRoundResult, round, maxRounds int) ([]aiMessage, int) {
 	msgs = append(msgs, aiMessage{Role: "assistant", Content: res.Content, ToolCalls: sanitizeToolCalls(res.ToolCalls)})
 	failures := 0
 	for _, call := range res.ToolCalls {
@@ -449,8 +466,121 @@ func (s *Server) runAIChatToolRound(ctx iris.Context, w aiStreamWriter, run *aiR
 	}
 	run.flush(s, "running", "")
 	// 下一轮即上限轮：提醒模型收尾，避免轮次耗尽仍无文本输出
-	if round+1 >= aiMaxToolRounds {
+	if round+1 >= maxRounds {
 		msgs = append(msgs, aiMessage{Role: "system", Content: "工具调用轮次已达上限。请停止调用工具，基于以上已获得的工具结果直接回答用户问题；信息不足的部分明确说明，不要编造。"})
 	}
 	return msgs, failures
+}
+
+// refineInstruction 自省模式每轮修订的指令：要完整替换稿，不是修改说明。
+// 只给差异会让调用方拿到半篇，下游还得自己拼。
+const refineInstruction = "请审阅上一条草稿的遗漏、错误与表述问题，然后直接输出改进后的完整版本：" +
+	"不要复述修改说明，不要只写差异段落，输出即最终交付物。"
+
+// streamAIChatRefine 会话侧自省（"深度思考"，仅无工具时启用）：第 1 轮出初稿，
+// 之后每轮以「原对话 + 上一稿 + 修订指令」请求上游，共 total 轮。
+//
+// 前几稿不经正文增量，而是经 refine_delta 下发、由前端放进过程块；最后一稿才写
+// run.content。这样正文缓冲始终只有最终稿，断连按游标恢复时不会出现多稿拼接，
+// 会话快照的体积也只按一稿增长。
+// 返回 opened 表示 SSE 头已发出（之后出错只能走 error 事件，不能再改状态码）。
+func (s *Server) streamAIChatRefine(ctx iris.Context, w aiStreamWriter, run *aiRunState, prep *aiChatPrep,
+	req *aiChatRequest, gw config.ChatGateway, upCtx context.Context, trace *[]aiTraceStep) (bool, error) {
+	total := normalizeRefineRounds(req.MaxRounds)
+	opened := false
+	usageSum := aiUsage{}
+	current := ""
+	for round := 1; round <= total; round++ {
+		final := round == total
+		payload, _, ctxParts := s.buildAIChatPayload(*prep, req, gw, round-1, 0, total)
+		msgs, _ := payload["messages"].([]aiMessage)
+		if round > 1 {
+			msgs = append(append([]aiMessage{}, msgs...),
+				aiMessage{Role: "assistant", Content: current},
+				aiMessage{Role: "user", Content: refineInstruction})
+		}
+		payload["messages"] = msgs
+
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return opened, err
+		}
+		upReq, err := newAIUpstreamRequest(upCtx, prep.upstreamURL, gw.APIKey, req, body)
+		if err != nil {
+			return opened, err
+		}
+		start := time.Now()
+		resp, err := aiClient.Do(upReq)
+		if err != nil {
+			return opened, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+			resp.Body.Close()
+			return opened, fmt.Errorf("upstream %s: %s", resp.Status, strings.TrimSpace(string(snippet)))
+		}
+		if !opened {
+			openAIChatStream(ctx, w, run, prep)
+			opened = true
+		}
+		stage := map[string]any{"round": round, "total": total, "phase": "revise"}
+		if round == 1 {
+			stage["phase"] = "draft"
+		}
+		sseWriteEvent(w, "refine", stage)
+		run.addEvent("refine", stage)
+
+		// 草稿轮把上游原始分片吞掉，只转发自定义的 refine_delta；最终轮照常镜像
+		out := w
+		if !final {
+			out = discardStreamWriter{}
+		}
+		reader := bufio.NewReaderSize(resp.Body, 16*1024)
+		res, alive := forwardAIStream(out, reader, func(delta string) {
+			if final {
+				run.content.WriteString(delta)
+				run.maybeFlush(s)
+				return
+			}
+			sseWriteEvent(w, "refine_delta", map[string]string{"text": delta})
+		})
+		resp.Body.Close()
+		if !alive {
+			return opened, nil
+		}
+
+		step := aiTraceStep{
+			Round:        round - 1,
+			Model:        gw.Model,
+			TTFTMs:       res.TTFTMs,
+			DurationMs:   time.Since(start).Milliseconds(),
+			FinishReason: res.FinishReason,
+			Context:      &ctxParts,
+		}
+		if res.Usage != nil {
+			step.PromptTokens = res.Usage.PromptTokens
+			step.CompletionTokens = res.Usage.CompletionTokens
+			step.TotalTokens = res.Usage.TotalTokens
+			usageSum.PromptTokens += res.Usage.PromptTokens
+			usageSum.CompletionTokens += res.Usage.CompletionTokens
+			usageSum.TotalTokens += res.Usage.TotalTokens
+		}
+		*trace = append(*trace, step)
+
+		if strings.TrimSpace(res.Content) == "" {
+			return opened, fmt.Errorf("empty draft in refine round %d", round)
+		}
+		current = res.Content
+	}
+
+	if usageSum.TotalTokens > 0 {
+		sseWriteEvent(w, "usage", usageSum)
+		run.addEvent("usage", usageSum)
+	}
+	sseWriteEvent(w, "trace", *trace)
+	if _, err := io.WriteString(w, "data: [DONE]\n\n"); err != nil {
+		return opened, err
+	}
+	w.Flush()
+	return opened, nil
 }

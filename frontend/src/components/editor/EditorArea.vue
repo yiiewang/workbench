@@ -26,7 +26,12 @@ const langLabel = computed(() => {
   const ext = tabInfo.value?.ext || ''
   return LANG_LABEL[ext] || (ext ? ext.toUpperCase() : 'Text')
 })
-const sizeText = computed(() => formatSize(tabInfo.value?.size || 0))
+const sizeText = computed(() => formatSize(metaBytes.value || tabInfo.value?.size || 0))
+
+// 状态栏行数/字节：由 FileViewer 上报（媒体/二进制为 0，回落到 tab 记录的体积）
+const metaLines = ref(0)
+const metaBytes = ref(0)
+watch(storeActiveTabPath, () => { metaLines.value = 0; metaBytes.value = 0 })
 
 // 行定位（RAG 引用跳转）：定位请求命中当前 tab 时下发给 FileViewer → CodePreview
 const activeLocate = computed(() => {
@@ -41,23 +46,31 @@ const activeLocate = computed(() => {
 const router = useRouter()
 const relatedTasks = ref<Task[]>([])
 const relatedLoading = ref(false)
-const relatedOpen = ref(false)
-// 记住用户在本次会话中的折叠偏好（有任务时是否展开）
-const relatedAutoOpened = ref(false)
+// 状态栏上的悬框：悬停展开、移开关闭；关闭留 140ms 缓冲，
+// 否则鼠标穿过「触发器 → 浮层」之间的空隙时浮层先消失，点不到里面的按钮
+const relatedHover = ref(false)
+let relatedCloseTimer = 0
+
+function openRelated() {
+  clearTimeout(relatedCloseTimer)
+  relatedHover.value = true
+}
+
+function closeRelated() {
+  clearTimeout(relatedCloseTimer)
+  relatedCloseTimer = window.setTimeout(() => { relatedHover.value = false }, 140)
+}
 
 watch(storeActiveTabPath, async (path) => {
   relatedTasks.value = []
+  clearTimeout(relatedCloseTimer)
+  relatedHover.value = false
   // 只读分享页没有任务上下文，也不该带鉴权请求（会 401 触发全局跳登录）
   if (!path || dsMode.value === 'share') return
   relatedLoading.value = true
   try {
     const data = await getTasksByFile(path)
     relatedTasks.value = (data?.tasks || []) as Task[]
-    // 首次发现关联任务时自动展开一次，之后跟随用户手动折叠的状态
-    if (relatedTasks.value.length && !relatedAutoOpened.value) {
-      relatedOpen.value = true
-      relatedAutoOpened.value = true
-    }
   } catch {
     relatedTasks.value = [] // 静默失败：面板只是辅助信息
   } finally {
@@ -84,7 +97,6 @@ async function refreshRelated() {
   try {
     const data = await getTasksByFile(path)
     relatedTasks.value = (data?.tasks || []) as Task[]
-    relatedOpen.value = true
   } catch { /* 静默 */ }
 }
 
@@ -154,47 +166,9 @@ function onEditorClick(e: MouseEvent) {
         <span :class="{ 'crumb-cur': i === crumbs.length - 1 }">{{ c }}</span>
       </template>
       <span class="spacer"></span>
+      <!-- 预览操作按钮挂载点：文件预览组件把 Copy / Wrap / 树视图等 Teleport 到这里 -->
+      <span id="editor-actions" class="crumb-actions"></span>
       <span class="crumb-pill">{{ langLabel }}</span>
-    </div>
-
-    <!-- 关联任务折叠条：当前文件被哪些 todo 任务引用 + 反向建立关联入口 -->
-    <div v-if="dsMode !== 'share' && (relatedLoading || relatedTasks.length || tabInfo)" class="related-tasks" :class="{ open: relatedOpen }">
-      <!-- 整行可点：外层用 div 承载点击，内层只放一个语义按钮，避免 button 嵌套 button -->
-      <div class="related-tasks-row" @click="relatedOpen = !relatedOpen">
-        <button type="button" class="related-tasks-toggle">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
-          </svg>
-          <span>关联任务</span>
-          <span class="related-tasks-count">{{ relatedLoading ? '…' : relatedTasks.length }}</span>
-        </button>
-        <span class="spacer"></span>
-        <!-- 挂到任务：把当前文件加入已有任务的关联（反向建立关联）；stop 避免连带折叠 -->
-        <button
-          type="button"
-          class="rt-extract-btn"
-          title="把当前文件挂到已有任务"
-          @click.stop="showTaskPicker = true"
-        >＋ 挂到任务</button>
-        <svg class="chevron" :class="{ expanded: relatedOpen }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
-      </div>
-      <div v-if="relatedOpen" class="related-tasks-list">
-        <div
-          v-for="t in relatedTasks"
-          :key="t.id"
-          class="related-task-item"
-          :class="t.status"
-          :title="t.title"
-          @click="gotoTask(t)"
-        >
-          <span class="rt-status">{{ statusLabel[t.status] || t.status }}</span>
-          <span class="rt-title">{{ t.title }}</span>
-          <span v-if="t.due" class="rt-due">{{ t.due }}</span>
-        </div>
-        <div v-if="!relatedLoading && !relatedTasks.length" class="rt-empty">
-          暂无关联任务，点击右上「挂到任务」建立关联
-        </div>
-      </div>
     </div>
 
     <FileViewer
@@ -205,6 +179,7 @@ function onEditorClick(e: MouseEvent) {
       :size="tabInfo.size"
       :locate="activeLocate"
       :related-count="dsMode === 'share' ? undefined : relatedTasks.length"
+      @meta="metaLines = $event.lines; metaBytes = $event.bytes"
     />
     <div v-else class="editor-empty">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></svg>
@@ -215,8 +190,43 @@ function onEditorClick(e: MouseEvent) {
     <div v-if="tabInfo" class="statusbar">
       <span>{{ dsMode === 'share' ? '只读访问' : '⎇ root' }}</span>
       <span>{{ langLabel }}</span>
+      <span v-if="metaLines">{{ metaLines }} lines</span>
       <span>UTF-8</span>
       <span class="spacer"></span>
+      <!-- 关联任务：从原来的整条横栏收进状态栏，悬停/点击展开浮层 -->
+      <div
+        v-if="dsMode !== 'share'"
+        class="sb-related"
+        :class="{ on: relatedTasks.length }"
+        @mouseenter="openRelated"
+        @mouseleave="closeRelated"
+      >
+        <span class="sb-dot"></span>
+        关联任务 {{ relatedLoading ? '…' : relatedTasks.length }}
+        <div v-if="relatedHover" class="sb-pop" @click.stop @mouseenter="openRelated" @mouseleave="closeRelated">
+          <div class="sb-pop-head">
+            <span class="sb-pop-title">关联任务 {{ relatedTasks.length }}</span>
+            <button type="button" class="rt-extract-btn" @click.stop="showTaskPicker = true">＋ 挂到任务</button>
+          </div>
+          <div class="sb-pop-list">
+            <div
+              v-for="t in relatedTasks"
+              :key="t.id"
+              class="related-task-item"
+              :class="t.status"
+              :title="t.title"
+              @click="gotoTask(t)"
+            >
+              <span class="rt-status">{{ statusLabel[t.status] || t.status }}</span>
+              <span class="rt-title">{{ t.title }}</span>
+              <span v-if="t.due" class="rt-due">{{ t.due }}</span>
+            </div>
+            <div v-if="!relatedLoading && !relatedTasks.length" class="rt-empty">
+              暂无关联任务，点「挂到任务」建立关联
+            </div>
+          </div>
+        </div>
+      </div>
       <span class="sb-live"><i></i>只读预览</span>
       <span>{{ sizeText }}</span>
     </div>
@@ -233,53 +243,48 @@ function onEditorClick(e: MouseEvent) {
 </template>
 
 <style scoped>
-/* 关联任务折叠条（todo ↔ file 联动） */
-.related-tasks {
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--border);
-  background: var(--sidebar-bg);
-  font-size: 12px;
-}
-.related-tasks-row {
-  display: flex;
+/* 关联任务：状态栏项 + 悬框（todo ↔ file 联动） */
+.sb-related {
+  position: relative;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px;
-  cursor: pointer;
+  padding: 0 6px;
+  margin: 0 -2px;
+  border-radius: 6px;
+  cursor: default;
+  white-space: nowrap;
 }
-.related-tasks-toggle {
+.sb-related:hover { background: var(--hover, rgba(127, 127, 127, .12)); }
+.sb-dot {
+  width: 5px; height: 5px; border-radius: 50%;
+  background: var(--text-muted, #bbb); flex: none;
+}
+.sb-related.on .sb-dot { background: var(--accent, #7c5cff); }
+.sb-pop {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 40;
+  width: 320px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border, #e5e5e5);
+  background: var(--sidebar-bg, #fff);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .18);
+  cursor: default;
+  white-space: normal;
+}
+/* 覆盖浮层与状态栏之间的 8px 空隙，避免鼠标经过时触发 mouseleave */
+.sb-pop::before { content: ''; position: absolute; left: 0; right: 0; bottom: -8px; height: 8px; }
+.sb-pop-head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  border: none;
-  background: none;
-  padding: 0;
-  color: var(--text-dim);
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: .5px;
-  cursor: pointer;
+  gap: 8px;
+  padding: 2px 4px 8px;
 }
-.related-tasks-toggle:hover { color: var(--text); }
-.related-tasks-toggle svg { width: 13px; height: 13px; }
-.related-tasks-row .spacer { flex: 1; }
-.related-tasks-row .chevron { width: 13px; height: 13px; color: var(--text-dim); transition: transform .15s; }
-.related-tasks-row .chevron.expanded { transform: rotate(180deg); }
-.related-tasks-count {
-  background: var(--code-bg);
-  border-radius: 9px;
-  padding: 0 7px;
-  font-size: 10px;
-  font-weight: 400;
-  line-height: 1.6;
-}
-.related-tasks-list {
-  padding: 0 12px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
+.sb-pop-title { flex: 1; font-size: 11px; font-weight: 600; color: var(--text, #333); }
+.sb-pop-list { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; }
 .related-task-item {
   display: flex;
   align-items: center;

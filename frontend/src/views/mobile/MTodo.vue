@@ -46,11 +46,6 @@ const counts = computed(() => {
   }
   return c
 })
-const total = computed(() => tasks.value.length)
-const donePct = computed(() => total.value ? Math.round((counts.value.done / total.value) * 100) : 0)
-// 圆环 r=33，周长 2πr ≈ 207.3
-const ringOffset = computed(() => (207.3 * (1 - donePct.value / 100)).toFixed(1))
-
 // 分段筛选：进行中 / 待办 / 已完成
 const filter = ref<'progress' | 'todo' | 'done'>('progress')
 const segments = computed(() => [
@@ -64,11 +59,6 @@ const visibleTasks = computed(() => tasks.value
 
 const priorityLabel: Record<string, string> = { high: '高', medium: '中', low: '低' }
 const priorityPill: Record<string, string> = { high: 'hot', medium: 'warm', low: '' }
-const priorityBar: Record<string, string> = {
-  high: 'linear-gradient(#a8774f, #8a6a74)',
-  medium: 'linear-gradient(#5c7597, #4f7f78)',
-  low: 'linear-gradient(#5a5f74, #2f3444)',
-}
 
 // 截止时间友好化：今天/明天/周X/日期
 function dueLabel(t: Task): string {
@@ -83,10 +73,6 @@ function dueLabel(t: Task): string {
   if (diff > 1 && diff < 7) return `周${'日一二三四五六'[d.getDay()]}`
   if (diff < 0) return `逾期 ${-diff} 天`
   return t.due.slice(5)
-}
-
-function initialOf(t: Task): string {
-  return (t.assignee || currentUser.value?.userName || '?').charAt(0).toUpperCase()
 }
 
 // 轻编辑：状态切换（乐观锁 PATCH，失败回滚；409 冲突重拉后提示）
@@ -140,38 +126,13 @@ function openFile(path: string) {
 <template>
 <div class="m-page">
   <header class="m-page-header">
-    <span class="m-page-title">待办任务</span>
+    <span class="m-page-title">待办</span>
     <button class="m-icon-btn" title="刷新" @click="load">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
     </button>
   </header>
 
   <div class="mt-body">
-    <!-- 概览：完成度圆环 + 三状态计数 -->
-    <div v-if="!loading && !loadError && tasks.length" class="mt-summary">
-      <div class="mt-ring">
-        <svg viewBox="0 0 82 82" width="82" height="82">
-          <defs>
-            <linearGradient id="mtRingGrad" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stop-color="#5c7597" />
-              <stop offset="100%" stop-color="#4f7f78" />
-            </linearGradient>
-          </defs>
-          <circle cx="41" cy="41" r="33" fill="none" stroke="var(--border)" stroke-width="8" />
-          <circle
-            cx="41" cy="41" r="33" fill="none" stroke="url(#mtRingGrad)" stroke-width="8"
-            stroke-linecap="round" stroke-dasharray="207.3" :stroke-dashoffset="ringOffset"
-          />
-        </svg>
-        <div class="mt-ring-num"><b>{{ donePct }}%</b><span>已完成</span></div>
-      </div>
-      <div class="mt-sum-meta">
-        <div class="mt-sum-line"><i style="background:#a8774f"></i>进行中<b>{{ counts.progress }}</b></div>
-        <div class="mt-sum-line"><i style="background:#8f93a8"></i>待办<b>{{ counts.todo }}</b></div>
-        <div class="mt-sum-line"><i style="background:#4f7f78"></i>已完成<b>{{ counts.done }}</b></div>
-      </div>
-    </div>
-
     <div v-if="loading" class="m-page-empty">加载中…</div>
     <div v-else-if="loadError" class="m-page-empty is-error">{{ loadError }}</div>
     <div v-else-if="!tasks.length" class="m-page-empty">暂无任务，去 PC 端创建吧</div>
@@ -201,14 +162,12 @@ function openFile(path: string) {
           <button class="mt-check" :class="{ done: t.status === 'done' }" @click.stop="toggleDone(t)">
             <svg v-if="t.status === 'done'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
           </button>
-          <span class="mt-bar" :style="{ background: priorityBar[t.priority] || priorityBar.medium }"></span>
           <div class="mt-main">
             <div class="mt-name">{{ t.title }}</div>
             <div class="mt-meta">
-              <span class="mt-av">{{ initialOf(t) }}</span>
               <span>{{ dueLabel(t) }}</span>
-              <span class="m-pill" :class="priorityPill[t.priority] || ''">{{ priorityLabel[t.priority] || t.priority }}</span>
-              <span v-if="(t.files || []).length" class="mt-files">📎 {{ (t.files || []).length }}</span>
+              <span class="mt-pill" :class="priorityPill[t.priority] || ''">{{ priorityLabel[t.priority] || t.priority }}</span>
+              <span v-if="(t.files || []).length" class="mt-files">{{ (t.files || []).length }} 个文件</span>
             </div>
           </div>
         </div>
@@ -258,131 +217,72 @@ function openFile(path: string) {
 </div>
 </template>
 <style scoped>
-.mt-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 18px 20px; }
+.m-page-header { position: relative; display: flex; align-items: center; justify-content: center; padding: 4px 12px 8px; }
+/* 标题绝对居中：右侧只有一个刷新按钮时，flex 居中会整体左偏 */
+.m-page-title { flex: none; font-size: 17px; font-weight: 600; letter-spacing: 0; }
+.m-page-header .m-icon-btn {
+  position: absolute; right: 12px; top: 50%; transform: translateY(-50%);
+  border: 0; background: none; color: var(--accent); width: 32px; height: 32px;
+}
+.m-page-header .m-icon-btn svg { width: 22px; height: 22px; }
 
-/* 概览卡：完成度圆环 + 三状态计数 */
-.mt-summary {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 15px;
-  margin-bottom: 12px;
-  border-radius: 22px;
-  background: var(--glass);
-  border: 1px solid var(--border);
-  box-shadow: 0 2px 10px rgba(22, 25, 34, .05);
-}
-.mt-ring { position: relative; width: 82px; height: 82px; flex-shrink: 0; }
-.mt-ring svg { transform: rotate(-90deg); }
-.mt-ring-num {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-}
-.mt-ring-num b { font-size: 19px; font-weight: 700; color: var(--text); }
-.mt-ring-num span { font-size: 9px; color: var(--text-muted); }
-.mt-sum-meta { flex: 1; display: flex; flex-direction: column; gap: 8px; }
-.mt-sum-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11.5px;
-  color: var(--text-dim);
-}
-.mt-sum-line i { width: 7px; height: 7px; border-radius: 50%; }
-.mt-sum-line b { margin-left: auto; font-size: 12.5px; color: var(--text); font-weight: 600; }
+.mt-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 0 20px; }
 
-/* 分段筛选 */
+/* iOS 分段筛选 */
 .mt-seg {
-  display: flex;
-  gap: 4px;
-  padding: 4px;
-  margin-bottom: 10px;
-  border-radius: 14px;
-  background: var(--hover);
+  display: flex; gap: 2px; margin: 2px 16px 16px; padding: 2px;
+  border-radius: 9px; background: #e5e6ec;
 }
 .mt-seg-item {
-  flex: 1;
-  padding: 7px 0;
-  border: none;
-  border-radius: 10px;
-  background: none;
-  color: var(--text-muted);
-  font-size: 11px;
-  cursor: pointer;
+  flex: 1; padding: 5px 0; border: none; border-radius: 7px; background: none;
+  color: var(--text-dim); font-size: 13px; cursor: pointer;
 }
 .mt-seg-item.on {
-  color: var(--text);
-  background: var(--glass);
-  box-shadow: 0 1px 4px rgba(22, 25, 34, .14);
+  background: var(--glass); color: var(--text); font-weight: 600;
+  box-shadow: 0 1px 2px rgba(17, 19, 26, .08);
 }
 
-.mt-list { display: flex; flex-direction: column; gap: 8px; }
+/* 任务列表：整块白卡 + 发丝线 */
+.mt-list { margin: 0 16px; background: var(--glass); border-radius: 14px; overflow: hidden; }
 .mt-task {
-  display: flex;
-  align-items: flex-start;
-  gap: 11px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--glass);
-  cursor: pointer;
+  display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px;
+  position: relative; cursor: pointer;
 }
-.mt-task:active { border-color: var(--accent); }
+.mt-task + .mt-task::before {
+  content: ""; position: absolute; left: 48px; right: 0; top: 0; height: .5px; background: var(--border);
+}
+.mt-task:active { background: var(--hover); }
 
 .mt-check {
-  width: 20px;
-  height: 20px;
-  margin-top: 1px;
-  border-radius: 50%;
-  border: 2px solid var(--border);
-  background: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  color: #fff;
-  padding: 0;
+  width: 20px; height: 20px; margin-top: 1px; padding: 0; flex-shrink: 0;
+  border-radius: 50%; border: 1.5px solid var(--border); background: none;
+  display: flex; align-items: center; justify-content: center; color: #fff; cursor: pointer;
 }
-.mt-check.done { background: var(--grad); border-color: transparent; }
+.mt-check.done { background: #248a3d; border-color: #248a3d; }
 .mt-check svg { width: 11px; height: 11px; }
 
-.mt-bar { width: 3px; border-radius: 2px; align-self: stretch; flex-shrink: 0; }
 .mt-main { flex: 1; min-width: 0; }
-.mt-name {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text);
-  line-height: 1.45;
-  word-break: break-word;
-}
+.mt-name { font-size: 15px; line-height: 1.35; color: var(--text); word-break: break-word; }
 .mt-task.done .mt-name { text-decoration: line-through; color: var(--text-muted); }
 .mt-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-  font-size: 10.5px;
-  color: var(--text-muted);
+  display: flex; align-items: center; gap: 8px; margin-top: 3px;
+  font-size: 12px; color: var(--text-muted);
 }
-.mt-av {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  font-size: 8px;
-  font-weight: 700;
-  color: #16181f;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(140deg, #dfe4ec, #b9c6c3);
-  flex-shrink: 0;
+.mt-pill {
+  font-size: 11px; padding: 1px 6px; border-radius: 5px;
+  background: var(--hover); color: var(--text-dim);
 }
+.mt-pill.hot { background: rgba(178, 80, 0, .1); color: #b25000; }
+.mt-pill.warm { background: rgba(178, 80, 0, .08); color: #8a5a20; }
 .mt-files { margin-left: auto; }
+
+@media (prefers-color-scheme: dark) {
+  .mt-seg { background: #2c2c2e; }
+  .mt-seg-item.on { background: #636366; color: #fff; box-shadow: none; }
+  .mt-check.done { background: #30d158; border-color: #30d158; }
+  .mt-pill.hot { background: rgba(255, 159, 10, .16); color: #ff9f0a; }
+  .mt-pill.warm { background: rgba(255, 159, 10, .12); color: #ffb340; }
+}
 
 /* 详情抽屉 */
 .mt-sheet { display: flex; flex-direction: column; }

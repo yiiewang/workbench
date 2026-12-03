@@ -106,7 +106,7 @@ func TestApprovalHub(t *testing.T) {
 	scope := aiApprovalScope(42, "s1")
 
 	// 正常路径：create → resolve → 等待方收到决定
-	ch := hub.create("call_1", 42, scope, "write_file", true)
+	ch := hub.create("call_1", 42, scope, "write_file")
 	if _, ok := hub.resolve("call_1", 42, aiApprovalApprove); !ok {
 		t.Fatal("resolve should succeed for owner")
 	}
@@ -119,7 +119,7 @@ func TestApprovalHub(t *testing.T) {
 	}
 
 	// 归属校验：他人 resolve 失败，且不消费条目（本人仍可决定）
-	ch2 := hub.create("call_2", 42, scope, "write_file", true)
+	ch2 := hub.create("call_2", 42, scope, "write_file")
 	if _, ok := hub.resolve("call_2", 7, aiApprovalApprove); ok {
 		t.Fatal("resolve should fail for non-owner")
 	}
@@ -131,7 +131,7 @@ func TestApprovalHub(t *testing.T) {
 	}
 
 	// remove 作废后 resolve 失败；等待方不会收到任何值（channel 无数据）
-	ch3 := hub.create("call_3", 42, scope, "write_file", true)
+	ch3 := hub.create("call_3", 42, scope, "write_file")
 	hub.remove("call_3")
 	if _, ok := hub.resolve("call_3", 42, aiApprovalApprove); ok {
 		t.Fatal("resolve should fail after remove")
@@ -206,17 +206,6 @@ func TestReindexToolsRegistered(t *testing.T) {
 	}
 }
 
-// 删除类工具必须逐次确认，不参与「本会话内允许该工具」的放行
-func TestAIToolAlwaysConfirm(t *testing.T) {
-	s := &Server{}
-	if tool := s.aiToolByName("delete_job"); tool == nil || !tool.NeedApproval || !tool.AlwaysConfirm {
-		t.Fatal("delete_job must always confirm")
-	}
-	if tool := s.aiToolByName("write_file"); tool == nil || !tool.NeedApproval || tool.AlwaysConfirm {
-		t.Fatal("write_file should be approved once per session")
-	}
-}
-
 // RAG 未启用时两个工具返回明确说明（且不触碰请求上下文）
 func TestReindexToolsWhenRAGDisabled(t *testing.T) {
 	s := &Server{}
@@ -246,5 +235,72 @@ func TestSummarizeToolArgsSteps(t *testing.T) {
 	raw := `{"name":"x","steps":[{"id":"gen","uses":"llm"},{"id":"send","uses":"tool/notify_user"}]}`
 	if got := summarizeToolArgs(raw); !strings.Contains(got, "steps=2[gen,send]") {
 		t.Fatalf("summarizeToolArgs = %q", got)
+	}
+}
+
+// 超限降级：数组字段只回前 N 条 + total/returned，模型据此收窄查询，
+// 而不是拿到一句 "too large" 后原样重试。
+func TestDegradeToolResultTruncatesLargestSlice(t *testing.T) {
+	items := make([]map[string]any, 0, 60)
+	for i := 0; i < 60; i++ {
+		items = append(items, map[string]any{"id": i, "prompt": strings.Repeat("x", 200)})
+	}
+	full := map[string]any{"jobs": items, "note": "n"}
+	total := len(mustJSON(full))
+	if total <= aiToolMaxResult {
+		t.Fatalf("test data must exceed limit, got %d", total)
+	}
+	out, ok := degradeToolResult(full, total).(map[string]any)
+	if !ok {
+		t.Fatal("degraded result must stay an object")
+	}
+	if out["truncated"] != true || out["total"] != 60 {
+		t.Fatalf("missing truncation markers: %+v", out)
+	}
+	returned, _ := out["returned"].(int)
+	kept, _ := out["jobs"].([]map[string]any)
+	if returned <= 0 || returned >= 60 || len(kept) != returned {
+		t.Fatalf("returned=%d kept=%d, want 0<n<60 and kept==returned", returned, len(kept))
+	}
+	if out["note"] != "n" {
+		t.Fatal("other fields must survive degradation")
+	}
+	if size := len(mustJSON(out)); size > aiToolMaxResult {
+		t.Fatalf("degraded result still %d bytes, cap %d", size, aiToolMaxResult)
+	}
+}
+
+// 没有可切片的数组（单段超长正文）时退回「错误 + 前缀」，但要说明还剩多少字节。
+func TestDegradeToolResultFallsBackToPrefix(t *testing.T) {
+	full := map[string]any{"content": strings.Repeat("y", aiToolMaxResult*2)}
+	total := len(mustJSON(full))
+	out, ok := degradeToolResult(full, total).(map[string]any)
+	if !ok {
+		t.Fatal("fallback must stay an object")
+	}
+	if out["error"] == nil {
+		t.Fatalf("want error marker, got %+v", out)
+	}
+	prefix, _ := out["truncated"].(string)
+	if prefix == "" || len(prefix) > aiToolMaxResult {
+		t.Fatalf("prefix length = %d", len(prefix))
+	}
+	if remain, _ := out["remain"].(int); remain <= 0 {
+		t.Fatalf("remain = %v, want positive", out["remain"])
+	}
+}
+
+func TestLargestSliceField(t *testing.T) {
+	small := []string{"a"}
+	big := make([]string, 50)
+	for i := range big {
+		big[i] = strings.Repeat("z", 20)
+	}
+	key, _, count := largestSliceField(map[string]any{"small": small, "big": big, "n": 1})
+	if key != "big" || count != 50 {
+		t.Fatalf("largestSliceField = (%q, %d), want big/50", key, count)
+	}
+	if key, _, count := largestSliceField(map[string]any{"n": 1}); count != 0 || key != "" {
+		t.Fatalf("no slice should return empty, got (%q, %d)", key, count)
 	}
 }

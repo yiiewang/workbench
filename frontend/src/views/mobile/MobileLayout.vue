@@ -9,6 +9,8 @@ import { resetIdentityScopedState } from '../../stores/identityReset'
 
 const router = useRouter()
 const route = useRoute()
+// 预览页沉浸：不显示底部导航（与原型 v2 一致）
+const immersive = computed(() => route.path === '/m/file' || route.path.startsWith('/m/file/'))
 
 // iOS 软键盘弹起时只压缩视觉视口（visualViewport），布局视口与 100vh/100dvh 都不变，
 // 于是固定的整屏布局被顶偏、底部导航悬在半空、中间留白。
@@ -63,16 +65,14 @@ onBeforeUnmount(() => {
   vv?.removeEventListener('scroll', scheduleSync)
 })
 
-// 底部导航定义：AI 居中做成悬浮球，左右各两项
-const navsLeft = [
+// 底部导航：平铺 5 项（原型 v2），不做悬浮球与玻璃胶囊
+const navs = [
   { to: '/m', label: '首页', exact: true, icon: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/>' },
   { to: '/m/files', label: '文件', icon: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>' },
-]
-const navsRight = [
+  { to: '/m/ai', label: 'AI', icon: '<path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="4"/>' },
   { to: '/m/todo', label: '待办', icon: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>' },
-  { to: '/m/profile', label: '我的', icon: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>' },
+  { to: '/m/profile', label: '我的', icon: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/>' },
 ]
-const aiActive = computed(() => route.path.startsWith('/m/ai'))
 
 function doLogout() {
   clearAuth()
@@ -83,18 +83,15 @@ function doLogout() {
 
 <template>
 <div class="m-app" :style="shellStyle">
-  <!-- 极光背景：固定外壳内的装饰层，不参与交互 -->
-  <div class="m-aurora" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-
   <!-- 页面区 -->
   <main class="m-main">
     <RouterView />
   </main>
 
-  <!-- 底部导航：悬浮玻璃胶囊，AI 居中悬浮球 -->
-  <nav v-if="loggedIn" class="m-tabbar">
+  <!-- 底部导航：平铺 5 项，系统原生样式 -->
+  <nav v-if="loggedIn && !immersive" class="m-tabbar">
     <RouterLink
-      v-for="n in navsLeft"
+      v-for="n in navs"
       :key="n.to"
       :to="n.to"
       class="m-tab"
@@ -104,30 +101,18 @@ function doLogout() {
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" v-html="n.icon"></svg>
       <span>{{ n.label }}</span>
     </RouterLink>
-
-    <RouterLink to="/m/ai" class="m-tab-ai" :class="{ active: aiActive }" title="AI 助手">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>
-    </RouterLink>
-
-    <RouterLink
-      v-for="n in navsRight"
-      :key="n.to"
-      :to="n.to"
-      class="m-tab"
-      active-class="active"
-    >
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" v-html="n.icon"></svg>
-      <span>{{ n.label }}</span>
-    </RouterLink>
   </nav>
 
   <!-- 未登录兜底（正常会被路由守卫拦截到 /login） -->
-  <nav v-else class="m-tabbar solo">
+  <nav v-else-if="!immersive" class="m-tabbar solo">
     <button class="m-tab" @click="doLogout">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg>
       <span>登录</span>
     </button>
   </nav>
+
+  <!-- 全局悬浮按钮区：与桌面 DefaultLayout 同 id，Markdown 目录等悬浮组件经 Teleport 挂到这里 -->
+  <div id="fab-dock" class="fab-dock"></div>
 </div>
 </template>
 
@@ -148,24 +133,6 @@ function doLogout() {
   flex-direction: column;
   background: var(--bg);
 }
-/* 背景层：两团极淡的冷色光斑，给白色玻璃卡片提供一层冷暖过渡 */
-.m-aurora {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: 0;
-}
-.m-aurora i {
-  position: absolute;
-  display: block;
-  border-radius: 50%;
-  filter: blur(64px);
-}
-.m-aurora i:nth-child(1) { width: 360px; height: 360px; top: -90px; left: -90px; background: #aebfd8; opacity: .42; }
-.m-aurora i:nth-child(2) { width: 320px; height: 320px; bottom: 40px; right: -110px; background: #a7c4bf; opacity: .30; }
-.m-aurora i:nth-child(3), .m-aurora i:nth-child(4) { display: none; }
-
 .m-main {
   position: relative;
   z-index: 1;
@@ -179,28 +146,20 @@ function doLogout() {
   max-width: 430px;
   margin: 0 auto;
 }
-/* 底部导航：悬浮玻璃胶囊（AI 居中悬浮球），留出安全区 */
+/* 底部导航：平铺 5 项，细分隔线 + 安全区 */
 .m-tabbar {
   position: relative;
   z-index: 2;
   flex-shrink: 0;
   display: flex;
-  align-items: center;
-  justify-content: space-around;
-  height: 66px;
-  width: calc(100% - 28px);
-  max-width: 402px;
-  margin: 0 auto calc(12px + env(safe-area-inset-bottom, 0px));
-  padding: 0 4px;
-  border-radius: 24px;
-  background: var(--glass-panel);
-  border: 1px solid var(--border);
-  -webkit-backdrop-filter: blur(26px) saturate(150%);
-  backdrop-filter: blur(26px) saturate(150%);
-  box-shadow: 0 10px 30px rgba(22, 25, 34, .12), inset 0 1px 0 var(--glass-hl);
+  align-items: stretch;
+  height: calc(50px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  background: var(--glass);
+  border-top: 1px solid var(--border);
 }
 .m-tabbar.solo { justify-content: center; }
-.m-tabbar.solo .m-tab { flex: none; padding: 0 20px; }
+.m-tabbar.solo .m-tab { flex: none; padding: 0 24px; }
 .m-tab {
   flex: 1;
   min-width: 0;
@@ -208,34 +167,29 @@ function doLogout() {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  height: 100%;
+  gap: 2px;
   color: var(--text-muted);
   text-decoration: none;
-  font-size: 9.5px;
+  font-size: 10px;
   border: none;
   background: none;
   cursor: pointer;
-  padding: 0;
+  padding: 4px 0 0;
 }
-.m-tab svg { width: 21px; height: 21px; }
-.m-tab.active { color: var(--text); }
-.m-tab-ai {
-  flex: none;
-  width: 56px;
-  height: 56px;
-  margin-top: -24px;
-  border-radius: 50%;
+.m-tab svg { width: 24px; height: 24px; }
+.m-tab.active { color: var(--accent); }
+
+/* 悬浮按钮区：fixed 右下角，纵向堆叠，压在底部导航 / 预览页底部状态条之上 */
+.fab-dock {
+  position: fixed;
+  right: 16px;
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  z-index: 10;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--bg);
-  background: var(--text);
-  box-shadow: 0 10px 24px rgba(22, 25, 34, .22), 0 0 0 5px var(--ring);
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+  pointer-events: none; /* 容器不拦截点击，条目恢复 pointer-events */
 }
-.m-tab-ai svg { width: 26px; height: 26px; }
-.m-tab-ai.active {
-  background: var(--text);
-  box-shadow: 0 10px 24px rgba(22, 25, 34, .28), 0 0 0 5px var(--ring), inset 0 0 0 2px rgba(127, 168, 164, .60);
-}
+.fab-dock > :deep(*) { pointer-events: auto; }
 </style>

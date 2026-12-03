@@ -50,6 +50,15 @@ cd frontend && pnpm dev   # 前端热更新（Vite 4000 端口，不 embed）
 
 服务端口由 `server.port` 决定：代码默认 `8080`，仓库 `config.yaml` 示例为 `8001`（`PORT` 环境变量可覆盖）。前端改动后必须重新编译二进制。
 
+本地凭据放项目根的 `.env`（已加入 `.gitignore`，不会入库），**启动前手动 source**，程序不读 `.env`：
+
+```bash
+set -a; source .env; set +a
+./workbench -config config.yaml
+```
+
+`.env` 与 `config.yaml` 里的 `${VAR}` 一一对应，改完重新 source 即可。
+
 ## First-time Setup (Admin Initialization)
 
 On first launch the `users` table is empty. The **first user to set a password automatically becomes the super admin** and gains access to the User Management panel.
@@ -105,17 +114,17 @@ logging:
 ai:                            # AI config: chat & embedding are independent sub-sections (often different services)
   chat:                        # chat model gateways (OpenAI-compatible)
     default: openai            # default gateway id; the UI can switch per conversation
-    tools: false               # enable Agent tool calling (requires function-calling capable model); env: AI_TOOLS=true
-    thinking: false            # include chat_template_kwargs.thinking=true; env: AI_THINKING=true
+    tools: false               # enable Agent tool calling (requires function-calling capable model)
+    thinking: false            # include chat_template_kwargs.thinking=true
     gateways:
       - id: openai
         name: GPT-4o mini
         base_url: https://api.openai.com/v1
-        api_key: ""            # keep empty in the file — inject via AI_API_KEY env instead; never commit real keys
+        api_key: "${AI_API_KEY}"   # ${VAR} is expanded at load time — export the variable, never commit real keys
         model: gpt-4o-mini
   embedding:                   # vector model (RAG semantic search over your files), enabled when base_url + model are set
     base_url: ""               # e.g. http://localhost:8000/v1 (vLLM); OpenAI-compatible /embeddings
-    api_key: ""                # inject via AI_EMBEDDING_API_KEY env; may stay empty for local deployments
+    api_key: "${AI_EMBEDDING_API_KEY}"  # may stay empty for local deployments
     model: Qwen3-Embedding-8B
     dim: 1024                  # Matryoshka reduced dimension (Qwen3-Embedding native 4096); changing it invalidates all vectors
   mcp:                        # external MCP tools (stateless HTTP servers only); tools exposed as mcp_<name>_<tool>
@@ -143,28 +152,40 @@ notify:                        # notification channels (subscribe to the event b
 
 ### Environment Variables
 
-| Variable | Config Override | Description |
-|---|---|---|
-| `PORT` | `server.port` | HTTP listen port |
-| `STATIC_DIR` | `server.static_dir` | Static file directory |
-| `DB_PATH` | `database.path` | SQLite database path |
-| `LOG_DIR` | `logging.dir` | Access log directory |
-| `ALLOW_SYMLINK` | `server.allow_symlink` | Set `true` or `1` to allow symlink access outside static_dir |
-| `AI_API_KEY` | `ai.chat.gateways[].api_key` | Default gateway key (gateway-level key wins; prefer env over config file) |
-| `AI_DEFAULT_GATEWAY` | `ai.chat.default` | Default gateway id |
-| `AI_EMBEDDING_BASE_URL` | `ai.embedding.base_url` | Vector model endpoint (RAG; OpenAI-compatible /embeddings) |
-| `AI_EMBEDDING_API_KEY` | `ai.embedding.api_key` | Vector model API key |
-| `AI_EMBEDDING_MODEL` | `ai.embedding.model` | Vector model name (e.g. Qwen3-Embedding-8B) |
-| `AI_EMBEDDING_DIM` | `ai.embedding.dim` | Vector dimension (Matryoshka); changing it invalidates all vectors (rebuild via POST /api/ai/reindex) |
-| `ADMIN_SETUP_TOKEN` | `auth.admin_setup_token` | One-time bootstrap token required by the first admin registration (only checked while no user exists) |
+There is no separate env override layer: **every** config value can reference an environment variable, expanded once at load time (docker-compose style).
+
+| Syntax in `config.yaml` | Meaning |
+|---|---|
+| `${VAR}` | Empty string when unset |
+| `${VAR:-default}` | Default when unset/empty; defaults may nest `${...}` (up to 8 levels) |
+| bare `$` / `$VAR` | Left untouched (passwords, regexes, prices stay intact) |
+
+```yaml
+server:
+  port: ${PORT:-8001}                      # numbers/bools: no quotes
+  static_dir: "${STATIC_DIR:-./preview}"   # strings: quotes are fine
+ai:
+  chat:
+    gateways:
+      - base_url: "${AI_BASE_URL:-https://api.example.com/v1}"
+        api_key: "${AI_API_KEY}"
+```
+
+Put local values in `.env` at the project root (git-ignored) and source it before launch — the binary never reads `.env` itself:
+
+```bash
+set -a; source .env; set +a
+```
+
+Common variables used by the shipped `config.yaml`: `PORT`, `STATIC_DIR`, `DB_PATH`, `LOG_DIR`, `ALLOW_SYMLINK`, `ADMIN_SETUP_TOKEN`, `WORKBENCH_SITE_URL`, `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`, `AI_EMBEDDING_*`, `SMTP_HOST`, `EMAIL_USER`, `EMAIL_PASS`, `MCP_EXA_URL`, `EXA_API_KEY`, `TVLY_API_KEY`. All placeholders carry defaults, so the repo config runs without exporting anything.
 
 ## Features
 
 - **File Browser** — Directory tree, tabbed editor, syntax highlighting for code/markdown/JSON
 - **Markdown Viewer** — Rendered markdown with Mermaid diagrams, cross-file link navigation, anchor scrolling
 - **JSON Viewer** — Collapsible tree view, raw text toggle, copy raw to clipboard
-- **AI Chat & Agent** — OpenAI-compatible streaming chat with 16 built-in tools (file ops / search / task management / event publishing / scheduled jobs / pipelines / indexing); Human-in-the-loop approval for write operations; `@` file references; reasoning display; session history persisted in SQLite
-- **Scheduled Tasks & Notifications** — Hand-written cron engine + in-process event bus; one scanner over `schedule_triggers`; a job can run an AI prompt, a tool, an in-site API call, or a pipeline at a cron time (static `allowWrite` pre-authorization; per-run history with target type and pipeline run id). For AI-prompt jobs, `allowWrite` doubles as the tool whitelist: the model can autonomously call only the listed tools (up to 5 non-streaming agent rounds, listing = pre-approval), while an empty list keeps the original single text generation; scheduled-job results are re-formatted by AI into a letter-style email with a fixed Workbench shell and a sanitized HTML body (falls back to the card template when AI is unavailable); precise task-time reminders (start/due HH:mm); email delivery via SMTP 587 STARTTLS
+- **AI Chat & Agent** — OpenAI-compatible streaming chat with 18 built-in tools (file ops / search / task management / event publishing / scheduled jobs / pipelines / indexing); Human-in-the-loop approval for write operations; `@` file references; reasoning display; optional deep thinking (draft → revise rounds, drafts shown in the collapsed process block); session history persisted in SQLite
+- **Scheduled Tasks & Notifications** — Hand-written cron engine + in-process event bus; one scanner over `schedule_triggers`; a job can run an AI prompt, a tool, an in-site API call, or a pipeline at a cron time (static `allowWrite` pre-authorization; per-run history with target type and pipeline run id). For AI-prompt jobs, `allowWrite` doubles as the tool whitelist: the model can autonomously call only the listed tools (agent rounds configurable via `with.maxRounds` (default 5, max 20); listing = pre-approval), while an empty list keeps the original single text generation; scheduled-job results are re-formatted by AI into a letter-style email with a fixed Workbench shell and a sanitized HTML body (falls back to the card template when AI is unavailable); precise task-time reminders (start/due HH:mm); email delivery via SMTP 587 STARTTLS
 - **Declarative Pipelines** — JSON `Definition` with DAG `needs`, `when`, `retry` and tool/api/llm steps, inlined in a scheduled job's `target` (AI can generate complex flows directly); run on cron or immediately; DAG view, node inspector and run overlay under `/jobs` with SSE live per-layer progress streaming
 - **Todo ↔ File Linking** — Tasks can link files (tree picker in todo editor); the file viewer shows linked tasks with jump-to-task and link-existing-task actions
 - **Download & Share** — Download any file; create time-limited, access-controlled shares for files or folders
@@ -176,7 +197,7 @@ notify:                        # notification channels (subscribe to the event b
 - **Todo Board** — User/org task management with conflict detection, optimistic-lock revision sync, multi-device support
 - **SQLite Storage** — All data in a single portable `workbench.db` file (WAL mode)
 
-### AI Agent Tools (16)
+### AI Agent Tools (18)
 
 When `ai.chat.tools` is enabled, the chat agent can call these tools (write operations require in-chat approval):
 
@@ -185,10 +206,10 @@ When `ai.chat.tools` is enabled, the chat agent can call these tools (write oper
 | Files | `list_dir` · `read_file` · `write_file` |
 | Search | `search_files` |
 | Tasks | `list_tasks` · `create_task` · `update_task` |
-| Scheduled jobs | `list_jobs` · `create_job` · `update_job` · `delete_job` |
+| Scheduled jobs | `list_jobs` (summary; pass `jobId` for the full definition) · `create_job` · `update_job` · `delete_job` · `run_job` |
 | Pipelines | `run_pipeline` |
 | Indexing | `reindex_files` · `reindex_status` |
-| Events & notifications | `list_events` · `notify_user` |
+| Events & notifications | `list_events` · `notify_user` · `send_email` |
 
 ### Feature Matrix (Desktop vs Mobile)
 

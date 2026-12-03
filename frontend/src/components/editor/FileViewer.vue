@@ -3,9 +3,9 @@
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { dataSource } from '../../composables/useEditor'
 import { dsMode } from '../../stores/indexStore'
-import { isBinaryExt, isImageExt, isVideoExt, isAudioExt, mediaMime, looksBinary, formatSize, showToast, API_CODE } from '../../lib/common'
-import { isCodeExt } from '../../lib/highlighter'
+import { copyToClipboard, isBinaryExt, isImageExt, isVideoExt, isAudioExt, mediaMime, looksBinary, formatSize, showToast, API_CODE } from '../../lib/common'
 import { showSharePasswordModal, sharesRevision } from '../../composables/useShare'
+import { useEditorActionsHost } from '../../composables/useEditorActionsHost'
 import { listShares, type ShareItem } from '../../api/share'
 import JsonViewer from './JsonViewer.vue'
 import XmlViewer from './XmlViewer.vue'
@@ -71,7 +71,17 @@ onUnmounted(() => {
 })
 
 // Markdown 元信息药丸：去除空白后的字符数（中英文混排下比单词数更直观）
-const charCount = computed(() => textContent.value.replace(/\s/g, '').length)
+// 状态栏行数：把各分支加载到的原文长度上报给 EditorArea（媒体/二进制为 0）
+const emit = defineEmits<{ meta: [{ lines: number; bytes: number; text: string }] }>()
+const loadedText = computed(() => textContent.value || jsonText.value || xmlText.value || '')
+const loadedLines = computed(() => (loadedText.value ? loadedText.value.split('\n').length : 0))
+watch([loadedLines, loadedText], () => emit('meta', {
+  lines: loadedLines.value,
+  bytes: loadedText.value ? new Blob([loadedText.value]).size : 0,
+  text: loadedText.value,
+}), { immediate: true })
+
+const actionsHost = useEditorActionsHost()
 
 // 已分享徽标（真实数据）：当前文件在本人分享列表里即显示；分享只读模式没有本人分享上下文，不拉取
 const allShares = ref<ShareItem[]>([])
@@ -88,6 +98,10 @@ watch(() => props.path, loadFile, { immediate: true })
 
 // 下载：/api/file 带鉴权（Authorization 头），不能直接用裸 <a href> 指向它（会 401），
 // 所以走带 token 的请求取字节流再落盘。二进制卡片已持有 blobUrl 时直接复用，避免二次请求。
+function onCopyText() {
+  if (textContent.value) { copyToClipboard(textContent.value); showToast('Content copied to clipboard') }
+}
+
 async function onDownload() {
   let tempUrl = false
   try {
@@ -208,14 +222,6 @@ async function loadFile() {
     </div>
 
     <div v-else-if="mediaKind === 'audio' && (mediaUrl || blobUrl)" class="media-view">
-      <div class="media-toolbar">
-        <span class="media-icon"><svg viewBox="0 0 16 16"><path d="M8 1.5a2.5 2.5 0 00-2.5 2.5v.2A3 3 0 003 7v3.5h1.5V7a1.5 1.5 0 013 0v4.5H9V7a3 3 0 00-2.5-2.8V4A1 1 0 018 3a1 1 0 011 1v7h1.5V4A2.5 2.5 0 008 1.5z" fill="currentColor"/></svg></span>
-        <div class="media-meta">
-          <div class="media-name" :title="name">{{ name }}</div>
-          <div class="media-sub">{{ (fileExt || 'audio').toUpperCase() }} · {{ formatSize(mediaSize || fileSize || size || 0) }}</div>
-        </div>
-        <!-- 下载按钮不在这里放：TabBar 右上角已有全局 Download，放了会重复 -->
-      </div>
       <div class="media-audio">
         <span class="media-icon-lg"><svg viewBox="0 0 16 16"><rect x="2" y="1" width="12" height="14" rx="1" fill="currentColor"/><circle cx="8" cy="8" r="3" fill="#fff"/></svg></span>
         <div class="media-name">{{ name }}</div>
@@ -259,24 +265,22 @@ async function loadFile() {
     <!-- XML -->
     <XmlViewer v-else-if="['xml'].includes(fileExt)" :text="xmlText" />
 
-    <!-- Markdown -->
-    <MarkdownPreview v-else-if="['md','markdown'].includes(fileExt)" :content="textContent" toc :related-count="relatedCount">
-      <template #meta>
-        <!-- 徽标行（原型 doc-meta）：已分享/大小为真实数据；AI 摘要已生成暂无状态数据源，占位展示 -->
-        <span v-if="shared" class="pill cool">已分享</span>
-        <span v-if="relatedCount" class="pill">关联任务 {{ relatedCount }}</span>
-        <span class="pill">AI 摘要已生成</span>
-        <span class="pill">{{ fileExt.toUpperCase() }}</span>
-        <span class="pill">{{ formatSize(fileSize || size || 0) }}</span>
-        <span class="pill">{{ charCount }} 字</span>
-      </template>
-    </MarkdownPreview>
+    <!-- Markdown：正文直接顶到面包屑下（信息在状态栏，操作挂在面包屑右侧） -->
+    <div v-else-if="['md','markdown'].includes(fileExt)" class="md-panel">
+      <Teleport :to="actionsHost ?? '#editor-actions'" :disabled="!actionsHost">
+        <div class="pv-actions">
+          <span v-if="shared" class="pill cool">已分享</span>
+          <button class="pv-btn" @click="onCopyText">Copy</button>
+        </div>
+      </Teleport>
+      <div class="md-panel-body">
+        <MarkdownPreview :content="textContent" toc :related-count="relatedCount" />
+      </div>
+    </div>
 
-    <!-- Code：行号 + 语法高亮 + 折叠（超大文件在组件内降级为纯文本） -->
-    <CodePreview v-else-if="isCodeExt(fileExt)" :text="textContent" :ext="fileExt" :locate="locate" />
-
-    <!-- Text -->
-    <pre v-else class="text-preview">{{ textContent }}</pre>
+    <!-- 其余文本（含无扩展名的 Makefile / LICENSE / .env 等）：统一走代码预览，
+         默认带行号 + 折叠 + Wrap 开关，超大文件在组件内自动降级为整段文本 -->
+    <CodePreview v-else :text="textContent" :ext="fileExt" :locate="locate" />
   </div>
 </template>
 
@@ -284,10 +288,8 @@ async function loadFile() {
 .file-viewer { width: 100%; height: 100%; overflow: auto; }
 /* 媒体预览：顶栏 + 播放区（.btn-download 的按钮样式在全局 style.css 里） */
 .media-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.media-toolbar { display: flex; align-items: center; gap: 10px; flex-shrink: 0; padding: 8px 14px; background: var(--header-bg, #f3f3f3); border-bottom: 1px solid var(--border, #e5e5e5); }
-.media-toolbar .media-icon { display: flex; color: var(--text-dim, #888); }
-.media-toolbar .media-icon svg { width: 18px; height: 18px; }
-.media-meta { flex: 1; min-width: 0; }
+.media-icon { display: flex; color: var(--text-dim, #888); }
+.media-icon svg { width: 18px; height: 18px; }
 .media-name { font-size: 13px; font-weight: 600; color: var(--text, #333); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .media-sub { margin-top: 2px; font-size: 12px; color: var(--text-dim, #888); }
 /* 影院区：黑底铺满整个预览区，播放器按原始比例居中 */
@@ -297,6 +299,10 @@ async function loadFile() {
 .media-audio .media-icon-lg { display: flex; color: var(--text-muted, #bbb); }
 .media-audio .media-icon-lg svg { width: 56px; height: 56px; }
 .media-audio .media-name { max-width: 100%; }
+/* Markdown：工具栏固定，正文自己滚（双栏时 .md-split 内部滚动） */
+.md-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.md-panel-body { flex: 1; min-height: 0; overflow: auto; }
+.md-panel-body :deep(.md-split) { height: 100%; }
 .media-audio audio { width: 100%; max-width: 480px; }
 .viewer-loading { display: flex; align-items: center; justify-content: center; height: 100%; }
 .viewer-error { padding: 20px; color: #d00; }
@@ -306,5 +312,4 @@ async function loadFile() {
 .html-fallback .name { font-size: 15px; font-weight: 600; color: var(--text, #333); word-break: break-all; }
 .html-fallback p { margin: 0; max-width: 420px; font-size: 13px; line-height: 1.7; color: var(--text-dim, #888); }
 .html-fallback .hint { font-size: 12px; color: var(--text-muted, #bbb); }
-.text-preview { margin: 0; padding: 16px 24px; white-space: pre-wrap; word-break: break-all; font-size: 13px; font-family: var(--font-mono, monospace); }
 </style>

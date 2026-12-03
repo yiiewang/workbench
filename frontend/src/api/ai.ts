@@ -16,10 +16,18 @@ export interface ToolCallView {
   result?: unknown
   /** 写类工具的审批状态（读类工具无此字段） */
   approval?: 'pending' | 'approved' | 'declined' | 'timeout'
-  /** 该工具可否「本会话内允许」：删除类/MCP 工具恒为 false（后端下发） */
+  /** 可否「本会话内允许」：对话无会话 ID 时为 false（后端下发） */
   rememberable?: boolean
   /** 已按会话放行：后续同类调用不再询问用户 */
   remembered?: boolean
+}
+
+// 自省模式的阶段（refine SSE 事件）：round 从 1 起，draft 为初稿，
+// 之后每轮是修订；正文只下发最后一稿，前几稿经 refine_delta 进过程块
+export interface RefineStage {
+  round: number
+  total: number
+  phase: 'draft' | 'revise'
 }
 
 // RAG 语义检索命中（rag_hits SSE 事件推给前端，挂在本条回复上）
@@ -258,7 +266,7 @@ export async function compactAISession(
 
 // 审批写类工具调用 — POST /api/ai/approval（Agent 模式 Human-in-the-loop）：
 // id 为 approval_request 事件携带的 tool_call ID；
-// allowSession=true 表示「本会话内允许该工具」（后端对删除类工具会降级为本次批准）
+// allowSession=true 表示「本会话内允许该工具」（无会话 ID 时后端降级为本次批准）
 export async function approveAITool(id: string, approved: boolean, allowSession = false): Promise<void> {
   return apiCall('/api/ai/approval', {
     method: 'POST',
@@ -310,6 +318,14 @@ export async function chatStream(
     maxTokens?: number
     /** 推理强度 low/medium/high/max；空 = 不传 */
     reasoningEffort?: string
+    /** 深度思考：无工具时先出草稿、再逐轮修订（草稿进过程块） */
+    reasoning?: boolean
+    /** 工具轮次上限（0/undefined = 后端默认 5，上限 20） */
+    maxRounds?: number
+    /** 新一轮自省开始（draft = 初稿，revise = 修订） */
+    onRefine?: (st: RefineStage) => void
+    /** 自省草稿/修订的正文增量（不含最终稿，最终稿走 onDelta） */
+    onRefineDelta?: (text: string) => void
     /** 模型网关 id；空 = 默认网关 */
     gateway?: string
   },
@@ -325,6 +341,8 @@ export async function chatStream(
         sessionId: opts.sessionId || undefined,
         maxTokens: opts.maxTokens || undefined,
         reasoningEffort: opts.reasoningEffort || undefined,
+        reasoning: opts.reasoning || undefined,
+        maxRounds: opts.maxRounds || undefined,
         gateway: opts.gateway || undefined,
       }),
       signal: opts.signal,
@@ -367,6 +385,17 @@ export async function chatStream(
             name: obj?.function?.name || '',
             arguments: obj?.function?.arguments || '',
           })
+        },
+        refine: (obj) => {
+          const round = Number(obj?.round) || 0
+          const total = Number(obj?.total) || 0
+          if (round > 0 && total > 0) {
+            opts.onRefine?.({ round, total, phase: obj?.phase === 'draft' ? 'draft' : 'revise' })
+          }
+        },
+        refine_delta: (obj) => {
+          const text = String(obj?.text || '')
+          if (text) opts.onRefineDelta?.(text)
         },
         tool_result: (obj) => {
           opts.onToolResult?.({ id: obj?.id || '', name: obj?.name || '', result: obj?.result })

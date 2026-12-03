@@ -105,6 +105,18 @@ func mimeTypeByExt(path string) string {
 		return "font/woff; charset=utf-8"
 	case ".ttf":
 		return "font/ttf; charset=utf-8"
+	case ".svg":
+		return "image/svg+xml"
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	case ".ico":
+		return "image/x-icon"
 	default:
 		return "application/octet-stream"
 	}

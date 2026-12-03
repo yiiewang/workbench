@@ -2,7 +2,6 @@
 package config
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,12 +39,13 @@ type NotifyConfig struct {
 }
 
 // EmailNotifyConfig 邮箱通知配置。
-// SMTP 凭据经环境变量 EMAIL_PASS 注入，不落配置文件。
+// 账号与授权码不落仓库：config.yaml 里用 ${EMAIL_USER} / ${EMAIL_PASS} 引用环境变量。
 type EmailNotifyConfig struct {
 	Enabled  bool   `yaml:"enabled"`
 	Host     string `yaml:"host"`      // SMTP 服务器，如 smtp.qq.com
 	Port     int    `yaml:"port"`      // 587（STARTTLS；465 出站常被云厂商干预）
 	User     string `yaml:"user"`      // SMTP 认证用户名（仅登录鉴权用，QQ 邮箱为完整地址）
+	Password string `yaml:"password"`  // SMTP 授权码（缺省回落到环境变量 EMAIL_PASS）
 	From     string `yaml:"from"`      // 系统发件邮箱（收件人看到的发件地址）
 	FromName string `yaml:"from_name"` // 发件人显示名，缺省 "Workbench"
 }
@@ -93,7 +93,7 @@ type MCPConfig struct {
 }
 
 // MCPServerConfig 单个 MCP 服务；工具以 mcp_<name>_<tool> 暴露给模型。
-// Headers 的值支持 ${ENV_VAR} 展开，凭据不落仓库。
+// Headers 的值支持 ${ENV_VAR} 展开（Load 阶段统一展开），凭据不落仓库。
 type MCPServerConfig struct {
 	Name    string            `yaml:"name"`
 	URL     string            `yaml:"url"`
@@ -274,9 +274,10 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 
-	// 先用用户配置覆盖默认值
+	// 先把配置文本里的 ${VAR} 换成环境变量值（与 compose / Claude settings 同款写法），
+	// 再解析 YAML：这样凭据只需要在 config.yaml 里声明引用，代码不内置任何环境变量名。
 	fileCfg := &Config{}
-	if err := yaml.Unmarshal(data, fileCfg); err != nil {
+	if err := yaml.Unmarshal(expandEnvRefs(data), fileCfg); err != nil {
 		return nil, err
 	}
 
@@ -297,6 +298,9 @@ func mergeConfig(dst, src *Config) {
 	}
 	if src.Server.Hidden != nil {
 		dst.Server.Hidden = src.Server.Hidden
+	}
+	if src.Server.AllowSymlink {
+		dst.Server.AllowSymlink = true
 	}
 	if src.DB.Path != "" {
 		dst.DB.Path = src.DB.Path
@@ -367,6 +371,9 @@ func mergeConfig(dst, src *Config) {
 	if src.Notify.Email.User != "" {
 		dst.Notify.Email.User = src.Notify.Email.User
 	}
+	if src.Notify.Email.Password != "" {
+		dst.Notify.Email.Password = src.Notify.Email.Password
+	}
 	if src.Notify.Email.From != "" {
 		dst.Notify.Email.From = src.Notify.Email.From
 	}
@@ -381,6 +388,82 @@ func mergeConfig(dst, src *Config) {
 	}
 }
 
+// 配置文本里的 ${VAR} / ${VAR:-默认值} 引用（docker compose 同款写法）。
+// 展开发生在 YAML 解析之前，因此**所有配置项**（字符串、数字、布尔、路径、数组元素）
+// 都支持；非字符串字段的占位符不要加引号（port: ${PORT:-8001} 会解析成整数）。
+//
+//	${VAR}               未设置时展开为空串
+//	${VAR:-默认值}        未设置（或为空）时用默认值，默认值里还可以再写 ${...}
+//
+// 只识别 ${...}，裸 $ 与 $VAR 原样保留，避免误伤密码、正则或价格里的美元符号。
+const maxEnvRefDepth = 8
+
+func expandEnvRefs(data []byte) []byte {
+	return expandEnvRefsDepth(data, 0)
+}
+
+func expandEnvRefsDepth(data []byte, depth int) []byte {
+	if depth >= maxEnvRefDepth {
+		return data
+	}
+	var out []byte
+	for i := 0; i < len(data); {
+		if data[i] == '$' && i+1 < len(data) && data[i+1] == '{' {
+			if next, name, def, ok := parseEnvRef(data, i); ok {
+				val := os.Getenv(name)
+				if val == "" && def != nil {
+					val = string(expandEnvRefsDepth(def, depth+1))
+				}
+				out = append(out, val...)
+				i = next
+				continue
+			}
+		}
+		out = append(out, data[i])
+		i++
+	}
+	return out
+}
+
+// parseEnvRef 从 s[start]（`$`）开始解析一个 ${...}，返回结束位置（`}` 之后）、
+// 变量名与默认值（无默认值时为 nil）。语法不合法时 ok=false，原样保留。
+func parseEnvRef(s []byte, start int) (next int, name string, def []byte, ok bool) {
+	i := start + 2
+	nameStart := i
+	for i < len(s) && (s[i] == '_' || s[i] >= 'a' && s[i] <= 'z' || s[i] >= 'A' && s[i] <= 'Z' || i > nameStart && s[i] >= '0' && s[i] <= '9') {
+		i++
+	}
+	if i == nameStart {
+		return 0, "", nil, false
+	}
+	name = string(s[nameStart:i])
+	if i+1 < len(s) && s[i] == ':' && s[i+1] == '-' {
+		// 默认值：允许嵌套 ${...}，按大括号配对找到结尾
+		depth := 1
+		j := i + 2
+		defStart := j
+		for j < len(s) {
+			if s[j] == '$' && j+1 < len(s) && s[j+1] == '{' {
+				depth++
+				j += 2
+				continue
+			}
+			if s[j] == '}' {
+				depth--
+				if depth == 0 {
+					return j + 1, name, s[defStart:j], true
+				}
+			}
+			j++
+		}
+		return 0, "", nil, false
+	}
+	if i < len(s) && s[i] == '}' {
+		return i + 1, name, nil, true
+	}
+	return 0, "", nil, false
+}
+
 // ResolvePath 展开路径中的 ~ 为 HOME 目录
 func ResolvePath(p string) string {
 	if strings.HasPrefix(p, "~/") {
@@ -388,92 +471,4 @@ func ResolvePath(p string) string {
 		p = filepath.Join(home, p[2:])
 	}
 	return p
-}
-
-// ApplyEnv 用环境变量覆盖配置（PORT, STATIC_DIR, DB_PATH, LOG_DIR, ALLOW_SYMLINK, ADMIN_SETUP_TOKEN, WORKBENCH_SITE_URL, AI_*）
-func ApplyEnv(cfg *Config) {
-	if v := os.Getenv("PORT"); v != "" {
-		var port int
-		if _, err := fmt.Sscanf(v, "%d", &port); err == nil && port > 0 {
-			cfg.Server.Port = port
-		}
-	}
-	if v := os.Getenv("STATIC_DIR"); v != "" {
-		cfg.Server.StaticDir = v
-	}
-	if v := os.Getenv("DB_PATH"); v != "" {
-		cfg.DB.Path = v
-	}
-	if v := os.Getenv("LOG_DIR"); v != "" {
-		cfg.Logging.Dir = v
-	}
-	// ALLOW_SYMLINK=true 开启符号链接支持（默认关闭，严格校验资源路径必须在 static_dir 下）
-	if v := os.Getenv("ALLOW_SYMLINK"); v == "true" || v == "1" {
-		cfg.Server.AllowSymlink = true
-	}
-	// ADMIN_SETUP_TOKEN 首次初始化引导码（一次性使用：系统有用户后不再校验）。
-	// 不落配置文件，部署时注入：openssl rand -hex 16
-	if v := os.Getenv("ADMIN_SETUP_TOKEN"); v != "" {
-		cfg.Auth.AdminSetupToken = v
-	}
-	// WORKBENCH_SITE_URL 站点对外根地址（无 HTTP 请求上下文，只能由部署环境提供）
-	if v := os.Getenv("WORKBENCH_SITE_URL"); v != "" {
-		cfg.SiteURL = v
-	}
-	// EMAIL_USER / EMAIL_FROM 邮件账号与发件地址：仓库内的 config.yaml 只放占位值，
-	// 真实账号由部署环境注入（授权码仍走 EMAIL_PASS）
-	if v := os.Getenv("EMAIL_USER"); v != "" {
-		cfg.Notify.Email.User = v
-	}
-	if v := os.Getenv("EMAIL_FROM"); v != "" {
-		cfg.Notify.Email.From = v
-	}
-	if v := os.Getenv("AI_DEFAULT_GATEWAY"); v != "" {
-		cfg.AI.Chat.Default = v
-	}
-	// AI_API_KEY 填充所有未配置 key 的网关（同一网关下切不同 model 时共用一把 key）
-	if v := os.Getenv("AI_API_KEY"); v != "" {
-		for i := range cfg.AI.Chat.Gateways {
-			if cfg.AI.Chat.Gateways[i].APIKey == "" {
-				cfg.AI.Chat.Gateways[i].APIKey = v
-			}
-		}
-	}
-	// AI_TOOLS=true 开启工具调用（Agent 模式），默认关闭保持纯对话行为
-	if v := os.Getenv("AI_TOOLS"); v == "true" || v == "1" {
-		cfg.AI.Chat.Tools = true
-	}
-	// AI_THINKING=true 开启模型思考模式（chat_template_kwargs.thinking）
-	if v := os.Getenv("AI_THINKING"); v == "true" || v == "1" {
-		cfg.AI.Chat.Thinking = true
-	}
-	// 向量模型（RAG）配置，独立于聊天网关：AI_EMBEDDING_BASE_URL / AI_EMBEDDING_API_KEY /
-	// AI_EMBEDDING_MODEL / AI_EMBEDDING_DIM
-	if v := os.Getenv("AI_EMBEDDING_BASE_URL"); v != "" {
-		cfg.AI.Embedding.BaseURL = v
-	}
-	if v := os.Getenv("AI_EMBEDDING_API_KEY"); v != "" {
-		cfg.AI.Embedding.APIKey = v
-	}
-	if v := os.Getenv("AI_EMBEDDING_MODEL"); v != "" {
-		cfg.AI.Embedding.Model = v
-	}
-	if v := os.Getenv("AI_EMBEDDING_DIM"); v != "" {
-		var dim int
-		if _, err := fmt.Sscanf(v, "%d", &dim); err == nil && dim > 0 {
-			cfg.AI.Embedding.Dim = dim
-		}
-	}
-	if v := os.Getenv("AI_EMBEDDING_MAX_DISTANCE"); v != "" {
-		var d float64
-		if _, err := fmt.Sscanf(v, "%g", &d); err == nil && d > 0 {
-			cfg.AI.Embedding.MaxDistance = d
-		}
-	}
-	if v := os.Getenv("AI_EMBEDDING_JUDGE_MODEL"); v != "" {
-		cfg.AI.Embedding.JudgeModel = v
-	}
-	if v := os.Getenv("AI_EMBEDDING_DIGEST_MODEL"); v != "" {
-		cfg.AI.Embedding.DigestModel = v
-	}
 }

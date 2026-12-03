@@ -94,33 +94,32 @@ func (n *EmailNotifier) onTaskDue(ctx context.Context, evt schedule.Event) {
 	slog.Info("email notify: sent", "to", to, "task", string(ev.Task.ID), "overdue", ev.OverdueDays)
 }
 
-// onUserNotify 用户自定义通知事件处理（AI notify_user 工具发布）：
-// 按事件里的 userID 查邮箱投递，主题/正文直接采用事件内容。
+// onUserNotify 用户自定义通知事件处理（notify_user / send_email 发布）：
+// 收件人优先用事件里的 To（send_email 可覆盖），为空时查事件 userID 的本人邮箱。
 func (n *EmailNotifier) onUserNotify(ctx context.Context, evt schedule.Event) {
 	ev, ok := evt.Payload.(schedule.UserNotifyEvent)
 	if !ok {
 		return
 	}
-	to, err := n.db.GetUserEmail(ctx, ev.UserID)
-	if err != nil {
-		slog.Error("email notify: get user email failed", "user", ev.UserID, "err", err)
-		return
+	to := strings.TrimSpace(ev.To)
+	if to == "" {
+		var err error
+		to, err = n.db.GetUserEmail(ctx, ev.UserID)
+		if err != nil {
+			slog.Error("email notify: get user email failed", "user", ev.UserID, "err", err)
+			return
+		}
 	}
 	if to == "" {
 		slog.Info("email notify: user has no email, skip", "user", ev.UserID, "subject", ev.Subject)
 		return
 	}
-	kind := "WORKBENCH · 用户通知"
-	title := ev.Subject
 	actionPath, actionLabel := "/todo", "打开 Workbench"
 	if strings.HasPrefix(ev.Subject, "[定时任务") {
-		kind = "WORKBENCH · AI 定时任务"
-		// 类型标识已在顶部灰字，标题去掉 "[定时任务] " 前缀避免重复
-		title = strings.TrimSpace(strings.TrimPrefix(ev.Subject, "[定时任务]"))
 		actionPath, actionLabel = "/jobs", "管理定时任务"
 	}
 	actionURL := siteActionURL(n.siteURL, actionPath)
-	text, html := n.notifyUserBody(ctx, ev, kind, title, actionURL, actionLabel)
+	text, html := n.notifyUserBody(ctx, ev, actionURL, actionLabel)
 	if err := n.send(ctx, to, ev.Subject, text, html); err != nil {
 		slog.Error("email notify: send failed", "to", to, "subject", ev.Subject, "err", err)
 		return
@@ -128,43 +127,43 @@ func (n *EmailNotifier) onUserNotify(ctx context.Context, evt schedule.Event) {
 	slog.Info("email notify: sent (user.notify)", "to", to, "subject", ev.Subject)
 }
 
-// notifyUserBody 组装 user.notify 的纯文本与 HTML 两部分。
-// 定时任务结果邮件（JobName 非空）先交给注入的 AI 排版器把任意格式正文
-// 整理成语义化 HTML 片段；排版失败或未配置时降级回卡片式模板，保证投递。
+// notifyUserBody 组装 user.notify 的纯文本与 HTML：所有 user.notify 邮件
+// （notify_user / send_email / 定时任务结果）共用信件式模板，外观一致。
+// 定时任务结果（JobName 非空）正文先交给注入的 AI 排版器整理；未配置、
+// 排版失败或非定时任务通知时，正文用 mdToHTML 渲染，不产生额外 LLM 调用。
 func (n *EmailNotifier) notifyUserBody(ctx context.Context, ev schedule.UserNotifyEvent,
-	kind, title, actionURL, actionLabel string) (string, string) {
-	cardText := ev.Body
-	if actionURL != "" {
-		cardText += "\n\n" + actionLabel + "：" + actionURL
+	actionURL, actionLabel string) (string, string) {
+	footer := "本邮件由 Workbench 自动发出，内容由 AI 整理，请自行核对关键信息。"
+	if ev.JobName != "" {
+		footer = "" // 模板默认文案：本邮件由定时任务「…」自动生成
 	}
-	cardHTML := renderEmailHTML(emailContent{
-		Kind:        kind,
-		Title:       title,
-		BodyHTML:    mdToHTML(ev.Body, n.siteURL),
+	var bodyHTML template.HTML
+	text := ev.Body
+	if ev.JobName != "" && n.format != nil {
+		fmtCtx, cancel := context.WithTimeout(ctx, notifyFormatTimeout)
+		defer cancel()
+		formatted, err := n.format(fmtCtx, ev.Subject, ev.Body, n.siteURL)
+		switch {
+		case err != nil || strings.TrimSpace(formatted) == "":
+			slog.Warn("email notify: AI format failed, fallback to markdown",
+				"user", ev.UserID, "job", ev.JobName, "err", err)
+		default:
+			bodyHTML, text = sanitizeAIHTML(formatted, n.siteURL), htmlToPlainText(formatted)
+		}
+	}
+	if bodyHTML == "" {
+		bodyHTML = mdToHTML(ev.Body, n.siteURL)
+	}
+	if actionURL != "" {
+		text += "\n\n" + actionLabel + "：" + actionURL
+	}
+	return text, renderLetterEmailHTML(emailLetterContent{
+		UserName:    ev.UserName,
+		JobName:     ev.JobName,
+		BodyHTML:    bodyHTML,
 		ActionURL:   template.URL(actionURL),
 		ActionLabel: actionLabel,
-		Footer:      "Workbench · " + time.Now().Format("2006-01-02 15:04"),
-	})
-	if ev.JobName == "" || n.format == nil {
-		return cardText, cardHTML
-	}
-	fmtCtx, cancel := context.WithTimeout(ctx, notifyFormatTimeout)
-	defer cancel()
-	formatted, err := n.format(fmtCtx, ev.Subject, ev.Body, n.siteURL)
-	if err != nil || strings.TrimSpace(formatted) == "" {
-		slog.Warn("email notify: AI format failed, fallback to card template",
-			"user", ev.UserID, "job", ev.JobName, "err", err)
-		return cardText, cardHTML
-	}
-	letterText := htmlToPlainText(formatted)
-	if actionURL != "" {
-		letterText += "\n\n" + actionLabel + "：" + actionURL
-	}
-	return letterText, renderLetterEmailHTML(emailLetterContent{
-		UserName:  ev.UserName,
-		JobName:   ev.JobName,
-		BodyHTML:  sanitizeAIHTML(formatted, n.siteURL),
-		ActionURL: template.URL(actionURL),
+		Footer:      footer,
 	})
 }
 
@@ -328,7 +327,11 @@ func escHTML(s string) string {
 
 // send 经 SMTP 587 STARTTLS 投递（multipart/alternative：HTML + 纯文本兜底）
 func (n *EmailNotifier) send(ctx context.Context, to, subject, textBody, htmlBody string) error {
-	pass := emailPass()
+	// 授权码优先取配置里的 ${EMAIL_PASS} 展开值；未配置时回落到环境变量 EMAIL_PASS（兼容旧部署）
+	pass := n.cfg.Password
+	if pass == "" {
+		pass = emailPass()
+	}
 	if pass == "" {
 		return fmt.Errorf("EMAIL_PASS not set")
 	}

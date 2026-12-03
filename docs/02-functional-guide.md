@@ -186,9 +186,11 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 
 | 项 | 说明 |
 |---|---|
-| 请求 | `POST /api/ai/chat`，`{messages, qaId?, sessionId?}`；`messages` 为 OpenAI chat 格式，≤30 条，请求体 ≤512 KB；`qaId`/`sessionId` 为 ≤64 可打印标识，透传为上游 `X-QA-Id`/`X-Session-Id` |
+| 请求 | `POST /api/ai/chat`，`{messages, qaId?, sessionId?, maxTokens?, reasoningEffort?, maxRounds?, reasoning?}`；`messages` 为 OpenAI chat 格式，≤30 条，请求体 ≤512 KB；`qaId`/`sessionId` 为 ≤64 可打印标识，透传为上游 `X-QA-Id`/`X-Session-Id`；`maxRounds` 是工具轮次上限（默认 5、上限 20），`reasoning=true` 开启深度思考（无工具时生效，轮数同样取 `maxRounds`，默认 3） |
 | 响应 | `text/event-stream`；默认事件为 OpenAI 兼容增量（`delta.content` / `delta.reasoning_content`），结束 `data: [DONE]` |
-| 自定义事件 | `run_id`、`rag_hits`、`usage`、`trace`、`tool_call` / `tool_result`、`approval_request` / `approval_resolved`、`error` |
+| 自定义事件 | `run_id`、`rag_hits`、`usage`、`trace`、`tool_call` / `tool_result`、`approval_request` / `approval_resolved`、`refine` / `refine_delta`、`error` |
+
+**深度思考**（`reasoning=true`，仅无工具时）：后端先出初稿，再以上一稿 + 「审阅并输出完整修订稿」请求上游，共 3 轮（可调）。前几稿经 `refine_delta` 下发、前端放进过程块并按「【初稿】/【修订 1/2】」分段；只有最终稿走正文增量，因此 `run.content` 始终等于最终稿——断连后按游标恢复不会出现多稿拼接。
 
 ### 8.3 内置工具（18 个，`ai.tools=true` 时）
 
@@ -200,17 +202,17 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | 任务 | `list_tasks` | `includeDone` | 否 |
 | 任务 | `create_task` | `title`（必填）、`content`、`priority`、`scheduled`/`due`、`scheduledTime`/`dueTime`；省略时默认 开始=当前时刻、截止=开始+1 小时 | 否 |
 | 任务 | `update_task` | `taskId` + 待改字段（先读后合并） | **是** |
-| 定时任务 | `list_jobs` | 无 | 否 |
+| 定时任务 | `list_jobs` | `jobId`（可选：返回该任务完整定义，不传只回摘要） | 否 |
 | 定时任务 | `create_job` / `update_job` / `delete_job` | `name`/`cronExpr` + `prompt` 或 `target`/`allowWrite`（`ai` 类型下即工具白名单）/ `jobId` | **是** |
 | 事件 | `list_events` | 无（内省事件总线 topic 与订阅者数） | 否 |
-| 通知 | `notify_user` | `subject`, `body`（≤32 KB） | **是** |
+| 通知 | `notify_user` | `subject`, `body`（≤32 KB）；写站内信并发邮件到本人邮箱（未配置邮箱时只写站内信） | **是** |
 | 通知 | `send_email` | `subject`、`body`（≤64 KB）必填，`to` 可选（缺省本人邮箱；他人地址须 `allowWrite` 精确列出 `email:<地址>`） | **是** |
 | 索引 | `reindex_files` | 无（触发本人文件全量重建，后台异步） | **是** |
 | 索引 | `reindex_status` | 无（返回进度快照副本） | 否 |
-| 编排 | `run_pipeline` | `name`, `allowWrite`, `steps`（步骤含 `needs` / `when` / `retry`，见 §9） | **是** |
+| 编排 | `run_pipeline` | `name`, `allowWrite`, `steps`（步骤含 `needs` / `when` / `retry`，见 §9）, `returnStep`（可选：回传哪一步的产出） | **是** |
 | 定时任务 | `run_job` | `jobId`（立即执行一次已有任务，按任务配置投递通知；只能触发自己的任务） | **是** |
 
-写类工具执行前，SSE 流发 `approval_request` 并暂停；用户在工具卡片点「批准 / 拒绝」，决定经 `POST /api/ai/approval {id, approved, allowSession}` 提交。**5 分钟未确认按拒绝处理**，关闭面板或停止生成会作废未决审批；拒绝/超时以说明性结果回传模型继续对话。所有外部 MCP 工具（`mcp_<server>_<tool>`）一律需审批。工具结果截断到 32 KB，Agent 最多 5 轮工具调用，达到上限时强制用已有结果作答。
+写类工具执行前，SSE 流发 `approval_request` 并暂停；用户在工具卡片点「批准 / 拒绝」，决定经 `POST /api/ai/approval {id, approved, allowSession}` 提交。**5 分钟未确认按拒绝处理**，关闭面板或停止生成会作废未决审批；拒绝/超时以说明性结果回传模型继续对话。所有外部 MCP 工具（`mcp_<server>_<tool>`）一律需审批。工具结果上限 4 KB（超限降级：数组字段只回前 N 条 + `total`/`returned`），Agent 默认最多 5 轮工具调用（请求体 `maxRounds` 可调，上限 20），达到上限时强制用已有结果作答。
 
 写类卡片另有「**本会话内允许**」：批准的同时把该工具记入本次对话的放行表，后续同类调用直接执行、不再弹确认（卡片标「会话内已授权」）。放行表只在内存里按「用户 + 会话」保存、12 小时无使用即失效，服务重启或新开对话即清空；`delete_job` 与全部 MCP 工具（`AlwaysConfirm`）不参与放行，始终逐次确认。
 
@@ -266,7 +268,7 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | 依赖分层 | `needs` 缺省时依赖数组中的前一步（保持顺序语义），显式 `needs: []` 表示无依赖；`Layers()` 拓扑分层、同层并行（并发上限 4），未知依赖 / 自依赖 / 环在 `Validate` 阶段拒绝 |
 | 条件与重试 | `when` ∈ 空 / `on_success` / `on_failure` / `always`（默认 `on_success`）：主流程失败后跳过，补偿步骤仍可执行；`retry` ∈ 0–5，固定退避 200ms×次数 |
 | 插值 | `with` 中的字符串支持 `{{ steps.<id>.output }}` 引用已完成步骤输出（字符串直嵌，其余 JSON 序列化；未产出的引用原样保留） |
-| 输出 | `run_pipeline` 工具只回步骤摘要；直调返回 `runId`；完整每步输出走 `GET /api/pipeline/runs/{id}` |
+| 输出 | `run_pipeline` 回步骤摘要 + 指定步骤的产出（默认最后一个成功步骤，`returnStep` 取中间步骤；超预算按 rune 截断并置 `outputTruncated`）；直调返回 `runId`；完整每步输出走 `GET /api/pipeline/runs/{id}` |
 | 状态查询 | `GET /api/pipeline/runs?limit=`、`GET /api/pipeline/runs/{id}`，按 org+user 隔离（运行中的详情来自内存态进度，含已产生的步骤日志）；实时进度走 SSE `GET /api/pipeline/runs/{id}/stream`（事件 `progress` 推整份快照、状态迁移即推送，`log` 推步骤日志增量并按 200ms 合批、订阅时先回放已有日志，终态 `end` 关闭，`error` 报错） |
 
 示例（概念：`fetch_a` / `fetch_b` 同层并行，`summary` 等两者完成）：
@@ -303,7 +305,7 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 
 1. 模型在对话中给出 Definition → 触发一次**整条流程的界面确认**（`run_pipeline` 是写类工具）；或在 `/jobs` 新建任务、选「编排流程」并保存内联 Definition。
 2. Runner 用 `Layers()` 分层执行：缺省 `needs` 保持顺序，显式依赖形成 DAG，同层并发上限 4；每步独立 5 分钟超时、可 `retry`；主流程失败即停，补偿步骤（`on_failure` / `always`）仍可执行；每次步骤状态迁移（进入 running / 重试 / 结束）只更新进程内进度并即时推给 SSE，运行结束才把终态归档一次到 `pipeline_runs`。运行中的进度用 `pending`（未执行）与 `running`（执行中，带 `attempt` / `attempts` / `startedAt`）区分，最终结果里未执行的步骤回落为 `skipped`。
-3. 三类能力由服务端注入：`tool/<name>` 复用现有 AI 工具；`api/<path>` 仅限站内 `/api/*`（自签短期 token + `X-Org-Id`，经内部 `ServeHTTP` 调用）；`llm` 默认单轮生成（`aiChatOnce`：上游按流读取、后台汇总），步骤 `with.tools` 写了工具名白名单时改走 Agent 循环（模型最多 5 轮自主调工具，结果回灌后再生成文本）。两条路径都按 CI 风格写步骤日志：轮次、首字延迟、每轮耗时、`finish_reason`、正文字数、工具名与参数、工具返回大小、累计 tokens；运行中经 SSE `log` 事件推给前端，终态随结果归档。前端在节点 Inspector 的「日志」页签查看（等宽、自动跟底、可复制）。
+3. 三类能力由服务端注入：`tool/<name>` 复用现有 AI 工具；`api/<path>` 仅限站内 `/api/*`（自签短期 token + `X-Org-Id`，经内部 `ServeHTTP` 调用）；`llm` 默认单轮生成（`aiChatOnce`：上游按流读取、后台汇总），步骤 `with.tools` 写了工具名白名单时改走 Agent 循环（模型最多 `with.maxRounds` 轮自主调工具，默认 5、上限 20，结果回灌后再生成文本）；不带工具时 `with.reasoning: true` 走自省模式（初稿 + 修订，默认 3 轮）。两条路径都按 CI 风格写步骤日志：轮次、首字延迟、每轮耗时、`finish_reason`、正文字数、工具名与参数、工具返回大小、累计 tokens；运行中经 SSE `log` 事件推给前端，终态随结果归档。前端在节点 Inspector 的「日志」页签查看（等宽、自动跟底、可复制）。
 4. 定时规则由 `cron_triggers_runner` 每分钟扫描，命中后由 `triggerJob` 读任务的 `target_json` Definition 执行；执行与请求连接解耦，断连后仍会落库。
 
 ### 9.4 限制条件
@@ -311,6 +313,7 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 - **写操作必须预授权**：写类工具与非 GET 的 `api` 步骤必须在 `allowWrite` 显式列出，否则该步失败；这是「一次确认覆盖整条流程」的安全前提。
 - 最多 50 步、每步 5 分钟、`retry` ≤5；后台直调 / 定时触发各有 15 分钟总超时。
 - `api/<path>` 只能调站内 `/api/*`，不能访问外部地址；工具执行仍走各自沙箱与结果限长。
+- **结果长度**：单个工具结果上限 4 KB，超限降级（`map` 里的数组字段只回前 N 条 + `total`/`returned`/`bytes`，其它形状回错误 + 前 4 KB 原文 + `remain`）；`run_pipeline` 回传的步骤产出按 `4 KB - 1 KB` 预算截断，保证整条结果不被降级替换。
 - 定时任务、触发规则与运行记录均按 org+user 隔离；跨身份访问返回 `40401`（而非 403）。
 - 定时触发依赖 `schedule.enabled`，为进程内每分钟扫描，无持久化队列；任务增删改下一分钟生效。
 - 每步输出在运行结束时写入 `pipeline_runs.steps`，大结果会增大数据库；运行中的进度只在进程内存里，服务重启后该次运行的 `running` 记录会被标成 `failed`（`service restarted`）。
@@ -332,19 +335,19 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 
 **四种执行对象**：`ai`（单 `llm` 步，自动附带本人任务数据与 RAG；填了 `allowWrite` 则按白名单走 Agent 工具循环）、`tool`（单 `tool/<name>` 步）、`interface`（站内 `api/<path>` 单步）、`pipeline`（内联 Definition，支持 DAG / `when` / `retry`）。执行时统一归一化为编排 Definition，由同一个 `runPipeline` 核心运行；步骤结果写入 `pipeline_runs`，任务级结果写入 `job_runs`（含 `targetType`、`pipelineRunId`、`stepsSummary`、`durationMs`）。
 
-**AI 提示词任务的工具循环**：表单「静态预授权」框在 AI 提示词类型下就是工具白名单，模型只能看到清单里的工具，最多 5 轮自主调用（非流式 `tool_calls` → 工具执行 → 结果回灌 → 再生成），上限轮强制输出文本；清单里的写类工具无需再单独授权，工具执行仍走各自的路径沙箱与结果限长，每次调用写审计日志。留空则保持原行为：一次 `aiChatOnce` 生成，prelude 只注入任务数据与 RAG 片段（属于上下文注入，不是工具调用）。上游需支持非流式 function calling；不依赖 `ai.chat.tools` 全局开关。
+**AI 提示词任务的工具循环**：表单「静态预授权」框在 AI 提示词类型下就是工具白名单，模型只能看到清单里的工具，轮数由该步 `maxRounds` 控制（默认 5、上限 20）（非流式 `tool_calls` → 工具执行 → 结果回灌 → 再生成），上限轮强制输出文本；清单里的写类工具无需再单独授权，工具执行仍走各自的路径沙箱与结果限长，每次调用写审计日志。留空则保持原行为：一次 `aiChatOnce` 生成，prelude 只注入任务数据与 RAG 片段（属于上下文注入，不是工具调用）。上游需支持非流式 function calling；不依赖 `ai.chat.tools` 全局开关。
 
 **安全**：定时执行没有界面审批，写操作必须在创建/更新时列入 `allowWrite`（`ai` 类型下即工具白名单）；未知工具名、`api/<path>` 条目与 `tool/run_pipeline`、任务自修改工具、`api/ai/chat`、非 GET `api/jobs`、`api/pipeline/*` 一律拒绝；外部 MCP 工具同样按 `allowWrite` 白名单执行。
 
-前端预设 `0 18 * * *`、`0 9 * * *`、`0 9 * * 1`、`0 18 * * 5`、`0 * * * *`。接口：`GET|POST /api/jobs`、`PUT|DELETE /api/jobs/{id}`、`POST /api/jobs/{id}/run`（列表/详情「立即执行」）、`GET /api/jobs/{id}/runs?limit=`。
+前端预设 `0 18 * * *`、`0 9 * * *`、`0 9 * * 1`、`0 18 * * 5`、`0 * * * *`。接口：`GET|POST /api/jobs`、`GET /api/jobs/{id}`（单条详情含完整 Definition）、`PUT|DELETE /api/jobs/{id}`、`POST /api/jobs/{id}/run`（列表/详情「立即执行」）、`GET /api/jobs/{id}/runs?limit=`。
 
 **全局公共任务**：`jobs.user_id IS NULL`（预置「每日工作总结」`0 18 * * *`）所有用户可见但只读，执行时对所有**已配置邮箱且关系 active** 的用户逐个以本人身份展开（各自任务数据、各自投递）；触发规则用 `org_id=0 / user_id=0` 标记；执行历史对全局任务所有用户可查，私有任务仅归属人可查；`job_runs.output` 只留输出前 4 KB。
 
 **通知链路**：`schedule.enabled` 开启后 `cron_triggers_runner` 每分钟扫描 `schedule_triggers`；命中任务执行结束后写 `job_runs` + 站内信 + 审计（见 §10.1–10.2，设计见 `docs/08`），**默认不发邮件**。仅当任务 `notify.email=true`（任务详情「开启邮件投递」）或流程里含 `tool/send_email` 步骤时才发布 `user.notify` 事件，由邮件订阅者用 SMTP 587 STARTTLS 投递；`task.due` / `task.reminder` 提醒链路不变。收件邮箱在 `/admin` 填写，或移动端「我的」页自助修改（空串 = 不再接收）；`EMAIL_PASS` 提供授权码。
 
-**结果邮件排版**（仅走显式邮件路径时）：定时任务结果（`user.notify` 且带 `JobName`）的正文可能是 HTML 片段、工具输出、JSON 或纯文本，投递前由 `aiChatCompletion` 按排版提示词整理成语义化 HTML 片段，经 `sanitizeAIHTML` 白名单消毒后嵌入**信件式模板**（品牌标识 / `{{.UserName}}` 问候 / 正文 / 落款 / 页脚）。信件外框与样式由代码固定，模型只负责正文版式；纯文本部分由 `htmlToPlainText` 从同一份 HTML 提取。`notify_user` 短通知、任务到期/时刻提醒，以及排版失败或未配置 AI 时的降级邮件，仍用卡片式模板 + `mdToHTML`。原型稿见 `docs/email-template-preview.html`。
+**结果邮件排版**（仅走显式邮件路径时）：定时任务结果（`user.notify` 且带 `JobName`）的正文可能是 HTML 片段、工具输出、JSON 或纯文本，投递前由 `aiChatCompletion` 按排版提示词整理成语义化 HTML 片段，经 `sanitizeAIHTML` 白名单消毒后嵌入正文区。**所有 `user.notify` 邮件共用同一套信件式模板**（品牌标识 / `{{.UserName}}` 问候 / 正文 / 落款 / 页脚），邮件外观不因调用工具而不同；信件外框与样式由代码固定，模型只负责正文版式；纯文本部分由 `htmlToPlainText` 从同一份 HTML 提取。`notify_user` / `send_email` 与排版失败、未配置 AI 时的降级邮件，正文用 `mdToHTML` 渲染进同一模板（不产生额外 LLM 调用）；`task.due` / `task.reminder` 提醒邮件仍用卡片式模板。原型稿见 `docs/notify-email-prototype.html`。
 
-**限制**：`notify.email.enabled` 必须配合 `schedule.enabled`，且 `host`/`user` 必填（缺失启动即失败）；未配置 `site_url` 时邮件不含跳转链接，AI 也不会生成站内链接；去重发生在发布事件之前，`task.due`/`task.reminder` 同一任务同一分钟/同一天只投一次且 **SMTP 失败不重投**；配了 `reminders` 的任务不再收系统默认提醒（含逾期催办）；`user.notify` 不去重；定时任务总超时 15 分钟（单步 5 分钟），prompt 最多附带 50 条任务；`params` / `query` / `body` 支持 `{{run.date}}`、`{{run.datetime}}`、`{{params.*}}` 展开。AI 排版单次超时 60 秒，失败降级为卡片式模板（邮件照发）；消毒层只放行语义标签、丢弃 `style`/`class`/脚本/图片/表单，链接仅允许 `site_url` 同域（外链降级为纯文字）；走邮件时结果邮件额外消耗 1 次 LLM 调用（排版），默认站内信不排版。
+**限制**：`notify.email.enabled` 必须配合 `schedule.enabled`，且 `host`/`user` 必填（缺失启动即失败）；未配置 `site_url` 时邮件不含跳转链接，AI 也不会生成站内链接；去重发生在发布事件之前，`task.due`/`task.reminder` 同一任务同一分钟/同一天只投一次且 **SMTP 失败不重投**；配了 `reminders` 的任务不再收系统默认提醒（含逾期催办）；`user.notify` 不去重；定时任务总超时 15 分钟（单步 5 分钟），prompt 最多附带 50 条任务；`params` / `query` / `body` 支持 `{{run.date}}`、`{{run.datetime}}`、`{{params.*}}` 展开。AI 排版单次超时 60 秒，失败降级为 `mdToHTML` 正文（同一信件式模板，邮件照发）；消毒层只放行语义标签、丢弃 `style`/`class`/脚本/图片/表单，链接仅允许 `site_url` 同域（外链降级为纯文字）；仅定时任务结果邮件额外消耗 1 次 LLM 调用（排版），`notify_user` / `send_email` 与默认站内信不排版。
 
 ### 10.1 站内信
 
@@ -368,7 +371,7 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 
 - **开启方式**：任务详情「结果投递」卡点「开启邮件投递」（写 `notify_json.email=true`）；或 Definition 里加 `tool/send_email` 步骤，并把 `send_email` 列入静态预授权（否则该步失败）。
 - **`send_email` 参数**：`subject` / `body` 必填，`to` 可选；缺省发本人邮箱，其他地址须在 `allowWrite` 精确列出 `email:<地址>`，否则报错。
-- **留痕**：两种路径都写 `notify.email` 审计（detail 含 subject 与实际收件人）；任务 `job.run.finish` 的 channels 会标出 `inbox,email`。
+- **留痕**：`send_email` 与 `notify_user` 共用同一发信路径（`notify_user` 内部以「本人邮箱」调 `send_email` 的核心），`notify.email` 审计只在这一处产生（detail 含 subject、实际收件人、`source`＝`send_email`/`notify_user`）；`notify_user` 另写站内信与 `notify.inbox` 审计；任务 `job.run.finish` 的 channels 会标出 `inbox,email`。
 
 ## 11. 用户与组织管理（`/admin`）
 
@@ -415,7 +418,7 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | 上传 | 512 MB / 100 文件每请求；同名跳过；目标目录须已存在 |
 | 认证 | token 默认 30 天（示例配置 7 天）；不能单独吊销，轮换密钥使全部失效；登录失败 5 次/分钟/IP |
 | 分享 | 密码错误 5 次/5 分钟；次数/时间窗服务端校验 |
-| AI 对话 | 请求体 512 KB、消息 ≤30 条、单次上游 10 分钟、**后台 run 总超时 15 分钟**、Agent ≤5 轮工具、工具结果 32 KB、`write_file` 256 KB、`read_file` 4 MB（内容 64 KB）、审批 5 分钟 |
+| AI 对话 | 请求体 512 KB、消息 ≤30 条、单次上游 10 分钟、**后台 run 总超时 15 分钟**、Agent 默认 ≤5 轮工具（`maxRounds` 可调 ≤20）、工具结果 4 KB（超限降级）、`write_file` 256 KB、`read_file` 4 MB（内容 64 KB）、审批 5 分钟 |
 | 断连恢复 | 300ms 轮询 `/api/ai/runs/{id}?offset=` 取 `delta` 增量，上限 15 分钟；本地 runId 30 分钟过期保护；运行状态不跨进程重启 |
 | 会话 | 快照 JSON ≤256 KB，列表最多 50 条，回传历史展开 ≤28 条；多个会话可同时生成并自由切换 |
 | 编排 | ≤50 步、每步 5 分钟、`retry` ≤5、同层并发 ≤4；写操作须 `allowWrite` 预授权；任务/规则/运行记录按 org+user 隔离；定时触发依赖 `schedule.enabled` |
@@ -444,7 +447,7 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | 上传成功但文件树看不到 | 命中 `server.hidden`，查看上传响应 `hiddenNames` |
 | 多设备编辑任务提示冲突 | `baseRevision` 落后（40901），在字段级对比卡选择保留本地或服务端值 |
 | 收不到提醒邮件 | 见 [`05-operations.md`](05-operations.md#9-常见运维问题) 的排查顺序 |
-| 定时任务邮件变成卡片式 / 正文排版乱 | AI 排版器未配置或超时降级：查 `ai.chat.api_key`/`base_url`、日志 `email notify: AI format failed` 与上游非流式生成；降级不影响投递 |
+| 定时任务邮件排版乱 / 正文样式丢失 | AI 排版器未配置或超时：查 `ai.chat.api_key`/`base_url`、日志 `email notify: AI format failed` 与上游非流式生成；降级为 `mdToHTML` 正文，不影响投递 |
 | 邮件里的外链变成纯文字 | 消毒层只放行 `site_url` 同域链接（防钓鱼/编造），属预期行为 |
 | token 疑似泄漏 | 轮换 `app_secrets` 的 token 密钥并重启，全部用户重新登录 |
 | 移动端找不到上传/分享管理/用户管理 | 设计如此，复杂操作在 PC 端完成 |

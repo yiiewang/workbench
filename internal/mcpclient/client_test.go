@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -74,8 +73,6 @@ func newMockMCP(t *testing.T, sse bool) (*httptest.Server, *[]mockCall) {
 }
 
 func TestListToolsAndCall(t *testing.T) {
-	_ = os.Setenv("MCP_TEST_TOKEN", "secret")
-	defer os.Unsetenv("MCP_TEST_TOKEN")
 
 	for _, sse := range []bool{false, true} {
 		name := "json"
@@ -85,7 +82,8 @@ func TestListToolsAndCall(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			srv, calls := newMockMCP(t, sse)
 			defer srv.Close()
-			c := New("demo", srv.URL, map[string]string{"Authorization": "Bearer ${MCP_TEST_TOKEN}"})
+			// ${VAR} 在 config.Load 阶段已展开，客户端只负责原样透传
+			c := New("demo", srv.URL, map[string]string{"Authorization": "Bearer token-from-config"})
 
 			tools, err := c.ListTools(context.Background())
 			if err != nil {
@@ -108,14 +106,14 @@ func TestListToolsAndCall(t *testing.T) {
 					t.Errorf("call %d = %q, want %q", i, (*calls)[i].method, m)
 				}
 			}
-			// session 只在握手后透传；headers 中的 ${ENV} 已展开
+			// session 只在握手后透传
 			for _, call := range (*calls)[2:] {
 				if call.session != "sess-1" {
 					t.Errorf("session not forwarded: %+v", call)
 				}
 			}
-			if (*calls)[0].auth != "Bearer secret" {
-				t.Errorf("header env not expanded: %q", (*calls)[0].auth)
+			if (*calls)[0].auth != "Bearer token-from-config" {
+				t.Errorf("header should pass through as-is: %q", (*calls)[0].auth)
 			}
 		})
 	}

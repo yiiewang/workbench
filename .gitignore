@@ -14,6 +14,10 @@ __pycache__/
 # CodeBuddy 项目数据（IDE 本地数据，不入库；符号链接指向 ~/.codebuddy）
 .codebuddy
 
+# 本地环境变量（.env 只在本机存在，模板见 config.yaml 的 ${VAR} 引用）
+.env
+.env.local
+
 # 运行时产物
 nohup.out
 *.log

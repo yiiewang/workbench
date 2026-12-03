@@ -15,11 +15,13 @@ import (
 
 // emailLetterContent 信件式模板的内容模型。
 type emailLetterContent struct {
-	UserName  string
-	JobName   string
-	Year      int
-	BodyHTML  template.HTML
-	ActionURL template.URL
+	UserName    string
+	JobName     string
+	Year        int
+	BodyHTML    template.HTML
+	ActionURL   template.URL
+	ActionLabel string // 页脚链接文字；空则用「管理定时任务」
+	Footer      string // 页脚免责说明；空则用定时任务默认文案
 }
 
 // letterEmailTmpl 信件式骨架：品牌标识 → 问候 → AI 正文片段 → 落款 → 页脚。
@@ -39,8 +41,8 @@ var letterEmailTmpl = template.Must(template.New("letter").Parse(`<!DOCTYPE html
 <tr><td align="center" style="padding-top:48px;">
 <div style="height:1px;background:#f0f1f3;margin:0 0 22px;"></div>
 <div style="font-size:20px;font-weight:600;color:#9aa1ab;letter-spacing:1px;padding-bottom:10px;">Workbench</div>
-<div style="font-size:11px;color:#b0b6bf;line-height:1.9;">© {{.Year}} Workbench{{if .ActionURL}}<br><a href="{{.ActionURL}}" style="color:#9aa1ab;text-decoration:underline;">管理定时任务</a>{{end}}</div>
-<div style="font-size:11px;color:#c3c8d0;line-height:1.9;padding-top:18px;">本邮件由定时任务「{{.JobName}}」自动生成，内容由 AI 整理，请自行核对关键信息。</div>
+<div style="font-size:11px;color:#b0b6bf;line-height:1.9;">© {{.Year}} Workbench{{if .ActionURL}}<br><a href="{{.ActionURL}}" style="color:#9aa1ab;text-decoration:underline;">{{if .ActionLabel}}{{.ActionLabel}}{{else}}管理定时任务{{end}}</a>{{end}}</div>
+<div style="font-size:11px;color:#c3c8d0;line-height:1.9;padding-top:18px;">{{if .Footer}}{{.Footer}}{{else}}本邮件由定时任务「{{.JobName}}」自动生成，内容由 AI 整理，请自行核对关键信息。{{end}}</div>
 </td></tr>
 </table></td></tr></table></body></html>`))
 

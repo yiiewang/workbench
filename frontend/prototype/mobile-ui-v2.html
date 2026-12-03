@@ -1,0 +1,1113 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Workbench 移动端原型 v2 · 克制 / 系统原生</title>
+<style>
+  /* ============================================================
+     v2 设计口径：系统字体 + 分组列表 + 细分割线，去玻璃与渐变
+     - 页面底色 #f2f2f7（iOS grouped background），卡片纯白
+     - 分割线 0.5px，靠 inset 与内容左对齐
+     - 强调色只用在可点元素与当前状态，不铺大面积
+     ============================================================ */
+  :root {
+    --bg: #f2f2f7;
+    --card: #ffffff;
+    --text: #11131a;
+    --text-2: #5b616e;
+    --text-3: #8e939f;
+    --hair: rgba(60, 60, 67, .18);
+    --accent: #5856d6;
+    --accent-soft: rgba(88, 86, 214, .1);
+    --green: #248a3d;
+    --orange: #b25000;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    background: #e9eaef;
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    padding: 44px 28px 64px;
+  }
+  .board {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 44px 40px;
+    justify-content: center;
+    align-items: flex-start;
+    max-width: 1360px;
+    margin: 0 auto;
+  }
+  figure { margin: 0; }
+  figcaption {
+    margin: 0 0 12px 6px;
+    font-size: 12px;
+    letter-spacing: .04em;
+    color: #6b707c;
+  }
+  figcaption b { color: #2b2f3a; margin-right: 6px; font-weight: 600; }
+
+  /* ---- 机身 ---- */
+  .phone {
+    width: 390px;
+    height: 844px;
+    border-radius: 46px;
+    background: #101218;
+    padding: 9px;
+    box-shadow: 0 24px 60px rgba(17, 19, 26, .22), 0 2px 0 rgba(255,255,255,.4) inset;
+  }
+  .screen {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    border-radius: 38px;
+    overflow: hidden;
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+  }
+  .island {
+    position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+    width: 108px; height: 30px; border-radius: 16px; background: #0b0d12; z-index: 6;
+  }
+  .statusbar {
+    height: 52px; flex: none; display: flex; align-items: flex-end; justify-content: space-between;
+    padding: 0 26px 6px; font-size: 14px; font-weight: 600; letter-spacing: .02em; color: var(--text);
+  }
+  .sb-icons { display: flex; align-items: center; gap: 5px; }
+  .bars { display: flex; align-items: flex-end; gap: 2px; height: 11px; }
+  .bars i { width: 3px; border-radius: 1px; background: currentColor; }
+  .bars i:nth-child(1) { height: 4px; } .bars i:nth-child(2) { height: 6px; }
+  .bars i:nth-child(3) { height: 8px; } .bars i:nth-child(4) { height: 11px; }
+  .batt {
+    width: 24px; height: 12px; border: 1.4px solid currentColor; border-radius: 3.5px; position: relative;
+  }
+  .batt::after {
+    content: ""; position: absolute; inset: 1.5px; width: 66%; background: currentColor; border-radius: 2px;
+  }
+
+  /* ---- 导航 ---- */
+  .nav { flex: none; padding: 0 16px; }
+  .nav-inline {
+    height: 44px; display: flex; align-items: center; gap: 6px;
+    font-size: 17px; font-weight: 600;
+  }
+  .nav-inline .title { flex: 1; text-align: center; }
+  .nav-btn {
+    width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 50%; color: var(--accent); background: none; border: 0; padding: 0;
+  }
+  .nav-btn svg { width: 22px; height: 22px; }
+  .nav-large { padding: 4px 20px 12px; }
+  .nav-large .hello { font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
+  .nav-large .sub { margin-top: 3px; font-size: 13px; color: var(--text-3); }
+  .nav-large-row { display: flex; align-items: flex-start; gap: 8px; }
+  .nav-large-row .grow { flex: 1; min-width: 0; }
+
+  /* ---- 内容 ---- */
+  .scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 0 12px; }
+  .scroll::-webkit-scrollbar { width: 0; }
+  .group { margin: 0 0 20px; }
+  .group-title {
+    padding: 0 20px 7px; font-size: 12px; font-weight: 600; letter-spacing: .06em;
+    color: var(--text-3); text-transform: uppercase;
+  }
+  .card { background: var(--card); border-radius: 14px; margin: 0 16px; overflow: hidden; }
+  .row {
+    display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 9px 16px;
+    position: relative;
+  }
+  .row + .row::before {
+    content: ""; position: absolute; left: 16px; right: 0; top: 0; height: .5px; background: var(--hair);
+  }
+  .row.has-icon + .row.has-icon::before { left: 60px; }
+  .row .grow { flex: 1; min-width: 0; }
+  .row .name { font-size: 15px; line-height: 1.3; }
+  .row .meta { margin-top: 2px; font-size: 12px; color: var(--text-3); }
+  .chev { flex: none; width: 16px; height: 16px; color: #b9bdc7; }
+  .tile {
+    flex: none; width: 32px; height: 32px; border-radius: 8px; display: flex;
+    align-items: center; justify-content: center; background: var(--bg); color: var(--text-2);
+  }
+  .tile svg { width: 18px; height: 18px; }
+  .tile.accent { background: var(--accent-soft); color: var(--accent); }
+  .tile.green { background: rgba(36, 138, 61, .1); color: var(--green); }
+  .tile.orange { background: rgba(178, 80, 0, .1); color: var(--orange); }
+
+  /* 首页 AI 卡：只用一层浅底，不做渐变/光晕 */
+  .ai-card { margin: 4px 16px 20px; padding: 16px; border-radius: 14px; background: var(--card); }
+  .ai-card .tag { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
+  .ai-card .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+  .ai-card h2 { margin: 8px 0 4px; font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+  .ai-card p { margin: 0; font-size: 13px; color: var(--text-2); }
+  .ai-actions { display: flex; gap: 10px; margin-top: 14px; }
+  .btn-primary, .btn-ghost {
+    height: 36px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 6px; border: 0;
+  }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-ghost { background: var(--bg); color: var(--text); }
+
+  /* 文件列表 */
+  .path {
+    padding: 2px 20px 12px; font-size: 13px; color: var(--text-3);
+    display: flex; align-items: center; gap: 4px;
+  }
+  .path b { color: var(--text-2); font-weight: 500; }
+  .badge {
+    flex: none; font-size: 11px; padding: 2px 7px; border-radius: 6px;
+    background: var(--bg); color: var(--text-2);
+  }
+  .badge.soft { background: var(--accent-soft); color: var(--accent); }
+
+  /* 预览 */
+  .preview-nav {
+    height: 44px; display: flex; align-items: center; gap: 6px; padding: 0 12px;
+    background: rgba(242, 242, 247, .92); backdrop-filter: saturate(180%) blur(12px);
+    position: relative; z-index: 3; border-bottom: .5px solid var(--hair);
+  }
+  .preview-nav .name { flex: 1; min-width: 0; text-align: center; font-size: 15px; font-weight: 600;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .code {
+    flex: 1; min-height: 0; overflow: auto; padding: 10px 0; background: var(--card);
+    font-family: var(--mono); font-size: 12px; line-height: 22px;
+  }
+  .code-row { display: flex; white-space: pre; }
+  .ln {
+    flex: none; width: 42px; padding-right: 12px; text-align: right;
+    color: #b6bac4; user-select: none;
+  }
+  .cl { flex: 1; padding: 0 16px 0 2px; color: #24262e; }
+  .k { color: #9a3dd8; } .s { color: #b25000; } .c { color: #8a909c; } .f { color: #2563eb; }
+  .preview-bar {
+    flex: none; height: 34px; padding: 0 16px; display: flex; align-items: center; gap: 10px;
+    font-size: 11px; color: var(--text-3); background: var(--bg);
+    border-top: .5px solid var(--hair);
+  }
+  .preview-bar .sep { color: #cfd3dc; }
+  .preview-bar .grow { flex: 1; }
+  .bar-btn {
+    border: 0; background: none; padding: 0; font-size: 12px; color: var(--accent); font-weight: 500;
+  }
+
+  /* ---- 底部 tab ---- */
+  .tabbar {
+    flex: none; height: 84px; padding: 8px 8px 0; display: flex; align-items: flex-start;
+    background: rgba(255, 255, 255, .94); border-top: .5px solid var(--hair);
+    backdrop-filter: saturate(180%) blur(12px);
+  }
+  .tab {
+    flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px;
+    font-size: 10px; color: var(--text-3);
+  }
+  .tab svg { width: 24px; height: 24px; }
+  .tab.active { color: var(--accent); }
+  .home-ind {
+    position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%);
+    width: 134px; height: 5px; border-radius: 3px; background: #11131a; opacity: .85;
+  }
+
+  /* ---- 04/05 AI 对话 ---- */
+  .msg { padding: 0 16px 12px; display: flex; gap: 10px; }
+  .msg .ava {
+    flex: none; width: 26px; height: 26px; border-radius: 8px; background: var(--accent-soft);
+    color: var(--accent); display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 700;
+  }
+  .msg .body { flex: 1; min-width: 0; }
+  .msg .who { font-size: 12px; color: var(--text-3); margin-bottom: 5px; }
+  .bubble { background: var(--card); border-radius: 12px; padding: 10px 12px; font-size: 14px; line-height: 1.55; }
+  .bubble p { margin: 0; }
+  .bubble p + p { margin-top: 6px; }
+  .msg.user { justify-content: flex-end; }
+  .msg.user .bubble { background: var(--accent); color: #fff; max-width: 80%; }
+  .tool-card {
+    margin: 0 16px 12px 52px; border: .5px solid var(--hair); border-radius: 10px;
+    background: var(--card); padding: 8px 10px;
+  }
+  .tool-card .thead { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
+  .tool-card code { font-family: var(--mono); font-size: 11px; color: var(--text); }
+  .tool-card .tres { margin-top: 6px; font-size: 12px; color: var(--text-3); line-height: 1.5; }
+  .usage { padding: 2px 16px 12px 52px; font-size: 11px; color: var(--text-3); }
+  .composer {
+    flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px 10px;
+    border-top: .5px solid var(--hair); background: rgba(255, 255, 255, .96);
+  }
+  .composer .box {
+    flex: 1; min-height: 36px; border-radius: 18px; background: var(--bg); padding: 9px 12px;
+    font-size: 14px; color: var(--text-3);
+  }
+  .composer .round {
+    width: 32px; height: 32px; border-radius: 50%; background: var(--accent); color: #fff;
+    display: flex; align-items: center; justify-content: center; flex: none;
+  }
+  .composer .round svg { width: 16px; height: 16px; }
+
+  .sess { display: flex; align-items: center; gap: 10px; padding: 12px 16px; position: relative; }
+  .sess + .sess::before { content: ""; position: absolute; left: 16px; right: 0; top: 0; height: .5px; background: var(--hair); }
+  .sess .grow { flex: 1; min-width: 0; }
+  .sess .st { font-size: 15px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sess .sm { margin-top: 2px; font-size: 12px; color: var(--text-3); }
+  .sess.on .st { color: var(--accent); }
+  .sess.on .chev { color: var(--accent); }
+
+  /* ---- 06/07 待办 ---- */
+  .seg { display: flex; gap: 2px; margin: 2px 16px 16px; padding: 2px; border-radius: 9px; background: #e5e6ec; }
+  .seg span { flex: 1; text-align: center; font-size: 13px; padding: 5px 0; border-radius: 7px; color: var(--text-2); }
+  .seg .on { background: #fff; color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(17,19,26,.08); }
+  .tick { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid #c9ccd4; }
+  .tick.done { background: var(--green); border-color: var(--green); color: #fff; display: flex; align-items: center; justify-content: center; }
+  .tick.done svg { width: 12px; height: 12px; }
+  .row.task { align-items: flex-start; padding-top: 12px; padding-bottom: 12px; }
+  .row.task .name { line-height: 1.35; }
+  .prio { font-size: 11px; padding: 1px 6px; border-radius: 5px; background: rgba(178, 80, 0, .1); color: var(--orange); }
+  .prio.low { background: var(--bg); color: var(--text-3); }
+  .sheet-mask { position: absolute; inset: 0; background: rgba(17, 19, 26, .32); z-index: 7; }
+  .sheet {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 8; max-height: 80%;
+    background: var(--bg); border-radius: 16px 16px 0 0; display: flex; flex-direction: column;
+    padding-bottom: 26px; box-shadow: 0 -12px 40px rgba(17, 19, 26, .16);
+  }
+  .grabber { width: 36px; height: 5px; border-radius: 3px; background: #d3d6de; margin: 8px auto 6px; flex: none; }
+  .sheet-head { padding: 2px 20px 12px; }
+  .sheet-head h3 { margin: 0; font-size: 18px; line-height: 1.35; font-weight: 700; }
+  .sheet-tags { display: flex; gap: 6px; margin-top: 8px; }
+  .kv { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; padding: 11px 16px; position: relative; }
+  .kv + .kv::before { content: ""; position: absolute; left: 16px; right: 0; top: 0; height: .5px; background: var(--hair); }
+  .kv .k { color: var(--text-2); }
+  .kv .v { color: var(--text); text-align: right; }
+
+  /* ---- 08 我的 ---- */
+  .profile { display: flex; align-items: center; gap: 14px; margin: 4px 16px 20px; padding: 16px; background: var(--card); border-radius: 14px; }
+  .avatar-lg {
+    width: 52px; height: 52px; border-radius: 50%; background: var(--accent-soft); color: var(--accent);
+    display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 700; flex: none;
+  }
+  .profile .pn { font-size: 17px; font-weight: 600; }
+  .profile .pm { margin-top: 3px; font-size: 12px; color: var(--text-3); }
+  .sw { flex: none; width: 44px; height: 26px; border-radius: 13px; background: #e5e6ec; position: relative; }
+  .sw::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%;
+    background: #fff; box-shadow: 0 1px 2px rgba(17, 19, 26, .22);
+  }
+  .sw.on { background: var(--green); }
+  .sw.on::after { left: 20px; }
+  .row.danger { justify-content: center; color: #d12f2f; font-size: 15px; }
+
+  /* ---- 09 分享访问 / 10 登录 ---- */
+  .auth { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 0 24px 70px; }
+  .brand {
+    width: 54px; height: 54px; border-radius: 15px; background: var(--accent); color: #fff;
+    display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 700;
+    margin-bottom: 18px;
+  }
+  .auth h1 { margin: 0; font-size: 26px; letter-spacing: -.02em; }
+  .auth .sub { margin: 6px 0 26px; font-size: 14px; color: var(--text-3); line-height: 1.5; }
+  .field {
+    display: flex; align-items: center; gap: 10px; background: var(--card); border-radius: 12px;
+    padding: 13px 14px; margin-bottom: 12px; font-size: 15px; color: var(--text-3);
+  }
+  .field .val { color: var(--text); }
+  .field.hint { background: none; padding: 0; font-size: 12px; justify-content: center; margin-top: 4px; }
+  .auth .btn-primary.full { width: 100%; justify-content: center; height: 46px; font-size: 16px; margin-top: 10px; }
+  .auth .links { margin-top: 18px; display: flex; justify-content: space-between; font-size: 13px; color: var(--accent); }
+  .lock {
+    width: 46px; height: 46px; border-radius: 50%; background: var(--accent-soft); color: var(--accent);
+    display: flex; align-items: center; justify-content: center; margin-bottom: 16px;
+  }
+  .lock svg { width: 22px; height: 22px; }
+
+  /* ---- 11 站内信 ---- */
+  .unread { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  .row.msg-row { align-items: flex-start; }
+  .row.msg-row .name { font-weight: 600; }
+  .row.msg-row.read .name { font-weight: 400; color: var(--text-2); }
+  .row.msg-row .sub { margin-top: 3px; font-size: 13px; color: var(--text-3); line-height: 1.4;
+    overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+  /* ---- 12 我的分享 / 13 成员 ---- */
+  .share { margin: 0 16px 12px; padding: 14px; background: var(--card); border-radius: 14px; }
+  .share-top { display: flex; align-items: center; gap: 8px; }
+  .share .fn { flex: 1; min-width: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .share .url { margin-top: 8px; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+  .share .stats { display: flex; gap: 14px; margin-top: 10px; font-size: 12px; color: var(--text-2); }
+  .badge.ok { background: rgba(36, 138, 61, .1); color: var(--green); }
+  .badge.off { background: var(--bg); color: var(--text-3); }
+  .badge.admin { background: var(--accent-soft); color: var(--accent); }
+  .search {
+    margin: 2px 16px 14px; padding: 9px 12px; background: #e5e6ec; border-radius: 10px;
+    font-size: 14px; color: var(--text-3); display: flex; align-items: center; gap: 8px;
+  }
+  .search svg { width: 16px; height: 16px; }
+  .note { padding: 0 20px; font-size: 12px; color: var(--text-3); line-height: 1.6; }
+
+  /* ============================================================
+     深色：同一份 DOM，切 body.dark 即可（页面右上角按钮）
+     ============================================================ */
+  body.dark {
+    --bg: #000000;
+    --card: #1c1c1e;
+    --text: #f2f2f7;
+    --text-2: #c7c7cc;
+    --text-3: #8e8e93;
+    --hair: rgba(84, 84, 88, .55);
+    --accent: #7d7aff;
+    --accent-soft: rgba(125, 122, 255, .18);
+    --green: #30d158;
+    --orange: #ff9f0a;
+    background: #0f1014;
+    color-scheme: dark;
+  }
+  body.dark figcaption { color: #8b8f9a; }
+  body.dark figcaption b { color: #d7dae2; }
+  body.dark .phone { background: #0a0b0e; box-shadow: 0 24px 60px rgba(0, 0, 0, .6); }
+  body.dark .island { background: #000; }
+  body.dark .tabbar { background: rgba(28, 28, 30, .94); }
+  body.dark .preview-nav { background: rgba(28, 28, 30, .92); }
+  body.dark .composer { background: rgba(28, 28, 30, .96); }
+  body.dark .composer .box { background: #1c1c1e; }
+  body.dark .seg { background: #2c2c2e; }
+  body.dark .seg .on { background: #636366; color: #fff; box-shadow: none; }
+  body.dark .search { background: #1c1c1e; }
+  body.dark .tick { border-color: #48484a; }
+  body.dark .tick.done { border-color: var(--green); }
+  body.dark .grabber { background: #48484a; }
+  body.dark .sheet { background: #0d0d0f; box-shadow: 0 -12px 40px rgba(0, 0, 0, .5); }
+  body.dark .sw { background: #39393d; }
+  body.dark .sw.on { background: var(--green); }
+  body.dark .badge { background: #2c2c2e; }
+  body.dark .tile { background: #2c2c2e; }
+  body.dark .tile.accent { background: rgba(125, 122, 255, .2); }
+  body.dark .tile.green { background: rgba(48, 209, 88, .16); }
+  body.dark .tile.orange { background: rgba(255, 159, 10, .16); }
+  body.dark .badge.off { background: #2c2c2e; color: var(--text-3); }
+  body.dark .badge.ok { background: rgba(48, 209, 88, .16); }
+  body.dark .prio { background: rgba(255, 159, 10, .16); }
+  body.dark .prio.low { background: #2c2c2e; color: var(--text-3); }
+  body.dark .code { background: #1c1c1e; }
+  body.dark .cl { color: #e5e5ea; }
+  body.dark .ln { color: #5a5a60; }
+  body.dark .k { color: #c9a9ff; }
+  body.dark .s { color: #ffb480; }
+  body.dark .c { color: #8e8e93; }
+  body.dark .f { color: #7db3ff; }
+  body.dark .home-ind { background: #f2f2f7; opacity: .8; }
+  body.dark .mask, body.dark .sheet-mask { background: rgba(0, 0, 0, .55); }
+
+  .theme-toggle {
+    position: fixed; top: 18px; right: 20px; z-index: 20;
+    height: 30px; padding: 0 14px; border-radius: 15px; border: 1px solid rgba(0,0,0,.12);
+    background: #fff; color: #33363f; font-size: 12px; font-weight: 600; cursor: pointer;
+    box-shadow: 0 2px 8px rgba(17,19,26,.12);
+  }
+  body.dark .theme-toggle { background: #1c1c1e; color: #e5e5ea; border-color: rgba(255,255,255,.14); }
+</style>
+</head>
+<body>
+<button class="theme-toggle" id="themeToggle" onclick="document.body.classList.toggle('dark');this.textContent=document.body.classList.contains('dark')?'浅色':'深色'">深色</button>
+<div class="board">
+
+  <!-- 01 首页 -->
+  <figure>
+    <figcaption><b>01</b>首页</figcaption>
+    <div class="phone">
+      <div class="screen">
+        <div class="island"></div>
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+
+        <div class="nav">
+          <div class="nav-large">
+            <div class="nav-large-row">
+              <div class="grow">
+                <div class="hello">晚上好，Yiie</div>
+                <div class="sub">蓝鲸科技 · 研发中心</div>
+              </div>
+              <button class="nav-btn" aria-label="站内信">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="scroll">
+          <div class="ai-card">
+            <span class="tag"><span class="dot"></span>AI 助手在线</span>
+            <h2>让 AI 读你的代码</h2>
+            <p>引用文件提问，或让它到点自动执行。</p>
+            <div class="ai-actions">
+              <button class="btn-primary">开始对话</button>
+              <button class="btn-ghost">历史会话</button>
+            </div>
+          </div>
+
+          <div class="group">
+            <div class="group-title">快捷入口</div>
+            <div class="card">
+              <div class="row has-icon">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>
+                <div class="grow"><div class="name">文件</div><div class="meta">128 个文件 · 4 个分享</div></div>
+                <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+              </div>
+              <div class="row has-icon">
+                <span class="tile green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>
+                <div class="grow"><div class="name">待办</div><div class="meta">3 项进行中 · 1 项逾期</div></div>
+                <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+              </div>
+              <div class="row has-icon">
+                <span class="tile orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></span>
+                <div class="grow"><div class="name">AI 定时任务</div><div class="meta">下次 15:10 · A股收盘总结</div></div>
+                <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+              </div>
+            </div>
+          </div>
+
+          <div class="group">
+            <div class="group-title">最近打开</div>
+            <div class="card">
+              <div class="row has-icon">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></span>
+                <div class="grow"><div class="name">main.go</div><div class="meta">v5-reverse · 今天 09:12</div></div>
+              </div>
+              <div class="row has-icon">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></span>
+                <div class="grow"><div class="name">03-设计说明.md</div><div class="meta">docs · 昨天 22:40</div></div>
+              </div>
+              <div class="row has-icon">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></span>
+                <div class="grow"><div class="name">000001_daily.json</div><div class="meta">quant-lab-reports · 12-02</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tabbar">
+          <div class="tab active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>首页</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>文件</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="4"/></svg>AI</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>待办</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg>我的</div>
+        </div>
+        <div class="home-ind"></div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 02 文件 -->
+  <figure>
+    <figcaption><b>02</b>文件</figcaption>
+    <div class="phone">
+      <div class="screen">
+        <div class="island"></div>
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+
+        <div class="nav">
+          <div class="nav-inline">
+            <span class="title">文件</span>
+            <button class="nav-btn" aria-label="上传">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 20h16"/></svg>
+            </button>
+          </div>
+          <div class="path">全部文件 <span>/</span> <b>工作</b></div>
+        </div>
+
+        <div class="scroll">
+          <div class="group">
+            <div class="group-title">文件夹</div>
+            <div class="card">
+              <div class="row has-icon">
+                <span class="tile accent"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>
+                <div class="grow"><div class="name">v5-reverse</div><div class="meta">12 个文件</div></div>
+                <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+              </div>
+              <div class="row has-icon">
+                <span class="tile accent"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>
+                <div class="grow"><div class="name">quant-lab-reports</div><div class="meta">8 个文件</div></div>
+                <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+              </div>
+            </div>
+          </div>
+
+          <div class="group">
+            <div class="group-title">文件</div>
+            <div class="card">
+              <div class="row has-icon">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></span>
+                <div class="grow"><div class="name">main.go</div><div class="meta">4.6 KB · 今天 09:12</div></div>
+                <span class="badge soft">Go</span>
+              </div>
+              <div class="row has-icon">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></span>
+                <div class="grow"><div class="name">03-设计说明.md</div><div class="meta">18 KB · 昨天 22:40</div></div>
+                <span class="badge">MD</span>
+              </div>
+              <div class="row has-icon">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></span>
+                <div class="grow"><div class="name">Makefile</div><div class="meta">1.2 KB · 12-02</div></div>
+                <span class="badge">TXT</span>
+              </div>
+              <div class="row has-icon">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></span>
+                <div class="grow"><div class="name">000001_daily.json</div><div class="meta">512 KB · 12-02</div></div>
+                <span class="badge">JSON</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="group">
+            <div class="group-title">分享</div>
+            <div class="card">
+              <div class="row has-icon">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="M12 3v12M8 7l4-4 4 4"/></svg></span>
+                <div class="grow"><div class="name">我的分享</div><div class="meta">4 个链接 · 只读</div></div>
+                <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tabbar">
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>首页</div>
+          <div class="tab active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>文件</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="4"/></svg>AI</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>待办</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg>我的</div>
+        </div>
+        <div class="home-ind"></div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- 03 文件预览 -->
+  <figure>
+    <figcaption><b>03</b>文件预览（代码）</figcaption>
+    <div class="phone">
+      <div class="screen">
+        <div class="island"></div>
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+
+        <div class="preview-nav">
+          <button class="nav-btn" aria-label="返回">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <span class="name">main.go</span>
+          <span class="badge" style="margin-right:4px">只读</span>
+        </div>
+
+        <div class="code">
+          <div class="code-row"><span class="ln">1</span><span class="cl"><span class="c">// main 启动反向隧道：证书、监听、重连。</span></span></div>
+          <div class="code-row"><span class="ln">2</span><span class="cl"><span class="k">package</span> main</span></div>
+          <div class="code-row"><span class="ln">3</span><span class="cl"></span></div>
+          <div class="code-row"><span class="ln">4</span><span class="cl"><span class="k">import</span> (</span></div>
+          <div class="code-row"><span class="ln">5</span><span class="cl">  <span class="s">"context"</span></span></div>
+          <div class="code-row"><span class="ln">6</span><span class="cl">  <span class="s">"log"</span></span></div>
+          <div class="code-row"><span class="ln">7</span><span class="cl">  <span class="s">"time"</span></span></div>
+          <div class="code-row"><span class="ln">8</span><span class="cl">)</span></div>
+          <div class="code-row"><span class="ln">9</span><span class="cl"></span></div>
+          <div class="code-row"><span class="ln">10</span><span class="cl"><span class="k">func</span> <span class="f">main</span>() {</span></div>
+          <div class="code-row"><span class="ln">11</span><span class="cl">  cfg, err := <span class="f">loadConfig</span>(<span class="s">"config.yaml"</span>)</span></div>
+          <div class="code-row"><span class="ln">12</span><span class="cl">  <span class="k">if</span> err != <span class="k">nil</span> {</span></div>
+          <div class="code-row"><span class="ln">13</span><span class="cl">    log.<span class="f">Fatalf</span>(<span class="s">"config: %v"</span>, err)</span></div>
+          <div class="code-row"><span class="ln">14</span><span class="cl">  }</span></div>
+          <div class="code-row"><span class="ln">15</span><span class="cl"></span></div>
+          <div class="code-row"><span class="ln">16</span><span class="cl">  ctx, cancel := context.<span class="f">WithTimeout</span>(context.<span class="f">Background</span>(), 30*time.Second)</span></div>
+          <div class="code-row"><span class="ln">17</span><span class="cl">  <span class="k">defer</span> <span class="f">cancel</span>()</span></div>
+          <div class="code-row"><span class="ln">18</span><span class="cl"></span></div>
+          <div class="code-row"><span class="ln">19</span><span class="cl">  tun, err := <span class="f">newTunnel</span>(cfg)</span></div>
+          <div class="code-row"><span class="ln">20</span><span class="cl">  <span class="k">if</span> err != <span class="k">nil</span> {</span></div>
+          <div class="code-row"><span class="ln">21</span><span class="cl">    log.<span class="f">Fatalf</span>(<span class="s">"tunnel: %v"</span>, err)</span></div>
+          <div class="code-row"><span class="ln">22</span><span class="cl">  }</span></div>
+          <div class="code-row"><span class="ln">23</span><span class="cl">  <span class="k">defer</span> tun.<span class="f">Close</span>()</span></div>
+          <div class="code-row"><span class="ln">24</span><span class="cl"></span></div>
+          <div class="code-row"><span class="ln">25</span><span class="cl">  <span class="k">if</span> err := tun.<span class="f">Reconnect</span>(ctx); err != <span class="k">nil</span> {</span></div>
+          <div class="code-row"><span class="ln">26</span><span class="cl">    log.<span class="f">Printf</span>(<span class="s">"retrying: %v"</span>, err)</span></div>
+          <div class="code-row"><span class="ln">27</span><span class="cl">  }</span></div>
+          <div class="code-row"><span class="ln">28</span><span class="cl">}</span></div>
+        </div>
+
+        <div class="preview-bar">
+          <span>Go</span><span class="sep">·</span>
+          <span>151 行</span><span class="sep">·</span>
+          <span>UTF-8</span><span class="sep">·</span>
+          <span>4.6 KB</span>
+          <span class="grow"></span>
+          <button class="bar-btn">Copy</button>
+          <button class="bar-btn">Wrap</button>
+        </div>
+        <div class="home-ind"></div>
+      </div>
+    </div>
+  </figure>
+
+  <figure>
+    <figcaption><b>04</b>AI 对话</figcaption>
+    <div class="phone">
+      <div class="screen">
+        <div class="island"></div>
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="nav">
+          <div class="nav-inline">
+            <span class="title">AI 助手</span>
+            <button class="nav-btn" aria-label="历史会话">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="scroll">
+          <div class="msg user">
+            <div class="bubble"><p>main.go 里 reconnectLoop 的重试间隔是多少？</p></div>
+          </div>
+          <div class="msg">
+            <span class="ava">AI</span>
+            <div class="body">
+              <div class="who">Workbench AI</div>
+              <div class="bubble"><p>初始 500ms，按 2 倍指数退避，上限 30s；连接成功后重置为 500ms。</p></div>
+            </div>
+          </div>
+          <div class="tool-card">
+            <div class="thead">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 1-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.3 2.3-2-2z"/></svg>
+              <code>mcp_exa-websearch_web_search_exa</code>
+            </div>
+            <div class="tres">搜索「minibridge reconnect backoff」→ 3 条结果，已截断为前 2 条摘要</div>
+          </div>
+          <div class="usage">1,284 tokens · 3.2s · 2 个工具调用</div>
+        </div>
+        <div class="composer">
+          <div class="box">问问 AI，或 @ 引用文件</div>
+          <div class="round"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>首页</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>文件</div>
+          <div class="tab active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="4"/></svg>AI</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>待办</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg>我的</div>
+        </div>
+        <div class="home-ind"></div>
+      </div>
+    </div>
+  </figure>
+
+  <figure>
+    <figcaption><b>05</b>AI 历史会话（弹层）</figcaption>
+    <div class="phone">
+      <div class="screen">
+        <div class="island"></div>
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="nav">
+          <div class="nav-inline">
+            <span class="title">AI 助手</span>
+            <button class="nav-btn" aria-label="历史会话">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="scroll">
+          <div class="msg user"><div class="bubble"><p>main.go 里 reconnectLoop 的重试间隔是多少？</p></div></div>
+          <div class="msg">
+            <span class="ava">AI</span>
+            <div class="body">
+              <div class="who">Workbench AI</div>
+              <div class="bubble"><p>初始 500ms，按 2 倍指数退避，上限 30s；连接成功后重置。</p></div>
+            </div>
+          </div>
+        </div>
+        <div class="composer">
+          <div class="box">问问 AI，或 @ 引用文件</div>
+          <div class="round"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></div>
+        </div>
+
+        <div class="sheet-mask"></div>
+        <div class="sheet" style="max-height:66%">
+          <div class="grabber"></div>
+          <div class="sheet-head" style="display:flex;align-items:center;justify-content:space-between">
+            <h3 style="font-size:20px">历史会话</h3>
+            <span style="color:var(--accent);font-size:14px">＋ 新对话</span>
+          </div>
+          <div class="scroll">
+            <div class="group">
+              <div class="group-title">今天</div>
+              <div class="card">
+                <div class="sess on"><div class="grow"><div class="st">reconnectLoop 重试间隔</div><div class="sm">3 条消息 · 14:20</div></div><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+                <div class="sess"><div class="grow"><div class="st">补齐 main.go 的单测</div><div class="sm">8 条消息 · 11:02</div></div><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+                <div class="sess"><div class="grow"><div class="st">v5-reverse 目录结构梳理</div><div class="sm">5 条消息 · 09:41</div></div><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+              </div>
+            </div>
+            <div class="group">
+              <div class="group-title">更早</div>
+              <div class="card">
+                <div class="sess"><div class="grow"><div class="st">A股收盘总结的 prompt 怎么改</div><div class="sm">12 条消息 · 12-02</div></div><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+                <div class="sess"><div class="grow"><div class="st">把 000001_daily.json 转成表格</div><div class="sm">4 条消息 · 12-01</div></div><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="home-ind"></div>
+      </div>
+    </div>
+  </figure>
+
+  <figure>
+    <figcaption><b>06</b>待办</figcaption>
+    <div class="phone">
+      <div class="screen">
+        <div class="island"></div>
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="nav">
+          <div class="nav-inline"><span class="title">待办</span>
+            <button class="nav-btn" aria-label="筛选">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="scroll">
+          <div class="seg"><span class="on">全部 5</span><span>进行中 3</span><span>已完成 2</span></div>
+          <div class="group">
+            <div class="group-title">今天到期</div>
+            <div class="card">
+              <div class="row task has-icon">
+                <span class="tick"></span>
+                <div class="grow"><div class="name">重构 tunnel 重连循环</div><div class="meta">截止 18:00 · 关联 main.go</div></div>
+                <span class="prio">高</span>
+              </div>
+              <div class="row task has-icon">
+                <span class="tick"></span>
+                <div class="grow"><div class="name">补齐 main.go 单测</div><div class="meta">截止 20:00 · 关联 main.go</div></div>
+                <span class="prio low">中</span>
+              </div>
+              <div class="row task has-icon">
+                <span class="tick"></span>
+                <div class="grow"><div class="name">确认 A股收盘总结的转发名单</div><div class="meta">截止 15:10 · 逾期 2 天</div></div>
+                <span class="prio">高</span>
+              </div>
+            </div>
+          </div>
+          <div class="group">
+            <div class="group-title">本周</div>
+            <div class="card">
+              <div class="row task has-icon">
+                <span class="tick done"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
+                <div class="grow"><div class="name" style="color:var(--text-3);text-decoration:line-through">整理 12 月数据口径</div><div class="meta">已完成 · 12-02</div></div>
+              </div>
+              <div class="row task has-icon">
+                <span class="tick"></span>
+                <div class="grow"><div class="name">给 03-设计说明 补一节错误处理</div><div class="meta">截止 12-05 · docs</div></div>
+                <span class="prio low">低</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>首页</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>文件</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="4"/></svg>AI</div>
+          <div class="tab active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>待办</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg>我的</div>
+        </div>
+        <div class="home-ind"></div>
+      </div>
+    </div>
+  </figure>
+
+  <figure>
+    <figcaption><b>07</b>待办详情（弹层）</figcaption>
+    <div class="phone">
+      <div class="screen">
+        <div class="island"></div>
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="nav">
+          <div class="nav-inline"><span class="title">待办</span></div>
+        </div>
+        <div class="scroll">
+          <div class="seg"><span class="on">全部 5</span><span>进行中 3</span><span>已完成 2</span></div>
+          <div class="group">
+            <div class="group-title">今天到期</div>
+            <div class="card">
+              <div class="row task has-icon"><span class="tick"></span><div class="grow"><div class="name">重构 tunnel 重连循环</div><div class="meta">截止 18:00 · 关联 main.go</div></div><span class="prio">高</span></div>
+              <div class="row task has-icon"><span class="tick"></span><div class="grow"><div class="name">补齐 main.go 单测</div><div class="meta">截止 20:00 · 关联 main.go</div></div><span class="prio low">中</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="sheet-mask"></div>
+        <div class="sheet">
+          <div class="grabber"></div>
+          <div class="sheet-head">
+            <h3>重构 tunnel 重连循环</h3>
+            <div class="sheet-tags"><span class="badge ok">进行中</span><span class="prio">高优先级</span><span class="badge">40%</span></div>
+          </div>
+          <div class="card" style="margin-bottom:12px">
+            <div class="kv"><span class="k">截止</span><span class="v">今天 18:00</span></div>
+            <div class="kv"><span class="k">负责人</span><span class="v">Yiie</span></div>
+            <div class="kv"><span class="k">来源</span><span class="v">AI 对话 · 14:20</span></div>
+          </div>
+          <div class="card" style="margin-bottom:12px">
+            <div class="row" style="display:block;padding:12px 16px">
+              <div style="font-size:13px;color:var(--text-3);margin-bottom:4px">描述</div>
+              <div style="font-size:14px;line-height:1.55">把固定 500ms 的重试改成指数退避，连接成功重置；补一个重连次数上限的用例。</div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="row has-icon"><span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></span><div class="grow"><div class="name">main.go</div><div class="meta">v5-reverse · 4.6 KB</div></div><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></div>
+          </div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>首页</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>文件</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="4"/></svg>AI</div>
+          <div class="tab active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>待办</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg>我的</div>
+        </div>
+        <div class="home-ind"></div>
+      </div>
+    </div>
+  </figure>
+
+  <figure>
+    <figcaption><b>08</b>我的</figcaption>
+    <div class="phone">
+      <div class="screen">
+        <div class="island"></div>
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="nav">
+          <div class="nav-large"><div class="hello">我的</div></div>
+        </div>
+        <div class="scroll">
+          <div class="profile">
+            <span class="avatar-lg">Y</span>
+            <div class="grow"><div class="pn">Yiie Wang</div><div class="pm">蓝鲸科技 · 研发中心 · 管理员</div></div>
+          </div>
+          <div class="group">
+            <div class="group-title">账号</div>
+            <div class="card">
+              <div class="kv"><span class="k">邮箱</span><span class="v">yiie@lanjing.dev</span></div>
+              <div class="kv"><span class="k">手机</span><span class="v">138****8000</span></div>
+              <div class="kv"><span class="k">角色</span><span class="v">管理员</span></div>
+            </div>
+          </div>
+          <div class="group">
+            <div class="group-title">偏好</div>
+            <div class="card">
+              <div class="row"><div class="grow"><div class="name">深色外观</div><div class="meta">跟随系统</div></div><span class="sw on"></span></div>
+              <div class="row"><div class="grow"><div class="name">默认模型</div><div class="meta">对话设置</div></div><span class="badge soft">chat-model</span></div>
+              <div class="row"><div class="grow"><div class="name">站内信提醒</div><div class="meta">任务结束与逾期</div></div><span class="sw on"></span></div>
+            </div>
+          </div>
+          <div class="group">
+            <div class="group-title">关于</div>
+            <div class="card">
+              <div class="kv"><span class="k">版本</span><span class="v">v1.4.2</span></div>
+              <div class="kv"><span class="k">存储占用</span><span class="v">128 MB</span></div>
+            </div>
+          </div>
+          <div class="card" style="margin-bottom:8px"><div class="row danger">退出登录</div></div>
+          <div class="note">移动端为只读入口：可浏览文件、查看待办与通知，编辑请在桌面端进行。</div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>首页</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>文件</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="4"/></svg>AI</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>待办</div>
+          <div class="tab active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg>我的</div>
+        </div>
+        <div class="home-ind"></div>
+      </div>
+    </div>
+  </figure>
+
+  <figure>
+    <figcaption><b>09</b>分享访问（公开）</figcaption>
+    <div class="phone">
+      <div class="screen">
+        <div class="island"></div>
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="nav"><div class="nav-inline"><span class="title">分享访问</span></div></div>
+        <div class="auth" style="justify-content:flex-start;padding-top:56px">
+          <span class="lock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span>
+          <h1 style="font-size:20px">此链接需要访问密码</h1>
+          <p class="sub">来自 Yiie 的分享 · 只读访问，有效期至 12-09 14:00</p>
+          <div class="field"><span class="val">••••••</span></div>
+          <button class="btn-primary full">解锁查看</button>
+          <div class="field hint" style="margin-top:14px">输入密码后可查看文件内容，不会获得编辑权限</div>
+        </div>
+
+        <div class="home-ind"></div>
+      </div>
+    </div>
+  </figure>
+
+  <figure>
+    <figcaption><b>10</b>登录（移动端）</figcaption>
+    <div class="phone">
+      <div class="screen">
+        <div class="island"></div>
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="auth">
+          <div class="brand">W</div>
+          <h1>欢迎回来</h1>
+          <p class="sub">登录 Workbench 继续你的工作</p>
+          <div class="field"><span class="val">acme/alice</span></div>
+          <div class="field"><span class="val">••••••••</span></div>
+          <button class="btn-primary full">登录</button>
+          <div class="links"><span>忘记密码？</span><span>需要账号请联系管理员</span></div>
+        </div>
+
+        <div class="home-ind"></div>
+      </div>
+    </div>
+  </figure>
+
+  <figure>
+    <figcaption><b>11</b>站内信（只读）</figcaption>
+    <div class="phone">
+      <div class="screen">
+        <div class="island"></div>
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="nav">
+          <div class="nav-inline">
+            <button class="nav-btn" aria-label="返回"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+            <span class="title">站内信</span>
+            <span style="width:32px"></span>
+          </div>
+        </div>
+        <div class="scroll">
+          <div class="group">
+            <div class="group-title">今天</div>
+            <div class="card">
+              <div class="row msg-row has-icon">
+                <span class="unread"></span>
+                <div class="grow"><div class="name">A股收盘总结 已执行</div><div class="sub">2026-12-03 收盘数据已生成，日报写入 /ai/2026-12-03-日报.md。</div><div class="meta">15:10</div></div>
+              </div>
+              <div class="row msg-row read has-icon">
+                <span style="width:7px"></span>
+                <div class="grow"><div class="name">任务逾期提醒</div><div class="sub">「确认 A股收盘总结的转发名单」已逾期 2 天。</div><div class="meta">09:00</div></div>
+              </div>
+            </div>
+          </div>
+          <div class="group">
+            <div class="group-title">更早</div>
+            <div class="card">
+              <div class="row msg-row read has-icon">
+                <span style="width:7px"></span>
+                <div class="grow"><div class="name">分享访问提醒</div><div class="sub">「03-设计说明.md」的分享链接新增 3 次访问。</div><div class="meta">12-02</div></div>
+              </div>
+              <div class="row msg-row read has-icon">
+                <span style="width:7px"></span>
+                <div class="grow"><div class="name">定时任务失败</div><div class="sub">「周报汇总」第 2 步调用 llm 超时，已按策略重试 1 次。</div><div class="meta">12-01</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="home-ind"></div>
+      </div>
+    </div>
+  </figure>
+
+  <figure>
+    <figcaption><b>12</b>我的分享（只读）</figcaption>
+    <div class="phone">
+      <div class="screen">
+        <div class="island"></div>
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="nav">
+          <div class="nav-inline">
+            <button class="nav-btn" aria-label="返回"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+            <span class="title">我的分享</span>
+            <span style="width:32px"></span>
+          </div>
+        </div>
+        <div class="scroll">
+          <div class="group">
+            <div class="group-title">有效</div>
+            <div class="share">
+              <div class="share-top"><span class="fn">03-设计说明.md</span><span class="badge ok">有效</span></div>
+              <div class="url">/s/8f3a…c21</div>
+              <div class="stats"><span>访问 12 / 50</span><span>12-09 到期</span><span>需密码</span></div>
+            </div>
+            <div class="share">
+              <div class="share-top"><span class="fn">quant-lab-reports</span><span class="badge ok">有效</span></div>
+              <div class="url">/s/2b7d…91f</div>
+              <div class="stats"><span>访问 4 次</span><span>不限次数</span><span>公开</span></div>
+            </div>
+          </div>
+          <div class="group">
+            <div class="group-title">已过期</div>
+            <div class="share">
+              <div class="share-top"><span class="fn">main.go</span><span class="badge off">已过期</span></div>
+              <div class="url">/s/5c01…e4a</div>
+              <div class="stats"><span>访问 7 次</span><span>12-01 到期</span></div>
+            </div>
+          </div>
+          <div class="note">移动端只读：创建、修改或取消分享请在桌面端「文件 → 我的分享」里操作。</div>
+        </div>
+
+        <div class="home-ind"></div>
+      </div>
+    </div>
+  </figure>
+
+  <figure>
+    <figcaption><b>13</b>成员（只读 · 管理员）</figcaption>
+    <div class="phone">
+      <div class="screen">
+        <div class="island"></div>
+        <div class="statusbar"><span>9:41</span><span class="sb-icons"><span class="bars"><i></i><i></i><i></i><i></i></span><span class="batt"></span></span></div>
+        <div class="nav">
+          <div class="nav-inline">
+            <button class="nav-btn" aria-label="返回"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+            <span class="title">成员</span>
+            <span style="width:32px"></span>
+          </div>
+        </div>
+        <div class="scroll">
+          <div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>搜索姓名或邮箱</div>
+          <div class="group">
+            <div class="group-title">管理员 · 2</div>
+            <div class="card">
+              <div class="row has-icon">
+                <span class="avatar-lg" style="width:32px;height:32px;font-size:13px">Y</span>
+                <div class="grow"><div class="name">Yiie Wang</div><div class="meta">yiie@lanjing.dev</div></div>
+                <span class="badge admin">管理员</span>
+              </div>
+              <div class="row has-icon">
+                <span class="avatar-lg" style="width:32px;height:32px;font-size:13px">L</span>
+                <div class="grow"><div class="name">Li Wei</div><div class="meta">liwei@lanjing.dev</div></div>
+                <span class="badge admin">管理员</span>
+              </div>
+            </div>
+          </div>
+          <div class="group">
+            <div class="group-title">成员 · 6</div>
+            <div class="card">
+              <div class="row has-icon">
+                <span class="avatar-lg" style="width:32px;height:32px;font-size:13px">C</span>
+                <div class="grow"><div class="name">Chen Yu</div><div class="meta">chenyu@lanjing.dev</div></div>
+                <span class="badge">成员</span>
+              </div>
+              <div class="row has-icon">
+                <span class="avatar-lg" style="width:32px;height:32px;font-size:13px">Z</span>
+                <div class="grow"><div class="name">Zhao Min</div><div class="meta">zhaomin@lanjing.dev</div></div>
+                <span class="badge">成员</span>
+              </div>
+              <div class="row has-icon">
+                <span class="avatar-lg" style="width:32px;height:32px;font-size:13px">S</span>
+                <div class="grow"><div class="name">Sun Qi</div><div class="meta">sunqi@lanjing.dev</div></div>
+                <span class="badge">成员</span>
+              </div>
+            </div>
+          </div>
+          <div class="note">移动端只读：成员新增、角色调整与重置密码请在桌面端「用户管理」里操作。</div>
+        </div>
+
+        <div class="home-ind"></div>
+      </div>
+    </div>
+  </figure>
+
+</div>
+</body>
+</html>

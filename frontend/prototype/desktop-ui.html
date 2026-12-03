@@ -285,6 +285,11 @@
     background: var(--card); border: 1px solid var(--line); border-radius: 18px;
     -webkit-backdrop-filter: blur(16px) saturate(140%); backdrop-filter: blur(16px) saturate(140%);
   }
+  .crumb-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+  .crumb-actions .cr-btn {
+    height: 20px; padding: 0 8px; border-radius: 8px; font-size: 9.5px; cursor: default;
+    color: var(--dim); border: 1px solid var(--line); background: rgba(255, 255, 255, .04);
+  }
   .pill {
     display: inline-flex; align-items: center; gap: 5px; height: 21px; padding: 0 9px;
     border-radius: 11px; font-size: 10px; color: var(--dim);
@@ -552,6 +557,29 @@
   .statusbar .spacer { flex: 1; }
   .statusbar .live { display: inline-flex; align-items: center; gap: 5px; color: #a5ffd8; }
   .statusbar .live i { width: 5px; height: 5px; border-radius: 50%; background: #34d399; box-shadow: 0 0 7px #34d399; }
+
+  /* 关联任务：状态栏项 + 悬停浮层（原型） */
+  .sb-rel-wrap { position: relative; display: inline-flex; align-items: center; }
+  .sb-rel { display: inline-flex; align-items: center; gap: 6px; padding: 0 6px; border-radius: 6px; }
+  .sb-rel i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent, #7c5cff); }
+  .sb-rel-wrap:hover .sb-rel { background: rgba(255, 255, 255, .08); }
+  .sb-rel-pop {
+    display: none; position: absolute; right: 0; bottom: calc(100% + 8px); width: 300px;
+    padding: 8px; border-radius: 10px; border: 1px solid var(--line);
+    background: rgba(22, 24, 34, .98); box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
+    color: var(--dim); font-size: 10px; text-align: left;
+  }
+  .sb-rel-wrap:hover .sb-rel-pop { display: block; }
+  .sb-rel-pop::before { content: ""; position: absolute; left: 0; right: 0; bottom: -8px; height: 8px; }
+  .sb-rel-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 8px; color: var(--text); font-size: 11px; }
+  .sb-rel-btn { padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--accent, #7c5cff); }
+  .sb-rel-item {
+    display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px;
+    border: 1px solid transparent; color: var(--text);
+  }
+  .sb-rel-item:hover { border-color: var(--line); background: rgba(255, 255, 255, .04); }
+  .sb-rel-item .st { padding: 1px 5px; border-radius: 3px; background: rgba(255, 255, 255, .08); color: var(--dim); font-size: 9px; }
+  .sb-rel-item .due { margin-left: auto; color: var(--mute); font-size: 9px; }
 
   /* AI 侧栏 */
   .ai-rail {
@@ -1832,7 +1860,13 @@
           <div class="workarea">
             <div class="editor">
               <div class="breadcrumb">workbench <span>/</span> internal <span>/</span> pipeline <span>/</span> <b>runner.go</b>
-                <span style="margin-left:auto" class="pill">Go 1.22</span>
+                <span class="crumb-actions">
+                <button class="cr-btn">Copy</button>
+                <button class="cr-btn">Collapse all</button>
+                <button class="cr-btn">Expand all</button>
+                <button class="cr-btn">Wrap</button>
+                </span>
+                <span class="pill">Go 1.22</span>
               </div>
               <div class="code-wrap">
                 <div class="gutter">
@@ -1875,8 +1909,17 @@
               <div class="statusbar">
                 <span>⎇ master</span>
                 <span>Go</span>
+                <span>211 lines</span>
                 <span>UTF-8</span>
                 <span class="spacer"></span>
+                <span class="sb-rel-wrap">
+                  <span class="sb-rel"><i></i>关联任务 2</span>
+                  <span class="sb-rel-pop">
+                    <div class="sb-rel-head"><b>关联任务 2</b><span class="sb-rel-btn">＋ 挂到任务</span></div>
+                    <div class="sb-rel-item"><span class="st">进行中</span>重构 tunnel 重连循环<span class="due">2026-12-05</span></div>
+                    <div class="sb-rel-item"><span class="st">待办</span>补齐 main.go 单测</div>
+                  </span>
+                </span>
                 <span class="live"><i></i>AI 已连接</span>
                 <span>Ln 18, Col 14</span>
                 <span>Spaces: 2</span>
@@ -1995,18 +2038,13 @@
             </div>
           </div>
           <div class="breadcrumb">workbench <span>/</span> docs <span>/</span> <b>03-design.md</b>
-            <span style="margin-left:auto" class="pill">Markdown</span>
+            <span class="crumb-actions"><span class="pill cool">已分享</span><button class="cr-btn">Copy</button></span>
+            <span class="pill">Markdown</span>
           </div>
 
           <div class="md-stage">
             <div class="doc-scroll">
               <div class="doc">
-                <div class="doc-meta">
-                  <span class="pill cool">已分享</span>
-                  <span class="pill">关联任务 2</span>
-                  <span class="pill">AI 摘要已生成</span>
-                  <span class="pill">6.2 KB</span>
-                </div>
                 <h1>03 · 设计说明</h1>
                 <div class="lead">更新于 2026-11-27 14:02 · 作者 Yiie Wang · v1.3.0</div>
 

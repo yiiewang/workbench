@@ -17,6 +17,13 @@
 
 ### Changed
 
+- **`list_jobs` 改为三档读取，`update_job` 支持按步改 prompt**（A1 落地后实测：单条任务定义按 UTF-8 计 4–7 KB，`jobId` 只解决「不拉全量」，解决不了「单条本身就超限」）
+  - 去重：`list_jobs(jobId)` 不再同时回 `prompt` 与 `target`——`jobs.prompt` 是第一个 llm 步 prompt 的历史镜像，同一段 1.7–2.9 KB 文本被序列化了两次（实测占响应 41–43%）
+  - 三档：不传参回任务摘要；`jobId` 回步骤骨架（`id/uses/needs/when/retry` + `withBytes` 各字段字节数，不含 prompt 原文）；`jobId + stepId` 回该步完整定义。实测 Job 12（6,809 B）骨架后 < 1 KB，最长单步 3.4 KB 可完整取到
+  - 单步自身仍超限（超长 prompt）时降级为骨架 + `truncated`/`bytes` + 下一步提示，不再被通用超限兜底换成一串截断原文
+  - `update_job` 新增 `stepId`：`prompt` 默认仍改第一个 llm 步，传 `stepId` 则只改该步（须为 llm 步，否则明确报错），不需要先读出整段 Definition 再覆盖；`jobs.prompt` 镜像按改后的第一个 llm 步回填
+  - 校验：新增 `TestExecUpdateAIJobStepPrompt`（只改指定步、其余步骤与调度配置不变、非 llm 步报错）、`TestExecListAIJobsSummaryAndSingle` 扩展为三档 + 超限降级断言；`go build ./...`、`go test -tags sqlite_fts5 ./internal/server/` 通过；顺手 `gofmt` 了 `aijob_target.go` 的历史对齐问题
+
 - **工具轮次与自省能力下沉到 LLM 底座，pipeline 与 chat 同源可配**
   - `aiMaxToolRounds` 保留为默认值，新增 `aiMaxToolRoundsLimit = 20` 与 `normalizeMaxRounds`
   - 编排 llm 步支持 `with.maxRounds`（透传 `aiChatAgent`）；对话请求体新增 `maxRounds`（`0` = 默认 5）。两条链路共用同一个归一化，不再各自魔改

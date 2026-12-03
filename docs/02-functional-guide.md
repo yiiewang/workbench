@@ -202,8 +202,8 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | 任务 | `list_tasks` | `includeDone` | 否 |
 | 任务 | `create_task` | `title`（必填）、`content`、`priority`、`scheduled`/`due`、`scheduledTime`/`dueTime`；省略时默认 开始=当前时刻、截止=开始+1 小时 | 否 |
 | 任务 | `update_task` | `taskId` + 待改字段（先读后合并） | **是** |
-| 定时任务 | `list_jobs` | `jobId`（可选：返回该任务完整定义，不传只回摘要） | 否 |
-| 定时任务 | `create_job` / `update_job` / `delete_job` | `name`/`cronExpr` + `prompt` 或 `target`/`allowWrite`（`ai` 类型下即工具白名单）/ `jobId` | **是** |
+| 定时任务 | `list_jobs` | 不传只回任务摘要；`jobId` 给步骤骨架（每步 `with` 只给字节数）；`jobId` + `stepId` 给该步完整定义（含 prompt 原文） | 否 |
+| 定时任务 | `create_job` / `update_job` / `delete_job` | `name`/`cronExpr` + `prompt` 或 `target`/`allowWrite`（`ai` 类型下即工具白名单）/ `jobId`；`update_job` 的 `prompt` 默认改第一个 llm 步，配 `stepId` 只改那一步 | **是** |
 | 事件 | `list_events` | 无（内省事件总线 topic 与订阅者数） | 否 |
 | 通知 | `notify_user` | `subject`, `body`（≤32 KB）；写站内信并发邮件到本人邮箱（未配置邮箱时只写站内信） | **是** |
 | 通知 | `send_email` | `subject`、`body`（≤64 KB）必填，`to` 可选（缺省本人邮箱；他人地址须 `allowWrite` 精确列出 `email:<地址>`） | **是** |

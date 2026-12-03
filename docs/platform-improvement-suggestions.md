@@ -13,6 +13,11 @@
 
 **根因**：后端只有全量列表，没有单条查询——`internal/server/routes.go:116` 起只有 `GET /jobs`、`PUT/DELETE /jobs/{id}`、`/jobs/{id}/run`、`/jobs/{id}/runs`，缺 `GET /jobs/{id}`。`list_jobs` 工具与 pipeline 里的 `api/jobs` 步骤共用这份全量 JSON，瓶颈完全一致。
 
+> **补记（2026-12-03，落地后实测）**：`jobId` 上线后发现单条也可能超限——A 股任务的完整定义按 UTF-8 计 4-7 KB，
+> 其中近一半是重复字段（`jobs.prompt` 是第一个 llm 步 prompt 的历史镜像，与 `target` 内同一段文本）。
+> 因此 A1 的最终形态是**三档读取**：任务摘要 → `jobId` 给步骤骨架（`with` 只给字节数）→ `jobId + stepId` 给单步完整定义；
+> 同时 `update_job` 支持 `stepId + prompt` 局部改，读不全也能安全改。单步自身仍超限时降级为骨架 + 字节数 + 下一步提示。
+
 **修法（并含原 A4）**：
 - `list_jobs` 增加可选 `jobId`：传了只返回那一条完整定义；不传只返回摘要（`id / name / cron / enabled / lastRunAt / lastStatus`），**不含 `target` 全文**。
 - 新增 `GET /api/jobs/{id}`（归属规则同 `/jobs/{id}/runs`：全局任务所有人可读，私有任务仅归属人）。

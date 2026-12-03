@@ -28,6 +28,7 @@ import (
 
 	"github.com/kataras/iris/v12"
 	"github.com/yiiewang/workbench/internal/db"
+	"github.com/yiiewang/workbench/internal/pipeline"
 	"github.com/yiiewang/workbench/internal/schedule"
 )
 
@@ -213,13 +214,17 @@ var aiTools = []aiTool{
 	},
 	{
 		Name: "list_jobs",
-		Desc: "列出当前用户的定时任务（含系统公共任务）：默认只返回摘要（id、名称、cron、启用状态、retry、最近执行），不含 pipeline 定义；传 jobId 只返回该任务的完整定义（含 steps 与 prompt 原文）",
+		Desc: "列出当前用户的定时任务（含系统公共任务）：默认只返回摘要（id、名称、cron、启用状态、retry、最近执行）；传 jobId 返回该任务的步骤骨架（每步的 with 字段只给字节数，不含 prompt 原文）；再传 stepId 返回那一步的完整定义（含 prompt 原文）",
 		Params: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"jobId": map[string]any{
 					"type":        "integer",
-					"description": "可选：只返回该任务的完整定义（含 steps 与 prompt 原文），用于查看/修改任务提示词",
+					"description": "可选：只返回该任务；只传 jobId 给步骤骨架，配合 stepId 才给完整定义",
+				},
+				"stepId": map[string]any{
+					"type":        "string",
+					"description": "可选：配合 jobId 使用，返回该步的完整定义（含 prompt 原文）",
 				},
 			},
 		},
@@ -264,14 +269,15 @@ var aiTools = []aiTool{
 	},
 	{
 		Name: "update_job",
-		Desc: "更新当前用户的定时任务（只更新提供的字段；执行前需要用户在界面上确认）。任务定义是 pipeline：prompt 对应 definition 中第一个 llm 步的 with.prompt，写类工具授权在 allowWrite",
+		Desc: "更新当前用户的定时任务（只更新提供的字段，未提供的沿用现值；执行前需要用户在界面上确认）。任务定义是 pipeline：prompt 默认改写第一个 llm 步的 with.prompt，传 stepId 则只改该步（须为 llm 步），无需重放整段 target；写类工具授权在 allowWrite",
 		Params: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"jobId":    map[string]any{"type": "integer", "description": "任务 ID（可用 list_jobs 查询），必填"},
 				"name":     map[string]any{"type": "string", "description": "新名称"},
 				"cronExpr": map[string]any{"type": "string", "description": "新 cron 表达式（分 时 日 月 周）"},
-				"prompt":   map[string]any{"type": "string", "description": "新 AI 提示词"},
+				"prompt":   map[string]any{"type": "string", "description": "新 AI 提示词（改写 llm 步的 with.prompt）"},
+				"stepId":   map[string]any{"type": "string", "description": "可选：配合 prompt 使用，只改这一步（须为 llm 步）；不填改第一个 llm 步"},
 				"target": map[string]any{
 					"type":        "object",
 					"description": "新任务定义：{type:\"pipeline\", definition:{name, steps}}（整段覆盖）；完整 Definition 较长时建议拆分或只传 prompt/retry",
@@ -919,20 +925,105 @@ func execRunJob(s *Server, ctx iris.Context, args map[string]any) any {
 	}
 }
 
-// aiJobToolDetail 工具侧的完整任务定义（含 pipeline steps 与 prompt 原文）。
-func aiJobToolDetail(j *db.AIJob) map[string]any {
-	return map[string]any{
+// aiJobToolSummary 任务结构摘要：只给步骤骨架与各 with 字段的字节数。
+// 不回 target / prompt 原文——中文场景下一条 A 股任务的完整定义就 4-7 KB，
+// 直接回会被工具结果上限截掉尾部，而截断后的 JSON 无法用来重建 target。
+func aiJobToolSummary(j *db.AIJob) map[string]any {
+	out := map[string]any{
 		"id": j.ID, "name": j.Name, "cron": j.CronExpr,
 		"enabled": j.Enabled, "isGlobal": j.IsGlobal,
-		"targetType": j.TargetType, "target": j.Target,
-		"prompt": j.Prompt, "allowWrite": j.AllowWrite, "retry": j.Retry,
+		"targetType": j.TargetType, "allowWrite": j.AllowWrite, "retry": j.Retry,
 		"lastRunAt": j.LastRunAt, "lastStatus": j.LastStatus,
 	}
+	steps, ok := aiJobTargetSteps(j.Target)
+	if !ok {
+		// 旧格式/解析失败：退回原文，由工具结果超限降级兜底
+		out["target"] = j.Target
+		return out
+	}
+	out["steps"] = steps
+	out["note"] = "这里只有步骤骨架；某一步的完整参数（如 prompt 原文）用 jobId + stepId 查询"
+	return out
 }
 
-// execListAIJobs 默认返回摘要：不带 target 全文。几条复杂任务的 pipeline
-// 定义就能顶满工具结果上限，把排在后面的任务整条挤掉（这正是最初
-// "想改某个任务的 prompt 却看不到它"的原因）；需要完整定义时用 jobId 查单条。
+// aiJobStepSkeleton 步骤骨架：id/uses/依赖/条件/重试 + with 各字段的字节数。
+// 长文本（prompt、context）只给大小，正文由单步读取或局部更新处理。
+func aiJobStepSkeleton(st pipeline.Step) map[string]any {
+	item := map[string]any{"id": st.ID, "uses": st.Uses}
+	if len(st.Needs) > 0 {
+		item["needs"] = st.Needs
+	}
+	if st.When != "" {
+		item["when"] = st.When
+	}
+	if st.Retry > 0 {
+		item["retry"] = st.Retry
+	}
+	if len(st.With) > 0 {
+		with := make(map[string]int, len(st.With))
+		for k, v := range st.With {
+			// 字符串直接给原文字节数（模型关心「prompt 多大」），其余给序列化大小
+			if str, ok := v.(string); ok {
+				with[k] = len(str)
+				continue
+			}
+			with[k] = len(mustJSON(v))
+		}
+		item["withBytes"] = with
+	}
+	return item
+}
+
+// aiJobTargetSteps 解析 target 里的 Definition，产出各步骨架。
+func aiJobTargetSteps(raw json.RawMessage) ([]map[string]any, bool) {
+	var tgt aiJobTarget
+	if len(raw) == 0 || json.Unmarshal(raw, &tgt) != nil || tgt.Definition == nil {
+		return nil, false
+	}
+	steps := make([]map[string]any, 0, len(tgt.Definition.Steps))
+	for _, st := range tgt.Definition.Steps {
+		steps = append(steps, aiJobStepSkeleton(st))
+	}
+	return steps, true
+}
+
+// aiJobToolStep 单步完整定义（含 prompt 原文）。整条 Definition 会超限，
+// 单步通常装得下（实测最长的 llm 步 prompt 2.9 KB）；单步自身仍超时降级成骨架，
+// 而不是让通用超限兜底把整个结构换成一串截断原文。
+func aiJobToolStep(j *db.AIJob, stepID string) (map[string]any, error) {
+	var tgt aiJobTarget
+	if len(j.Target) == 0 || json.Unmarshal(j.Target, &tgt) != nil || tgt.Definition == nil {
+		return nil, fmt.Errorf("job %d has no pipeline definition", j.ID)
+	}
+	ids := make([]string, 0, len(tgt.Definition.Steps))
+	for _, st := range tgt.Definition.Steps {
+		ids = append(ids, st.ID)
+		if st.ID != stepID {
+			continue
+		}
+		// 转成 map 再回：与 JSON 形态一致（omitempty 生效），也便于上层按字段取
+		var step map[string]any
+		if err := json.Unmarshal(mustJSON(st), &step); err != nil {
+			return nil, fmt.Errorf("serialize step %q: %w", stepID, err)
+		}
+		out := map[string]any{
+			"job":  map[string]any{"id": j.ID, "name": j.Name, "cron": j.CronExpr, "enabled": j.Enabled},
+			"step": step,
+		}
+		if b := mustJSON(out); len(b) > aiToolMaxResult {
+			out["step"] = aiJobStepSkeleton(st)
+			out["truncated"] = true
+			out["bytes"] = len(b)
+			out["note"] = "该步定义超过工具结果上限，只给骨架与字段字节数；不必读全，" +
+				"改 prompt 用 update_job 的 stepId 直接改这一步"
+		}
+		return out, nil
+	}
+	return nil, fmt.Errorf("step %q not found (steps: %s)", stepID, strings.Join(ids, ","))
+}
+
+// execListAIJobs 三档读取：全部任务摘要 → 单任务步骤骨架（jobId）
+// → 单步完整定义（jobId + stepId）。每档都保证不撞工具结果上限。
 func execListAIJobs(s *Server, ctx iris.Context, args map[string]any) any {
 	orgID, userID := currentOrgID(ctx), currentUserID(ctx)
 	if id := aiJobIDFromArgs(args["jobId"]); id > 0 {
@@ -944,7 +1035,14 @@ func execListAIJobs(s *Server, ctx iris.Context, args map[string]any) any {
 		if job == nil || job.OrgID != orgID || (!job.IsGlobal && int64(job.UserID) != userID) {
 			return map[string]any{"error": fmt.Sprintf("job %d not found", id)}
 		}
-		return map[string]any{"job": aiJobToolDetail(&job.AIJob)}
+		if stepID, _ := args["stepId"].(string); strings.TrimSpace(stepID) != "" {
+			detail, serr := aiJobToolStep(&job.AIJob, strings.TrimSpace(stepID))
+			if serr != nil {
+				return map[string]any{"error": serr.Error()}
+			}
+			return detail
+		}
+		return map[string]any{"job": aiJobToolSummary(&job.AIJob)}
 	}
 	jobs, err := s.db.ListAIJobs(aiToolRunCtx(ctx), orgID, userID)
 	if err != nil {
@@ -961,7 +1059,7 @@ func execListAIJobs(s *Server, ctx iris.Context, args map[string]any) any {
 	}
 	return map[string]any{
 		"jobs": items,
-		"note": "摘要不含 pipeline 定义；需要某条任务的 steps/prompt 原文时用 jobId 查询",
+		"note": "摘要不含 pipeline 定义；某条任务的步骤骨架用 jobId 查询，单步完整参数再加 stepId",
 	}
 }
 
@@ -1048,12 +1146,28 @@ func execUpdateAIJob(s *Server, ctx iris.Context, args map[string]any) any {
 	}
 	if v, ok := args["prompt"].(string); ok && strings.TrimSpace(v) != "" {
 		merged.Prompt = v
-		// pipeline 的 prompt 在 Definition 的 llm 步里：只改顶层字段会静默无效，
-		// 这里穿透到第一个 llm 步，工具调用不需要再手拼完整 target。
-		if updated, err := applyPromptToDefinition(merged.Target, v); err != nil {
-			return map[string]any{"error": err.Error()}
-		} else if updated != nil {
+		// pipeline 的 prompt 在 Definition 的 llm 步里：只改顶层字段会静默无效。
+		// 传了 stepId 就只改那一步（第二步及以后的 llm 步同样可改），不传改第一个 llm 步。
+		stepID, _ := args["stepId"].(string)
+		var (
+			updated json.RawMessage
+			perr    error
+		)
+		if stepID = strings.TrimSpace(stepID); stepID != "" {
+			updated, perr = applyPromptToStep(merged.Target, stepID, v)
+		} else {
+			updated, perr = applyPromptToDefinition(merged.Target, v)
+		}
+		if perr != nil {
+			return map[string]any{"error": perr.Error()}
+		}
+		if updated != nil {
 			merged.Target = updated
+		}
+		// jobs.prompt 是「第一个 llm 步 prompt」的历史镜像：按改后的 Definition 回填，
+		// 避免改第二步时镜像与真实定义漂移
+		if p, ok := firstLLMPrompt(merged.Target); ok {
+			merged.Prompt = p
 		}
 	}
 	if v, ok := args["enabled"].(bool); ok {

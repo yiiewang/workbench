@@ -55,12 +55,12 @@ const (
 
 // scheduledJobBlacklist 定时执行禁止的 uses：再起后台对话、改任务配置、递归触发编排。
 var scheduledJobBlacklist = map[string]bool{
-	"tool/run_pipeline":  true,
-	"tool/run_job":       true,
-	"tool/create_job": true,
-	"tool/update_job": true,
-	"tool/delete_job": true,
-	"api/ai/chat":        true,
+	"tool/run_pipeline": true,
+	"tool/run_job":      true,
+	"tool/create_job":   true,
+	"tool/update_job":   true,
+	"tool/delete_job":   true,
+	"api/ai/chat":       true,
 }
 
 // aiJobOutputRule 定时任务 LLM 步的统一输出格式要求（markdown）：
@@ -343,6 +343,56 @@ func applyPromptToDefinition(raw json.RawMessage, prompt string) (json.RawMessag
 		return out, nil
 	}
 	return nil, fmt.Errorf("pipeline has no llm step to apply prompt")
+}
+
+// applyPromptToStep 只改写指定 llm 步的 with.prompt（stepID 为空时退化为第一步语义）。
+// 有了它，模型不必先把整段 Definition 读出来再整段覆盖——那正是「读不全导致不敢改」的成因。
+func applyPromptToStep(raw json.RawMessage, stepID, prompt string) (json.RawMessage, error) {
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("job has no target definition")
+	}
+	var tgt aiJobTarget
+	if err := json.Unmarshal(raw, &tgt); err != nil {
+		return nil, fmt.Errorf("parse target: %w", err)
+	}
+	if tgt.Type != aiJobTypePipeline || tgt.Definition == nil {
+		return nil, fmt.Errorf("job target is not a pipeline definition")
+	}
+	ids := make([]string, 0, len(tgt.Definition.Steps))
+	for i := range tgt.Definition.Steps {
+		st := &tgt.Definition.Steps[i]
+		ids = append(ids, st.ID)
+		if st.ID != stepID {
+			continue
+		}
+		if st.Uses != "llm" {
+			return nil, fmt.Errorf("step %q uses %s, prompt only applies to llm steps", stepID, st.Uses)
+		}
+		if st.With == nil {
+			st.With = map[string]any{}
+		}
+		st.With["prompt"] = prompt
+		return json.Marshal(tgt)
+	}
+	return nil, fmt.Errorf("step %q not found (steps: %s)", stepID, strings.Join(ids, ","))
+}
+
+// firstLLMPrompt 取 Definition 里第一个 llm 步的 prompt（jobs.prompt 历史镜像的口径）。
+// 非 pipeline 目标返回 ok=false，调用方沿用原字段值。
+func firstLLMPrompt(raw json.RawMessage) (string, bool) {
+	var tgt aiJobTarget
+	if len(raw) == 0 || json.Unmarshal(raw, &tgt) != nil ||
+		tgt.Type != aiJobTypePipeline || tgt.Definition == nil {
+		return "", false
+	}
+	for _, st := range tgt.Definition.Steps {
+		if st.Uses != "llm" {
+			continue
+		}
+		p, _ := st.With["prompt"].(string)
+		return p, true
+	}
+	return "", true
 }
 
 // normalizeTargetToPipeline 新建/更新时把非 pipeline target 归一化为内联 Definition：

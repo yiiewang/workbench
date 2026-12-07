@@ -28,6 +28,7 @@ func TestMigrationsBaselineSchema(t *testing.T) {
 	cols := []struct{ table, col string }{
 		{"users", "email"},
 		{"tasks", "files"}, {"tasks", "scheduled_time"}, {"tasks", "due_time"},
+		{"tasks", "repeat_rule"}, {"tasks", "parent_task_id"},
 		{"file_chunks", "start_line"},
 		{"schedule_triggers", "lease_until"}, {"schedule_triggers", "finished_at"},
 		{"jobs", "retry"}, {"job_runs", "finished_at"}, {"job_runs", "pipeline_run_id"},

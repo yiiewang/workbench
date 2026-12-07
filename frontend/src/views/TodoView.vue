@@ -11,7 +11,13 @@ import TaskConflictCard from '../components/todo/TaskConflictCard.vue'
 import PageTopbar from '../components/shell/PageTopbar.vue'
 import ModalShell from '../components/ui/ModalShell.vue'
 import { collectTags, tagOfTask, tagsOfTask } from '../lib/todoTags'
-import { REPEAT_OPTIONS } from '../lib/repeat'
+import { formatDate } from '../lib/todoUtils'
+import {
+  REPEAT_ORDINAL_OPTIONS, REPEAT_UNIT_OPTIONS, REPEAT_WEEKDAY_OPTIONS, WEEKDAY_PICKS,
+  addMinutes, anchorOf, dayOfMonthOf, effectiveLeadDays, firstRepeatDate, firstRepeatInstance,
+  formatRepeatSummary, leadOverlapDays, monthDaysOf, nextMonthDayOnOrAfter, nextWeekdayOnOrAfter,
+  repeatMark, repeatMonthlyAnchor, shiftDate, weekdayOfDate,
+} from '../lib/repeat'
 
 // 进度档位：0/25/50/75/100 五档，对应业务状态
 const progressOptions = [
@@ -283,13 +289,339 @@ export default {
       todoApp.editingTask.value.reminders = cur.sort((a, b) => a - b)
     }
 
-    // ---- 重复规则：只存规则，日历按视图展开虚拟实例 ----
-    const repeatFreq = computed({
-      get: () => todoApp.editingTask.value.repeat?.freq || '',
-      set: (freq) => {
-        todoApp.editingTask.value.repeat = freq ? { freq, interval: 1 } : null
+    // ---- 重复规则（参考腾讯会议）：每 N 单位 / 发生于 / 结束于 ----
+    // 后端语义不变：weekly 的星期由「计划开始」决定，monthly 的「日期」同样取开始日的日。
+    /** 重复：不重复 / 自定义（自定义后展开频率、发生于、结束于） */
+    const repeatCustom = computed({
+      get: () => (todoApp.editingTask.value.repeat ? 'custom' : ''),
+      set: (v) => {
+        if (!v) {
+          todoApp.editingTask.value.repeat = null
+          return
+        }
+        if (!todoApp.editingTask.value.repeat) {
+          const t = todoApp.editingTask.value
+          // 周期性任务不再填写开始/截止：默认 09:00，截止 = 开始 + 1 小时
+          if (!t.scheduledTime) t.scheduledTime = '09:00'
+          todoApp.editingTask.value.repeat = { freq: 'weekly', interval: 1 }
+          if (t.scheduled) {
+            const end = addMinutes(t.scheduled, t.scheduledTime, 60)
+            t.due = end.date
+            t.dueTime = end.time
+          }
+          todoApp.syncEditingDateRange()
+        }
       },
     })
+
+    /** 频率单位：日 / 周 / 月 / 年 / 工作日（切换保留间隔与结束条件） */
+    const repeatFreq = computed({
+      get: () => todoApp.editingTask.value.repeat?.freq || 'weekly',
+      set: (freq) => {
+        const r = todoApp.editingTask.value.repeat
+        if (!r) return
+        const next = { ...r, freq }
+        // 频率切走后「发生于」不再适用：显式提示规则已重置，避免用户以为还留着
+        if (freq !== 'monthly' && next.byDay?.length) {
+          next.byDay = undefined
+          todoApp.showToast('已切换频率，原「发生于」规则已重置', 'warning')
+        }
+        todoApp.editingTask.value.repeat = next
+      },
+    })
+
+    /** 间隔：每 N 个单位（1-30） */
+    const repeatInterval = computed({
+      get: () => todoApp.editingTask.value.repeat?.interval || 1,
+      set: (n) => {
+        const r = todoApp.editingTask.value.repeat
+        if (!r) return
+        const interval = Math.min(Math.max(Math.floor(Number(n) || 1), 1), 30)
+        todoApp.editingTask.value.repeat = { ...r, interval }
+      },
+    })
+
+    /** 计划日期对应的星期（RFC 5545：1=周一 … 7=周日） */
+    function scheduledWeekday() {
+      return weekdayOfDate(todoApp.editingTask.value.scheduled || '') || 1
+    }
+
+    /** 改计划开始日期并保留 scheduled→due 跨度，同步日期选择器绑定值 */
+    function shiftScheduleDate(date) {
+      if (!date) return
+      const t = todoApp.editingTask.value
+      const span = t.scheduled && t.due ? Math.max(0, todoApp.dayOffset(t.scheduled, t.due)) : 0
+      t.scheduled = date
+      if (t.due) t.due = shiftDate(date, span)
+      todoApp.syncEditingDateRange()
+    }
+
+    /** 当前提前天数（旧数据按锚点反推） */
+    function currentLeadDays() {
+      const t = todoApp.editingTask.value
+      return t.repeat ? effectiveLeadDays(t.repeat, t.scheduled || '') : 0
+    }
+
+    /** 发生于的起算锚点：不早于今天（创建）也不早于现有锚点（编辑），避免点选出过去的日期 */
+    function repeatAnchorFrom() {
+      const t = todoApp.editingTask.value
+      const today = formatDate(new Date())
+      const anchor = anchorOf(t.scheduled || today, currentLeadDays())
+      return anchor > today ? anchor : today
+    }
+
+    /** 发生于（周）：点选星期 → 锚点移到最近的那个星期几，提醒日 = 锚点 − 提前量 */
+    function setRepeatWeekdayDate(weekday) {
+      const lead = currentLeadDays()
+      shiftScheduleDate(shiftDate(nextWeekdayOnOrAfter(repeatAnchorFrom(), weekday), -lead))
+    }
+
+    /** 发生于（月）：日期（按开始日的日）/ 星期（第 N 个周 X） */
+    const monthlyMode = computed({
+      get: () => (todoApp.editingTask.value.repeat?.byDay?.length ? 'weekday' : 'date'),
+      set: (mode) => {
+        const r = todoApp.editingTask.value.repeat
+        if (!r) return
+        if (mode === 'weekday') {
+          todoApp.editingTask.value.repeat = { ...r, byDay: [{ weekday: scheduledWeekday(), ordinal: 1 }] }
+        } else {
+          todoApp.editingTask.value.repeat = { ...r, byDay: undefined }
+        }
+      },
+    })
+
+    /** 日期网格：当前选中日 / 当月天数（超出月长的格子置灰不可点） */
+    const repeatMonthDay = computed(() => dayOfMonthOf(todoApp.editingTask.value.scheduled || ''))
+    const repeatMonthDays = computed(() => monthDaysOf(todoApp.editingTask.value.scheduled || ''))
+    const MONTH_DAY_CELLS = Array.from({ length: 31 }, (_, i) => i + 1)
+    function setRepeatMonthDay(day) {
+      const lead = currentLeadDays()
+      shiftScheduleDate(shiftDate(nextMonthDayOnOrAfter(repeatAnchorFrom(), day), -lead))
+    }
+
+    /** 每月第 N 个 */
+    const repeatOrdinal = computed({
+      get: () => todoApp.editingTask.value.repeat?.byDay?.[0]?.ordinal || 1,
+      set: (ordinal) => {
+        const r = todoApp.editingTask.value.repeat
+        if (!r) return
+        const weekday = r.byDay?.[0]?.weekday || scheduledWeekday()
+        todoApp.editingTask.value.repeat = { ...r, byDay: [{ weekday, ordinal }] }
+      },
+    })
+
+    /** 星期 X（配合序数构成「每月第一个周五」） */
+    const repeatWeekday = computed({
+      get: () => todoApp.editingTask.value.repeat?.byDay?.[0]?.weekday || scheduledWeekday(),
+      set: (weekday) => {
+        const r = todoApp.editingTask.value.repeat
+        if (!r) return
+        const ordinal = r.byDay?.[0]?.ordinal || 1
+        todoApp.editingTask.value.repeat = { ...r, byDay: [{ weekday, ordinal }] }
+      },
+    })
+
+    /** 结束于：永不 / 某天 / 次数 */
+    const repeatEndMode = computed({
+      get: () => {
+        const r = todoApp.editingTask.value.repeat
+        if (!r) return 'never'
+        if (r.count) return 'count'
+        if (r.until) return 'until'
+        return 'never'
+      },
+      set: (mode) => {
+        const r = todoApp.editingTask.value.repeat
+        if (!r) return
+        if (mode === 'never') {
+          todoApp.editingTask.value.repeat = { ...r, count: undefined, until: undefined }
+        } else if (mode === 'until') {
+          const fallback = shiftDate(todoApp.editingTask.value.scheduled || '', 90)
+          todoApp.editingTask.value.repeat = { ...r, count: undefined, until: r.until || fallback }
+        } else {
+          todoApp.editingTask.value.repeat = { ...r, until: undefined, count: r.count || 10 }
+        }
+      },
+    })
+
+    /** 结束条件：总次数（含首条，0/空 = 不限） */
+    const repeatCount = computed({
+      get: () => todoApp.editingTask.value.repeat?.count || 0,
+      set: (n) => {
+        const r = todoApp.editingTask.value.repeat
+        if (!r) return
+        const count = Math.floor(Number(n) || 0)
+        todoApp.editingTask.value.repeat = { ...r, count: count > 0 ? count : undefined }
+      },
+    })
+
+    /** 结束条件：结束日期（含当天，空 = 不限） */
+    const repeatUntil = computed({
+      get: () => todoApp.editingTask.value.repeat?.until || '',
+      set: (v) => {
+        const r = todoApp.editingTask.value.repeat
+        if (!r) return
+        todoApp.editingTask.value.repeat = { ...r, until: v || undefined }
+      },
+    })
+
+    /** 周期性任务的提醒时刻（开始/截止隐藏，截止始终 = 时刻 + 1 小时） */
+    const repeatTime = computed({
+      get: () => todoApp.editingTask.value.scheduledTime || '',
+      set: (v) => {
+        const t = todoApp.editingTask.value
+        t.scheduledTime = v || ''
+        if (t.scheduled) {
+          if (v) {
+            const end = addMinutes(t.scheduled, v, 60)
+            t.due = end.date
+            t.dueTime = end.time
+          } else {
+            t.due = t.scheduled
+            t.dueTime = ''
+          }
+        }
+        todoApp.syncEditingDateRange()
+      },
+    })
+
+    /** 提前量档位（可多选）：分钟档与天档都映射到 reminders（相对提醒日的分钟偏移）。
+     *  天档里最小的那个决定 scheduled（提醒日 = 锚点 − 最小天档），其余天档用正偏移表达。 */
+    const REPEAT_LEAD_OPTIONS = [
+      { key: '0d', label: '准时', days: 0, minutes: 0 },
+      { key: '5m', label: '提前 5 分钟', days: 0, minutes: 5 },
+      { key: '15m', label: '提前 15 分钟', days: 0, minutes: 15 },
+      { key: '30m', label: '提前 30 分钟', days: 0, minutes: 30 },
+      { key: '1d', label: '提前 1 天', days: 1, minutes: 0 },
+      { key: '3d', label: '提前 3 天', days: 3, minutes: 0 },
+      { key: '7d', label: '提前 7 天', days: 7, minutes: 0 },
+    ]
+
+    /** 当前提前天数（只读，供预览/警告/文案使用） */
+    const repeatLead = computed(() => {
+      const t = todoApp.editingTask.value
+      return t.repeat ? effectiveLeadDays(t.repeat, t.scheduled || '') : 0
+    })
+
+    /** 已选档位：reminders 里 1440 的整数倍换算回天档，5/15/30 是分钟档；老数据只看 leadDays */
+    const repeatLeadSelection = computed(() => {
+      const t = todoApp.editingTask.value
+      const r = t.repeat
+      if (!r) return []
+      const lead = effectiveLeadDays(r, t.scheduled || '')
+      const offsets = (t.reminders || []).slice().sort((a, b) => a - b)
+      const picked = []
+      for (const off of offsets) {
+        if (off === 0) picked.push(`${lead}d`)
+        else if (off % 1440 === 0) picked.push(`${lead + off / 1440}d`)
+        else if ([5, 15, 30].includes(off)) picked.push(`${off}m`)
+      }
+      if (!picked.length) picked.push(`${lead}d`)
+      return picked
+    })
+
+    /** 不在预设里的天档（老数据 leadDays = 2/5…）：渲染可取消的 chip，避免看起来没选中 */
+    const repeatLeadLegacyKey = computed(() =>
+      repeatLeadSelection.value.find(k => k.endsWith('d') && !REPEAT_LEAD_OPTIONS.some(o => o.key === k)) || '')
+    const repeatLeadLegacy = computed(() =>
+      repeatLeadLegacyKey.value ? `提前 ${Number(repeatLeadLegacyKey.value.replace('d', ''))} 天` : '')
+
+    /** 点选 / 取消一个档位（至少保留一个，全部取消时回到「准时」） */
+    function toggleRepeatLead(key) {
+      const next = new Set(repeatLeadSelection.value)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      if (!next.size) next.add('0d')
+      applyLeadSelection(next)
+    }
+
+    /** 写回任务：scheduled = 锚点 − 最小天档；reminders = 各档相对提醒日的分钟偏移（升序去重） */
+    function applyLeadSelection(keys) {
+      const t = todoApp.editingTask.value
+      const r = t.repeat
+      if (!r) return
+      const days = []
+      const mins = []
+      for (const k of keys) {
+        if (k.endsWith('d')) days.push(Number(k.slice(0, -1)))
+        else if (k.endsWith('m')) mins.push(Number(k.slice(0, -1)))
+      }
+      const lead = days.length ? Math.min(...days) : 0
+      const offsets = days.map(d => (d - lead) * 1440).concat(mins)
+      const anchor = anchorOf(t.scheduled || formatDate(new Date()), currentLeadDays())
+      t.repeat = { ...r, leadDays: lead || undefined }
+      t.scheduled = shiftDate(anchor, -lead)
+      t.reminders = Array.from(new Set(offsets)).sort((a, b) => a - b)
+      if (t.scheduledTime) {
+        const end = addMinutes(t.scheduled, t.scheduledTime, 60)
+        t.due = end.date
+        t.dueTime = end.time
+      } else {
+        t.due = t.scheduled
+        t.dueTime = ''
+      }
+      todoApp.syncEditingDateRange()
+    }
+
+    /** 提前量是否压过周期间隔（行内警告色；保存校验用同一个判定） */
+    const repeatLeadOverlap = computed(() => {
+      const t = todoApp.editingTask.value
+      return leadOverlapDays(t.repeat, t.scheduled || '') > 0
+    })
+
+    /** 预览：锚点 + 首个提醒（新建按规则从今天算，编辑用现有实例） */
+    const repeatPreview = computed(() => {
+      const t = todoApp.editingTask.value
+      if (!t.repeat) return null
+      const now = new Date()
+      const today = formatDate(now)
+      const time = t.scheduledTime || '09:00'
+      if (todoApp.isCreating.value) {
+        const inst = firstRepeatInstance(t.repeat, t.scheduled || today, today, time, now)
+        return { anchor: inst.anchor, remind: inst.remind, time }
+      }
+      const lead = effectiveLeadDays(t.repeat, t.scheduled || '')
+      return { anchor: anchorOf(t.scheduled || today, lead), remind: t.scheduled || '', time }
+    })
+
+    /** 创建态：规则本来落在今天但时刻已过 → 说明首个提醒被顺延（避免用户以为丢了一次） */
+    const repeatTodayPassed = computed(() => {
+      const t = todoApp.editingTask.value
+      const r = t.repeat
+      if (!r || !todoApp.isCreating.value) return null
+      const now = new Date()
+      const today = formatDate(now)
+      const time = t.scheduledTime || '09:00'
+      const lead = effectiveLeadDays(r, t.scheduled || '')
+      const first = firstRepeatDate(r, shiftDate(t.scheduled || today, lead), today)
+      if (first !== today) return null
+      const nowHM = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+      if (time > nowHM) return null
+      const inst = firstRepeatInstance(r, t.scheduled || today, today, time, now)
+      return { time, remind: inst.remind }
+    })
+
+    /** 弹窗里的每月锚点文案（「每月第一个周五」），与规则摘要共用同一拼装函数 */
+    const repeatAnchorLabel = computed(() => {
+      const t = todoApp.editingTask.value
+      return t.repeat?.byDay?.length ? repeatMonthlyAnchor(t.repeat, t.scheduled) : ''
+    })
+
+    /** 重复规则一句话摘要（日历块 / 列表项共用同一拼装函数） */
+    function repeatSummary(task) {
+      return formatRepeatSummary(task?.repeat, {
+        scheduled: task?.scheduled,
+        time: task?.scheduledTime || '',
+        reminders: task?.reminders || [],
+      })
+    }
+
+    /** 查看系列：打开系列首条（模板）任务的编辑弹窗 */
+    function openSeriesRoot() {
+      const root = todoApp.tasks.value.find(x => String(x.id) === String(todoApp.editingTask.value.parentTaskId))
+      if (root) todoApp.editTask(root)
+      else todoApp.showToast('系列首条任务已不存在', 'warning')
+    }
 
     // ---- 键盘左右键切换日历（日/周/月；列表不参与）----
     function onCalendarKeydown(e) {
@@ -375,7 +707,16 @@ export default {
       taskTag, tagsOfTask, tagDraft, tagOptions,
       doneExpanded, boardColumnTasks, boardMetaRight,
       noteExpanded, noteContent, toggleNote,
-      REMINDER_PRESETS, toggleReminder, REPEAT_OPTIONS, repeatFreq,
+      REMINDER_PRESETS, toggleReminder,
+      // skipEditingTask 由上方 ...todoApp 展开，勿在此裸引用（setup 作用域内不存在）
+      repeatCustom, repeatFreq, repeatInterval, REPEAT_UNIT_OPTIONS,
+      WEEKDAY_PICKS, scheduledWeekday, setRepeatWeekdayDate, setRepeatMonthDay,
+      monthlyMode, repeatMonthDay, repeatMonthDays, MONTH_DAY_CELLS,
+      REPEAT_ORDINAL_OPTIONS, REPEAT_WEEKDAY_OPTIONS, repeatOrdinal, repeatWeekday,
+      repeatEndMode, repeatCount, repeatUntil, repeatTime, repeatPreview, repeatLead,
+      repeatLeadOverlap, repeatLeadSelection, repeatLeadLegacy, repeatLeadLegacyKey, toggleRepeatLead,
+      REPEAT_LEAD_OPTIONS, repeatAnchorLabel, repeatMark, openSeriesRoot,
+      repeatTodayPassed, repeatSummary,
       dayPopover, openDayPopover, closeDayPopover,
       monthWeeksRef, monthChipCap, monthMoreCount, hoverBarKey,
       onSwipeStart, onSwipeMove, onSwipeEnd, onSwipeCancel, swipeHint,
@@ -608,9 +949,9 @@ export default {
                         <div class="td-allday">
                             <span class="lbl">全天</span>
                             <span v-for="t in dayAllDay" :key="t.id" class="td-achip"
-                                :class="[t.status, { overdue: isOverdue(t) && t.status !== 'done' }]"
-                                :title="t.title"
-                                @click="!viewingMember && editTask(t)">{{ t.title }}</span>
+                                :class="[t.status, { overdue: isOverdue(t) && t.status !== 'done', preview: t.isOccurrence }]"
+                                :title="repeatMark(t) ? repeatSummary(t) : t.title"
+                                @click="!viewingMember && editTask(t)">{{ repeatMark(t) }}{{ t.title }}</span>
                             <span v-if="!dayAllDay.length" class="td-achip none">无全天任务</span>
                         </div>
                         <div class="td-dscroll" ref="dayScrollRef">
@@ -621,11 +962,13 @@ export default {
                                 </div>
                                 <div class="td-dev-layer">
                                     <div v-for="ev in dayTimed" :key="ev.task.id" class="td-dev"
-                                        :class="[ev.task.status, { overdue: isOverdue(ev.task) && ev.task.status !== 'done', 'clip-top': ev.clippedTop, 'clip-bottom': ev.clippedBottom }]"
+                                        :class="[ev.task.status, { overdue: isOverdue(ev.task) && ev.task.status !== 'done', preview: ev.task.isOccurrence, 'clip-top': ev.clippedTop, 'clip-bottom': ev.clippedBottom }]"
                                         :style="{ top: ev.top, height: ev.height, left: ev.left, width: ev.width, zIndex: ev.z }"
-                                        :title="ev.task.title"
+                                        :title="repeatMark(ev.task) ? `${ev.task.title} · ${repeatSummary(ev.task)}` : ev.task.title"
                                         @click="!viewingMember && editTask(ev.task)">
-                                        <b>{{ ev.task.repeat ? '↻ ' : '' }}{{ ev.task.title }}</b>
+                                        <b>{{ repeatMark(ev.task) }}{{ ev.task.title }}</b>
+                                        <!-- 规则摘要只在高块（≥ 90 分钟）显示：1 小时块挤三行会互相压字，短块看 title -->
+                                        <span v-if="ev.tall && repeatMark(ev.task)" class="td-dev-rep">{{ repeatSummary(ev.task) }}</span>
                                         <span class="td-dev-time">
                                             <svg viewBox="0 0 12 12" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.1"><circle cx="6" cy="6" r="4.6"/><path d="M6 3.4V6l1.9 1.2"/></svg>
                                             {{ ev.label }}
@@ -673,13 +1016,14 @@ export default {
                                 <span v-for="(day, i) in weekDays" :key="'c'+ti+i" class="g-cell"
                                     :class="{ today: day.isToday }"></span>
                                 <div v-for="task in track" :key="task.id" class="g-bar"
-                                    :class="[task.status, { overdue: isOverdue(task) && task.status !== 'done' }]"
-                                    :style="ganttBarStyleV2(task)" :draggable="!viewingMember"
-                                    @dragstart="!viewingMember && onDragStart($event, task)"
-                                    @click="!viewingMember && editTask(task)">
-                                    <span class="bar-title">{{ task.title }}</span>
+                                    :class="[task.status, { overdue: isOverdue(task) && task.status !== 'done', preview: task.isOccurrence }]"
+                                    :style="ganttBarStyleV2(task)" :draggable="!viewingMember && !task.isOccurrence"
+                                    @dragstart="!viewingMember && !task.isOccurrence && onDragStart($event, task)"
+                                    @click="!viewingMember && editTask(task.rootId ? { id: task.rootId } : task)">
+                                    <span class="bar-title">{{ repeatMark(task) }}{{ task.title }}</span>
                                     <span v-if="isOverdue(task)" class="pct">逾期</span>
                                     <span v-else-if="task.status === 'done'" class="pct">100%</span>
+                                    <span v-else-if="task.isOccurrence" class="pct">预览</span>
                                     <span v-else-if="task.progress" class="pct">{{ task.progress }}%</span>
                                     <span v-else-if="task.status === 'todo'" class="pct">待开始</span>
                                 </div>
@@ -704,21 +1048,21 @@ export default {
                                     <span class="td-mday">{{ c.day }}</span>
                                     <div class="td-mchips">
                                         <span v-for="t in c.chips.slice(0, monthChipCap(wi))" :key="t.id" class="td-mtask"
-                                            :class="[t.status, { overdue: isOverdue(t) && t.status !== 'done' }]"
-                                            :title="t.title"
-                                            @click="!viewingMember && editTask(t)"><span class="txt">{{ t.repeat ? '↻ ' : '' }}{{ t.title }}</span></span>
+                                            :class="[t.status, { overdue: isOverdue(t) && t.status !== 'done', preview: t.isOccurrence }]"
+                                            :title="repeatMark(t) ? repeatSummary(t) : t.title"
+                                            @click="!viewingMember && editTask(t)"><span class="txt">{{ repeatMark(t) }}{{ t.title }}</span><i v-if="seriesSeq(t)" class="td-mseq">{{ seriesSeq(t) }}</i></span>
                                     </div>
                                     <button v-if="monthMoreCount(wi, c) > 0" type="button" class="td-mmore"
                                         @click.stop="openDayPopover($event, week, c, ci)">+{{ monthMoreCount(wi, c) }} more</button>
                                 </div>
                                 <!-- 跨天任务条带：绝对定位在「日期数字行」下方，跨周只在实际首尾圆角 -->
                                 <span v-for="b in week.bars" :key="b.key" class="td-mbar"
-                                    :class="[b.task.status, { 'cont-left': b.contLeft, 'cont-right': b.contRight, 'is-hover': hoverBarKey === b.key, overdue: isOverdue(b.task) && b.task.status !== 'done' }]"
+                                    :class="[b.task.status, { 'cont-left': b.contLeft, 'cont-right': b.contRight, 'is-hover': hoverBarKey === b.key, overdue: isOverdue(b.task) && b.task.status !== 'done', preview: b.task.isOccurrence }]"
                                     :style="{ left: b.left, width: b.width, top: (22 + b.lane * 18) + 'px' }"
                                     :title="b.task.title"
                                     @pointerenter="hoverBarKey = b.key"
                                     @pointerleave="hoverBarKey = ''"
-                                    @click.stop="!viewingMember && editTask(b.task)"><span class="txt">{{ b.task.repeat ? '↻ ' : '' }}{{ b.task.title }}</span></span>
+                                    @click.stop="!viewingMember && editTask(b.task)"><span class="txt">{{ repeatMark(b.task) }}{{ b.task.title }}</span></span>
                             </div>
                         </div>
                     </div>
@@ -731,11 +1075,15 @@ export default {
                                 <span class="sub">{{ g.weekday }} · {{ g.items.length }} 项</span>
                                 <span class="line"></span>
                             </div>
-                            <div v-for="t in g.items" :key="t.id" class="td-litem" @click="!viewingMember && editTask(t)">
+                            <div v-for="t in g.items" :key="t.id" class="td-litem"
+                                :class="{ preview: t.isOccurrence }" @click="!viewingMember && editTask(t)">
                                 <span class="stripe" :class="[t.status, { overdue: isOverdue(t) && t.status !== 'done' }]"></span>
                                 <div class="lbody">
-                                    <div class="nm">{{ t.repeat ? '↻ ' : '' }}{{ t.title }}</div>
-                                    <div class="sub">{{ statusText(t.status) }} · {{ memberName(t.assignee) }}</div>
+                                    <div class="nm">{{ repeatMark(t) }}{{ t.title }}</div>
+                                    <div class="sub">
+                                        {{ statusText(t.status) }} · {{ memberName(t.assignee) }}<template v-if="seriesSeq(t)"> · 第 {{ seriesSeq(t) }} 条</template>
+                                    </div>
+                                    <span v-if="repeatMark(t)" class="lrep">{{ repeatSummary(t) }}</span>
                                 </div>
                                 <span class="pill" :class="priorityPill(t.priority)">{{ priorityLabel(t.priority) }}</span>
                             </div>
@@ -752,7 +1100,7 @@ export default {
                         <div v-for="it in dayPopover.items" :key="it.id" class="td-daypop-item"
                             @click="!viewingMember && editTask(it); closeDayPopover()">
                             <span class="td-daypop-dot" :class="it.status"></span>
-                            <span class="t">{{ it.repeat ? '↻ ' : '' }}{{ it.title }}</span>
+                            <span class="t">{{ repeatMark(it) }}{{ it.title }}</span>
                             <span class="m">{{ it.scheduledTime || it.dueTime || '' }}</span>
                         </div>
                     </div>
@@ -774,6 +1122,11 @@ export default {
                 <!-- 左：表单栏；右：Markdown 编辑区 -->
                 <div class="tdlg tdlg-body">
                     <div class="tdlg-side">
+                            <!-- 已生成的重复实例：标明系列归属，可回到系列首条 -->
+                            <div class="td-series-chip" v-if="!isCreating && editingTask.parentTaskId">
+                                <span>↻ 周期任务 · 第 {{ seriesSeq(editingTask) }} 条</span>
+                                <button type="button" class="link" @click="openSeriesRoot">查看系列</button>
+                            </div>
                             <div class="form-field">
                                 <label>任务标题</label>
                                 <input type="text" v-model="editingTask.title" placeholder="任务标题">
@@ -814,46 +1167,159 @@ export default {
                                 </div>
                             </div>
                             <div class="fld-row">
+                                <div class="form-field" v-if="!isCreating">
+                                    <label>责任人</label>
+                                    <select v-model="editingTask.assignee">
+                                        <option value="" disabled>未分配</option>
+                                        <option v-for="m in orgMembers" :key="m.id" :value="String(m.id)">{{ m.name }}</option>
+                                    </select>
+                                </div>
+                                <!-- 标签（对应 iOS 日历的「日历」归属）：单标签，可手填或选已有 -->
                                 <div class="form-field">
-                                    <label>计划开始 <span class="required">*</span></label>
-                                    <el-date-picker :model-value="editingDateRange[0] || ''" type="datetime"
-                                        format="MM-DD HH:mm" value-format="YYYY-MM-DD HH:mm"
-                                        placeholder="计划开始" style="width: 100%"
-                                        @update:model-value="v => onDatePart(0, v)"></el-date-picker>
+                                    <label>标签 · 日历</label>
+                                    <input v-model="tagDraft" list="td-tag-options" placeholder="如 pipeline / 移动端（留空 = 未分类）">
+                                    <datalist id="td-tag-options">
+                                        <option v-for="name in tagOptions" :key="name" :value="name"></option>
+                                    </datalist>
+                                </div>
+                            </div>
+                            <!-- 时间 · 重复（参考腾讯会议）：整组浅底。不重复时放全天 + 计划开始/截止，
+                                 自定义时换成每 N 单位 / 发生于 / 结束于 —— 同一块设置不再拆成上下两处 -->
+                            <section class="td-repeat-card">
+                                <div class="td-repeat-card-head"><span class="dot"></span>时间 · 重复</div>
+                                <!-- 全天：控制下面两个日期字段的粒度（勾选 = 只选日期，时刻留空）；周期性任务不显示 -->
+                                <div class="allday-row" v-if="!repeatCustom">
+                                    <label class="allday-toggle">
+                                        <input type="checkbox" :checked="editingAllDay"
+                                            @change="e => setEditingAllDay(e.target.checked)" />
+                                        <span class="track"><span class="knob"></span></span>
+                                        <span class="txt">全天</span>
+                                    </label>
+                                    <span class="fld-hint-inline">只选日期，不设具体时刻</span>
+                                </div>
+                                <div class="fld-row" v-if="!repeatCustom">
+                                    <div class="form-field">
+                                        <label>计划开始 <span class="required">*</span></label>
+                                        <el-date-picker :model-value="editingDateRange[0] || ''"
+                                            :type="editingAllDay ? 'date' : 'datetime'"
+                                            :format="editingAllDay ? 'MM-DD' : 'MM-DD HH:mm'"
+                                            :value-format="editingAllDay ? 'YYYY-MM-DD' : 'YYYY-MM-DD HH:mm'"
+                                            placeholder="计划开始" style="width: 100%"
+                                            @update:model-value="v => onDatePart(0, v)"></el-date-picker>
+                                    </div>
+                                    <div class="form-field">
+                                        <label>截止 <span class="required">*</span></label>
+                                        <el-date-picker :model-value="editingDateRange[1] || ''"
+                                            :type="editingAllDay ? 'date' : 'datetime'"
+                                            :format="editingAllDay ? 'MM-DD' : 'MM-DD HH:mm'"
+                                            :value-format="editingAllDay ? 'YYYY-MM-DD' : 'YYYY-MM-DD HH:mm'"
+                                            placeholder="截止" style="width: 100%"
+                                            @update:model-value="v => onDatePart(1, v)"></el-date-picker>
+                                    </div>
                                 </div>
                                 <div class="form-field">
-                                    <label>截止 <span class="required">*</span></label>
-                                    <el-date-picker :model-value="editingDateRange[1] || ''" type="datetime"
-                                        format="MM-DD HH:mm" value-format="YYYY-MM-DD HH:mm"
-                                        placeholder="截止" style="width: 100%"
-                                        @update:model-value="v => onDatePart(1, v)"></el-date-picker>
+                                    <label>重复</label>
+                                    <select v-model="repeatCustom">
+                                        <option value="">不重复</option>
+                                        <option value="custom">自定义</option>
+                                    </select>
                                 </div>
-                            </div>
-                            <div class="form-field" v-if="!isCreating">
-                                <label>责任人</label>
-                                <select v-model="editingTask.assignee">
-                                    <option value="" disabled>未分配</option>
-                                    <option v-for="m in orgMembers" :key="m.id" :value="String(m.id)">{{ m.name }}</option>
-                                </select>
-                            </div>
-                            <!-- 标签（对应 iOS 日历的「日历」归属）：单标签，可手填或选已有 -->
-                            <div class="form-field">
-                                <label>标签 · 日历</label>
-                                <input v-model="tagDraft" list="td-tag-options" placeholder="如 pipeline / 移动端（留空 = 未分类）">
-                                <datalist id="td-tag-options">
-                                    <option v-for="name in tagOptions" :key="name" :value="name"></option>
-                                </datalist>
-                            </div>
-                            <!-- 重复：只存规则，日历视图展开（不生成任务副本） -->
-                            <div class="form-field">
-                                <label>重复</label>
-                                <select v-model="repeatFreq">
-                                    <option v-for="opt in REPEAT_OPTIONS" :key="opt.freq" :value="opt.freq">{{ opt.label }}</option>
-                                </select>
-                                <div class="fld-hint">日历按规则展开实例（↻），完成状态记在基础任务上。</div>
-                            </div>
-                            <!-- 多重提醒：相对计划开始时刻提前 N 分钟，可与到点提醒并存 -->
-                            <div class="form-field">
+                                <template v-if="repeatCustom">
+                                <div class="form-field">
+                                    <label>频率</label>
+                                    <div class="td-repeat-row">
+                                        <span class="td-repeat-prefix">每</span>
+                                        <select v-model.number="repeatInterval" class="td-repeat-interval">
+                                            <option v-for="n in 30" :key="n" :value="n">{{ n }}</option>
+                                        </select>
+                                        <select v-model="repeatFreq" class="td-repeat-unit">
+                                            <option v-for="opt in REPEAT_UNIT_OPTIONS" :key="opt.freq" :value="opt.freq">{{ opt.label }}</option>
+                                        </select>
+                                    </div>
+                                    <div class="fld-hint" v-if="repeatFreq === 'daily'">从首个提醒起，每 {{ repeatInterval }} 天一条。</div>
+                                    <div class="fld-hint warn" v-if="repeatFreq === 'weekdays'">周六/周日不提醒；周五之后直接跳到下周一。</div>
+                                </div>
+                                <div class="form-field" v-if="repeatFreq === 'weekly'">
+                                    <label>发生于</label>
+                                    <div class="td-weekday-picks">
+                                        <button v-for="opt in WEEKDAY_PICKS" :key="opt.value" type="button"
+                                            class="td-weekday-pick" :class="{ on: scheduledWeekday() === opt.value }"
+                                            @click="setRepeatWeekdayDate(opt.value)">{{ opt.short }}</button>
+                                    </div>
+                                    <div class="fld-hint">点选后按今天起最近的该星期重算首个提醒（不会落到过去）。</div>
+                                </div>
+                                <div class="form-field" v-if="repeatFreq === 'monthly'">
+                                    <label>发生于</label>
+                                    <div class="td-repeat-row">
+                                        <select v-model="monthlyMode" class="td-repeat-mode">
+                                            <option value="date">日期</option>
+                                            <option value="weekday">星期</option>
+                                        </select>
+                                        <template v-if="monthlyMode === 'weekday'">
+                                            <select v-model.number="repeatOrdinal">
+                                                <option v-for="opt in REPEAT_ORDINAL_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+                                            </select>
+                                            <select v-model.number="repeatWeekday">
+                                                <option v-for="opt in REPEAT_WEEKDAY_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+                                            </select>
+                                        </template>
+                                    </div>
+                                    <div class="td-month-grid" v-if="monthlyMode === 'date'">
+                                        <button v-for="d in MONTH_DAY_CELLS" :key="d" type="button"
+                                            class="td-month-cell"
+                                            :class="{ on: repeatMonthDay === d, out: d > repeatMonthDays }"
+                                            :disabled="d > repeatMonthDays"
+                                            @click="setRepeatMonthDay(d)">{{ d }}</button>
+                                    </div>
+                                    <div class="fld-hint" v-if="monthlyMode === 'date'">日期取自「计划开始」的日，点选会调整开始日；短月自动夹到月末。</div>
+                                    <div class="fld-hint" v-else>
+                                        锚点：{{ repeatAnchorLabel }}（{{ repeatPreview ? repeatPreview.anchor : '—' }}）· 保留当前实例相对锚点的提前/延后量
+                                    </div>
+                                </div>
+                                <div class="form-field">
+                                    <label>结束于</label>
+                                    <div class="td-repeat-row">
+                                        <select v-model="repeatEndMode" class="td-repeat-mode">
+                                            <option value="never">永不</option>
+                                            <option value="until">某天</option>
+                                            <option value="count">次数</option>
+                                        </select>
+                                        <el-date-picker v-if="repeatEndMode === 'until'" :model-value="repeatUntil"
+                                            type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" placeholder="结束日期"
+                                            clearable style="flex: 2; min-width: 0"
+                                            @update:model-value="v => (repeatUntil = v || '')"></el-date-picker>
+                                        <input v-else-if="repeatEndMode === 'count'" v-model.number="repeatCount"
+                                            type="number" min="1" max="999" placeholder="总次数">
+                                    </div>
+                                    <div class="fld-hint" v-if="repeatEndMode === 'count'">含本条共 {{ repeatCount || 0 }} 条；填 1 等于不重复。</div>
+                                    <div class="fld-hint" v-else-if="repeatEndMode === 'until'">最后一条不晚于 {{ repeatUntil || '—' }}，之后不再生成。</div>
+                                </div>
+                                <div class="form-field">
+                                    <label>提醒时间</label>
+                                    <input type="time" v-model="repeatTime" class="td-repeat-time">
+                                    <!-- 多选：可同时选「准时 + 提前 1 天」这类组合，再次点击取消 -->
+                                    <div class="td-lead-chips">
+                                        <button v-for="opt in REPEAT_LEAD_OPTIONS" :key="opt.key" type="button"
+                                            class="td-lead-chip" :class="{ on: repeatLeadSelection.includes(opt.key) }"
+                                            @click="toggleRepeatLead(opt.key)">{{ opt.label }}</button>
+                                        <button v-if="repeatLeadLegacy" type="button" class="td-lead-chip on"
+                                            @click="toggleRepeatLead(repeatLeadLegacyKey)">{{ repeatLeadLegacy }}</button>
+                                    </div>
+                                    <div class="fld-hint" v-if="repeatTodayPassed">
+                                        今天 {{ repeatTodayPassed.time }} 已过，首个提醒顺延到 {{ repeatTodayPassed.remind }} {{ repeatTodayPassed.time }}
+                                    </div>
+                                    <div class="fld-hint">
+                                        锚点 {{ repeatPreview ? repeatPreview.anchor : '—' }} · 首个提醒 {{ repeatPreview ? repeatPreview.remind + ' ' + repeatPreview.time : '—' }}（截止 +1 小时）· 提前量可多选
+                                    </div>
+                                    <div class="fld-hint warn" v-if="repeatLeadOverlap">
+                                        提前 {{ repeatLead }} 天与周期间隔重叠，保存前请缩短提前量或拉长周期。
+                                    </div>
+                                </div>
+                                <div class="fld-hint">完成或「跳过本次」后自动生成下一条实例（独立任务）。</div>
+                            </template>
+                            </section>
+                            <!-- 多重提醒：相对计划开始时刻提前 N 分钟，可与到点提醒并存；周期性任务由「提前」承担 -->
+                            <div class="form-field" v-if="!repeatCustom">
                                 <label>提醒</label>
                                 <div class="td-remind-chips">
                                     <button v-for="opt in REMINDER_PRESETS" :key="opt.minutes" type="button"
@@ -906,7 +1372,17 @@ export default {
                     </div>
 
                 <template #actions>
+                    <!-- 删除范围：与原型一致先给三档，跨本条/系列的批量删除待后端支持（禁用占位） -->
+                    <select v-if="!isCreating && (editingTask.repeat || editingTask.parentTaskId)"
+                        class="td-del-scope" title="删除范围">
+                        <option value="one">仅删本条</option>
+                        <option value="after" disabled>本条及以后（待支持）</option>
+                        <option value="series" disabled>整个系列（待支持）</option>
+                    </select>
                     <button v-if="!isCreating" class="btn btn-danger" @click="deleteTask(editingTask.id)">删除</button>
+                    <button v-if="!isCreating && (editingTask.repeat || editingTask.parentTaskId)"
+                        class="btn btn-secondary" title="跳过本次，直接生成下一条实例"
+                        @click="skipEditingTask">跳过本次</button>
                     <span class="spacer" style="flex: 1"></span>
                     <button class="btn btn-secondary" @click="closeModal">取消</button>
                     <button class="btn btn-primary" @click="isCreating ? confirmCreate() : saveEdit()">{{ isCreating ? '创建' : '保存' }}</button>

@@ -33,8 +33,25 @@ export interface Task {
   tags?: string[]
   /** 多重提醒：相对计划开始时刻提前的分钟数（0 = 准时），如 [0, 15, 1440] */
   reminders?: number[]
-  /** 重复规则（视图展开语义，不生成实例行） */
-  repeat?: { freq: string; interval?: number; until?: string }
+  /**
+   * 重复规则：日历按规则展开未来虚拟实例（预览）；完成/跳过当前实例后，
+   * 服务端按下一条日期生成真实任务（新的独立 Todo，带 parentTaskId）。
+   */
+  repeat?: {
+    /** daily | weekdays | weekly | monthly | yearly */
+    freq: string
+    interval?: number
+    /** 结束日期（含当天） */
+    until?: string
+    /** 总次数（含首条），0/省略 = 无限 */
+    count?: number
+    /** monthly 下指定第 N 个星期 X（RFC 5545 BYDAY） */
+    byDay?: { weekday: number; ordinal?: number }[]
+    /** 提前天数（0 = 准时）；锚点 = scheduled + leadDays，如非农「提前 7 天」 */
+    leadDays?: number
+  }
+  /** 自动生成实例指向的系列首条任务 id（空 = 一次性任务 / 系列首条） */
+  parentTaskId?: string
   /** 创建时间（库默认值，只读） */
   createdAt?: string
 }
@@ -105,6 +122,15 @@ export async function addTask(task: Task, baseRevision: number) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ task, baseRevision }),
+  })
+  return parseMutationResponse(r)
+}
+
+// 跳过本次重复任务（POST /api/tasks/{id}/skip?baseRevision=，必填）：
+// 服务端生成下一条实例并删除当前实例；nextTaskId 为空表示规则已结束
+export async function skipTask(taskId: string, baseRevision: number) {
+  const r = await authFetch(`/api/tasks/${encodeURIComponent(taskId)}/skip?baseRevision=${baseRevision}`, {
+    method: 'POST',
   })
   return parseMutationResponse(r)
 }

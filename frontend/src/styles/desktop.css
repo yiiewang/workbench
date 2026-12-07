@@ -633,6 +633,9 @@
   display: flex;
   align-items: center;
   gap: 14px;
+  /* 平板：内容区被侧栏挤窄时整行可换行，操作区不会互相压扁 */
+  flex-wrap: wrap;
+  row-gap: 8px;
   min-height: 60px;
   padding: 12px var(--dw-page-x);
   border-bottom: 1px solid var(--dw-line-soft);
@@ -654,6 +657,16 @@
   color: var(--dw-mute);
 }
 .d-shell .page-head .spacer { flex: 1; }
+/* 操作区：靠右成组；宽度不够时组内按钮自己换行，不裁剪、不压字 */
+.d-shell .page-head .acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-left: auto;
+  min-width: 0;
+}
 @media (max-width: 900px) {
   .d-shell .page-head { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
 }
@@ -1494,6 +1507,8 @@
   border-radius: 11px;
   background: rgba(var(--dw-w), .045);
   border: 1px solid var(--dw-line);
+  /* 视图切换不能被顶栏挤窄：flex 收缩会把中文标签压成一字一行（平板窄内容区实测） */
+  flex: none;
 }
 .d-shell .td-seg button {
   padding: 6px 13px;
@@ -1504,6 +1519,7 @@
   font-size: 11px;
   color: var(--dw-mute);
   cursor: pointer;
+  white-space: nowrap;
 }
 .d-shell .td-seg button.on {
   color: var(--dw-text);
@@ -2127,6 +2143,9 @@
   background: linear-gradient(90deg, rgba(255, 77, 157, .26), rgba(255, 77, 157, .06));
 }
 .d-shell #todo-app .g-bar.overdue .pct { color: var(--dw-err); }
+/* 重复任务的未来预览实例：虚线描边 + 右上「预览」，与已生成的真实条带区分 */
+.d-shell #todo-app .g-bar.preview { outline: 1px dashed rgba(124, 92, 255, .55); outline-offset: -1px; }
+.d-shell #todo-app .g-bar.preview .pct { color: var(--dw-accent-text); }
 .d-shell #todo-app .gantt-empty {
   flex: 1; display: flex; align-items: center; justify-content: center;
   color: var(--dw-mute); font-size: 12px;
@@ -2272,6 +2291,30 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .d-shell #todo-app .td-litem .sub { font-size: 8.5px; color: var(--dw-mute); margin-top: 2px; }
+/* 重复任务：规则摘要 pill（列表项，与看板/弹窗同一套文案） */
+.d-shell #todo-app .td-litem .lrep {
+  display: inline-block; margin-top: 3px; padding: 0 6px; border-radius: 999px;
+  font-size: 8px; line-height: 14px; color: var(--td-ev-text); background: var(--td-ev-bg);
+}
+/* 重复任务：未来预览实例（尚未落库）——虚线描边，与已生成实例区分 */
+.d-shell #todo-app .td-dev.preview,
+.d-shell #todo-app .td-achip.preview,
+.d-shell #todo-app .td-mtask.preview,
+.d-shell #todo-app .td-mbar.preview,
+.d-shell #todo-app .td-litem.preview .stripe {
+  outline: 1px dashed rgba(124, 92, 255, .55);
+  outline-offset: -1px;
+}
+/* 日视图事件块内的规则摘要行（块矮时由 overflow 裁掉，不影响布局） */
+.d-shell #todo-app .td-dev-rep {
+  flex: none; font-size: 8px; color: var(--dw-mute);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* 月视图 chip 尾部的「第 N 条」序号 */
+.d-shell #todo-app .td-mseq {
+  flex: none; margin-left: auto; padding-left: 4px;
+  font-size: 7.5px; font-style: normal; color: var(--dw-mute);
+}
 
 /* 日视图（原型 10a）：全天区 + 24 小时时间轴 */
 .d-shell #todo-app .td-dgrid {
@@ -2416,6 +2459,30 @@
   font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase;
   color: var(--dw-mute); margin-bottom: 6px;
 }
+/* 全天开关：独立一行，位于计划开始/截止之前；勾选后两个选择器降级为纯日期 */
+.tdlg .allday-row { display: flex; align-items: center; gap: 8px; margin: 2px 0 10px; }
+.tdlg .allday-toggle {
+  position: relative; display: inline-flex; align-items: center; gap: 7px;
+  cursor: pointer; user-select: none;
+}
+.tdlg .allday-toggle input {
+  position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none;
+}
+.tdlg .allday-toggle .track {
+  position: relative; width: 26px; height: 15px; border-radius: 999px; flex: none;
+  background: rgba(var(--dw-w), .14); border: 1px solid var(--dw-line);
+  transition: background .15s ease, border-color .15s ease;
+}
+.tdlg .allday-toggle .knob {
+  position: absolute; top: 1px; left: 1px; width: 11px; height: 11px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(16, 24, 45, .22);
+  transition: transform .15s ease;
+}
+.tdlg .allday-toggle input:checked + .track { background: var(--dw-v); border-color: transparent; }
+.tdlg .allday-toggle input:checked + .track .knob { transform: translateX(11px); }
+.tdlg .allday-toggle input:focus-visible + .track { outline: 2px solid rgba(124, 92, 255, .45); outline-offset: 2px; }
+.tdlg .allday-toggle .txt { font-size: 10.5px; letter-spacing: 0; color: var(--dw-text); }
+.tdlg .allday-row .fld-hint-inline { font-size: 9.5px; color: var(--dw-mute); }
 .tdlg .fld-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .tdlg .form-field input:not(.el-input__inner):not([class*="el-"]),
 .tdlg .form-field select {
@@ -2447,6 +2514,82 @@
 }
 .tdlg .seg-bar-fill { background: var(--dw-grad); }
 .tdlg .fld-hint { margin-top: 6px; font-size: 9.5px; line-height: 1.65; color: var(--dw-mute); }
+/* 警告色 hint：工作日跳过周末、提前量压过周期等需要用户注意的说明 */
+.tdlg .fld-hint.warn {
+  padding: 5px 7px; border-radius: 7px;
+  color: #ffb26b; background: rgba(255, 159, 67, .1);
+}
+/* 已生成重复实例的系列标识（弹窗顶部） */
+.tdlg .td-series-chip {
+  display: flex; align-items: center; gap: 6px;
+  margin-bottom: 10px; padding: 6px 9px; border-radius: 9px;
+  font-size: 9.5px; color: rgba(124, 92, 255, .95); background: rgba(124, 92, 255, .12);
+}
+.tdlg .td-series-chip .link {
+  margin-left: auto; padding: 0; border: none; background: none;
+  color: inherit; font: inherit; text-decoration: underline; cursor: pointer;
+}
+.tdlg .td-repeat-row { display: flex; gap: 6px; margin-top: 6px; align-items: center; }
+.tdlg .td-repeat-row select, .tdlg .td-repeat-row input { flex: 1; min-width: 0; }
+.tdlg .td-repeat-prefix { font-size: 10px; color: var(--dw-mute); }
+/* 窄列固定宽度：width 与 flex 都要显式给，否则被 .td-repeat-row 的 flex:1 平分 */
+.tdlg .td-repeat-interval { width: 64px; max-width: 64px; flex: none; }
+.tdlg .td-repeat-mode { width: 92px; max-width: 92px; flex: none; }
+.tdlg .td-repeat-time { width: 100%; }
+.tdlg .td-lead-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+/* 与「提醒」presets 同一规格（24px 高 / 7px 圆角 / 10px 字）：同一个弹窗不能有两套 chip */
+.tdlg .td-lead-chip {
+  display: inline-flex; align-items: center; height: 24px; padding: 0 9px;
+  border-radius: 7px; border: 1px solid var(--dw-line);
+  background: rgba(var(--dw-w), .04); color: var(--dw-mute);
+  font-size: 10px; cursor: pointer;
+}
+.tdlg .td-lead-chip:hover { background: rgba(var(--dw-w), .06); color: var(--dw-dim); }
+.tdlg .td-lead-chip.on { border-color: rgba(124, 92, 255, .55); background: rgba(124, 92, 255, .24); color: var(--dw-text); }
+
+.tdlg .td-weekday-picks { display: flex; gap: 4px; margin-top: 6px; flex-wrap: wrap; }
+.tdlg .td-weekday-pick {
+  flex: 1 1 0; min-width: 32px; padding: 5px 0; font-size: 9.5px; cursor: pointer;
+  border-radius: 7px; border: 1px solid var(--dw-line); background: transparent; color: var(--dw-text);
+}
+.tdlg .td-weekday-pick:hover { background: rgba(var(--dw-w), .06); }
+.tdlg .td-weekday-pick.on { border-color: rgba(124, 92, 255, .55); background: rgba(124, 92, 255, .24); }
+.tdlg .td-month-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; margin-top: 6px; }
+.tdlg .td-repeat-card {
+  margin: 2px 0 12px; padding: 10px 10px 4px;
+  border: 1px solid var(--dw-line); border-radius: 12px; background: rgba(124, 92, 255, .05);
+}
+.tdlg .td-repeat-card-head {
+  display: flex; align-items: center; gap: 5px;
+  margin: 0 2px 8px; font-size: 9.5px; color: rgba(124, 92, 255, .95); font-weight: 600;
+}
+.tdlg .td-repeat-card-head .dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.tdlg .td-repeat-card .form-field { margin-bottom: 10px; }
+/* 卡片内原生控件与弹窗其他字段同规格（通用 .form-field input/select 规则带 :not() 堆高了优先级，这里等价权重兜底） */
+.tdlg .td-repeat-card .form-field input:not(.el-input__inner):not([class*="el-"]),
+.tdlg .td-repeat-card .form-field select {
+  height: 28px; border-radius: 7px; font-size: 10.5px;
+}
+/* 原生 time 控件内部文本跟随表单字号（UA 默认偏大，看着像另一套控件） */
+.tdlg .td-repeat-card input[type="time"]::-webkit-datetime-edit { font-size: 10.5px; }
+.tdlg .td-repeat-card input[type="time"]::-webkit-calendar-picker-indicator { opacity: .55; cursor: pointer; }
+/* 天数输入框去掉原生上下箭头：弹窗其他数字/文本字段都没有 */
+.tdlg .td-repeat-card input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+.tdlg .td-repeat-card input[type="number"]::-webkit-inner-spin-button,
+.tdlg .td-repeat-card input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.tdlg .td-month-cell {
+  width: 26px; height: 26px; margin: 0 auto; padding: 0; font-size: 9.5px; cursor: pointer;
+  border-radius: 50%; border: 1px solid transparent; background: transparent; color: var(--dw-text);
+}
+.tdlg .td-month-cell:hover { background: rgba(var(--dw-w), .08); }
+.tdlg .td-month-cell.on { background: var(--dw-v); color: #fff; }
+.tdlg .td-month-cell.out { color: var(--dw-mute); opacity: .3; pointer-events: none; }
+/* 弹窗底部「删除范围」下拉（仅周期任务显示，批量删除待支持故后两项禁用） */
+.td-del-scope {
+  height: 26px; padding: 0 6px; border-radius: 7px; font-size: 9.5px;
+  border: 1px solid var(--dw-line); background: rgba(var(--dw-w), .05); color: var(--dw-mute);
+}
+.td-del-scope option:disabled { color: var(--dw-mute); }
 .tdlg .task-files-link-btn { font-size: 10px; color: var(--dw-accent-text); }
 .tdlg .task-file-chip {
   border-radius: 7px; font-size: 9.5px;

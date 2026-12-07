@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Todo 日历 · 重复任务呈现原型（日/周/月/列表）</title>
+<style>
+  :root {
+    --bg: #0e1220;
+    --card: #141a2b;
+    --line: rgba(255, 255, 255, .07);
+    --line-strong: rgba(255, 255, 255, .1);
+    --text: rgba(238, 241, 255, .92);
+    --dim: rgba(238, 241, 255, .62);
+    --mute: rgba(238, 241, 255, .34);
+    --accent: #7c5cff;
+    --accent-soft: rgba(124, 92, 255, .16);
+    --ok: #34d399;
+    --warn: #ff4d9d;
+    --amber: #f5a524;
+    --today: #ff4d5e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 24px 72px; background: var(--bg); color: var(--text);
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .page { max-width: 1180px; margin: 0 auto; }
+  h1 { font-size: 19px; margin: 0 0 6px; }
+  .lead { margin: 0 0 22px; color: var(--mute); font-size: 12.5px; }
+  h2 { font-size: 13.5px; margin: 34px 0 12px; display: flex; align-items: center; gap: 8px; }
+  h2::before { content: ""; width: 4px; height: 13px; border-radius: 2px; background: var(--accent); }
+  h2 .note { font-weight: 400; font-size: 11.5px; color: var(--mute); margin-left: 4px; }
+
+  .panel {
+    border: 1px solid var(--line-strong); border-radius: 14px;
+    background: linear-gradient(180deg, rgba(255,255,255,.016), rgba(255,255,255,.006));
+    overflow: hidden;
+  }
+  .panel-head {
+    display: flex; align-items: center; gap: 8px; padding: 9px 14px;
+    border-bottom: 1px solid var(--line); font-size: 11.5px; color: var(--dim);
+  }
+  .panel-head .seg { margin-left: auto; display: inline-flex; padding: 2px; background: rgba(255,255,255,.04); border-radius: 8px; }
+  .panel-head .seg span { padding: 2px 9px; border-radius: 6px; font-size: 10.5px; color: var(--mute); }
+  .panel-head .seg span.on { background: rgba(255,255,255,.09); color: var(--text); }
+  .panel-body { padding: 12px 14px 14px; }
+
+  /* ---------- 图例 ---------- */
+  .legend { display: flex; flex-wrap: wrap; gap: 16px; padding: 11px 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.02); font-size: 11px; color: var(--dim); }
+  .legend i { display: inline-block; width: 26px; height: 12px; border-radius: 4px; margin-right: 6px; vertical-align: -2px; }
+  .lg-real i { background: rgba(124,92,255,.28); border: 1px solid rgba(124,92,255,.5); }
+  .lg-gen i { background: rgba(124,92,255,.28); border: 1px solid rgba(124,92,255,.5); position: relative; }
+  .lg-preview i { background: transparent; border: 1px dashed rgba(124,92,255,.55); }
+  .legend b { color: var(--text); font-weight: 600; }
+
+  /* ---------- 通用任务块 ---------- */
+  .ev {
+    position: relative; border-radius: 7px; padding: 4px 7px;
+    background: rgba(124, 92, 255, .18); border: 1px solid rgba(124, 92, 255, .42);
+    font-size: 10.5px; line-height: 1.4; overflow: hidden;
+  }
+  .ev.preview { background: transparent; border: 1px dashed rgba(124, 92, 255, .55); }
+  .ev.todo { background: rgba(255, 77, 94, .16); border-color: rgba(255, 77, 94, .4); }
+  .ev.progress { background: rgba(245, 165, 36, .16); border-color: rgba(245, 165, 36, .4); }
+  .ev.done { background: rgba(52, 211, 153, .12); border-color: rgba(52, 211, 153, .35); opacity: .75; }
+  .ev .t { display: block; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ev .rep { color: var(--accent); margin-right: 3px; }
+  .ev .rule { display: block; margin-top: 2px; font-size: 9.5px; color: rgba(124, 92, 255, .95); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ev .tm { display: block; margin-top: 2px; font-size: 9.5px; color: var(--mute); }
+  .seq {
+    position: absolute; top: 3px; right: 5px; padding: 0 5px; border-radius: 999px;
+    font-size: 8.5px; color: var(--dim); background: rgba(255, 255, 255, .08);
+  }
+
+  /* ---------- 日视图 ---------- */
+  .day .allday { display: flex; align-items: center; gap: 6px; padding: 6px 0 9px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+  .day .allday .lbl { font-size: 10px; color: var(--mute); width: 34px; flex: none; }
+  .achip {
+    padding: 2px 8px; border-radius: 7px; font-size: 10px;
+    background: rgba(124, 92, 255, .18); border: 1px solid rgba(124, 92, 255, .42); color: var(--text);
+  }
+  .achip.preview { background: transparent; border-style: dashed; }
+  .day .allday .none { border-color: var(--line); background: transparent; color: var(--mute); }
+  .timeline { position: relative; }
+  .row { display: flex; align-items: flex-start; gap: 8px; height: 34px; }
+  .row .hh { width: 38px; flex: none; font-size: 9.5px; color: var(--mute); padding-top: 2px; }
+  .row .ln { flex: 1; height: 1px; background: rgba(255, 255, 255, .05); margin-top: 9px; }
+  .layer { position: absolute; left: 46px; right: 0; top: 0; bottom: 0; }
+  .layer .ev { position: absolute; }
+
+  /* ---------- 周视图 ---------- */
+  .g-head { display: grid; grid-template-columns: repeat(7, 1fr); margin-bottom: 6px; }
+  .g-head .d { text-align: center; font-size: 10px; color: var(--mute); }
+  .g-head .d b { display: block; font-size: 11px; color: var(--dim); font-weight: 600; }
+  .g-head .d.today b { color: var(--today); }
+  .g-body { border-top: 1px solid var(--line); padding-top: 8px; }
+  .g-row { display: grid; grid-template-columns: repeat(7, 1fr); position: relative; height: 30px; }
+  .g-row .c { border-right: 1px dashed rgba(255, 255, 255, .04); }
+  .g-row .gbar {
+    position: absolute; top: 3px; height: 22px; border-radius: 6px; padding: 2px 7px;
+    font-size: 10px; display: flex; align-items: center; gap: 5px; overflow: hidden;
+    background: rgba(124, 92, 255, .18); border: 1px solid rgba(124, 92, 255, .42);
+  }
+  .g-row .gbar.preview { background: transparent; border-style: dashed; }
+  .g-row .gbar .pct { margin-left: auto; font-size: 9px; color: var(--mute); }
+  .gap-note {
+    margin-top: 10px; padding: 8px 10px; border-radius: 9px; font-size: 10.5px; line-height: 1.6;
+    color: #ffb26b; background: rgba(255, 159, 67, .1);
+  }
+  .gap-note b { color: #ffcb8f; }
+
+  /* ---------- 月视图 ---------- */
+  .m-head { display: grid; grid-template-columns: repeat(7, 1fr); padding-bottom: 6px; }
+  .m-head span { text-align: center; font-size: 10px; color: var(--mute); }
+  .m-week { position: relative; display: grid; grid-template-columns: repeat(7, 1fr); border-top: 1px solid var(--line); }
+  .m-cell { min-height: 82px; padding: 20px 5px 5px; border-right: 1px dashed rgba(255, 255, 255, .04); }
+  .m-cell .dn { position: absolute; font-size: 10px; color: var(--mute); margin: -15px 0 0 1px; }
+  .m-cell.today .dn { color: var(--today); font-weight: 700; }
+  .m-chip {
+    display: block; margin-bottom: 2px; padding: 1px 5px; border-radius: 5px;
+    font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    background: rgba(124, 92, 255, .18); border: 1px solid rgba(124, 92, 255, .38); color: var(--text);
+  }
+  .m-chip.preview { background: transparent; border-style: dashed; }
+  .m-chip.todo { background: rgba(255, 77, 94, .16); border-color: rgba(255, 77, 94, .38); }
+  .m-bar {
+    position: absolute; height: 15px; border-radius: 5px; padding: 0 6px; font-size: 9.5px;
+    display: flex; align-items: center; overflow: hidden;
+    background: rgba(124, 92, 255, .18); border: 1px solid rgba(124, 92, 255, .42);
+  }
+  .m-bar.preview { background: transparent; border-style: dashed; }
+
+  /* ---------- 列表 ---------- */
+  .l-day { display: flex; align-items: center; gap: 8px; padding: 9px 2px 6px; font-size: 11px; color: var(--dim); }
+  .l-day .sub { color: var(--mute); font-size: 10px; }
+  .l-day .line { flex: 1; height: 1px; background: var(--line); }
+  .l-item { display: flex; align-items: center; gap: 9px; padding: 7px 8px; border-radius: 9px; background: rgba(255, 255, 255, .025); margin-bottom: 6px; }
+  .l-item .stripe { width: 3px; height: 30px; border-radius: 3px; background: var(--accent); }
+  .l-item .stripe.todo { background: var(--today); }
+  .l-item .stripe.progress { background: var(--amber); }
+  .l-item .body { min-width: 0; flex: 1; }
+  .l-item .nm { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .l-item .sub { font-size: 9.5px; color: var(--mute); margin-top: 2px; }
+  .l-item .rule { display: inline-flex; margin-top: 4px; padding: 1px 7px; border-radius: 999px; font-size: 9.5px; color: var(--accent); background: var(--accent-soft); }
+  .l-item .pill { font-size: 9px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); }
+
+  /* ---------- 表格 ---------- */
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  th, td { text-align: left; padding: 9px 13px; border-bottom: 1px solid var(--line); font-size: 11.5px; vertical-align: top; }
+  th { background: rgba(255, 255, 255, .02); color: var(--mute); font-weight: 600; font-size: 11px; }
+  tr:last-child td { border-bottom: none; }
+  td.k { width: 14%; color: var(--dim); font-weight: 600; }
+  td.s { width: 30%; }
+  .ok { color: var(--ok); }
+  .no { color: var(--warn); }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--dim); }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Todo 日历 · 重复任务的呈现（日 / 周 / 月 / 列表）</h1>
+  <p class="lead">同一条重复任务在不同视图里必须"看得出是重复、看得出是第几次、看得出哪次还没真正生成"。下面是四种视图的形态与统一视觉语义。</p>
+
+  <div class="legend">
+    <span class="lg-real"><i></i><b>真实任务</b>：实线块，标题前 <code>↻</code>，下方一行规则摘要</span>
+    <span class="lg-gen"><i></i><b>已生成实例</b>：实线块，右上角 <code>第 3 条</code></span>
+    <span class="lg-preview"><i></i><b>未来预览</b>：虚线块（尚未落库），点击编辑系列首条</span>
+  </div>
+
+  <!-- ============ 日视图 ============ -->
+  <h2>一、日视图 <span class="note">全天区 chip + 时间轴事件块</span></h2>
+  <div class="panel day">
+    <div class="panel-head">12 月 25 日 周五 · 2 项
+      <span class="seg"><span class="on">日</span><span>周</span><span>月</span><span>列表</span></span>
+    </div>
+    <div class="panel-body">
+      <div class="allday">
+        <span class="lbl">全天</span>
+        <span class="achip">↻ 盘前复盘 · 每工作日</span>
+        <span class="achip preview">↻ 月度对账 · 每月 1 日</span>
+      </div>
+      <div class="timeline">
+        <div class="row"><span class="hh">19:00</span><span class="ln"></span></div>
+        <div class="row"><span class="hh">20:00</span><span class="ln"></span></div>
+        <div class="row"><span class="hh">21:00</span><span class="ln"></span></div>
+        <div class="row"><span class="hh">22:00</span><span class="ln"></span></div>
+        <div class="layer">
+          <div class="ev todo" style="top:2px;left:0;width:78%;height:52px">
+            <span class="seq">第 1 条</span>
+            <span class="t"><span class="rep">↻</span>【非农一周提醒】12 月 25 日</span>
+            <span class="rule">每月第一个周五 · 提前 7 天</span>
+            <span class="tm">20:00 – 21:00</span>
+          </div>
+          <div class="ev" style="top:2px;left:80%;width:20%;height:34px">
+            <span class="t">写周报</span>
+            <span class="tm">20:00</span>
+          </div>
+          <div class="ev preview" style="top:68px;left:0;width:78%;height:40px">
+            <span class="t"><span class="rep">↻</span>【非农一周提醒】1 月 29 日（预览）</span>
+            <span class="rule">每月第一个周五 · 提前 7 天</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 周视图 ============ -->
+  <h2>二、周视图 <span class="note">甘特轨：现状不展开，是目前的缺口</span></h2>
+  <div class="panel">
+    <div class="panel-head">第 52 周 · 12/21 – 12/27
+      <span class="seg"><span>日</span><span class="on">周</span><span>月</span><span>列表</span></span>
+    </div>
+    <div class="panel-body">
+      <div class="g-head">
+        <div class="d"><b>21</b>周一</div>
+        <div class="d"><b>22</b>周二</div>
+        <div class="d"><b>23</b>周三</div>
+        <div class="d"><b>24</b>周四</div>
+        <div class="d today"><b>25</b>周五</div>
+        <div class="d"><b>26</b>周六</div>
+        <div class="d"><b>27</b>周日</div>
+      </div>
+      <div class="g-body">
+        <div class="g-row">
+          <span class="c"></span><span class="c"></span><span class="c"></span><span class="c"></span><span class="c"></span><span class="c"></span><span class="c"></span>
+          <div class="gbar todo" style="left:calc(57.14% + 4px);width:calc(14.28% - 8px)">
+            <span><span class="rep" style="color:var(--accent)">↻</span> 非农一周提醒</span>
+            <span class="pct">第 1 条</span>
+          </div>
+        </div>
+        <div class="g-row">
+          <span class="c"></span><span class="c"></span><span class="c"></span><span class="c"></span><span class="c"></span><span class="c"></span><span class="c"></span>
+          <div class="gbar" style="left:calc(0% + 4px);width:calc(42.8% - 8px)">
+            <span>重构 file_index 迁移</span><span class="pct">75%</span>
+          </div>
+        </div>
+        <div class="gap-note">
+          <b>缺口</b>：周视图的甘特轨（<code>ganttTasks</code>）只取真实任务的 <code>scheduled..due</code>，<b>不展开</b>重复实例，
+          连 <code>↻</code> 前缀都没有 —— 与日/月/列表不一致。<br>
+          建议：① 轨内按日展开本周的预览实例（虚线、与真实实例去重，同月视图规则）；② 真实重复任务的条带补 <code>↻</code> 前缀。
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 月视图 ============ -->
+  <h2>三、月视图 <span class="note">单日 chip + 跨天条带</span></h2>
+  <div class="panel">
+    <div class="panel-head">2026 年 12 月
+      <span class="seg"><span>日</span><span>周</span><span class="on">月</span><span>列表</span></span>
+    </div>
+    <div class="panel-body">
+      <div class="m-head">
+        <span>周一</span><span>周二</span><span>周三</span><span>周四</span><span>周五</span><span>周六</span><span>周日</span>
+      </div>
+
+      <div class="m-week">
+        <div class="m-cell" style="position:relative"><span class="dn">14</span></div>
+        <div class="m-cell" style="position:relative"><span class="dn">15</span></div>
+        <div class="m-cell" style="position:relative"><span class="dn">16</span></div>
+        <div class="m-cell" style="position:relative"><span class="dn">17</span></div>
+        <div class="m-cell" style="position:relative">
+          <span class="dn">18</span>
+          <span class="m-chip">↻ 盘前复盘</span>
+        </div>
+        <div class="m-cell" style="position:relative"><span class="dn">19</span></div>
+        <div class="m-cell" style="position:relative"><span class="dn">20</span></div>
+      </div>
+
+      <div class="m-week" style="padding-top:0">
+        <div class="m-cell" style="position:relative"><span class="dn">21</span><span class="m-chip">↻ 盘前复盘</span></div>
+        <div class="m-cell" style="position:relative"><span class="dn">22</span><span class="m-chip">↻ 盘前复盘</span></div>
+        <div class="m-cell" style="position:relative"><span class="dn">23</span><span class="m-chip">↻ 盘前复盘</span></div>
+        <div class="m-cell" style="position:relative"><span class="dn">24</span><span class="m-chip">↻ 盘前复盘</span><span class="m-chip todo">重构迁移</span></div>
+        <div class="m-cell today" style="position:relative">
+          <span class="dn">25</span>
+          <span class="m-chip todo">↻ 非农一周提醒</span>
+          <span class="m-chip preview">↻ 非农（预览）</span>
+        </div>
+        <div class="m-cell" style="position:relative"><span class="dn">26</span></div>
+        <div class="m-cell" style="position:relative"><span class="dn">27</span></div>
+        <!-- 跨天条带：预览实例跨 3 天，虚线 -->
+        <div class="m-bar preview" style="left:calc(28.57% + 6px);width:calc(42.85% - 12px);top:22px">↻ 月度对账（预览，跨 26–28 日）</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 列表视图 ============ -->
+  <h2>四、列表视图 <span class="note">未来 7 天，规则摘要与看板卡片一致</span></h2>
+  <div class="panel">
+    <div class="panel-head">未来 7 天
+      <span class="seg"><span>日</span><span>周</span><span>月</span><span class="on">列表</span></span>
+    </div>
+    <div class="panel-body">
+      <div class="l-day"><span>今天</span><span class="sub">12 月 25 日 · 周五 · 2 项</span><span class="line"></span></div>
+
+      <div class="l-item">
+        <span class="stripe todo"></span>
+        <div class="body">
+          <div class="nm"><span style="color:var(--accent)">↻ </span>【非农一周提醒】12 月 25 日</div>
+          <div class="sub">待办 · 我 · 第 1 条</div>
+          <span class="rule">每月第一个周五 · 提前 7 天 · 20:00</span>
+        </div>
+        <span class="pill">高</span>
+      </div>
+
+      <div class="l-item">
+        <span class="stripe"></span>
+        <div class="body">
+          <div class="nm">写周报</div>
+          <div class="sub">待办 · 我</div>
+        </div>
+        <span class="pill">中</span>
+      </div>
+
+      <div class="l-day"><span>周一</span><span class="sub">12 月 28 日 · 1 项</span><span class="line"></span></div>
+
+      <div class="l-item">
+        <span class="stripe progress"></span>
+        <div class="body">
+          <div class="nm"><span style="color:var(--accent)">↻ </span>每周持仓复盘</div>
+          <div class="sub">进行中 · 我 · 第 2 条</div>
+          <span class="rule">每 2 周 · 周一 · 20:00</span>
+        </div>
+        <span class="pill">高</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 现状 vs 建议 ============ -->
+  <h2>五、四视图现状 vs 建议 <span class="note">数据来源：calendar.ts</span></h2>
+  <table>
+    <thead>
+      <tr><th>视图</th><th>是否展开预览实例</th><th>当前标记</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="k">日</td>
+        <td class="s"><span class="ok">展开</span>（<code>dayTasks = getTasksCoveringDate</code>，含真实实例去重）</td>
+        <td class="s">事件块 / 全天 chip 都有 <code>↻</code>；<b>缺</b>规则摘要与「预览」视觉区分</td>
+      </tr>
+      <tr>
+        <td class="k">周</td>
+        <td class="s"><span class="no">不展开</span>（<code>ganttTasks</code> 只用真实 <code>scheduled..due</code>）</td>
+        <td class="s"><span class="no">无标记</span>：条带只有标题 + 进度，看不出是重复任务</td>
+      </tr>
+      <tr>
+        <td class="k">月</td>
+        <td class="s"><span class="ok">展开</span>（chips 与跨天条带同源）</td>
+        <td class="s">chip / 条带有 <code>↻</code>；<b>缺</b>预览虚线与「第 N 条」</td>
+      </tr>
+      <tr>
+        <td class="k">列表</td>
+        <td class="s"><span class="ok">展开</span>（<code>listDays</code> 手工展开 7 天）</td>
+        <td class="s">标题有 <code>↻</code>；<b>缺</b>规则摘要 pill（看板方案 B 已有）</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>六、统一视觉语义 <span class="note">四视图共用一套规则</span></h2>
+  <table>
+    <thead>
+      <tr><th>状态</th><th>画法</th><th>依据</th></tr>
+    </thead>
+    <tbody>
+      <tr><td class="k">系列首条（模板）</td><td class="s">实线 + <code>↻</code> + 规则摘要</td><td>有 <code>repeat</code> 且 <code>parentTaskId</code> 为空</td></tr>
+      <tr><td class="k">已生成实例</td><td class="s">实线 + <code>↻</code> + 规则摘要 + 右上 <code>第 N 条</code></td><td>有 <code>parentTaskId</code>，按计划日排序取序号</td></tr>
+      <tr><td class="k">未来预览</td><td class="s">虚线（半透明填充去掉）+ 标题带「预览」，<b>不显示第 N 条</b></td><td>由 <code>expandRepeatDates</code> 算出、库里没有对应行</td></tr>
+      <tr><td class="k">规则摘要</td><td class="s">与看板同文案：<code>每周五 · 20:00</code> / <code>每月第一个周五 · 提前 7 天 · 20:00</code></td><td>同一条拼装函数，避免两处不一致</td></tr>
+      <tr><td class="k">点击</td><td class="s">预览 → 打开系列首条；真实/实例 → 打开自己</td><td>预览实例复用首条 id，不能单独改</td></tr>
+    </tbody>
+  </table>
+
+  <p class="lead" style="margin-top:22px">
+    优先级建议：周视图补 <code>↻</code> 前缀（1 行改动）→ 四视图统一「预览虚线」→ 列表/日补规则摘要 pill → 月视图 chip 加「第 N 条」。
+  </p>
+</div>
+</body>
+</html>

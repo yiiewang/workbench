@@ -3,7 +3,7 @@
 import { ref, computed, type Ref } from 'vue'
 import { getWeekStart, getWeekNumber, formatDate, newTaskId, dayOffset } from '../../lib/todoUtils'
 import { isTaskVisible } from '../../lib/todoTags'
-import { expandRepeatDates, isRepeatTask, occurrenceEnd, shiftDate } from '../../lib/repeat'
+import { expandRepeatDates, isRepeatTask, occurrenceEnd, seriesId, shiftDate } from '../../lib/repeat'
 
 /** 日历视图：日 / 周甘特 / 月 / 列表（原型 10a / 10 / 10b / 10c） */
 export type TodoCalView = 'day' | 'week' | 'month' | 'list'
@@ -76,19 +76,44 @@ export function createTodoCalendar(ctx: TodoCalendarContext) {
     return result
   })
 
-  /** 当前周内可见的甘特任务（与当前周有实际重叠） */
+  /** 当前周内可见的甘特任务：真实任务 + 重复系列在本周展开的预览实例。
+   *  预览实例 id 加 `@日期` 后缀保证轨内 key 唯一；已生成实例按日期去重；首条自身那天仍按真实条渲染。 */
   const ganttTasks = computed(() => {
     const ws = currentWeekStart.value
     const we = new Date(ws)
     we.setDate(we.getDate() + 6)
     const wsStr = formatDate(ws)
     const weStr = formatDate(we)
-    return ctx.tasks.value.filter(t => {
-      if (!isTaskVisible(t, ctx.hiddenTags.value)) return false
-      if (!t.scheduled) return false
+    const out: any[] = []
+    for (const t of ctx.tasks.value) {
+      if (!isTaskVisible(t, ctx.hiddenTags.value)) continue
+      if (!t.scheduled) continue
       const end = t.due || t.scheduled
-      return t.scheduled <= weStr && end >= wsStr
-    })
+      if (isRepeatTask(t) && !t.parentTaskId) {
+        const span = Math.max(0, dayOffset(t.scheduled, end))
+        const real = realInstanceDates.value.get(seriesId(t))
+        // 跨天实例可能开始于上周：从 ws 前推 span 天起算，避免漏掉延续到本周的那一段
+        const from = span ? shiftDate(wsStr, -span) : wsStr
+        for (const occ of expandRepeatDates(t, from, weStr)) {
+          if (real?.has(occ)) continue
+          const occEnd = occurrenceEnd(occ, span)
+          if (occ > weStr || occEnd < wsStr) continue
+          if (occ === t.scheduled) { out.push(t); continue }
+          out.push({
+            ...t,
+            id: `${t.id}@${occ}`,
+            rootId: String(t.id),
+            scheduled: occ,
+            due: occEnd,
+            occDate: occ,
+            isOccurrence: true,
+          })
+        }
+        continue
+      }
+      if (t.scheduled <= weStr && end >= wsStr) out.push(t)
+    }
+    return out
   })
 
   const ganttTaskCount = computed(() => ganttTasks.value.length)
@@ -175,6 +200,50 @@ export function createTodoCalendar(ctx: TodoCalendarContext) {
     return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`
   })
 
+  /**
+   * 已生成实例的日期索引：seriesId → Set<YYYY-MM-DD>。
+   * 重复任务完成/跳过时服务端会插入下一条真实任务（parentTaskId 指向系列首条），
+   * 日历展开时同系列同日期以真实任务为准，避免「虚拟预览 + 真实实例」重复显示。
+   */
+  const realInstanceDates = computed(() => {
+    const m = new Map<string, Set<string>>()
+    for (const t of ctx.tasks.value) {
+      if (!t.parentTaskId) continue
+      const key = seriesId(t)
+      if (!m.has(key)) m.set(key, new Set())
+      m.get(key)!.add(t.scheduled || '')
+    }
+    return m
+  })
+
+  /** 系列序号表（实例 id → 第几条，首条不登记）：一次分组排序，避免每个 chip 各排一遍 */
+  const seriesSeqMap = computed(() => {
+    const map = new Map<string, number>()
+    const groups = new Map<string, any[]>()
+    for (const t of ctx.tasks.value) {
+      if (!t.parentTaskId) continue
+      const root = String(t.parentTaskId)
+      const list = groups.get(root) || []
+      list.push(t)
+      groups.set(root, list)
+    }
+    for (const [root, list] of groups) {
+      const rootTask = ctx.tasks.value.find(t => String(t.id) === root)
+      const series = (rootTask ? [rootTask, ...list] : list)
+        .sort((a, b) => (a.scheduled || '').localeCompare(b.scheduled || ''))
+      series.forEach((t, i) => {
+        if (String(t.id) !== root) map.set(String(t.id), i + 1)
+      })
+    }
+    return map
+  })
+
+  /** 重复实例在系列内的序号（按计划日升序，1-based）；系列首条/一次性任务返回 0 */
+  function seriesSeq(task: any): number {
+    if (!task?.parentTaskId) return 0
+    return seriesSeqMap.value.get(String(task.id)) || 0
+  }
+
   /** 覆盖指定日期的任务（含重复任务的展开实例；实例复用基础任务 id，点击即编辑基础任务） */
   function getTasksCoveringDate(dateStr: string): any[] {
     const out: any[] = []
@@ -182,10 +251,12 @@ export function createTodoCalendar(ctx: TodoCalendarContext) {
       if (!isTaskVisible(t, ctx.hiddenTags.value)) continue
       if (!t.scheduled) continue
       const end = t.due || t.scheduled
-      if (isRepeatTask(t)) {
+      if (isRepeatTask(t) && !t.parentTaskId) {
         const span = Math.max(0, dayOffset(t.scheduled, end))
+        const real = realInstanceDates.value.get(seriesId(t))
         // 跨天实例：从 dateStr 前推 span 天开始找，才能覆盖「开始于更早日期、跨到今天」的实例
         for (const occ of expandRepeatDates(t, span ? shiftDate(dateStr, -span) : dateStr, dateStr)) {
+          if (real?.has(occ)) continue
           const occEnd = occurrenceEnd(occ, span)
           if (dateStr >= occ && dateStr <= occEnd) {
             out.push({ ...t, scheduled: occ, due: occEnd, occDate: occ, isOccurrence: occ !== t.scheduled })
@@ -324,8 +395,9 @@ export function createTodoCalendar(ctx: TodoCalendarContext) {
       const items: any[] = []
       for (const t of ctx.tasks.value) {
         if (!isTaskVisible(t, ctx.hiddenTags.value)) continue
-        if (isRepeatTask(t)) {
-          if (t.scheduled && expandRepeatDates(t, dateStr, dateStr).length) {
+        if (isRepeatTask(t) && !t.parentTaskId) {
+          const real = realInstanceDates.value.get(seriesId(t))
+          if (t.scheduled && expandRepeatDates(t, dateStr, dateStr).length && !real?.has(dateStr)) {
             items.push({ ...t, isOccurrence: dateStr !== t.scheduled })
           }
           continue
@@ -573,7 +645,7 @@ export function createTodoCalendar(ctx: TodoCalendarContext) {
     dayTitle, dayTasks, dayAllDay, dayTimed, dayHours,
     // getters & actions
     getTasksForDate, ganttBarStyleV2, changeWeek, goToThisWeek,
-    setCalView, changeMonth, goToThisMonth, getTasksCoveringDate,
+    setCalView, changeMonth, goToThisMonth, getTasksCoveringDate, seriesSeq,
     changeDay, goToToday,
     onCalendarDragOver, onCalendarDragLeave, onCalendarDrop, addTaskToCalendar,
   }

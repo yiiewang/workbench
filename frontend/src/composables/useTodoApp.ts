@@ -10,6 +10,7 @@ import {
 import { authToken, currentUser, checkAuth } from '../stores/auth'
 import { registerTodoAppReset } from '../stores/identityReset'
 import * as taskApi from '../api/tasks'
+import { confirmAction } from '../lib/confirm'
 import { ElNotification } from 'element-plus'
 import {
     formatDate, formatDateShort, dayOffset,
@@ -86,7 +87,7 @@ export function setupTodoApp() {
         showToast, autoUpdateStatus, loadOrgMembers,
     })
     const {
-        loadUserTasks, saveLocal, applyMutation,
+        loadUserTasks, saveLocal, applyMutation, skipRepeatTask,
         resolveConflictCard, discardConflictCard,
         startRevisionPolling, stopRevisionPolling,
     } = sync
@@ -112,7 +113,7 @@ export function setupTodoApp() {
     const editor = createTodoEditor({
         tasks, currentUser, viewingMember,
         showModal, isCreating, editingTask, editingDateRange, activeTaskId,
-        showToast, applyMutation,
+        showToast, applyMutation, skipTask: skipRepeatTask,
     })
 
     // ========== 身份与初始化 ==========
@@ -231,7 +232,7 @@ export function setupTodoApp() {
     }
 
     /** 清空当前用户全部任务（逐条 DELETE 同步服务器） */
-    function clearAll() {
+    async function clearAll() {
         if (!currentUser.value) {
             showToast('请先填写用户信息', 'error')
             return
@@ -243,7 +244,13 @@ export function setupTodoApp() {
             showToast('你当前没有任务可清空', 'info')
             return
         }
-        if (!confirm(`确定要清空「${userName}」的所有任务（共 ${userTasks.length} 项）吗？此操作不可撤销！`)) return
+        const ok = await confirmAction({
+            title: '清空全部任务',
+            message: `确定要清空「${userName}」的所有任务（共 ${userTasks.length} 项）吗？此操作不可撤销！`,
+            confirmText: '清空',
+            danger: true,
+        })
+        if (!ok) return
         const removedIds = userTasks.map(t => t.id)
         tasks.value = tasks.value.filter(t => t.assignee !== userKey)
         for (const id of removedIds) {
@@ -276,5 +283,7 @@ export function setupTodoApp() {
         syncStatus, lastSyncError,
         // 任务级冲突（409 对比卡）
         conflictCard, resolveConflictCard, discardConflictCard,
+        // 提示：TodoView 的频率切换等即时反馈
+        showToast,
     }
 }

@@ -6,6 +6,8 @@ import { formatDate, newTaskId } from '../../lib/todoUtils'
 import { baseName, extFromPath } from '../../lib/common'
 import { openTabFn } from '../../stores/indexStore'
 import { getTaskDetail } from '../../api/tasks'
+import { confirmAction } from '../../lib/confirm'
+import { REPEAT_FREQ_UNIT_CN, leadOverlapDays, normalizeRepeatTask } from '../../lib/repeat'
 
 export interface TodoEditorContext {
   tasks: Ref<any[]>
@@ -18,6 +20,8 @@ export interface TodoEditorContext {
   activeTaskId: Ref<string | number | null>
   showToast: (msg: string, type?: string) => void
   applyMutation: (method: 'PATCH' | 'POST' | 'DELETE', task: any, changedFields: string[]) => Promise<boolean>
+  /** 跳过本次重复任务：返回下一条实例 id（空串 = 规则已结束），失败返回 null */
+  skipTask: (id: string | number) => Promise<string | null>
 }
 
 /** 编辑保存时的同步字段集（冲突对比卡按此全量展示） */
@@ -155,8 +159,41 @@ export function createTodoEditor(ctx: TodoEditorContext) {
     }
   }
 
-  /** 进度改 100 → 状态置已完成；从 100 调低且状态已完成 → 回退进行中 */
-  function setEditingProgress(p: number) {
+  /** 全天任务：两个时刻都为空（与日历「全天」区的判定一致）。
+   *  没有独立的 allDay 字段，全靠时刻是否为空表达，所以开关只操作时刻。 */
+  const editingAllDay = computed(() => {
+    const t = ctx.editingTask.value
+    return !!t && !t.scheduledTime && !t.dueTime
+  })
+
+  /** 按当前任务重拼选择器绑定值：全天用纯日期串，否则带 HH:mm。 */
+  function syncEditingDateRange() {
+    const t = ctx.editingTask.value
+    if (!t || !t.scheduled || !t.due) {
+      ctx.editingDateRange.value = []
+      return
+    }
+    ctx.editingDateRange.value = editingAllDay.value
+      ? [t.scheduled, t.due]
+      : [`${t.scheduled} ${t.scheduledTime || '00:00'}`, `${t.due} ${t.dueTime || '00:00'}`]
+  }
+
+  /** 全天开关：勾上清空两个时刻；取消时补默认时刻——否则选择器回填 00:00 归一后
+   *  仍然是全天，用户会以为开关失效。 */
+  function setEditingAllDay(on: boolean) {
+    const t = ctx.editingTask.value
+    if (!t) return
+    if (on) {
+      t.scheduledTime = ''
+      t.dueTime = ''
+    } else {
+      if (!t.scheduledTime) t.scheduledTime = '09:00'
+      if (!t.dueTime) t.dueTime = '18:00'
+    }
+    syncEditingDateRange()
+  }
+
+  /** 进度改 100 → 状态置已完成；从 100 调低且状态已完成 → 回退进行中 */  function setEditingProgress(p: number) {
     ctx.editingTask.value.progress = p
     if (p === 100) {
       ctx.editingTask.value.status = 'done'
@@ -166,13 +203,29 @@ export function createTodoEditor(ctx: TodoEditorContext) {
   }
 
   // ========== 保存/创建/删除 ==========
-  /** 创建校验（返回错误提示，空串通过） */
+  /** 周期规则校验：提醒时间必填、次数/结束日期不与首个提醒矛盾、提前量不得压过周期。
+   *  原型要求「保存前阻断并解释」，所以这里返回可读文案而不是静默截断。 */
+  function validateRepeat(t: Record<string, any>): string {
+    const rule = t.repeat
+    if (!rule) return ''
+    if (!t.scheduledTime) return '周期任务必须有提醒时间（默认 09:00）'
+    if (rule.count === 1) return '次数为 1 等于不重复，请改为「不重复」或把次数调到 2 以上'
+    if (rule.until && t.scheduled && rule.until < t.scheduled) return '结束日期不能早于首个提醒，请调整'
+    const over = leadOverlapDays(rule, t.scheduled || '')
+    if (over) {
+      const unit = REPEAT_FREQ_UNIT_CN[rule.freq] || '周期'
+      return `提前 ${over} 天与「每 ${rule.interval || 1} ${unit}」的周期重叠，请缩短提前量或拉长周期`
+    }
+    return ''
+  }
+
+  /** 创建/保存校验（返回错误提示，空串通过） */
   function validateEditing(): string {
     const t = ctx.editingTask.value
     if (!t.scheduled) return '请选择计划日期'
     if (!t.due) return '请选择截止日期'
     if (t.scheduled > t.due) return '计划日期不能晚于截止日期'
-    return ''
+    return validateRepeat(t)
   }
 
   function confirmCreate() {
@@ -180,6 +233,8 @@ export function createTodoEditor(ctx: TodoEditorContext) {
       ctx.showToast('请先填写用户信息', 'error')
       return
     }
+    // 周期性任务：开始/截止在表单里隐藏，由规则推出首个实例（今天起第一个匹配日期 + 时刻）
+    normalizeRepeatTask(ctx.editingTask.value)
     const err = validateEditing()
     if (err) { ctx.showToast(err, 'error'); return }
     const task = {
@@ -212,7 +267,7 @@ export function createTodoEditor(ctx: TodoEditorContext) {
     ctx.showToast('任务已创建', 'success')
   }
 
-  function saveEdit() {
+  async function saveEdit() {
     if (ctx.viewingMember.value) return
     if (!ctx.currentUser.value) {
       ctx.showToast('请先填写用户信息', 'error')
@@ -226,6 +281,17 @@ export function createTodoEditor(ctx: TodoEditorContext) {
     }
     const idx = ctx.tasks.value.findIndex(t => t.id === updatedTask.id)
     if (idx !== -1) {
+      const prev = ctx.tasks.value[idx]
+      // 已生成实例改规则：影响本条及之后，先确认（规则没变则静默保存）
+      const ruleChanged = JSON.stringify(prev?.repeat ?? null) !== JSON.stringify(updatedTask.repeat ?? null)
+      if (prev?.parentTaskId && ruleChanged) {
+        const ok = await confirmAction({
+          title: '修改周期规则',
+          message: '只影响本条及之后，已完成的前几条不变。',
+          confirmText: '继续保存',
+        })
+        if (!ok) return
+      }
       ctx.tasks.value.splice(idx, 1, updatedTask)
       ctx.applyMutation('PATCH', updatedTask, EDIT_FIELDS)
       ctx.showToast('任务已更新', 'success')
@@ -254,16 +320,46 @@ export function createTodoEditor(ctx: TodoEditorContext) {
     }
   }
 
-  function deleteTask(id: string | number) {
+  /** 删除任务：周期任务（系列首条或已生成实例）先二次确认，说清「只删这一条」 */
+  async function deleteTask(id: string | number) {
     if (ctx.viewingMember.value) return
     if (!ctx.currentUser.value) {
       ctx.showToast('请先填写用户信息', 'error')
       return
     }
+    const target = ctx.tasks.value.find(t => String(t.id) === String(id))
+    if (target && (target.repeat || target.parentTaskId)) {
+      const ok = await confirmAction({
+        title: '删除周期任务',
+        message: '只删除这一条，后续实例不受影响。',
+        confirmText: '删除本条',
+        danger: true,
+      })
+      if (!ok) return
+    }
     ctx.tasks.value = ctx.tasks.value.filter(t => t.id !== id)
     ctx.applyMutation('DELETE', { id }, [])
     closeModal()
     ctx.showToast('任务已删除', 'warning')
+  }
+
+  /** 跳过本次（仅重复任务）：服务端生成下一条并删除当前实例，本地整体重拉 */
+  async function skipEditingTask() {
+    if (ctx.viewingMember.value) return
+    const id = ctx.editingTask.value.id
+    const t = ctx.editingTask.value
+    if (id == null || (!t.repeat && !t.parentTaskId)) return
+    closeModal()
+    const nextID = await ctx.skipTask(id)
+    if (nextID === null) return
+    if (!nextID) {
+      ctx.showToast('已跳过本次（重复已结束）', 'success')
+      return
+    }
+    // 下一条的提醒时间对用户是「我下次什么时候被提醒」，从重拉后的列表里取（原型要求带时间）
+    const next = ctx.tasks.value.find(x => String(x.id) === String(nextID))
+    const when = next ? `${next.scheduled || ''}${next.scheduledTime ? ' ' + next.scheduledTime : ''}` : ''
+    ctx.showToast(`已跳过本次，已生成下一条${when ? ' ' + when : ''}`, 'success')
   }
 
   // ========== 关联文件（todo ↔ file 联动） ==========
@@ -305,8 +401,10 @@ export function createTodoEditor(ctx: TodoEditorContext) {
     addTask, createTask, editTask, closeModal,
     // 日期与进度联动
     onEditingDateRangeChange, setEditingProgress,
+    // 全天开关
+    editingAllDay, setEditingAllDay, syncEditingDateRange,
     // 保存
-    confirmCreate, saveEdit, quickSaveEdit, deleteTask,
+    confirmCreate, saveEdit, quickSaveEdit, deleteTask, skipEditingTask,
     // 关联文件
     removeEditingFile, openLinkedFile, openFilePicker, confirmPickFiles,
   }

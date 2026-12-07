@@ -7,15 +7,65 @@
 
 ### Added
 
+- **Todo 重复任务支持实例生成（`docs/platform-improvement-suggestions.md` A4）**：此前 `repeat_rule` 只是「视图展开」——日历能预览未来实例，但不会生成真实任务，未来周期没有提醒，也无法逐条完成/跳过
+  - 数据模型：迁移 `000014_task_parent` 给 `tasks` 加 `parent_task_id`（空 = 一次性任务 / 系列首条）；`RepeatRule` 补齐 RFC 5545 子集——新增 `count`（总次数，含首条）与 `byDay`（`{weekday:1-7, ordinal:1|-1}`），`freq/interval/until` 不变（`until` 即 `endDate`）
+  - 生成时机：完成（`status` 非 done → done）时在 `UpdateTask` 同一事务内插入下一条实例，`status=todo`、`scheduled/due` 按规则推进、`scheduledTime/dueTime/reminders/tags/files` 继承、`parent_task_id` 指向系列首条；`until`/`count` 到达终点不再生成（条数按系列现有行数判定）
+  - BYDAY：`monthly` + `byDay` 支持「每月第 N 个星期 X」与「最后一个」；实例相对锚点的日差会被保留，因此「非农日提前一周提醒」（`scheduled` = 第一个周五 - 7 天）能按月推进（11-27 → 12-25 → 01-29）；`ordinal=5` 遇短月自动跳过该周期；`monthly` 31 号遇短月夹到月末
+  - 跳过本次：新增 `POST /api/tasks/{id}/skip?baseRevision=N`，生成下一条后删除当前实例，返回 `{revision, nextTaskId}`（规则已结束则 `nextTaskId` 为空）；任务不存在返回 404
+  - 前端：日历/列表展开改为「只从系列首条展开 + 同系列同日期以真实实例为准」（生成实例带 `parentTaskId`），消除「虚拟预览 + 真实实例」重复；`repeat.ts` 补 `byDay/count` 类型、`seriesId()` 与 BYDAY 预览推算（锚点偏移与服务端一致）
+  - 编辑弹窗：重复区参考腾讯会议重排为四段——「重复」（不重复 / 自定义）、「频率」（每 `N` 日/周/月/年/工作日，`N` 取 1-30）、「发生于」（周：周一…周日单选按钮，点选把计划开始移到本周该天；月：日期 / 星期两种模式，日期给 1-31 网格、超出当月天数灰显不可点，星期给「第 N 个 + 周X」）、「结束于」（永不 / 某天 / 次数）。切换频率保留间隔与结束条件，`byDay` 仅 `monthly` 生效。后端模型不变，仍由计划开始的星期/日锚定。操作区新增「跳过本次」按钮（仅重复任务显示，调用 `POST /tasks/{id}/skip` 后整体重拉）
+  - 周期性任务表单收敛：选「重复」后隐藏「全天 + 计划开始/截止」与下方「提醒」presets，只保留重复组内的「提醒时间」（默认 09:00，截止固定为 +1 小时）与「提前」；重复组改为浅底卡片并后置到「责任人 / 标签」之后（两列），首个实例在保存时按规则从今天起算（今天匹配但时刻已过则顺延一个周期），「发生于」点选按今天（编辑时取不早于现有锚点）重算、不会落到过去；`每 N 个工作日` 的日历预览同步改为按工作日步进（与服务端一致）；日期网格单元格改为固定 26×26 正圆
+  - 提前量：可选档位「准时 / 提前 5 分钟 / 15 分钟 / 30 分钟 / 提前 1 / 3 / 7 天」**可多选**，不提供自由输入。映射：天档里最小的那个写 `repeat.leadDays`（提醒日 = 锚点 − 最小天档，锚点保持不动），所有档位再换算成相对提醒日的分钟偏移写进 `reminders`（`(d − 最小天档) × 1440` + 分钟档）。例如「准时 + 提前 7 天」= `leadDays` 0 + `reminders [0, 10080]`；「提前 1 天 + 提前 3 天」= `leadDays` 1 + `reminders [0, 2880]`。多选后单个提醒由服务端 `ScanCustomReminders` 逐档投递（`reminders` 非空时 `ScanTimeReminders` 让位，不会重复发），生成的后续实例继承同一组 `reminders`
+  - 提前量全选时 ≥ 周期间隔仍行内警告 + 保存前阻断（说明会与上一条重叠）；老数据没有 `leadDays` 时按「最近锚点 − 提醒日」反推，非农「提前一周」可直接显示为「提前 7 天」；非预设天数（如「提前 2 天」）渲染成可取消的 chip，避免看起来没选中
+  - 规则摘要（`formatRepeatSummary`）支持多提醒：有 `reminders` 时按档位拼「提前 3 天 + 提前 1 天 + 提前 15 分钟」，没有时退回 `leadDays`
+  - 重复弹窗对齐原型（`frontend/prototype/edit-modal-repeat-screens.html`）：每月·星期模式行内展示锚点「每月第一个周五（2027-01-01）」；「每 N 个工作日」常驻警告色提示「周六/周日不提醒」；「结束于」补「含本条共 N 条 / 最后一条不晚于 X」行内说明；切换频率丢弃 `byDay` 时即时 toast「原发生于规则已重置」；提前量改为固定档位 chips（取消自由输入，见上一条）；日频补说明「从首个提醒起，每 N 天一条」；创建态若规则本落在今天但时刻已过，行内说明「今天 HH:mm 已过，首个提醒顺延到 X」（仅在今天确实匹配规则时出现，不误报）；不重复时「全天 + 计划开始/截止」也并入同一浅底卡片（标题改「时间 · 重复」），时间与重复设置不再分置两处
+  - 保存前校验（阻断并解释，不再静默丢弃）：周期任务必须有提醒时间；次数=1（等于不重复）；结束日期早于首个提醒；提前量 ≥ 周期间隔
+  - 日历/列表标记统一（原型 `frontend/prototype/todo-calendar-repeat-views.html`）：`formatRepeatSummary()`（`lib/repeat.ts`）统一出「每周五 · 20:00」「每月第一个周五 · 提前 7 天 · 20:00」「每 1 个工作日 · 09:30 · 跳过周末」这类一句话摘要，日历事件块与列表项共用同一拼装函数（看板卡片标记尚未落地，另一份原型 `todo-board-repeat-badges.html` 待确认）
+    - 周视图：甘特条补 `↻` 前缀，并按日展开本周的预览实例（`ganttTasks` 内展开，跨天实例从周首前推 span 天起算以免漏掉延续段；id 加 `@日期` 保证轨内唯一，与已生成实例按日期去重）；预览条虚线描边、右侧标「预览」、不可拖拽，点击打开系列首条
+    - 此前周视图完全不展开，重复任务只显示首条/已生成实例，未来几周看不到任何预览
+    - 日视图：事件块新增规则摘要行，全天 chip 补 `↻`（此前无标记）
+    - 列表视图：补规则摘要 pill 与「第 N 条」（序号由 `calendar.seriesSeq()` 按系列计划日排序得出，首条不显示）
+    - 月视图：chip 补「第 N 条」序号，chip / 跨天条带的 `title` 显示规则摘要；当日浮层 `↻` 判据补 `parentTaskId`
+    - 未来预览实例（由规则展开、库里没有对应行）改用虚线描边，与已生成的真实实例区分；点击行为不变（预览打开系列首条）
+    - 判定收敛：`repeatMark()` 统一标题前的 `↻`、`repeatMonthlyAnchor()` 统一「每月第一个周五」、`leadOverlapDays()` 统一「提前量压过周期」；`calendar.seriesSeq()` 改为基于一张 `seriesSeqMap`（一次分组排序），删掉弹窗里重复实现的 `seriesIndex`，模板不再逐 chip 排序
+  - 系列可见性与高风险确认：已生成实例弹窗顶部显示「↻ 周期任务 · 第 N 条 / 查看系列」（按计划日排序定位，点击打开系列首条）；删除周期任务/实例二次确认「只删除这一条，后续实例不受影响」；已生成实例改规则后保存二次确认「只影响本条及之后，已完成的前几条不变」（规则未变则静默保存）；底部新增「删除范围」下拉（仅删本条可用，「本条及以后 / 整个系列」待后端支持故禁用占位）；「跳过本次」toast 带上生成实例的提醒时间（如「已生成下一条 2026-12-25 20:00」），按钮显示条件改为 `repeat || parentTaskId`（此前用 `repeatFreq`，其默认值恒为 weekly，导致非重复任务也显示该按钮）
+  - AI 工具：`create_task` / `update_task` 增加 `repeat` 参数（`freq/interval/byDay/until/count/leadDays`，兼容 Calendar 命名 `frequency`/`endDate`；`update_task` 传 `null` 取消重复），非法 `weekday`/`ordinal`/日期/提前量明确报错
+  - 校验：新增 `TestNextRepeatDate`（含非农 -7 天、最后一个周五、短月夹取）、`TestTasks_RepeatInstanceOnComplete`（连续两代 + count 用尽）、`TestTasks_RepeatUntilStops`、`TestTasks_SkipTaskGeneratesNext`、`TestExecCreateTaskWithRepeat`；`go test -tags sqlite_fts5 ./internal/db ./internal/server` 与 `vue-tsc --noEmit` 通过
+
+- **`list_tasks` 支持过滤与翻页，修「79 条任务只回 28 条」的截断**
+  - 现象：任务全量 79 条（其中 69 条已完成），一次性返回序列化后约 6.5 KB，被工具结果上限切掉，只剩按 `sort_order` 排在前面的一批；调用方拿不到 `id`，无法定位要改的任务，也看不到剩下多少
+  - 修法：新增 `status`（`open` 默认 / `done` / `all`）、`query`（标题包含，不区分大小写）、`limit`（默认 50、上限 100）、`offset`，返回 `{tasks, total, returned, offset, hasMore}`；`includeDone=true` 保留为 `status=all` 的兼容写法，原先「最多 100 条后静默截断」的逻辑删除
+  - 场景收益：找历史「【逾期跟进】」用 `query` 一次命中；周报只拉 `status=open`（当前 10 条）不再被 69 条已完成任务淹没
+  - 校验：新增 `TestExecListTasksFilterAndPage`（默认排除 done、status/query 过滤、limit+offset 分页与 hasMore、非法 status 报错）；`go build ./...`、`go test -tags sqlite_fts5 ./internal/server/` 通过；`docs/02` §8.3 参数表同步
+
+- **任务编辑弹窗新增「全天」开关**：全天的判定是 `scheduledTime` / `dueTime` 都为空，此前只能把时间调到 00:00 来表达，很反直觉
+  - 开关独立成一行（进度下方、两个日期字段上方）：26×15 的滑动开关 + 「只选日期，不设具体时刻」提示，不再挤在「计划开始」标签行里被压成一字一行
+  - 勾选后两个日期选择器从 `datetime` 降级为 `date`（`YYYY-MM-DD`），保存时写入空时刻；取消勾选补默认时刻 09:00 / 18:00——否则选择器回填 00:00、归一后又变回全天，开关会显得没生效
+  - 落点：`composables/todo/editor.ts`（`editingAllDay` / `setEditingAllDay` / `syncEditingDateRange`）、`views/TodoView.vue` 日期行、`styles/desktop.css` 的 `.allday-row` / `.allday-toggle`；`docs/02` §7.1 补「两个时刻都为空即全天」的口径与提醒差异（无开始提醒，只有截止日 09:00 起的日期级提醒）
+  - 校验：`vue-tsc --noEmit`、`vite build` 通过
+
 - **AI 工具层补三个基础能力：单资源查询 / 编排结果回传 / 超限降级**（对应 `docs/platform-improvement-suggestions.md` A1–A3）
   - `GET /api/jobs/{id}`：单条任务详情（含完整 Definition），归属规则同 `/jobs/{id}/runs`——全局任务同 org 可读、私有任务仅归属人，其余 `404`；列表接口语义不变
-  - `list_jobs` 拆成两种形态：不传参只回摘要（`id/name/cron/enabled/isGlobal/targetType/retry/lastRunAt/lastStatus`），传 `jobId` 回单条完整定义（`target` + `prompt` + `allowWrite`）。此前每条都带 `target` 全文，几条大任务就把结果顶到 4KB 上限、排在后面的任务被整条丢掉——这是「想改某个任务的 prompt 却看不到它」的根因
+  - `list_jobs` 拆成两种形态：不传参只回摘要（`id/name/cron/enabled/isGlobal/targetType/retry/lastRunAt/lastStatus`），传 `jobId` 回单条完整定义（`target` + `prompt` + `allowWrite`；随后按实测改为三档读取，见 `### Changed` 首条）。此前每条都带 `target` 全文，几条大任务就把结果顶到 4KB 上限、排在后面的任务被整条丢掉——这是「想改某个任务的 prompt 却看不到它」的根因
   - `run_pipeline` 结果新增 `output` / `outputStep` / `outputBytes` / `outputTruncated`：默认回传最后一个成功步骤的产出，`returnStep` 指定中间步骤（执行前校验，写错 id 不会白跑一遍）。此前只回 `status/error/durationMs`，`note` 指向的 `GET /api/pipeline/runs/{id}` 自己也要经 pipeline 跑、跑完同样拿不到输出，形成死循环
   - 步骤产出按 `aiToolMaxResult - 1KB` 预算并在 rune 边界截断，避免整条工具结果被降级替换成错误说明
   - 工具结果超限改为降级：map 里有数组字段时二分出能装下的条数，只回前 N 条 + `truncated: true` + `total` + `returned` + `bytes`；其它形状保留「错误 + 前 4KB 原文」并补 `remain`（未返回字节数）。上限仍是 4KB，不抬高
   - 文档：`docs/03-design.md` 接口表补单条查询，`docs/platform-improvement-suggestions.md` 按核对结果重写；`docs/02` §8.3/§9.2 增 `returnStep` 与产出回传、§9.4 增结果长度上限、§8.2 增对话侧`maxRounds`/`reasoning`；`docs/04` §6 补新增单测覆盖；根 `README.md` 工具清单 16 → 18（补 `send_email`/`run_job`）并说明轮次可配与深度思考
 
+- **AI 对话支持 mermaid 图**：正文里的 ```mermaid 代码块渲染成图（此前只显示成源码文本块）
+  - 渲染层 `markdownRenderer.ts` 本来就产出 `<pre class="mermaid-source"><code class="language-mermaid">`，缺的是挂载：新增 `frontend/src/lib/mermaid.ts`，把 `MarkdownPreview.vue` 里那份 CDN 懒加载 + `mermaid.run()` 抽成共享单例，文件预览与 AI 对话共用（不新增 npm 依赖，mermaid 全量 1 MB+ 仍按需从 jsdelivr 加载）
+  - `AiMessage.vue` 在消息容器上 watch「正文文本 + `streaming`」，**流式期间不渲染**（半截图语法必然报错，且每个增量重排一次图的代价太高），消息输出结束或历史消息首次挂载后一次性渲染
+  - `ai-chat.css`：源码阶段沿用普通代码块外观，`pre:has(svg)` 换成浅底居中容器（mermaid default 主题按浅色画线，暗色主题下直接铺深底会看不清），`svg { max-width: 100% }` 防横向撑破移动端
+  - 失败兜底：CDN 不可用或图语法错误时保留源码块（`suppressErrors`），不阻塞消息其余内容
+  - 校验：`vue-tsc --noEmit`、`vite build` 通过；`docs/02` §8.6 补说明
+
 ### Changed
+
+- **删掉原生 `confirm()`，统一用应用内确认弹窗**
+  - 现象：删除文件 / 目录、删除定时任务、删除用户、清空全部任务、撤销分享走的是 `window.confirm()`，浏览器渲染成带站点来源与「不再提示」勾选的系统对话框（即 localhost:4000 那个），样式与应用脱节，移动端更明显
+  - 修法：新增 `lib/confirm.ts`（`confirmAction()` 返回 `Promise<boolean>`，并发调用时旧的按取消收尾）+ `components/ui/ConfirmHost.vue`（复用既有 `ModalShell`，ESC / 遮罩 / 移动端抽屉行为一致），在 `App.vue` 挂一次；五处调用点改为 `await confirmAction({ title, message, confirmText, danger })`
+  - 效果：危险操作确认按钮走 `.btn-danger`（`#b3245c`），标题与正文分开展示；桌面 360px 居中卡片，≤900px 自动切全屏弹窗
+  - 校验：`vue-tsc --noEmit`、`vite build` 通过；临时挂载预览页实测 1200px 下 360×173 居中、按钮样式与文案正确、ESC 关闭后遮罩移除（预览页已删除）
 
 - **`list_jobs` 改为三档读取，`update_job` 支持按步改 prompt**（A1 落地后实测：单条任务定义按 UTF-8 计 4–7 KB，`jobId` 只解决「不拉全量」，解决不了「单条本身就超限」）
   - 去重：`list_jobs(jobId)` 不再同时回 `prompt` 与 `target`——`jobs.prompt` 是第一个 llm 步 prompt 的历史镜像，同一段 1.7–2.9 KB 文本被序列化了两次（实测占响应 41–43%）
@@ -108,7 +158,37 @@
   - 前端：`ToolCallList.vue` 按钮提示去掉「删除类工具不适用」，`api/ai.ts` 相关注释同步
   - 校验：删除 `TestAIToolAlwaysConfirm`；`TestAIApprovalHubSessionAllow` 改为断言 `delete_job` 可被放行；`CGO_ENABLED=1 go test -tags sqlite_fts5 ./internal/server/` 通过
 
+- **工具结果上限 4 KB → 16 KB，`read_file` 改为按窗口分段读取**
+  - 上限：`aiToolMaxResult` 由 `4 * 1024` 提到 `16 * 1024`（`internal/server/aitools.go`），`pipelineOutputBudget` 自动跟随为 15 KB；超限降级逻辑不变（数组字段只回前 N 条 + `total`/`returned`，其它形状回错误 + 前 16 KB 原文 + `remain`）
+  - `read_file` 新增 `offset`（起始字节，默认 0）与 `limit`（默认/上限 12 KB），返回 `{path, size, offset, content, hasMore, nextOffset}`；文件本体 4 MB 硬拒删除，改为只读窗口（`ReadFile` 全文读改 `ReadAt`），大文件靠 `nextOffset` 续读
+  - 窗口取 12 KB 而非 15 KB：给 JSON 包装与转义膨胀（换行、引号）留 4 KB 余量，否则窗口本身没超限、序列化后超限会被通用降级整条换成错误提示
+  - 窗口尾部切断多字节字符时退到完整 rune 边界（`trimPartialRune`），`nextOffset` 指向该字符首字节，续读既不漏字也不出乱码；二进制粗判仍只看文件前 512 字节
+  - 校验：新增 `TestReadFileWindow`（30 字节窗口首尾相接可还原全文、尾窗 end 落在文件尾）与 `TestReadFileWindowRuneBoundary`（4 字节窗口只回「中」且 end=3、续读拼回「文中文」）；`TestDegradeToolResultTruncatesLargestSlice` / `TestExecListAIJobsSummaryAndSingle` 夹具按新上限放大；`go build ./...`、`go test -tags sqlite_fts5 ./internal/...` 通过；`docs/02` §8.3 工具表、§8 限制说明、§9.4 结果长度、§12 限制总表同步
+
+- **`write_file` 支持父目录缺失时自动创建**：AI 写 `/memory/黄金投资核心逻辑笔记.md` 这类首次使用的分类目录时，此前直接报 `parent directory not found`，只能先让用户手动建目录再重写
+  - 新增 `(*Server).ensureUserDir`（`internal/server/pathfs.go`）：逐级 `Mkdir` 并在每层之前用 `EvalSymlinks` 确认当前层真实路径仍在用户根内——不能直接用 `MkdirAll`，那会顺着中间层的符号链接把目录建到沙箱外；已存在条目必须是目录（`AllowSymlink` 关闭时不穿链接），`../` 与绝对路径逃逸仍由 `validateEntryName` + `safeJoin` 拒绝
+  - `execWriteFile` 的「父目录必须已存在」判定换成 `ensureUserDir`，写成功后返回的 `path` 与覆盖判定（`overwritten`）不变；工具 schema 与 `docs/02` §8.3 的「父目录必须已存在」改为「不存在会自动创建」
+  - 范围：只改 AI 写工具；HTTP 侧 `POST /api/mkdir`、上传仍要求父目录已存在（前端有建目录入口，语义保持单层）
+  - 校验：新增 `TestExecWriteFileCreatesParentDirs`（建 `/memory/*.md` 后文件真实落盘在用户根下、`/../../etc/x.md` 仍被拒）；`go build ./...`、`go test -count=1 -tags sqlite_fts5 ./internal/...` 通过
+
 ### Fixed
+
+- **编辑弹窗「时间 · 重复」卡片内的控件规格与弹窗外其他表单不一致**（截图：提前量 chips 偏大、天数输入框撑满整行且原生上下箭头巨大、「自定义」前缀被挤成一字一行、原生 time 控件字号明显大于其他字段）
+  - 根因：`.tdlg .form-field input:not(...)/select` 用两级 `:not()` 堆高了优先级，把卡片内定宽规则（`.td-lead-input{width:64px}`、`.td-repeat-interval{max-width:72px}`）压掉，`width:100%` 生效后输入框拉满；`td-lead-chip` 另写了一套 padding/圆角，和「提醒」presets 不是同一规格；`.td-lead-custom` 的 flex 允许前缀压缩，「自定义」三字被折成竖排
+  - 修复：提前量 chips 与「提醒」presets 统一为 24px 高 / 7px 圆角 / 10px 字号（同一套底色与选中态）；天数框固定 64px 并隐藏原生 spinner；前缀 `flex: none` + `nowrap`；频率行间隔框 64px、单位框弹性、模式框 92px 均显式给 width 与 flex；卡片内 `input/select` 兜底 28px / 10.5px / 7px 圆角；time 控件内部文本与取色器按钮对齐表单字号
+  - 校验：`vue-tsc --noEmit` 与 `vite build` 通过
+
+- **审计日志「分类」列出现「未分类」**（截图：定时任务「任务结束」、AI 工具「邮件投递」两行分类为空）
+  - 根因：分类列渲染的是写库时的 `audit_logs.category`，前端 `categoryLabel()` 只在空串时回落「未分类」；`audit.go` 的中间件与 `auditAIChat`/`auditToolCall` 等写入点都显式赋了 category，但 4 个非 HTTP 写入点漏传，落库即为空串
+  - 补赋值：`aijob_exec.go` 的 `job.run.start`、`aijob_trigger.go` 的 `job.run.finish` → `job`；`aitools.go` 的 `notify.inbox`、`notify.email` → `system`（复用既有 8 个分类码值，前端映射与筛选选项无需改动）
+  - 范围说明：只修今后写入的审计；历史行仍为空串，不做数据回填（如需重写历史分类需另跑一次 UPDATE）
+  - 校验：`go build ./...`、`go vet ./internal/server` 通过
+
+- **平板宽度下 Todo 顶栏的视图分段被压成「一字一行」**（截图：内容区 ~540–610px 时「四象限/看板/日历」竖排成三列）
+  - 根因：`.page-head` 不换行，flex 收缩按基准宽度等比分配，三条中文标签的 min-content 只有一个字符宽，于是分段控件被压窄后逐字折行；`.td-seg` 本身也没有禁止收缩
+  - 修复：`.td-seg` 加 `flex: none`、按钮加 `white-space: nowrap`，分段控件不再参与压缩；`PageTopbar` 把槽位包进 `.acts` 操作组（`margin-left: auto` + 组内可换行），`.page-head` 允许整行换行（`flex-wrap: wrap` + `row-gap`）
+  - 效果：1024×768（侧栏 240）恢复单行、副标题完整显示；侧栏拉宽或更窄的平板（910）时操作组整体换到第二行右对齐，不再压字或裁掉按钮
+  - 校验：用 `desktop.css` + 真实顶栏 DOM 做 1024/960/910/880 四档截图对照，`vue-tsc --noEmit` 通过
 
 - **移动端打开带标题的 Markdown 文档，每次滚动都抛 `nextSibling` / `__vnode` 为 null**：
   - 现象：`/m/file` 预览多标题文档时控制台先报 `Failed to locate Teleport target with selector "#fab-dock"`，随后大纲更新与每次 scroll 各抛一次 `TypeError`，刷屏

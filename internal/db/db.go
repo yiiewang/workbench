@@ -90,18 +90,35 @@ type TaskItem struct {
 	// Reminders 多重提醒：相对计划开始时刻提前的分钟数（0 = 准时），如 [0,15,1440]。
 	// 与 scheduled_time/due_time 的到点提醒并存，属额外提醒。
 	Reminders []int `json:"reminders,omitempty"`
-	// Repeat 重复规则（视图展开语义：不生成实例行，日历按规则展开虚拟实例）
+	// Repeat 重复规则：非空即「重复任务」。日历仍按规则展开未来虚拟实例（预览），
+	// 完成/跳过当前实例时由服务端生成下一条真实任务（ParentTaskID 指向系列首条）。
 	Repeat *RepeatRule `json:"repeat,omitempty"`
+	// ParentTaskID 自动生成实例的系列首条（模板）任务 id；空 = 一次性任务 / 系列首条。
+	ParentTaskID string `json:"parentTaskId,omitempty"`
 	// CreatedAt 创建时间（YYYY-MM-DD HH:MM:SS，库默认值）；只读，前端展示用
 	CreatedAt string `json:"createdAt,omitempty"`
 }
 
-// RepeatRule 重复规则。Freq 取值：daily | weekdays | weekly | monthly | yearly；
-// Interval 为间隔倍数（默认 1）；Until 为截止日期（含当天），空 = 不设上限。
+// RepeatRule 重复规则（RFC 5545 RRULE 子集）。Freq 取值：daily | weekdays | weekly | monthly | yearly；
+// Interval 为间隔倍数（默认 1）；Until 为结束日期（含当天，即 endDate），空 = 不设上限；
+// Count 为总次数（含首条），0 = 不设上限；ByDay 用于 monthly（如「每月第一个周五」）。
 type RepeatRule struct {
-	Freq     string `json:"freq"`
-	Interval int    `json:"interval,omitempty"`
-	Until    string `json:"until,omitempty"`
+	Freq     string        `json:"freq"`
+	Interval int           `json:"interval,omitempty"`
+	Until    string        `json:"until,omitempty"`
+	Count    int           `json:"count,omitempty"`
+	ByDay    []RepeatByDay `json:"byDay,omitempty"`
+	// LeadDays 提前天数（0 = 准时）。锚点 = scheduled + LeadDays：
+	// 如「每月第一个周五提前 7 天」= byDay 第一个周五 + LeadDays 7，实例 scheduled 落在锚点前 7 天。
+	// 仅影响创建/编辑时的推算，实例生成仍按 scheduled 整体平移（提前量恒定）。
+	LeadDays int `json:"leadDays,omitempty"`
+}
+
+// RepeatByDay 按星期定位（RFC 5545 BYDAY）：Weekday 1=周一 … 7=周日；
+// Ordinal 1=当月第一个正向序数、-1=最后一个，0 视为 1（每月第一个该星期）。
+type RepeatByDay struct {
+	Weekday int `json:"weekday"`
+	Ordinal int `json:"ordinal,omitempty"`
 }
 
 // sqliteBusyTimeoutMs SQLite busy 超时（毫秒）

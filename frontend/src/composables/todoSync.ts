@@ -104,6 +104,29 @@ export function createTodoSync(ctx: TodoSyncContext) {
     }
   }
 
+  // 跳过本次重复任务：服务端删除当前实例并生成下一条（新 id 本地不知道）→ 整体重拉。
+  // 返回 nextTaskId（空串 = 规则已结束）；失败/冲突返回 null。
+  async function skipRepeatTask(taskID: string | number): Promise<string | null> {
+    try {
+      const data: any = await taskApi.skipTask(String(taskID), lastRevision)
+      if (data && typeof data.revision === 'number') lastRevision = data.revision
+      await reloadFromServer()
+      ctx.syncStatus.value = 'idle'
+      ctx.lastSyncError.value = ''
+      return typeof data?.nextTaskId === 'string' ? data.nextTaskId : ''
+    } catch (err: any) {
+      if (err && err.code === 40901) {
+        await reloadFromServer()
+        ctx.showToast('任务已被其他设备修改，已刷新，请重试', 'warning')
+        return null
+      }
+      ctx.syncStatus.value = 'error'
+      ctx.lastSyncError.value = err?.message || '跳过失败'
+      ctx.showToast('跳过失败，请重试', 'error')
+      return null
+    }
+  }
+
   // 409 处理：PATCH 且服务端同字段值一致 → 静默接受服务端；
   // 同字段不同值 → 弹对比卡；POST/DELETE 冲突 → 重拉服务端
   function handleMutationConflict(method: MutationMethod, task: any, changedFields: string[],
@@ -235,6 +258,7 @@ export function createTodoSync(ctx: TodoSyncContext) {
     saveLocal,
     reloadFromServer,
     applyMutation,
+    skipRepeatTask,
     resolveConflictCard,
     discardConflictCard,
     pollRevision,

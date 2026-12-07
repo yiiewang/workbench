@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>编辑任务 · 重复区调整原型</title>
+<style>
+  :root {
+    --bg: #f5f5f7;
+    --card: #ffffff;
+    --text: #1c1c1e;
+    --mute: #8a8a92;
+    --line: #e7e7ec;
+    --field: #f2f2f5;
+    --accent: #7c5cff;
+    --accent-soft: #efebff;
+    --danger: #e5484d;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    padding: 32px 20px 56px;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .stage { display: flex; gap: 32px; justify-content: center; align-items: flex-start; flex-wrap: wrap; }
+  .sheet {
+    width: 480px;
+    background: var(--card);
+    border-radius: 18px;
+    box-shadow: 0 1px 2px rgba(16, 16, 30, .05), 0 18px 50px rgba(16, 16, 30, .10);
+    overflow: hidden;
+  }
+  header { padding: 20px 22px 14px; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: .2px; }
+  header p { margin: 4px 0 0; font-size: 11.5px; color: var(--mute); }
+  .body { padding: 16px 22px 10px; }
+  .field { margin-bottom: 14px; }
+  .field > label { display: block; margin-bottom: 6px; font-size: 11.5px; color: var(--mute); }
+  input, select, button { font: inherit; color: inherit; }
+  input, select {
+    width: 100%; height: 38px; padding: 0 12px;
+    background: var(--field); border: 1px solid transparent; border-radius: 11px;
+    outline: none; appearance: none;
+  }
+  select {
+    background-image: linear-gradient(45deg, transparent 50%, var(--mute) 50%),
+                      linear-gradient(135deg, var(--mute) 50%, transparent 50%);
+    background-position: calc(100% - 16px) 17px, calc(100% - 11px) 17px;
+    background-size: 5px 5px, 5px 5px;
+    background-repeat: no-repeat;
+    padding-right: 28px;
+  }
+  input:focus, select:focus { border-color: var(--accent); background: #fff; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .chips { display: flex; gap: 8px; }
+  .chips button {
+    flex: 1; height: 34px; border-radius: 10px; border: none;
+    background: var(--field); color: var(--mute); cursor: pointer;
+  }
+  .chips button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .bar { height: 4px; margin-top: 10px; border-radius: 999px; background: var(--line); overflow: hidden; }
+  .bar span { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .18s ease; }
+
+  /* 重复：整组浅底，和基础字段分开 */
+  .group {
+    margin: 2px 0 16px; padding: 12px 12px 4px;
+    border: 1px solid var(--line); border-radius: 14px; background: #fbfaff;
+  }
+  .group-head {
+    display: flex; align-items: center; gap: 6px;
+    margin: 0 2px 10px; font-size: 11.5px; color: var(--accent); font-weight: 600;
+  }
+  .group-head .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+  .group .field:last-child { margin-bottom: 10px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row .prefix { font-size: 12px; color: var(--mute); }
+  .row .w1 { width: 72px; flex: none; }
+  .row .w2 { flex: 1; }
+  .row .hint { flex: none; font-size: 11px; color: var(--mute); }
+
+  .grid-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 8px; }
+  /* 正方形 + 50% 圆角 = 正圆；整格拉宽不加 aspect-ratio 会变椭圆 */
+  .grid-days button {
+    width: 28px; height: 28px; margin: 0 auto; border: none; border-radius: 50%;
+    background: transparent; color: var(--text); font-size: 11.5px; cursor: pointer;
+  }
+  .grid-days button:hover { background: var(--field); }
+  .grid-days button.on { background: var(--accent); color: #fff; }
+  .grid-days button.out { color: #c9c9d2; pointer-events: none; }
+
+  .weekday-picks { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+  .weekday-picks button {
+    height: 30px; border: 1px solid var(--line); border-radius: 9px;
+    background: #fff; color: var(--text); font-size: 11px; cursor: pointer;
+  }
+  .weekday-picks button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+  .seg {
+    display: inline-flex; padding: 3px; background: var(--field); border-radius: 9px; margin-bottom: 8px;
+  }
+  .seg button {
+    border: none; background: transparent; padding: 4px 14px; border-radius: 7px;
+    font-size: 11.5px; color: var(--mute); cursor: pointer;
+  }
+  .seg button.on { background: #fff; color: var(--text); box-shadow: 0 1px 3px rgba(16,16,30,.08); }
+  .hint { margin-top: 6px; font-size: 11px; line-height: 1.6; color: var(--mute); }
+  .remind-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .remind-chips span {
+    padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px;
+    background: #fff; font-size: 11px; color: var(--text);
+  }
+  .remind-chips span.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .hint b { color: var(--accent); font-weight: 600; }
+
+  footer {
+    display: flex; gap: 10px; align-items: center;
+    padding: 14px 22px; border-top: 1px solid var(--line); background: #fff;
+  }
+  footer .spacer { flex: 1; }
+  footer button { height: 36px; padding: 0 16px; border-radius: 10px; border: none; cursor: pointer; }
+  footer .ghost { background: var(--field); color: var(--text); }
+  footer .ghost.danger { color: var(--danger); }
+  footer .primary { background: var(--accent); color: #fff; font-weight: 600; }
+
+  .notes { width: 300px; padding-top: 8px; }
+  .notes h2 { font-size: 13px; margin: 0 0 10px; }
+  .notes ol { margin: 0; padding-left: 18px; color: #4b4b55; font-size: 12.5px; line-height: 1.9; }
+  .notes code { background: #ececf2; padding: 1px 5px; border-radius: 5px; font-size: 11.5px; }
+  .notes .note { margin-top: 14px; padding: 10px 12px; background: #fff; border: 1px solid var(--line); border-radius: 10px; font-size: 11.5px; color: var(--mute); line-height: 1.7; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="sheet">
+    <header>
+      <h1>编辑任务</h1>
+      <p>Markdown 描述 · 自动保存草稿</p>
+    </header>
+
+    <div class="body">
+      <div class="field">
+        <label>任务标题</label>
+        <input value="【非农一周提醒】1 月 8 日（周五）非农数据" />
+      </div>
+
+      <div class="grid2">
+        <div class="field">
+          <label>状态</label>
+          <select><option>待办</option><option>进行中</option><option>已完成</option></select>
+        </div>
+        <div class="field">
+          <label>优先级</label>
+          <select><option>高</option><option>中</option><option>低</option></select>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>进度</label>
+        <div class="chips">
+          <button class="on">0</button><button>25</button><button>50</button><button>75</button><button>100</button>
+        </div>
+        <div class="bar"><span style="width: 0%"></span></div>
+      </div>
+
+      <div class="grid2">
+        <div class="field">
+          <label>责任人</label>
+          <select><option>yiiewang</option><option>未分配</option></select>
+        </div>
+        <div class="field">
+          <label>标签 · 日历</label>
+          <input placeholder="如 pipeline / 移动端" />
+        </div>
+      </div>
+
+      <!-- 时间周期（重复规则）后置：先基础信息，再规则 -->
+      <section class="group">
+        <div class="group-head"><span class="dot"></span>重复</div>
+
+        <div class="field">
+          <label>重复</label>
+          <select id="repeatSel">
+            <option value="">不重复</option>
+            <option value="custom" selected>自定义</option>
+          </select>
+        </div>
+
+        <div id="repeatPanel">
+          <div class="field">
+            <label>频率</label>
+            <div class="row">
+              <span class="prefix">每</span>
+              <select class="w1"><option>1</option><option>2</option><option>3</option><option>4</option></select>
+              <select class="w2" id="unit">
+                <option>日</option><option>周</option><option selected>月</option><option>年</option><option>工作日</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field" id="weekRow" hidden>
+            <label>发生于</label>
+            <div class="weekday-picks">
+              <button>周日</button><button>周一</button><button>周二</button><button>周三</button>
+              <button>周四</button><button class="on">周五</button><button>周六</button>
+            </div>
+          </div>
+
+          <div class="field" id="monthRow">
+            <label>发生于</label>
+            <div class="seg" id="monthSeg">
+              <button class="on" data-mode="date">日期</button>
+              <button data-mode="weekday">星期</button>
+            </div>
+            <div class="grid-days" id="dayGrid"></div>
+            <div class="row" id="ordRow" hidden>
+              <select class="w2"><option>第一个</option><option>第二个</option><option>第三个</option><option>第四个</option><option>第五个</option><option>最后一个</option></select>
+              <select class="w2"><option>周一</option><option>周二</option><option>周三</option><option>周四</option><option>周五</option><option>周六</option><option>周日</option></select>
+            </div>
+            <div class="hint" id="monthHint">日期取自计划开始日，点选按今天起最近的该日重算。</div>
+          </div>
+
+          <div class="field">
+            <label>结束于</label>
+            <div class="row">
+              <select class="w2" id="endMode">
+                <option value="never">永不</option>
+                <option value="until" selected>某天</option>
+                <option value="count">次数</option>
+              </select>
+              <input type="date" class="w2" id="endDate" value="2027-12-31" />
+              <input type="number" class="w2" id="endCount" value="10" min="1" max="999" hidden />
+            </div>
+          </div>
+
+          <div class="field">
+            <label>提醒时间</label>
+            <div class="row">
+              <input type="time" class="w1" value="20:00" style="width: 132px" />
+              <span class="hint" style="flex: 1">首个提醒 <b>2027-01-01 20:00</b></span>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>提前</label>
+            <div class="remind-chips">
+              <span class="on">准时</span><span>提前 1 天</span><span>提前 3 天</span><span>提前 7 天</span><span>自定义</span>
+            </div>
+            <div class="hint">相对规则锚点，以「天」为单位；提前 7 天 = 非农一周提醒。一天内的提前量仍用下方「提醒」。</div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <footer>
+      <button class="ghost danger">删除</button>
+      <button class="ghost">跳过本次</button>
+      <span class="spacer"></span>
+      <button class="primary">保存</button>
+    </footer>
+  </div>
+
+  <aside class="notes">
+    <h2>这版调整了什么</h2>
+    <ol>
+      <li><b>时间周期后置</b>：重复组移到「责任人 / 标签」之后——先填基础信息，再设规则，不再打断上半区。</li>
+      <li><b>进度条保留</b>：chips 下方恢复线性进度条，点 chip 同步变化。</li>
+      <li><b>提醒时间挪进重复组底部</b>：它依赖规则，和「频率 / 发生于 / 结束于」挨在一起。</li>
+      <li><b>发生于拆分</b>：日期模式用 7 列小格子（选中实心、短月灰显）；星期模式收成两个下拉。</li>
+      <li><b>结束于</b>一行完成：左侧类型（永不/某天/次数），右侧按类型出日期或次数。</li>
+      <li><b>责任人 / 标签</b>并排两列，压缩纵向长度。</li>
+      <li><b>提前量</b>做成 chips（准时 / 15 分钟 / 1 小时 / 1 天 / 7 天），非农选「提前 7 天」；后续实例保持同样提前量。</li>
+      <li><b>日期格改正圆</b>：正方形单元格 + 50% 圆角，不再被列宽拉成椭圆。</li>
+    </ol>
+    <div class="note">
+      交互保留 B 案：隐藏「计划开始 / 截止」，首实例从今天起算；点选日期或星期按今天（编辑时取不早于现有实例）重算，不会落到过去。
+    </div>
+  </aside>
+</div>
+
+<script>
+  const repeatSel = document.getElementById('repeatSel')
+  const repeatPanel = document.getElementById('repeatPanel')
+  const unit = document.getElementById('unit')
+  const weekRow = document.getElementById('weekRow')
+  const monthRow = document.getElementById('monthRow')
+  const monthSeg = document.getElementById('monthSeg')
+  const dayGrid = document.getElementById('dayGrid')
+  const ordRow = document.getElementById('ordRow')
+  const monthHint = document.getElementById('monthHint')
+  const endMode = document.getElementById('endMode')
+  const endDate = document.getElementById('endDate')
+  const endCount = document.getElementById('endCount')
+
+  // 日期网格：1-31，31 天全画，短月置灰（这里按 12 月演示）
+  const DAYS_IN_MONTH = 31
+  for (let d = 1; d <= 31; d++) {
+    const b = document.createElement('button')
+    b.textContent = d
+    if (d > DAYS_IN_MONTH) b.className = 'out'
+    if (d === 8) b.classList.add('on')
+    b.onclick = () => {
+      dayGrid.querySelectorAll('button').forEach(x => x.classList.remove('on'))
+      b.classList.add('on')
+      monthHint.textContent = `按今天起最近的 ${d} 号重算首个提醒（当前 2027-01-${String(d).padStart(2, '0')} 20:00）。`
+    }
+    dayGrid.appendChild(b)
+  }
+
+  function syncUnit() {
+    const u = unit.value
+    weekRow.hidden = u !== '周'
+    monthRow.hidden = u !== '月'
+  }
+  unit.onchange = syncUnit
+  syncUnit()
+
+  monthSeg.querySelectorAll('button').forEach(b => {
+    b.onclick = () => {
+      monthSeg.querySelectorAll('button').forEach(x => x.classList.remove('on'))
+      b.classList.add('on')
+      const weekday = b.dataset.mode === 'weekday'
+      dayGrid.hidden = weekday
+      ordRow.hidden = !weekday
+      monthHint.textContent = weekday
+        ? '保留当前日期相对锚点的提前/延后量（如非农提前一周）。'
+        : '日期取自计划开始日，点选按今天起最近的该日重算。'
+    }
+  })
+
+  repeatSel.onchange = () => {
+    repeatPanel.hidden = !repeatSel.value
+  }
+
+  // 进度 chips 联动进度条
+  document.querySelectorAll('.chips button').forEach(b => {
+    b.onclick = () => {
+      document.querySelectorAll('.chips button').forEach(x => x.classList.remove('on'))
+      b.classList.add('on')
+      document.querySelector('.bar span').style.width = b.textContent + '%'
+    }
+  })
+
+  endMode.onchange = () => {
+    endDate.hidden = endMode.value !== 'until'
+    endCount.hidden = endMode.value !== 'count'
+  }
+</script>
+</body>
+</html>

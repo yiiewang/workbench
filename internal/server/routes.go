@@ -63,6 +63,8 @@ func (s *Server) registerUserAPIRoutes(api iris.Party, auth iris.Handler) {
 	api.Patch("/tasks/{id}", auth, s.patchTask)
 	api.Post("/tasks/{id}", auth, s.postTask)
 	api.Delete("/tasks/{id}", auth, s.deleteTask)
+	// 重复任务「跳过本次」：生成下一条实例并删除当前实例
+	api.Post("/tasks/{id}/skip", auth, s.skipTask)
 	// 任务版本号（轻量端点：多设备轮询对账）
 	api.Get("/tasks/revision", auth, s.getTaskRevision)
 

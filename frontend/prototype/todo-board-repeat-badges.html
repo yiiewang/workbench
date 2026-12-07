@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Todo 看板/四象限 · 重复任务标记原型</title>
+<style>
+  :root {
+    --bg: #0e1220;
+    --card: #141a2b;
+    --card-2: rgba(255, 255, 255, .035);
+    --line: rgba(255, 255, 255, .07);
+    --line-strong: rgba(255, 255, 255, .1);
+    --text: rgba(238, 241, 255, .92);
+    --dim: rgba(238, 241, 255, .62);
+    --mute: rgba(238, 241, 255, .34);
+    --accent: #7c5cff;
+    --accent-soft: rgba(124, 92, 255, .16);
+    --ok: #34d399;
+    --warn: #ff4d9d;
+    --amber: #f5a524;
+    --today: #ff4d5e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 24px 72px; background: var(--bg); color: var(--text);
+    font: 13px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .page { max-width: 1240px; margin: 0 auto; }
+  h1 { font-size: 19px; margin: 0 0 6px; letter-spacing: .2px; }
+  .lead { margin: 0 0 26px; color: var(--mute); font-size: 12.5px; }
+  h2 { font-size: 13.5px; margin: 34px 0 14px; display: flex; align-items: center; gap: 8px; }
+  h2::before { content: ""; width: 4px; height: 13px; border-radius: 2px; background: var(--accent); }
+  h2 .note { font-weight: 400; font-size: 11.5px; color: var(--mute); margin-left: 4px; }
+
+  /* ---------- 看板列 ---------- */
+  .board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; align-items: start; }
+  .col { border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, .015); padding: 10px; }
+  .col-head { display: flex; align-items: center; gap: 7px; padding: 2px 4px 10px; font-size: 11.5px; color: var(--dim); }
+  .col-head .dot { width: 7px; height: 7px; border-radius: 50%; }
+  .dot.todo { background: var(--today); }
+  .dot.progress { background: var(--amber); }
+  .dot.done { background: var(--ok); }
+  .col-head .n { margin-left: auto; font-size: 10.5px; color: var(--mute); }
+
+  .task {
+    position: relative; padding: 9px 10px 8px 12px; margin-bottom: 8px;
+    border: 1px solid var(--line); border-radius: 11px; background: var(--card-2);
+  }
+  .task:last-child { margin-bottom: 0; }
+  .task::before {
+    content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px;
+    border-radius: 3px; background: rgba(255, 255, 255, .12);
+  }
+  .task.todo::before { background: var(--today); }
+  .task.progress::before { background: var(--amber); }
+  .task.done::before { background: var(--ok); }
+  .task.done .nm { color: var(--mute); text-decoration: line-through; }
+
+  .nm { font-size: 12px; line-height: 1.45; display: flex; align-items: baseline; gap: 4px; }
+  .nm .rep { color: var(--accent); font-size: 11px; flex: none; }
+
+  /* 规则摘要 pill：跟在标题下方一行，不与标题抢视觉 */
+  .rule {
+    display: inline-flex; align-items: center; gap: 4px; margin-top: 6px;
+    padding: 2px 7px; border-radius: 999px; font-size: 10px;
+    color: var(--accent); background: var(--accent-soft);
+  }
+  .rule .sep { color: rgba(124, 92, 255, .5); }
+
+  /* 已生成实例：右上角第 N 条小标 */
+  .seq {
+    position: absolute; top: 7px; right: 8px; padding: 1px 6px; border-radius: 999px;
+    font-size: 9.5px; color: var(--dim); background: rgba(255, 255, 255, .06);
+  }
+
+  .meta { display: flex; align-items: center; gap: 6px; margin-top: 7px; font-size: 10px; color: var(--mute); }
+  .pill { padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); font-size: 9.5px; color: var(--dim); }
+  .pill.high { color: #ff8b95; border-color: rgba(255, 77, 94, .3); background: rgba(255, 77, 94, .1); }
+  .pill.tag { color: var(--dim); }
+  .meta .right { margin-left: auto; }
+  .meta .overdue { color: var(--warn); }
+
+  /* ---------- 四象限 ---------- */
+  .quad { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .qcell { border: 1px solid var(--line); border-radius: 14px; padding: 10px; background: rgba(255, 255, 255, .015); }
+  .qhead { display: flex; align-items: center; gap: 7px; padding: 2px 4px 10px; font-size: 11.5px; color: var(--dim); }
+  .qhead .c { margin-left: auto; font-size: 10.5px; color: var(--mute); }
+
+  /* ---------- 方案对比 ---------- */
+  .plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .plan { border: 1px solid var(--line); border-radius: 14px; padding: 12px; background: rgba(255, 255, 255, .015); }
+  .plan.win { border-color: rgba(124, 92, 255, .45); background: rgba(124, 92, 255, .06); }
+  .plan-h { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--dim); margin-bottom: 10px; }
+  .plan-h b { color: var(--text); font-weight: 600; }
+  .plan-h .tag { margin-left: auto; font-size: 9.5px; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+  .plan .cap { margin: 9px 0 0; font-size: 10.5px; line-height: 1.6; color: var(--mute); }
+  .plan .cap b { color: var(--dim); font-weight: 600; }
+  .corner {
+    position: absolute; top: 7px; right: 8px; font-size: 10px; color: var(--accent);
+  }
+
+  /* ---------- 表格 ---------- */
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  th, td { text-align: left; padding: 9px 13px; border-bottom: 1px solid var(--line); font-size: 11.5px; vertical-align: top; }
+  th { background: rgba(255, 255, 255, .02); color: var(--mute); font-weight: 600; font-size: 11px; }
+  tr:last-child td { border-bottom: none; }
+  td.k { width: 22%; color: var(--dim); font-weight: 600; }
+  td.w { width: 34%; color: var(--mute); }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--dim); }
+
+  @media (max-width: 1080px) {
+    .board, .plans { grid-template-columns: 1fr 1fr; }
+  }
+  @media (max-width: 720px) {
+    .board, .plans, .quad { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Todo 看板 / 四象限 · 重复任务标记</h1>
+  <p class="lead">问题：同一个重复任务，日历里有 ↻，看板和四象限里看不出来。下面是三种标记方案与推荐落地形态。</p>
+
+  <!-- ============ 方案对比 ============ -->
+  <h2>一、三种标记方案 <span class="note">同一张卡片，三种画法</span></h2>
+  <div class="plans">
+    <article class="plan">
+      <div class="plan-h"><b>A · 标题前 ↻</b></div>
+      <div class="task todo">
+        <div class="nm"><span class="rep">↻</span><span>做周报</span></div>
+        <div class="meta"><span class="pill high">高</span><span class="pill">pipeline</span><span class="right">30%</span></div>
+      </div>
+      <p class="cap">改动最小：只有 <b>↻</b> 一个字符前缀，和日历/列表保持一致。缺点：说不出「怎么重复」。</p>
+    </article>
+
+    <article class="plan win">
+      <div class="plan-h"><b>B · ↻ + 规则摘要</b><span class="tag">推荐</span></div>
+      <div class="task todo">
+        <div class="nm"><span class="rep">↻</span><span>做周报</span></div>
+        <div class="rule">每周五 <span class="sep">·</span> 20:00</div>
+        <div class="meta"><span class="pill high">高</span><span class="pill">pipeline</span><span class="right">30%</span></div>
+      </div>
+      <p class="cap">卡片多一行 pill，直接读出门槛信息：<b>哪天、几点、提前多久</b>。已生成实例再补「第 N 条」。</p>
+    </article>
+
+    <article class="plan">
+      <div class="plan-h"><b>C · 右上角角标</b></div>
+      <div class="task todo">
+        <span class="corner">↻ 周</span>
+        <div class="nm"><span>做周报</span></div>
+        <div class="meta"><span class="pill high">高</span><span class="pill">pipeline</span><span class="right">30%</span></div>
+      </div>
+      <p class="cap">最省纵向空间，但角标容易和<b>进度/逾期</b>抢位置，且和日历里的前缀写法不一致。</p>
+    </article>
+  </div>
+
+  <!-- ============ 看板 ============ -->
+  <h2>二、看板三列（方案 B 落地） <span class="note">首条 + 已生成实例各占一张卡</span></h2>
+  <div class="board">
+    <!-- 待办 -->
+    <section class="col">
+      <div class="col-head"><span class="dot todo"></span>待办<span class="n">4</span></div>
+
+      <!-- 系列首条 -->
+      <article class="task todo">
+        <div class="nm"><span class="rep">↻</span><span>【非农一周提醒】12 月 25 日（周五）</span></div>
+        <div class="rule">每月第一个周五 <span class="sep">·</span> 提前 7 天 <span class="sep">·</span> 20:00</div>
+        <div class="meta"><span class="pill high">高</span><span class="pill">pipeline</span><span class="right">0%</span></div>
+      </article>
+
+      <!-- 已生成实例 -->
+      <article class="task todo">
+        <span class="seq">第 3 条</span>
+        <div class="nm"><span class="rep">↻</span><span>【非农一周提醒】1 月 29 日（周五）</span></div>
+        <div class="rule">每月第一个周五 <span class="sep">·</span> 提前 7 天 <span class="sep">·</span> 20:00</div>
+        <div class="meta"><span class="pill high">高</span><span class="pill">pipeline</span><span class="right">0%</span></div>
+      </article>
+
+      <!-- 工作日 -->
+      <article class="task todo">
+        <div class="nm"><span class="rep">↻</span><span>盘前复盘</span></div>
+        <div class="rule">每 1 个工作日 <span class="sep">·</span> 09:30 <span class="sep">·</span> 跳过周末</div>
+        <div class="meta"><span class="pill">medium</span><span class="pill tag">交易</span><span class="right">0%</span></div>
+      </article>
+
+      <!-- 普通任务（对照） -->
+      <article class="task todo">
+        <div class="nm"><span>整理 11 月账单</span></div>
+        <div class="meta"><span class="pill">低</span><span class="right overdue">逾期 2 天</span></div>
+      </article>
+    </section>
+
+    <!-- 进行中 -->
+    <section class="col">
+      <div class="col-head"><span class="dot progress"></span>进行中<span class="n">2</span></div>
+
+      <article class="task progress">
+        <div class="nm"><span class="rep">↻</span><span>每周持仓复盘</span></div>
+        <div class="rule">每 2 周 <span class="sep">·</span> 周一 <span class="sep">·</span> 20:00</div>
+        <div class="meta"><span class="pill high">高</span><span class="pill">pipeline</span><span class="right">50%</span></div>
+      </article>
+
+      <article class="task progress">
+        <div class="nm"><span>重构 file_index 迁移</span></div>
+        <div class="meta"><span class="pill">中</span><span class="pill tag">工程</span><span class="right">75%</span></div>
+      </article>
+    </section>
+
+    <!-- 已完成 -->
+    <section class="col">
+      <div class="col-head"><span class="dot done"></span>已完成<span class="n">5</span></div>
+
+      <article class="task done">
+        <span class="seq">第 2 条</span>
+        <div class="nm"><span class="rep">↻</span><span>【非农一周提醒】11 月 27 日</span></div>
+        <div class="rule">每月第一个周五 <span class="sep">·</span> 提前 7 天</div>
+        <div class="meta"><span class="pill high">高</span><span class="right">100%</span></div>
+      </article>
+
+      <article class="task done">
+        <span class="seq">第 1 条</span>
+        <div class="nm"><span class="rep">↻</span><span>【非农一周提醒】10 月 30 日</span></div>
+        <div class="rule">每月第一个周五 <span class="sep">·</span> 提前 7 天</div>
+        <div class="meta"><span class="pill high">高</span><span class="right">100%</span></div>
+      </article>
+
+      <article class="task done">
+        <div class="nm"><span>周报 12 月第 1 周</span></div>
+        <div class="meta"><span class="pill">中</span><span class="right">100%</span></div>
+      </article>
+    </section>
+  </div>
+
+  <!-- ============ 四象限 ============ -->
+  <h2>三、四象限视图 <span class="note">标记与看板一致，只是容器不同</span></h2>
+  <div class="quad">
+    <section class="qcell">
+      <div class="qhead">🔥 重要且紧急<span class="c">1</span></div>
+      <article class="task todo">
+        <div class="nm"><span class="rep">↻</span><span>【非农前一天提醒】明晚 21:30 发布</span></div>
+        <div class="rule">每月第一个周五 <span class="sep">·</span> 提前 1 天 <span class="sep">·</span> 20:00</div>
+        <div class="meta"><span class="pill high">高</span><span class="right overdue">今天</span></div>
+      </article>
+    </section>
+
+    <section class="qcell">
+      <div class="qhead">📅 重要不紧急<span class="c">2</span></div>
+      <article class="task todo">
+        <div class="nm"><span class="rep">↻</span><span>做周报</span></div>
+        <div class="rule">每周五 <span class="sep">·</span> 20:00</div>
+        <div class="meta"><span class="pill high">高</span><span class="right">0%</span></div>
+      </article>
+      <article class="task todo">
+        <div class="nm"><span>整理投资笔记模板</span></div>
+        <div class="meta"><span class="pill">中</span><span class="right">25%</span></div>
+      </article>
+    </section>
+
+    <section class="qcell">
+      <div class="qhead">⚡ 紧急不重要<span class="c">1</span></div>
+      <article class="task todo">
+        <div class="nm"><span class="rep">↻</span><span>盘前复盘</span></div>
+        <div class="rule">每 1 个工作日 <span class="sep">·</span> 09:30</div>
+        <div class="meta"><span class="pill">中</span><span class="right">0%</span></div>
+      </article>
+    </section>
+
+    <section class="qcell">
+      <div class="qhead">🌱 不重要不紧急<span class="c">0</span></div>
+      <div style="padding:14px 4px;font-size:11px;color:var(--mute)">暂无任务</div>
+    </section>
+  </div>
+
+  <!-- ============ 文案对照 ============ -->
+  <h2>四、规则摘要文案对照 <span class="note">卡片 pill 里那句话怎么拼</span></h2>
+  <table>
+    <thead>
+      <tr><th>规则类型</th><th>卡片 pill 文案</th><th>说明</th></tr>
+    </thead>
+    <tbody>
+      <tr><td class="k">每 N 日</td><td class="w">每 2 日 <span style="color:var(--mute)">·</span> 09:00</td><td>无「发生于」，只写间隔与提醒时间</td></tr>
+      <tr><td class="k">每 N 周 + 星期</td><td class="w">每周五 <span style="color:var(--mute)">·</span> 20:00</td><td>N=1 时省略数字；N&gt;1 写「每 2 周 <span style="color:var(--mute)">·</span> 周一」</td></tr>
+      <tr><td class="k">每月 · 日期</td><td class="w">每月 8 日 <span style="color:var(--mute)">·</span> 20:00</td><td>短月夹到月末不额外提示</td></tr>
+      <tr><td class="k">每月 · 第 N 个星期 X</td><td class="w">每月第一个周五 <span style="color:var(--mute)">·</span> 提前 7 天 <span style="color:var(--mute)">·</span> 20:00</td><td>提前量为 0 时省略「提前」段</td></tr>
+      <tr><td class="k">每年</td><td class="w">每年 12 月 8 日 <span style="color:var(--mute)">·</span> 09:00</td><td>闰日按平年 2-28 展示</td></tr>
+      <tr><td class="k">每 N 个工作日</td><td class="w">每 1 个工作日 <span style="color:var(--mute)">·</span> 09:30 <span style="color:var(--mute)">·</span> 跳过周末</td><td>末尾固定加「跳过周末」，与弹窗警告一致</td></tr>
+      <tr><td class="k">结束条件</td><td class="w">… <span style="color:var(--mute)">·</span> 共 12 次 / 至 2027-12-31</td><td>无结束条件时不显示该段</td></tr>
+      <tr><td class="k">已生成实例</td><td class="w">右上角「第 3 条」</td><td>系列内按计划日排序；首条不显示</td></tr>
+    </tbody>
+  </table>
+
+  <p class="lead" style="margin-top:22px">
+    交互沿用现状：点卡片打开编辑弹窗（重复任务打开的是该条自己；首条编辑才改规则）。
+    拖动到「已完成」= 完成 → 服务端生成下一条；从已完成拖回只改状态，不会重复生成。
+  </p>
+</div>
+</body>
+</html>

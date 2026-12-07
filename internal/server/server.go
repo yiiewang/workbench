@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -580,7 +581,8 @@ func (s *Server) patchTask(ctx iris.Context) {
 	hasTags := probe.Task["tags"] != nil
 	hasReminders := probe.Task["reminders"] != nil
 	hasRepeat := probe.Task["repeat"] != nil
-	if !hasContent || !hasSTime || !hasDTime || !hasTags || !hasReminders || !hasRepeat {
+	hasParent := probe.Task["parentTaskId"] != nil
+	if !hasContent || !hasSTime || !hasDTime || !hasTags || !hasReminders || !hasRepeat || !hasParent {
 		if cur, exists, err := s.db.GetTaskByID(rctx, orgID, userID, taskID); err == nil && exists {
 			if !hasContent {
 				req.Task.Content = cur.Content
@@ -599,6 +601,9 @@ func (s *Server) patchTask(ctx iris.Context) {
 			}
 			if !hasRepeat {
 				req.Task.Repeat = cur.Repeat
+			}
+			if !hasParent {
+				req.Task.ParentTaskID = cur.ParentTaskID
 			}
 		}
 	}
@@ -705,6 +710,46 @@ func (s *Server) deleteTask(ctx iris.Context) {
 	}
 	slog.Info("task deleted", "user", userID, "task", taskID)
 	writeOK(ctx, map[string]any{"status": "ok", "revision": rev})
+}
+
+// skipTask 跳过本次重复任务（POST /api/tasks/{id}/skip?baseRevision=12）：
+// 生成下一条实例后删除当前实例，返回 {revision, nextTaskId}。
+// nextTaskId 为空表示规则已到 until/count 终点，本条直接结束。
+func (s *Server) skipTask(ctx iris.Context) {
+	rctx := ctx.Request().Context()
+	userID := currentUserID(ctx)
+	orgID := currentOrgID(ctx)
+	taskID := strings.TrimSpace(ctx.Params().Get("id"))
+	if taskID == "" {
+		writeFail(ctx, iris.StatusBadRequest, CodeInvalidJSON)
+		return
+	}
+
+	base, baseErr := ctx.URLParamInt64("baseRevision")
+	if baseErr != nil {
+		writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "baseRevision is required")
+		return
+	}
+	if cur, err := s.db.GetRevision(rctx, userID); err == nil && base != cur {
+		s.writeTaskConflict(ctx, orgID, userID, taskID, cur)
+		return
+	}
+
+	nextID, rev, err := s.db.SkipTask(rctx, orgID, userID, taskID)
+	if err != nil {
+		if errors.Is(err, db.ErrTaskNotFound) {
+			writeFail(ctx, iris.StatusNotFound, CodeNotFound)
+			return
+		}
+		if errors.Is(err, db.ErrNotRepeatable) {
+			writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "task is not repeating")
+			return
+		}
+		serverError(ctx, "skip task failed", err, "task", taskID)
+		return
+	}
+	slog.Info("task skipped", "user", userID, "task", taskID, "next", nextID)
+	writeOK(ctx, map[string]any{"status": "ok", "revision": rev, "nextTaskId": nextID})
 }
 
 // getTaskRevision 轻量版本号端点（GET /api/tasks/revision）：

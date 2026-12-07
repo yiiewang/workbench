@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>编辑任务 · 重复规则多屏设计</title>
+<style>
+  :root {
+    --bg: #f5f5f7;
+    --card: #ffffff;
+    --text: #1c1c1e;
+    --mute: #8a8a92;
+    --line: #e7e7ec;
+    --field: #f2f2f5;
+    --accent: #7c5cff;
+    --accent-soft: #efebff;
+    --danger: #e5484d;
+    --warn: #b26a00;
+    --warn-soft: #fff5e6;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    padding: 40px 24px 72px;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .page { max-width: 1320px; margin: 0 auto; }
+  .page > h1 { font-size: 20px; margin: 0 0 6px; letter-spacing: .2px; }
+  .page > p.lead { margin: 0 0 26px; color: var(--mute); font-size: 12.5px; }
+  h2 { font-size: 14px; margin: 36px 0 14px; display: flex; align-items: center; gap: 8px; }
+  h2::before { content: ""; width: 4px; height: 14px; border-radius: 2px; background: var(--accent); }
+
+  .screens { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; align-items: start; }
+  @media (max-width: 1080px) { .screens { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 720px) { .screens { grid-template-columns: 1fr; } }
+
+  .screen { background: var(--card); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+  .screen .head { display: flex; align-items: center; gap: 8px; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+  .screen .no {
+    flex: none; width: 20px; height: 20px; border-radius: 50%;
+    background: var(--accent-soft); color: var(--accent);
+    font-size: 11px; font-weight: 700; display: grid; place-items: center;
+  }
+  .screen .name { font-size: 12.5px; font-weight: 650; }
+  .screen .tag { margin-left: auto; font-size: 10.5px; color: var(--mute); }
+  .screen .body { padding: 12px 14px 14px; }
+  .screen .cap { margin: 0; padding: 10px 14px 12px; border-top: 1px dashed var(--line); color: var(--mute); font-size: 11px; line-height: 1.65; }
+  .screen .cap b { color: var(--text); font-weight: 600; }
+
+  label.lbl { display: block; margin: 0 0 5px; font-size: 11px; color: var(--mute); }
+  input, select, button { font: inherit; color: inherit; }
+  input, select {
+    width: 100%; height: 34px; padding: 0 10px; background: var(--field);
+    border: 1px solid transparent; border-radius: 10px; outline: none;
+  }
+  select {
+    appearance: none; padding-right: 24px;
+    background-image: linear-gradient(45deg, transparent 50%, var(--mute) 50%),
+                      linear-gradient(135deg, var(--mute) 50%, transparent 50%);
+    background-position: calc(100% - 14px) 15px, calc(100% - 9px) 15px;
+    background-size: 5px 5px; background-repeat: no-repeat;
+  }
+  input:focus, select:focus { border-color: var(--accent); background: #fff; }
+  .field { margin-bottom: 10px; }
+  .field:last-child { margin-bottom: 0; }
+  .row { display: flex; gap: 7px; align-items: center; }
+  .row .prefix { font-size: 11.5px; color: var(--mute); }
+  .w1 { width: 66px; flex: none; }
+  .w2 { flex: 1; min-width: 0; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+  .chips { display: flex; gap: 6px; }
+  .chips span { flex: 1; height: 28px; border-radius: 8px; background: var(--field); color: var(--mute); font-size: 11px; display: grid; place-items: center; }
+  .chips span.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .bar { height: 4px; margin-top: 8px; border-radius: 999px; background: var(--line); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); }
+
+  .group { margin-top: 2px; padding: 10px 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: #fbfaff; }
+  .group-head { display: flex; align-items: center; gap: 5px; margin: 0 2px 8px; font-size: 11px; color: var(--accent); font-weight: 600; }
+  .group-head .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+
+  .weekday-picks { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+  .weekday-picks span {
+    height: 26px; border: 1px solid var(--line); border-radius: 8px; background: #fff;
+    font-size: 10px; display: grid; place-items: center; color: var(--text);
+  }
+  .weekday-picks span.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+  .seg { display: inline-flex; padding: 2px; background: var(--field); border-radius: 8px; margin-bottom: 6px; }
+  .seg span { padding: 3px 11px; border-radius: 6px; font-size: 10.5px; color: var(--mute); }
+  .seg span.on { background: #fff; color: var(--text); box-shadow: 0 1px 3px rgba(16,16,30,.08); }
+
+  .grid-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-top: 6px; }
+  /* 正方形单元格 + 50% 圆角 = 正圆，避免整格拉成椭圆 */
+  .grid-days span {
+    width: 24px; height: 24px; margin: 0 auto; border-radius: 50%;
+    font-size: 10.5px; display: grid; place-items: center;
+  }
+  .grid-days span.on { background: var(--accent); color: #fff; }
+  .grid-days span.out { color: #cfcfd8; }
+
+  /* 提前量 chips：沿用现有「提醒」的圆角矩形，不用圆形 */
+  .remind-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .remind-chips span {
+    padding: 3px 9px; border: 1px solid var(--line); border-radius: 8px;
+    background: #fff; font-size: 10.5px; color: var(--text);
+  }
+  .remind-chips span.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+  .hint { margin-top: 5px; font-size: 10.5px; line-height: 1.6; color: var(--mute); }
+  .hint b { color: var(--accent); font-weight: 600; }
+  .hint.warn { color: var(--warn); background: var(--warn-soft); border-radius: 7px; padding: 5px 7px; margin-top: 6px; }
+
+  .stale { padding: 9px 11px; margin-bottom: 10px; border-radius: 10px; background: #fff8f0; border: 1px solid #f4dfc2; font-size: 10.5px; color: var(--warn); line-height: 1.6; }
+  .series-chip { display: flex; align-items: center; gap: 6px; padding: 6px 9px; margin-bottom: 10px; border-radius: 9px; background: var(--accent-soft); font-size: 10.5px; color: var(--accent); }
+  .series-chip .link { margin-left: auto; text-decoration: underline; }
+
+  .endrow { display: grid; grid-template-columns: 96px 1fr; gap: 7px; align-items: center; margin-bottom: 7px; }
+  .endrow:last-child { margin-bottom: 0; }
+  .endrow .k { font-size: 10.5px; color: var(--mute); }
+
+  /* 规则表 */
+  table.rules { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  table.rules th, table.rules td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 11.5px; }
+  table.rules th { background: #fafafc; color: var(--mute); font-weight: 600; font-size: 11px; }
+  table.rules tr:last-child td { border-bottom: none; }
+  table.rules td.scene { width: 26%; font-weight: 600; }
+  table.rules td.when { width: 22%; color: var(--mute); }
+  table.rules .badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 10px; margin-right: 5px; }
+  .badge.inline { background: #eef4ff; color: #2f6fdd; }
+  .badge.confirm { background: #fff1f1; color: var(--danger); }
+  .badge.toast { background: #eefaf1; color: #1f8a4c; }
+  .badge.notify { background: var(--accent-soft); color: var(--accent); }
+
+  /* 通知时间轴 */
+  .timeline { position: relative; margin: 8px 0 0; padding: 26px 10px 34px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+  .timeline .axis { position: absolute; left: 34px; right: 34px; top: 48px; height: 2px; background: var(--line); }
+  .timeline .pts { position: relative; display: flex; justify-content: space-between; }
+  .timeline .pt { width: 96px; text-align: center; font-size: 10.5px; color: var(--mute); }
+  .timeline .pt i { display: block; width: 10px; height: 10px; margin: 0 auto 8px; border-radius: 50%; background: var(--accent); position: relative; z-index: 1; }
+  .timeline .pt.done i { background: #c9c9d2; }
+  .timeline .pt.skip i { background: transparent; border: 2px solid #c9c9d2; }
+  .timeline .pt b { display: block; color: var(--text); font-size: 10.5px; margin-bottom: 2px; }
+  .timeline .legend { margin-top: 10px; padding: 0 10px; font-size: 10.5px; color: var(--mute); }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>编辑任务 · 重复规则多屏</h1>
+  <p class="lead">按选择拆屏：不重复 → 周期；周期里再按频率/发生于/结束于分形态；最后一屏是已生成实例的编辑态。每屏下方标注该形态必须出现的一句提示。</p>
+
+  <h2>一、形态矩阵</h2>
+  <div class="screens">
+    <!-- 1 不重复 -->
+    <article class="screen">
+      <div class="head"><span class="no">1</span><span class="name">不重复</span><span class="tag">基础形态</span></div>
+      <div class="body">
+        <div class="field"><label class="lbl">任务标题</label><input value="写周报" /></div>
+        <div class="grid2">
+          <div class="field"><label class="lbl">状态</label><select><option>待办</option></select></div>
+          <div class="field"><label class="lbl">优先级</label><select><option>中</option></select></div>
+        </div>
+        <div class="field"><label class="lbl">进度</label><div class="chips"><span class="on">0</span><span>25</span><span>50</span><span>75</span><span>100</span></div><div class="bar"><i style="width:0"></i></div></div>
+        <div class="grid2">
+          <div class="field"><label class="lbl">计划开始</label><input value="12-11 18:00" /></div>
+          <div class="field"><label class="lbl">截止</label><input value="12-11 19:00" /></div>
+        </div>
+        <div class="field"><label class="lbl">重复</label><select><option>不重复</option><option>自定义</option></select></div>
+      </div>
+      <p class="cap">开始/截止正常显示。<b>一旦切到自定义，这两行整体隐藏</b>，替换为「提醒时间」。</p>
+    </article>
+
+    <!-- 2 每天 -->
+    <article class="screen">
+      <div class="head"><span class="no">2</span><span class="name">每天 · 每 N 日</span><span class="tag">无发生于</span></div>
+      <div class="body">
+        <div class="group">
+          <div class="group-head"><span class="dot"></span>重复</div>
+          <div class="field"><label class="lbl">重复</label><select><option>自定义</option></select></div>
+          <div class="field"><label class="lbl">频率</label><div class="row"><span class="prefix">每</span><select class="w1"><option>2</option></select><select class="w2"><option>日</option></select></div></div>
+          <div class="field"><label class="lbl">提醒时间</label><div class="row"><input class="w1" value="20:00" /><span class="hint" style="flex:1">首个 <b>12-08 20:00</b></span></div></div>
+          <div class="field"><label class="lbl">提前</label><div class="remind-chips"><span class="on">准时</span><span>提前 1 天</span><span>提前 3 天</span><span>提前 7 天</span><span>自定义</span></div></div>
+        </div>
+      </div>
+      <p class="cap">没有「发生于」。提示：<b>每 2 日</b> = 从首个提醒起每 2 天一条。</p>
+    </article>
+
+    <!-- 3 每周 -->
+    <article class="screen">
+      <div class="head"><span class="no">3</span><span class="name">每周 · 星期</span><span class="tag">发生于 7 选 1</span></div>
+      <div class="body">
+        <div class="group">
+          <div class="group-head"><span class="dot"></span>重复</div>
+          <div class="field"><label class="lbl">频率</label><div class="row"><span class="prefix">每</span><select class="w1"><option>1</option></select><select class="w2"><option>周</option></select></div></div>
+          <div class="field">
+            <label class="lbl">发生于</label>
+            <div class="weekday-picks"><span>周日</span><span>周一</span><span>周二</span><span>周三</span><span>周四</span><span class="on">周五</span><span>周六</span></div>
+            <div class="hint">点选按今天起最近的该星期重算，不会落到过去。</div>
+          </div>
+          <div class="field"><label class="lbl">提醒时间</label><div class="row"><input class="w1" value="20:00" /><span class="hint" style="flex:1">首个 <b>12-11 20:00</b></span></div></div>
+          <div class="field"><label class="lbl">提前</label><div class="remind-chips"><span class="on">准时</span><span>提前 1 天</span><span>提前 3 天</span><span>提前 7 天</span><span>自定义</span></div></div>
+        </div>
+      </div>
+      <p class="cap">单选。若今天不是周五，首个提醒自动落到本周或下周的周五。</p>
+    </article>
+
+    <!-- 4 每月·日期 -->
+    <article class="screen">
+      <div class="head"><span class="no">4</span><span class="name">每月 · 日期</span><span class="tag">网格</span></div>
+      <div class="body">
+        <div class="group">
+          <div class="group-head"><span class="dot"></span>重复</div>
+          <div class="field"><label class="lbl">频率</label><div class="row"><span class="prefix">每</span><select class="w1"><option>1</option></select><select class="w2"><option>月</option></select></div></div>
+          <div class="field">
+            <label class="lbl">发生于</label>
+            <div class="seg"><span class="on">日期</span><span>星期</span></div>
+            <div class="grid-days">
+              <span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span>
+              <span class="on">8</span><span>9</span><span>10</span><span>11</span><span>12</span><span>13</span><span>14</span>
+              <span>15</span><span>16</span><span>17</span><span>18</span><span>19</span><span>20</span><span>21</span>
+              <span>22</span><span>23</span><span>24</span><span>25</span><span>26</span><span>27</span><span>28</span>
+              <span>29</span><span>30</span><span>31</span><span class="out">—</span><span class="out">—</span><span class="out">—</span><span class="out">—</span>
+            </div>
+            <div class="hint">日期取自计划开始日；短月（2 月）自动取月末。</div>
+          </div>
+          <div class="field"><label class="lbl">提醒时间</label><div class="row"><input class="w1" value="20:00" /><span class="hint" style="flex:1">首个 <b>12-08 20:00</b></span></div></div>
+          <div class="field"><label class="lbl">提前</label><div class="remind-chips"><span class="on">准时</span><span>提前 1 天</span><span>提前 3 天</span><span>提前 7 天</span><span>自定义</span></div></div>
+        </div>
+      </div>
+      <p class="cap">29-31 号在短月灰显不可点。提示里点明「短月取月末」，避免用户以为漏提醒。</p>
+    </article>
+
+    <!-- 5 每月·星期 -->
+    <article class="screen">
+      <div class="head"><span class="no">5</span><span class="name">每月 · 第 N 个星期 X</span><span class="tag">非农场景</span></div>
+      <div class="body">
+        <div class="group">
+          <div class="group-head"><span class="dot"></span>重复</div>
+          <div class="field"><label class="lbl">频率</label><div class="row"><span class="prefix">每</span><select class="w1"><option>1</option></select><select class="w2"><option>月</option></select></div></div>
+          <div class="field">
+            <label class="lbl">发生于</label>
+            <div class="seg"><span>日期</span><span class="on">星期</span></div>
+            <div class="row"><select class="w2"><option>第一个</option></select><select class="w2"><option>周五</option></select></div>
+            <div class="hint">锚点：每月第一个周五（<b>2027-01-01</b>）</div>
+          </div>
+          <div class="field"><label class="lbl">提醒时间</label><div class="row"><input class="w1" value="20:00" /><span class="hint" style="flex:1">首个 <b>2026-12-25 20:00</b></span></div></div>
+          <div class="field"><label class="lbl">提前</label><div class="remind-chips"><span>准时</span><span>提前 1 天</span><span>提前 3 天</span><span class="on">提前 7 天</span><span>自定义</span></div></div>
+        </div>
+      </div>
+      <p class="cap">非农一周提醒 = <b>提前 7 天</b>：提醒日由「锚点 − 提前量」算出，后续实例自动保持同样的提前量。</p>
+    </article>
+
+    <!-- 6 每年 -->
+    <article class="screen">
+      <div class="head"><span class="no">6</span><span class="name">每年</span><span class="tag">无发生于</span></div>
+      <div class="body">
+        <div class="group">
+          <div class="group-head"><span class="dot"></span>重复</div>
+          <div class="field"><label class="lbl">频率</label><div class="row"><span class="prefix">每</span><select class="w1"><option>1</option></select><select class="w2"><option>年</option></select></div></div>
+          <div class="field"><label class="lbl">提醒时间</label><div class="row"><input class="w1" value="09:00" /><span class="hint" style="flex:1">首个 <b>2027-12-08 09:00</b></span></div></div>
+          <div class="field"><label class="lbl">提前</label><div class="remind-chips"><span class="on">准时</span><span>提前 1 天</span><span>提前 3 天</span><span>提前 7 天</span><span>自定义</span></div></div>
+        </div>
+      </div>
+      <p class="cap">闰日提示：<b>2 月 29 日</b>在平年取 2-28（不会跳过整年）。</p>
+    </article>
+
+    <!-- 7 工作日 -->
+    <article class="screen">
+      <div class="head"><span class="no">7</span><span class="name">每 N 个工作日</span><span class="tag">跳过周末</span></div>
+      <div class="body">
+        <div class="group">
+          <div class="group-head"><span class="dot"></span>重复</div>
+          <div class="field"><label class="lbl">频率</label><div class="row"><span class="prefix">每</span><select class="w1"><option>1</option></select><select class="w2"><option>工作日</option></select></div></div>
+          <div class="field"><label class="lbl">提醒时间</label><div class="row"><input class="w1" value="09:30" /><span class="hint" style="flex:1">首个 <b>12-08 09:30</b></span></div></div>
+          <div class="field"><label class="lbl">提前</label><div class="remind-chips"><span class="on">准时</span><span>提前 1 天</span><span>提前 3 天</span><span>提前 7 天</span><span>自定义</span></div></div>
+          <div class="hint warn">周六/周日不提醒；周五之后直接跳到下周一。</div>
+        </div>
+      </div>
+      <p class="cap">唯一需要<b>常驻警告色</b>的形态：用户容易以为周末也会提醒。</p>
+    </article>
+
+    <!-- 8 结束于 -->
+    <article class="screen">
+      <div class="head"><span class="no">8</span><span class="name">结束于 · 三态</span><span class="tag">互斥</span></div>
+      <div class="body">
+        <div class="endrow"><span class="k">永不</span><select><option>永不</option></select></div>
+        <div class="endrow"><span class="k">某天</span><div class="row"><select class="w2"><option>某天</option></select><input class="w2" value="2027-12-31" /></div></div>
+        <div class="hint">最后一条不晚于 12-31，之后不再生成。</div>
+        <div class="endrow" style="margin-top:10px"><span class="k">次数</span><div class="row"><select class="w2"><option>次数</option></select><input class="w1" value="12" /></div></div>
+        <div class="hint">含本条共 12 条；填 1 等于不重复。</div>
+      </div>
+      <p class="cap">次数=1 或结束日期早于首个提醒时，保存前<b>阻止并解释</b>，不要静默截断。</p>
+    </article>
+
+    <!-- 9 已生成实例 -->
+    <article class="screen">
+      <div class="head"><span class="no">9</span><span class="name">已生成实例 · 编辑态</span><span class="tag">系列</span></div>
+      <div class="body">
+        <div class="series-chip"><span>↻ 周期任务 · 第 3 条</span><span class="link">查看系列</span></div>
+        <div class="field"><label class="lbl">任务标题</label><input value="【非农一周提醒】1 月 8 日（周五）" /></div>
+        <div class="group">
+          <div class="group-head"><span class="dot"></span>重复</div>
+          <div class="field"><label class="lbl">频率</label><div class="row"><span class="prefix">每</span><select class="w1"><option>1</option></select><select class="w2"><option>月</option></select><span class="hint">第一个周五</span></div></div>
+          <div class="field"><label class="lbl">提醒时间</label><div class="row"><input class="w1" value="20:00" /><span class="hint" style="flex:1">本条 <b>2027-01-01 20:00</b></span></div></div>
+          <div class="hint warn">改规则只影响本条及之后；已完成的前几条不变。</div>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <select class="w2"><option>仅删本条</option><option disabled>本条及以后（待支持）</option><option disabled>整个系列（待支持）</option></select>
+        </div>
+      </div>
+      <p class="cap">系列操作是<b>高风险确认</b>：至少说清「只删这一条，后续实例不受影响」。</p>
+    </article>
+  </div>
+
+  <h2>二、什么情况需要提示</h2>
+  <table class="rules">
+    <thead>
+      <tr><th>场景</th><th>触发时机</th><th>提示方式 / 文案</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="scene">首个提醒不在今天</td><td class="when">选完规则实时</td>
+        <td><span class="badge inline">行内</span>首个 <b>12-11 20:00</b>（从今天起第一个匹配日期）</td>
+      </tr>
+      <tr>
+        <td class="scene">今天时刻已过</td><td class="when">保存前实时</td>
+        <td><span class="badge inline">行内</span>今天 09:00 已过，首个提醒顺延到 <b>12-08 09:00</b></td>
+      </tr>
+      <tr>
+        <td class="scene">每月按日期</td><td class="when">进入日期模式</td>
+        <td><span class="badge inline">行内</span>日期取自计划开始日；短月自动取月末</td>
+      </tr>
+      <tr>
+        <td class="scene">每月第 N 个星期 X</td><td class="when">选择后</td>
+        <td><span class="badge inline">行内</span>锚点：每月第一个周五（2027-01-01）</td>
+      </tr>
+      <tr>
+        <td class="scene">提前量（天级）</td><td class="when">选中非「准时」</td>
+        <td><span class="badge inline">行内</span>准时 / 提前 1 天 / 3 天 / 7 天 / 自定义 N 天；首个提醒 2026-12-25 20:00（锚点提前 7 天），后续实例保持同样提前量。一天内提前量仍走下方「提醒」presets</td>
+      </tr>
+      <tr>
+        <td class="scene">提前量 ≥ 周期间隔</td><td class="when">保存时</td>
+        <td><span class="badge confirm">阻断</span>提前 7 天 + 每周会与上一条重叠，请缩短提前量或拉长周期</td>
+      </tr>
+      <tr>
+        <td class="scene">每 N 个工作日</td><td class="when">选到工作日</td>
+        <td><span class="badge inline">行内·警告色</span>周六日不提醒，周五之后跳到下周一</td>
+      </tr>
+      <tr>
+        <td class="scene">结束于=次数</td><td class="when">填次数后</td>
+        <td><span class="badge inline">行内</span>含本条共 N 条；填 1 等于不重复</td>
+      </tr>
+      <tr>
+        <td class="scene">结束日期早于首个提醒</td><td class="when">保存时</td>
+        <td><span class="badge confirm">阻断</span>结束日期不能早于首个提醒，请调整</td>
+      </tr>
+      <tr>
+        <td class="scene">切换频率导致模式失效</td><td class="when">频率切换</td>
+        <td><span class="badge toast">即时</span>由「每月第一个周五」切到每周 → 清空「发生于」，提示规则已重置</td>
+      </tr>
+      <tr>
+        <td class="scene">跳过本次</td><td class="when">点按钮</td>
+        <td><span class="badge toast">Toast</span>已跳过本次，已生成下一条 12-25 20:00</td>
+      </tr>
+      <tr>
+        <td class="scene">删除周期任务</td><td class="when">点删除</td>
+        <td><span class="badge confirm">二次确认</span>只删除这一条，后续实例不受影响</td>
+      </tr>
+      <tr>
+        <td class="scene">编辑已生成实例的规则</td><td class="when">保存时</td>
+        <td><span class="badge confirm">二次确认</span>只影响本条及之后，已完成的前几条不变</td>
+      </tr>
+      <tr>
+        <td class="scene">提醒时间被清空</td><td class="when">保存时</td>
+        <td><span class="badge confirm">阻断</span>周期任务必须有提醒时间（默认 09:00）</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>三、什么时候真的发提醒</h2>
+  <div class="timeline">
+    <div class="axis"></div>
+    <div class="pts">
+      <div class="pt done"><i></i><b>12-25 20:00</b>已提醒 → 完成</div>
+      <div class="pt done"><i></i><b>01-29 20:00</b>已提醒 → 完成</div>
+      <div class="pt skip"><i></i><b>02-26 20:00</b>跳过（不提醒）</div>
+      <div class="pt"><i></i><b>03-26 20:00</b>待提醒</div>
+      <div class="pt"><i></i><b>04-23 20:00</b>until 之后不再生成</div>
+    </div>
+    <div class="legend">每条实例按自己的 <b>提醒时间</b> 发一封；完成后生成下一条，再按新时间提醒。跳过不发；until/count 用尽后终止。</div>
+  </div>
+</div>
+</body>
+</html>

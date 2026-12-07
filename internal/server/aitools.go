@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kataras/iris/v12"
 	"github.com/yiiewang/workbench/internal/db"
@@ -32,13 +33,15 @@ import (
 	"github.com/yiiewang/workbench/internal/schedule"
 )
 
-// aiToolMaxResult 工具结果序列化后的大小上限：超出则只回错误提示 + 前 4KB 原文，
+// aiToolMaxResult 工具结果序列化后的大小上限：超出则降级（数组截断 / 前 16KB 原文），
 // 防止单个工具返回（如超大搜索结果）撑爆模型上下文与会话存储。
 // 错误文案已经让模型换更窄的查询，剩下的大段原文它用不上。
-const aiToolMaxResult = 4 * 1024
+const aiToolMaxResult = 16 * 1024
 
-// aiReadFileMaxBytes read_file 工具返回内容上限（超出截断，文件本体限 4MB）
-const aiReadFileMaxBytes = 64 * 1024
+// aiReadFileMaxBytes read_file 单次返回的原文上限，同时是 limit 参数的上限。
+// 比 aiToolMaxResult 小 4KB：给 JSON 包装与转义膨胀（换行、引号、反斜杠）留余量，
+// 否则窗口本身没超限、序列化后却超限，会被通用降级整条换成错误提示。
+const aiReadFileMaxBytes = 12 * 1024
 
 // aiTool 单个内置工具：JSON Schema 描述 + 执行器。
 // args 为模型给出的参数（已从 arguments JSON 字符串解析为 map），
@@ -72,13 +75,21 @@ var aiTools = []aiTool{
 	},
 	{
 		Name: "read_file",
-		Desc: "读取用户文件目录下的文本文件内容（代码/文档/JSON 等，超长自动截断，二进制文件不支持）",
+		Desc: "读取用户文件目录下的文本文件内容（代码/文档/JSON 等，二进制文件不支持）。单次最多返回约 12KB，返回 hasMore=true 时按 nextOffset 续读下一段，超长文件不要试图一次读完",
 		Params: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"path": map[string]any{
 					"type":        "string",
 					"description": "文件路径，如 /docs/readme.md",
+				},
+				"offset": map[string]any{
+					"type":        "integer",
+					"description": "起始字节偏移，默认 0；续读时传入上次返回的 nextOffset",
+				},
+				"limit": map[string]any{
+					"type":        "integer",
+					"description": "本次返回的字节数，默认与上限均为 12288（12KB）",
 				},
 			},
 			"required": []string{"path"},
@@ -106,13 +117,30 @@ var aiTools = []aiTool{
 	},
 	{
 		Name: "list_tasks",
-		Desc: "查询当前用户的 Todo 任务列表（默认只返回未完成的，含标题/状态/优先级/截止日）",
+		Desc: "查询当前用户的 Todo 任务列表（默认只返回未完成的 todo/progress，按 sort_order）。结果可能超量，返回带 total/returned/offset/hasMore 供翻页；找特定任务用 query 按标题过滤，不要先拉全量再筛",
 		Params: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
+				"status": map[string]any{
+					"type":        "string",
+					"enum":        []string{"open", "done", "all"},
+					"description": "open = 未完成（默认）/ done = 已完成 / all = 全部",
+				},
+				"query": map[string]any{
+					"type":        "string",
+					"description": "标题包含匹配（不区分大小写），如「【逾期跟进】」",
+				},
+				"limit": map[string]any{
+					"type":        "integer",
+					"description": "单次返回条数，默认 50、上限 100",
+				},
+				"offset": map[string]any{
+					"type":        "integer",
+					"description": "翻页游标，默认 0；hasMore=true 时用 offset+returned 继续取",
+				},
 				"includeDone": map[string]any{
 					"type":        "boolean",
-					"description": "是否包含已完成任务，默认 false",
+					"description": "兼容参数：true 等价于 status=all",
 				},
 			},
 		},
@@ -120,7 +148,7 @@ var aiTools = []aiTool{
 	},
 	{
 		Name: "create_task",
-		Desc: "为当前用户创建一条 Todo 任务（状态为待办）。scheduled/due 可省略：省略开始取当前时刻，省略截止取「开始时间 + 1 小时」——用户没说截止时间时就用这个默认，不要自行编造更远的日期。日期与时刻一律按系统提示中的当前时间换算为真实值",
+		Desc: "为当前用户创建一条 Todo 任务（状态为待办）。scheduled/due 可省略：省略开始取当前时刻，省略截止取「开始时间 + 1 小时」——用户没说截止时间时就用这个默认，不要自行编造更远的日期。日期与时刻一律按系统提示中的当前时间换算为真实值。需要循环提醒（每天/每周/每月第几个星期几）时传 repeat",
 		Params: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -145,6 +173,7 @@ var aiTools = []aiTool{
 					"type":        "string",
 					"description": "截止日期 YYYY-MM-DD（省略 = 开始时刻 + 1 小时，跨零点顺延到次日）；「明天/下周五」等相对表述按当前时间换算",
 				},
+				"repeat": repeatParamSchema(),
 				"scheduledTime": map[string]any{
 					"type":        "string",
 					"description": "计划开始时刻 HH:mm，到点自动邮件提醒。用户给出明确时刻（如「下午3点」「晚上8点前」）时必须换算为 24 小时制传入；未提及时刻时省略本字段（省略且开始日是今天则取当前时刻），不要传 00:00",
@@ -166,7 +195,7 @@ var aiTools = []aiTool{
 			"properties": map[string]any{
 				"path": map[string]any{
 					"type":        "string",
-					"description": "目标文件路径，如 /docs/note.md（父目录必须已存在）",
+					"description": "目标文件路径，如 /docs/note.md（父目录不存在会自动创建，已有同名文件会被覆盖）",
 				},
 				"content": map[string]any{
 					"type":        "string",
@@ -197,6 +226,7 @@ var aiTools = []aiTool{
 				"dueTime":       map[string]any{"type": "string", "description": "截止时刻 HH:mm，到点自动邮件提醒；用户给出明确时刻时换算为 24 小时制传入，未提及时刻省略本字段（勿默认 00:00）；传空串清除"},
 				"scheduledTime": map[string]any{"type": "string", "description": "计划开始时刻 HH:mm，到点自动邮件提醒；用户给出明确时刻时换算为 24 小时制传入，未提及时刻省略本字段（勿默认 00:00）；传空串清除"},
 				"progress":      map[string]any{"type": "integer", "description": "进度百分比 0-100"},
+				"repeat":        repeatParamSchema(),
 			},
 			"required": []string{"taskId"},
 		},
@@ -682,7 +712,8 @@ func execListDir(s *Server, ctx iris.Context, args map[string]any) any {
 	return map[string]any{"path": path, "entries": items}
 }
 
-// execReadFile 读文本文件：本体限 4MB，内容限 64KB（超出截断），粗判二进制
+// execReadFile 分段读文本文件：按字节窗口（默认/最多 12KB）只读这一段，
+// 文件本体不设上限，靠 hasMore + nextOffset 续读；二进制粗判只看文件前 512 字节。
 func execReadFile(s *Server, ctx iris.Context, args map[string]any) any {
 	path, _ := args["path"].(string)
 	if strings.TrimSpace(path) == "" {
@@ -699,32 +730,79 @@ func execReadFile(s *Server, ctx iris.Context, args map[string]any) any {
 	if info.IsDir() {
 		return map[string]any{"error": "path is a directory, use list_dir instead"}
 	}
-	if info.Size() > 4*1024*1024 {
-		return map[string]any{"error": "file too large (> 4MB)"}
+	size := info.Size()
+	offset := int64(0)
+	if v, ok := args["offset"].(float64); ok && v > 0 {
+		offset = int64(v)
 	}
-	data, err := os.ReadFile(fsPath)
+	if offset > size {
+		return map[string]any{"error": "offset beyond file size", "size": size}
+	}
+	limit := aiReadFileMaxBytes
+	if v, ok := args["limit"].(float64); ok && v > 0 && int(v) < limit {
+		limit = int(v)
+	}
+	if remain := size - offset; remain < int64(limit) {
+		limit = int(remain)
+	}
+	f, err := os.Open(fsPath)
 	if err != nil {
 		return map[string]any{"error": "read file failed"}
 	}
-	// 粗判二进制：前 512 字节含 NUL 视为二进制文件
-	scan := data
-	if len(scan) > 512 {
-		scan = scan[:512]
-	}
-	for _, b := range scan {
+	defer f.Close()
+	// 粗判二进制：文件前 512 字节含 NUL 视为二进制文件（与窗口无关）
+	head := make([]byte, 512)
+	n, _ := f.ReadAt(head, 0)
+	for _, b := range head[:n] {
 		if b == 0 {
 			return map[string]any{"error": "binary file not supported"}
 		}
 	}
-	content := string(data)
-	if len(content) > aiReadFileMaxBytes {
-		content = content[:aiReadFileMaxBytes] + "\n…（内容过长，已截断）"
+	content, end := readFileWindow(f, size, offset, limit)
+	out := map[string]any{
+		"path": cleanRel, "size": size, "offset": offset,
+		"content": content, "hasMore": end < size,
 	}
-	return map[string]any{"path": cleanRel, "size": info.Size(), "content": content}
+	if end < size {
+		out["nextOffset"] = end
+	}
+	return out
+}
+
+// readFileWindow 读 [offset, offset+limit) 这一段，返回内容与结束位置。
+// 窗口尾部若正好切断多字节字符，退回到完整 rune 边界再返回，
+// end 相应前移，续读从该字符的首字节开始，不会漏字符也不会出现乱码。
+func readFileWindow(f *os.File, size, offset int64, limit int) (string, int64) {
+	if limit <= 0 {
+		return "", offset
+	}
+	buf := make([]byte, limit)
+	n, _ := f.ReadAt(buf, offset)
+	if n == 0 {
+		return "", offset
+	}
+	buf = buf[:n]
+	if offset+int64(n) < size {
+		buf = trimPartialRune(buf)
+	}
+	return string(buf), offset + int64(len(buf))
+}
+
+// trimPartialRune 去掉尾部被切断的多字节字符（最多 3 字节）。
+func trimPartialRune(b []byte) []byte {
+	if utf8.Valid(b) {
+		return b
+	}
+	for i := 1; i <= 3 && i < len(b); i++ {
+		if cut := b[:len(b)-i]; utf8.Valid(cut) {
+			return cut
+		}
+	}
+	return b
 }
 
 // execSearchFiles 语义检索用户文件（RAG）：query → 向量 KNN → 片段列表
-// （含路径与起始行号）。片段自带原文，不会像 read_file 全文那样撞截断；
+// （含路径与起始行号）。片段自带原文，比开一个 12KB 的 read_file 窗口更省；
 // 命中为空明确要求停止检索，避免模型换关键词反复试探。
 func execSearchFiles(s *Server, ctx iris.Context, args map[string]any) any {
 	if s.rag == nil {
@@ -766,18 +844,50 @@ func execSearchFiles(s *Server, ctx iris.Context, args map[string]any) any {
 }
 
 // execListTasks 查任务：默认只返回未完成，可选包含已完成，上限 100 条
+// taskListLimit / taskListLimitMax list_tasks 的默认与上限条数。
+// 一次拉全量会被工具结果上限截断（实测 79 条里 69 条已完成就 6.5 KB），
+// 所以默认就要收窄，翻页与过滤交给调用方显式指定。
+const (
+	taskListLimit    = 50
+	taskListLimitMax = 100
+)
+
+// execListTasks 任务列表：status 分组 + query 标题过滤 + limit/offset 翻页。
+// 返回 total（过滤后总数）与 hasMore，调用方据此决定是否继续取，而不是靠猜。
 func execListTasks(s *Server, ctx iris.Context, args map[string]any) any {
-	includeDone, _ := args["includeDone"].(bool)
 	tasks, err := s.db.GetTasks(aiToolRunCtx(ctx), currentOrgID(ctx), currentUserID(ctx))
 	if err != nil {
 		return map[string]any{"error": "get tasks failed"}
 	}
-	items := make([]map[string]any, 0, 16)
+	status := "open"
+	if v, ok := args["status"].(string); ok && strings.TrimSpace(v) != "" {
+		status = strings.ToLower(strings.TrimSpace(v))
+	}
+	// 兼容老调用：includeDone=true 时拉全部
+	if v, ok := args["includeDone"].(bool); ok && v {
+		status = "all"
+	}
+	switch status {
+	case "open", "done", "all":
+	default:
+		return map[string]any{"error": "status must be open / done / all"}
+	}
+	query, _ := args["query"].(string)
+	query = strings.ToLower(strings.TrimSpace(query))
+
+	matched := make([]map[string]any, 0, len(tasks))
 	for _, t := range tasks {
-		if !includeDone && t.Status == "done" {
+		isDone := t.Status == "done"
+		if status == "open" && isDone {
 			continue
 		}
-		items = append(items, map[string]any{
+		if status == "done" && !isDone {
+			continue
+		}
+		if query != "" && !strings.Contains(strings.ToLower(t.Title), query) {
+			continue
+		}
+		matched = append(matched, map[string]any{
 			"id":       string(t.ID),
 			"title":    t.Title,
 			"status":   t.Status,
@@ -785,11 +895,140 @@ func execListTasks(s *Server, ctx iris.Context, args map[string]any) any {
 			"due":      t.Due,
 			"progress": t.Progress,
 		})
-		if len(items) >= 100 {
-			break
+	}
+
+	limit := argInt(args, "limit")
+	if limit <= 0 {
+		limit = taskListLimit
+	}
+	if limit > taskListLimitMax {
+		limit = taskListLimitMax
+	}
+	offset := argInt(args, "offset")
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > len(matched) {
+		offset = len(matched)
+	}
+	end := offset + limit
+	if end > len(matched) {
+		end = len(matched)
+	}
+	return map[string]any{
+		"tasks":    matched[offset:end],
+		"total":    len(matched),
+		"returned": end - offset,
+		"offset":   offset,
+		"hasMore":  end < len(matched),
+	}
+}
+
+// repeatParamSchema create_task / update_task 共用的重复规则参数描述
+// （RFC 5545 RRULE 子集，与 Calendar 的 repeat 字段对齐）。
+func repeatParamSchema() map[string]any {
+	return map[string]any{
+		"type":        "object",
+		"description": "重复规则（可选）。建任务时传了就按规则生成后续实例：完成/跳过当前实例后自动生成下一条（新的独立任务）。不传 = 一次性任务。做「每月第一个周五提前一周提醒」这类任务时，scheduled 填第一个实例的真实日期，repeat 用 {freq:\"monthly\", byDay:[{weekday:5, ordinal:1}]}；提前量体现在 scheduled 与锚点的日差上，后续实例会自动保留同样的提前量",
+		"properties": map[string]any{
+			"freq": map[string]any{
+				"type":        "string",
+				"enum":        []string{"daily", "weekdays", "weekly", "monthly", "yearly"},
+				"description": "频率：daily 每天 / weekdays 每个工作日 / weekly 每周 / monthly 每月 / yearly 每年",
+			},
+			"interval": map[string]any{
+				"type":        "integer",
+				"description": "间隔倍数（每 N 个频率单位），默认 1",
+			},
+			"byDay": map[string]any{
+				"type":        "array",
+				"description": "monthly 下指定「第 N 个星期 X」，如每月第一个周五 = [{weekday:5, ordinal:1}]",
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"weekday": map[string]any{"type": "integer", "description": "星期：1=周一 … 7=周日"},
+						"ordinal": map[string]any{"type": "integer", "description": "1=当月第一个，-1=最后一个；省略 = 第一个"},
+					},
+					"required": []string{"weekday"},
+				},
+			},
+			"until": map[string]any{
+				"type":        "string",
+				"description": "结束日期 YYYY-MM-DD（含当天），不传 = 无限重复",
+			},
+			"count": map[string]any{
+				"type":        "integer",
+				"description": "总次数（含首条），不传 = 无限重复",
+			},
+			"leadDays": map[string]any{
+				"type":        "integer",
+				"description": "提前天数（0/不传 = 准时）。配合 monthly+byDay 的锚点使用：scheduled 填「锚点 − 提前天数」。例：非农「提前一周提醒」→ byDay 第一个周五、leadDays 7、scheduled 填前一周同一天的 20:00",
+			},
+		},
+		"required": []string{"freq"},
+	}
+}
+
+// repeatRuleFromArgs 解析模型给出的 repeat 参数；非法取值返回错误让模型纠正。
+// 兼容 Calendar 命名：frequency 等价 freq，endDate 等价 until。
+func repeatRuleFromArgs(v any) (*db.RepeatRule, error) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("repeat must be an object")
+	}
+	freq, _ := m["freq"].(string)
+	if freq == "" {
+		freq, _ = m["frequency"].(string)
+	}
+	switch freq {
+	case "daily", "weekdays", "weekly", "monthly", "yearly":
+	default:
+		return nil, fmt.Errorf("repeat.freq must be daily|weekdays|weekly|monthly|yearly")
+	}
+	r := &db.RepeatRule{Freq: freq}
+	if n, ok := m["interval"].(float64); ok && n > 0 {
+		r.Interval = int(n)
+	}
+	until, _ := m["until"].(string)
+	if until == "" {
+		until, _ = m["endDate"].(string)
+	}
+	if until != "" {
+		if _, err := time.Parse("2006-01-02", until); err != nil {
+			return nil, fmt.Errorf("repeat.until must be YYYY-MM-DD")
+		}
+		r.Until = until
+	}
+	if n, ok := m["count"].(float64); ok && n > 0 {
+		r.Count = int(n)
+	}
+	if n, ok := m["leadDays"].(float64); ok {
+		if n < 0 || n > 365 {
+			return nil, fmt.Errorf("repeat.leadDays must be 0-365")
+		}
+		r.LeadDays = int(n)
+	}
+	if arr, ok := m["byDay"].([]any); ok {
+		for _, it := range arr {
+			im, ok := it.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("repeat.byDay items must be objects")
+			}
+			wd, _ := im["weekday"].(float64)
+			if wd < 1 || wd > 7 {
+				return nil, fmt.Errorf("repeat.byDay.weekday must be 1-7 (1=Monday, 7=Sunday)")
+			}
+			ord := 0
+			if o, ok := im["ordinal"].(float64); ok {
+				ord = int(o)
+			}
+			if ord < -1 || ord > 5 {
+				return nil, fmt.Errorf("repeat.byDay.ordinal must be -1..5")
+			}
+			r.ByDay = append(r.ByDay, db.RepeatByDay{Weekday: int(wd), Ordinal: ord})
 		}
 	}
-	return map[string]any{"tasks": items, "total": len(items)}
+	return r, nil
 }
 
 // execCreateTask 建任务：字段取值与前端 Todo 应用保持一致
@@ -817,6 +1056,15 @@ func execCreateTask(s *Server, ctx iris.Context, args map[string]any) any {
 	}
 	content, _ := args["content"].(string)
 
+	var repeat *db.RepeatRule
+	if v, ok := args["repeat"]; ok && v != nil {
+		r, err := repeatRuleFromArgs(v)
+		if err != nil {
+			return map[string]any{"error": err.Error()}
+		}
+		repeat = r
+	}
+
 	task := db.TaskItem{
 		ID:            db.FlexString("ai-" + newAITaskID()),
 		Title:         title,
@@ -828,15 +1076,20 @@ func execCreateTask(s *Server, ctx iris.Context, args map[string]any) any {
 		DueTime:       dueTime,
 		ScheduledTime: scheduledTime,
 		Progress:      0,
+		Repeat:        repeat,
 		Assignee:      db.FlexString(strconv.FormatInt(currentUserID(ctx), 10)),
 	}
 	rev, err := s.db.AddTask(aiToolRunCtx(ctx), currentOrgID(ctx), currentUserID(ctx), task)
 	if err != nil {
 		return map[string]any{"error": "create task failed"}
 	}
-	return map[string]any{"ok": true, "taskId": string(task.ID), "title": title, "priority": priority,
+	out := map[string]any{"ok": true, "taskId": string(task.ID), "title": title, "priority": priority,
 		"scheduled": scheduled, "scheduledTime": scheduledTime,
 		"due": due, "dueTime": dueTime, "revision": rev}
+	if repeat != nil {
+		out["repeat"] = repeat
+	}
+	return out
 }
 
 // resolveTaskWindow 归一化 create_task 的时间窗（与前端「新建任务」的默认一致）：
@@ -1269,7 +1522,7 @@ func execNotifyUser(s *Server, ctx iris.Context, args map[string]any) any {
 			slog.Warn("inbox write failed (notify_user)", "user", uid, "err", ierr)
 		}
 		_ = s.db.InsertAuditLog(context.Background(), db.AuditLog{
-			OrgID: oid, UserID: uid, Action: "notify.inbox",
+			OrgID: oid, UserID: uid, Action: "notify.inbox", Category: "system",
 			TargetType: "user", TargetID: fmt.Sprint(uid),
 			TargetLabel: s.db.AuditTargetLabel(context.Background(), "user", fmt.Sprint(uid)),
 			Status:      "ok", Channels: "inbox",
@@ -1350,7 +1603,7 @@ func (s *Server) sendEmail(ctx iris.Context, subject, body, to, source string) (
 	})
 	detail, _ := json.Marshal(map[string]any{"subject": subject, "to": recipient, "source": source})
 	_ = s.db.InsertAuditLog(context.Background(), db.AuditLog{
-		OrgID: oid, UserID: uid, Action: "notify.email",
+		OrgID: oid, UserID: uid, Action: "notify.email", Category: "system",
 		TargetType: "user", TargetID: fmt.Sprint(uid),
 		TargetLabel: s.db.AuditTargetLabel(context.Background(), "user", fmt.Sprint(uid)),
 		Status:      "ok", Channels: "email",
@@ -1417,7 +1670,7 @@ const aiWriteFileMaxBytes = 256 * 1024
 
 // execWriteFile 写文件：目标路径拆父目录 + 文件名（目标可不存在，
 // 不能直接 resolveUserPathSafe——EvalSymlinks 要求路径存在），
-// 父目录必须已存在且在沙箱内，语义与 handleMkdir 一致。
+// 父目录缺失时逐级创建（ensureUserDir 沙箱内校验），已有同名文件则覆盖。
 func execWriteFile(s *Server, ctx iris.Context, args map[string]any) any {
 	path, _ := args["path"].(string)
 	path = strings.TrimSpace(path)
@@ -1440,12 +1693,11 @@ func execWriteFile(s *Server, ctx iris.Context, args map[string]any) any {
 	if !validEntryName(name) {
 		return map[string]any{"error": "invalid file name"}
 	}
-	parentFs, parentRel, ok := s.resolveUserPathSafe(ctx, parent)
+	// 父目录不存在就建（如 /memory/xxx.md 这类首次使用的分类目录）；
+	// 逐级创建 + 沙箱校验在 ensureUserDir 内完成，失败统一按非法路径处理。
+	parentFs, parentRel, ok := s.ensureUserDir(ctx, parent)
 	if !ok {
 		return map[string]any{"error": "invalid path"}
-	}
-	if info, err := os.Stat(parentFs); err != nil || !info.IsDir() {
-		return map[string]any{"error": "parent directory not found"}
 	}
 	overwritten := false
 	dst := filepath.Join(parentFs, name)
@@ -1553,6 +1805,17 @@ func execUpdateTask(s *Server, ctx iris.Context, args map[string]any) any {
 			return map[string]any{"error": "progress must be 0-100"}
 		}
 		cur.Progress = p
+	}
+	if v, ok := args["repeat"]; ok {
+		if v == nil { // 显式 null = 取消重复
+			cur.Repeat = nil
+		} else {
+			r, err := repeatRuleFromArgs(v)
+			if err != nil {
+				return map[string]any{"error": err.Error()}
+			}
+			cur.Repeat = r
+		}
 	}
 
 	rev, err := s.db.UpdateTask(rctx, orgID, userID, *cur)

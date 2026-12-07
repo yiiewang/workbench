@@ -2,6 +2,7 @@
 
 > 2026-12-03 整理。A 来自实际踩坑，B 来自统一 LLM 底座分析。
 > 全文已对照代码核对一遍，修法与落点行号以核对时的分支为准。
+> A4 于 2026-12-07 补记并落地（编号复用：A1 修法里提到的「原 A4」是另一项，已并入 A1）。
 
 ---
 
@@ -51,6 +52,23 @@
 
 **落点**：`internal/server/aitools.go` `execAITool` 的超限分支，抽成独立函数单独测试。
 
+### A4. Todo 不支持重复/循环提醒 🟢 已落地
+
+**现象**：非农数据每月第一个周五发布，需要「提前一周」与「提前一天」两条循环提醒。`repeat_rule`（`000011_task_repeat`）只做视图展开：日历能预览未来实例，但不生成真实任务行——未来周期没有到点提醒，也不能逐条完成/跳过/编辑，只能每月手动重建或用定时任务绕。
+
+**根因**：数据模型只有规则列 `repeat_rule`，没有实例链（`parent_task_id`）与生成逻辑；规则本身也缺 `byDay` 序数（「第一个周五」）和 `count`。定时任务虽然支持 cron，但产出是「执行一次」，拿不到 Todo 的进度追踪、手动完成、内容编辑。
+
+**修法（已落地）**：
+- `000014_task_parent` 给 `tasks` 加 `parent_task_id`（空 = 一次性/系列首条）；`RepeatRule` 补 `byDay: [{weekday, ordinal}]` 与 `count`，`until` 即结束日期
+- 完成（`status` 非 done → done）或 `POST /api/tasks/{id}/skip` 时，在 `UpdateTask` / `SkipTask` 的同一事务内生成下一条真实任务：`parent_task_id` 指向系列首条，`status=todo`，`scheduled/due` 按规则推进并保留跨度，时刻/提醒/标签/关联文件继承；`until`/`count` 到点即停
+- `monthly + byDay` 支持「第 N 个 / 最后一个星期 X」，并保留实例相对锚点的日差——「非农提前一周」= 第一个周五 - 7 天，实例按 11-27 → 12-25 → 01-29 推进；`ordinal=5` 遇短月跳过该周期，按日期推进遇短月夹到月末
+- 日历仍按规则展开虚拟实例做预览，前端按 `parent_task_id` 去重（同系列同日期以真实实例为准）
+- 编辑弹窗补「第 N 个 + 星期 X」与「次数 / 结束日期」，操作区补「跳过本次」；AI `create_task` / `update_task` 支持 `repeat`
+
+**落点**：`internal/db/task_repeat.go`（推算 / 生成 / `SkipTask`）、`internal/db/tasks.go`（完成跃迁触发）、`internal/db/db.go`（模型）、`internal/server/server.go` + `routes.go`（skip 接口）、`internal/server/aitools.go`（repeat 参数）、`frontend/src/lib/repeat.ts`、`frontend/src/composables/todo/calendar.ts`、`frontend/src/views/TodoView.vue`
+
+**验证**：`TestNextRepeatDate`（含非农 -7 天、最后一个周五、短月夹取）、`TestTasks_RepeatInstanceOnComplete`（连续两代 + count 用尽）、`TestTasks_RepeatUntilStops`、`TestTasks_SkipTaskGeneratesNext`、`TestExecCreateTaskWithRepeat`；`go test -tags sqlite_fts5 ./internal/db ./internal/server`、`vue-tsc --noEmit`、`vite build` 通过。非农场景两条任务（`scheduled` 取锚点前 7 天 / 前 1 天，同一 `byDay`）各自成链，完成即自动生成下月对应日期的提醒。
+
 ---
 
 ## B. 统一 LLM 底座增强
@@ -91,6 +109,7 @@
 | A1 | 单条查询：`GET /api/jobs/{id}` + `list_jobs` 摘要/`jobId` | 极高 | 小 | 🔴 P0 | 所有消费方 |
 | A2 | `run_pipeline` 回传 `output` / `returnStep` | 极高 | 中 | 🔴 P0 | pipeline 调用方 |
 | A3 | 工具输出超限降级（数组切片 + total） | 高 | 小 | 🟡 P1 | 所有工具 |
+| A4 | 重复任务实例生成（byDay/count + 完成/跳过生成下一条） | 高 | 中 | 🟢 已完成 | Todo 用户、AI 建任务 |
 | B1 | `maxRounds` 可配置（底座级） | 高 | 小 | 🟡 P1 | pipeline + chat |
 | B2 | `reasoning` 自省模式（底座级） | 中 | 中 | 🟡 P2 | pipeline（chat 待前端） |
 

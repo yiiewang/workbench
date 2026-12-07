@@ -1,6 +1,6 @@
 # Workbench 文档中心
 
-> 文档版本：`docs v2.16`｜ 更新日期：2026-12-03 ｜ 状态：现行
+> 文档版本：`docs v2.18`｜ 更新日期：2026-12-03 ｜ 状态：现行
 > 本文件是 `docs/` 的 **00 号入口**：统一组织全部文档，定义编号规则、目录结构、版本说明、更新记录与维护规范。
 
 ## 1. 文档编号规则
@@ -27,7 +27,8 @@ workbench/
     ├── 05-operations.md            # 05 配置与运维
     ├── 06-schedule-executable-design.md  # 06 定时任务可执行对象设计
     ├── 07-ai-capability-benchmark.md # 07 AI 助手能力对标与演进路线
-    └── 08-aijob-notify-audit-design.md # 08 定时任务结果投递与审计设计
+    ├── 08-aijob-notify-audit-design.md # 08 定时任务结果投递与审计设计
+    └── platform-improvement-suggestions.md # 附：AI 工具层与 LLM 底座改进建议（非编号）
 ```
 
 | 序号 | 文档 | 读者 | 内容 | 何时读 |
@@ -41,6 +42,7 @@ workbench/
 | 06 | [`06-schedule-executable-design.md`](06-schedule-executable-design.md) | 开发者 | 设计决策记录：定时任务四种执行对象、target 归一化、调度收敛、静态预授权、迁移 000022–000027；顶部标注现行状态 | 评审调度方案、追溯 P0/P1/P2 决策 |
 | 07 | [`07-ai-capability-benchmark.md`](07-ai-capability-benchmark.md) | 开发者 | 对标 CodeBuddy 5.0：六项演进候选（会话轨迹、用量分项、长会话压缩、对话级权限档、Fork、全文检索）、现状核对、优先级、不采纳清单、待确认项 | 规划 AI 助手演进、评估是否引入某项能力 |
 | 08 | [`08-aijob-notify-audit-design.md`](08-aijob-notify-audit-design.md) | 开发者 | 定时任务结果投递：默认站内信 + 审计日志、邮件仅在流程定义 `tool/send_email` 或任务显式开启时发送；数据模型、执行链路改动、接口、前端入口、分期与验收 | 评审通知/审计方案、实现 P0–P2 |
+| 附 | [`platform-improvement-suggestions.md`](platform-improvement-suggestions.md) | 开发者 | AI 工具层的实际踩坑（单条查询、编排产出回传、结果超限降级）与 LLM 底座参数（`maxRounds` / `reasoning`）的改进建议与落地记录：每条含现象、根因、修法、落点；A/B 系列优先级表 | 改造 AI 工具、模型调用或排查「取不到/改不动」类问题 |
 
 | 状态 | 含义 | 处理 |
 |---|---|---|
@@ -60,10 +62,10 @@ workbench/
 
 | 项 | 值 |
 |---|---|
-| 文档版本 | `docs v2.16`（2026-12-03；`notify_user` / `send_email` 共用发信路径，邮件模板统一为信件式） |
+| 文档版本 | `docs v2.18`（2026-12-03；`list_tasks` 过滤翻页、任务「全天」开关、平板顶栏换行） |
 | 代码基线 | `v1.4.2`（发版基线）+ 迁移 `000007`–`000013`（000007 会话摘要、000008 标签、000009 精确提醒、000010 站内信与审计、000011 重复规则、000012 审计分类/网段、000013 审计目标名） |
-| 工作树增量 | 预览面统一（行号/JSON/XML/Markdown 共用 `pv-*` 操作区，信息进状态栏，关联任务收进状态栏悬框）；SVG MIME 修复；无扩展名文件走代码预览；配置统一 `${VAR}` 引用环境变量；`notify_user` / `send_email` 共用发信核心、邮件模板统一为信件式 |
-| 撰写结束后新增 | 000021 已纳入 v2.3；000022–000026 随定时任务改造纳入；000027 随 v2.4 模板移除纳入；SSE 进度流与两处修复随 v2.5 纳入；AI 提示词工具白名单与 Agent 循环随 v2.6 纳入；信件式结果邮件与 AI 排版随 v2.7 纳入；trace / 上下文分项 / 长会话压缩 / DAG 动效随 v2.8 纳入；写工具会话级放行随 v2.9 纳入；编排 llm 步流式化与步骤日志随 v2.10 纳入；站内信 / 全平台审计 / 桌面工作台随 v2.11 纳入；Todo 四类日历视图与手势、README 目标名（000013）、提醒规则统一随 v2.12 纳入；`notify_user` / `send_email` 发信路径与邮件模板统一随 v2.16 纳入。`07` 的 3.5 Fork 会话与 3.6 历史提问全文检索仍待做 |
+| 工作树增量 | 预览面统一（行号/JSON/XML/Markdown 共用 `pv-*` 操作区，信息进状态栏，关联任务收进状态栏悬框）；SVG MIME 修复；无扩展名文件走代码预览；配置统一 `${VAR}` 引用环境变量；`notify_user` / `send_email` 共用发信核心、邮件模板统一为信件式；AI 工具层单条查询 / 三档读取 / 产出回传 / 超限降级；LLM 底座 `maxRounds` 与 `reasoning` 自省；`list_tasks` 过滤翻页；任务「全天」开关；平板顶栏操作组换行 |
+| 撰写结束后新增 | 000021 已纳入 v2.3；000022–000026 随定时任务改造纳入；000027 随 v2.4 模板移除纳入；SSE 进度流与两处修复随 v2.5 纳入；AI 提示词工具白名单与 Agent 循环随 v2.6 纳入；信件式结果邮件与 AI 排版随 v2.7 纳入；trace / 上下文分项 / 长会话压缩 / DAG 动效随 v2.8 纳入；写工具会话级放行随 v2.9 纳入；编排 llm 步流式化与步骤日志随 v2.10 纳入；站内信 / 全平台审计 / 桌面工作台随 v2.11 纳入；Todo 四类日历视图与手势、README 目标名（000013）、提醒规则统一随 v2.12 纳入；`notify_user` / `send_email` 发信路径与邮件模板统一随 v2.16 纳入；AI 工具层三档读取与编排产出回传随 v2.17 纳入；`list_tasks` 过滤翻页、全天开关与平板顶栏随 v2.18 纳入。`07` 的 3.5 Fork 会话与 3.6 历史提问全文检索仍待做 |
 | 最近已发布版本 | `v1.4.2`（2026-12-02） |
 | 数据库迁移基线 | `000013_audit_target_label`（13 个版本 / 26 个脚本；`000001`–`000006` 为按域合并的 baseline，`baselineVersion = 6`） |
 | 内置 AI 工具 | 18 个入口（含 `run_pipeline`、`run_job`；10 个需审批） |
@@ -78,10 +80,11 @@ workbench/
 
 | 版本 | 日期 | 变更 | 对应代码基线 |
 |---|---|---|---|
+| `docs v2.18` | 2026-12-03 | **任务列表过滤翻页 + 全天开关 + 平板顶栏**：`list_tasks` 增 `status`（open 默认/done/all）、`query`（标题包含）、`limit`（默认 50、上限 100）、`offset`，返回 `total`/`returned`/`hasMore`（修「79 条只回 28 条」的截断；`includeDone` 降为 `status=all` 兼容写法，删除满 100 条静默截断）；任务编辑弹窗新增「全天」开关（`scheduledTime`/`dueTime` 同时为空即全天，勾选后两个选择器降级为纯日期、取消补 09:00/18:00），独立成 26×15 滑动开关行（不再挤在「计划开始」标签行里被压成一字一行）；`PageTopbar` 操作区收进 `.acts` 组、`.td-seg` 加 `flex:none`，平板/窄内容区整组换行、中文标签不再竖排；同步 `02` §7.1（全天口径与提醒差异）/§7.3（全天视图规则）/§8.3（`list_tasks` 参数）、`03` 外壳行（`.page-head` + `.acts`）、`04` §6（新增 `TestExecListTasksFilterAndPage`）、本文件 §2 目录树与编号表收录 `platform-improvement-suggestions.md`、根 `CHANGELOG.md`；`03` 十一处 ASCII 图改为 Mermaid（§2.1 架构、§3.3 依赖、§5.1 认证、§5.2 沙箱、§5.3 对话循环、§5.4 断连恢复、§5.5 RAG、§5.6 任务版本、§5.8 调度与投递、§5.9 编排执行、§6.3 数据模型 ER）与 `06` 执行链路，全部用 mermaid@11 实际渲染校验；图内省略的口径细节以列表补回正文 | 同一代码基线 + 工作树（未提交） |
+| `docs v2.17` | 2026-12-03 | **AI 工具层基础能力 + LLM 底座可配**：`GET /api/jobs/{id}` 单条查询（列表改摘要，`list_jobs` 三档：摘要 → `jobId` 步骤骨架 → `jobId+stepId` 单步完整定义，`update_job` 增 `stepId` 局部改 prompt）、`run_pipeline` 回传 `output`/`returnStep`（rune 边界按 3KB 预算截断）、工具结果超限降级（4KB 上限不变，数组字段只回前 N 条 + `total`/`returned`/`remain`）、底座 `maxRounds` 可配（默认 5 / 上限 20；pipeline `with.maxRounds`、chat 请求 `maxRounds`、设置面板）、`reasoning` 自省模式（pipeline `with.reasoning` 与对话 `reasoning=true`；对话侧草稿与修订经 `refine`/`refine_delta` 进过程块，正文与 `run.content` 只留最终稿；PC 与移动端共用「深度思考」开关）；新增 `docs/platform-improvement-suggestions.md`；同步 `02` §8.2/§8.3/§9.2/§9.3/§9.4/§10、`03` 接口表与轮次说明、`04` §6 单测覆盖、`05` 排查表、根 `README.md`（工具清单 16 → 18、深度思考）与 `CHANGELOG.md` | 同一代码基线 + 工作树（未提交） |
 | `docs v2.16` | 2026-12-03 | **`notify_user` / `send_email` 共用发信路径 + 邮件模板统一**：`aitools.go` 抽出 `(*Server).sendEmail`（收件人预授权 → 发布 `user.notify` → 记 `notify.email`，detail 增 `source`），`notify_user` 保留站内信与 `notify.inbox` 后以本人邮箱委派；`UserNotifyEvent` 增 `To`（修 send_email 覆盖收件人不生效）与 `UserName`；`notifyUserBody` 统一用信件式模板，`JobName` 只决定是否 AI 排版，其余走 `mdToHTML`（不增 LLM 调用），模板增 `Footer` / `ActionLabel`；`task.due` / `task.reminder` 仍为卡片式；同步 `02` §8.3/§10、`03` §5.8 事件分发图、`05` §4 依赖表与 §9 排查表、`08` §6、原型 `docs/notify-email-prototype.html`（改为已实现表述）、根 `CHANGELOG.md`；删除旧原型 `docs/notify-email-prototype.svg` 与 `docs/email-template-preview.html` | 当前代码 + 工作树 |
 | `docs v2.15` | 2026-12-02 | **配置改用 `${VAR}` 引用环境变量**：`config.Load` 解析前统一展开 `${VAR}`（未设置展开为空、裸 `$` 保留），`ApplyEnv` 只保留 `PORT`/`STATIC_DIR`/`DB_PATH`/`LOG_DIR`/`ALLOW_SYMLINK`/`ADMIN_SETUP_TOKEN`；`notify.email` 新增 `password`（`${EMAIL_PASS}`，缺省回退同名环境变量）；同步 `05` §1/§2/§3 环境变量与配置表、`01` §凭据说明、根 `README.md` 配置示例与环境变量表 | 当前代码 |
 | `docs v2.14` | 2026-12-02 | **v1.4.2 发版归档**：`CHANGELOG.md` 的 `[Unreleased]` 归档为 `[1.4.2] - 2026-12-02`（AI 会话消息瘦身、64KB 请求体被审计中间件截断的修复、Windows 交叉编译 target 修正、仓库全量脱敏并重写历史）；本文件 §3.2 基线更新为代码 `v1.4.2`、工作树增量清零 | `v1.4.2`（2026-12-02） |
-| `docs v2.14` | 2026-12-03 | **AI 工具层基础能力 + LLM 底座可配**：`GET /api/jobs/{id}` 单条查询（列表改摘要，`list_jobs` 三档：摘要 → `jobId` 步骤骨架 → `jobId+stepId` 单步完整定义，`update_job` 增 `stepId` 局部改 prompt）、`run_pipeline` 回传 `output`/`returnStep`（rune 边界按 3KB 预算截断）、工具结果超限降级（4KB 上限不变，数组字段只回前 N 条 + `total`/`returned`/`remain`）、底座 `maxRounds` 可配（默认 5 / 上限 20；pipeline `with.maxRounds`、chat 请求 `maxRounds`、设置面板）、`reasoning` 自省模式（pipeline `with.reasoning` 与对话 `reasoning=true`；对话侧草稿与修订经 `refine`/`refine_delta` 进过程块，正文与 `run.content` 只留最终稿；PC 与移动端共用「深度思考」开关）；新增 `docs/platform-improvement-suggestions.md`；同步 `02` §8.2/§8.3/§9.2/§9.3/§9.4/§10、`03` 接口表与轮次说明、`04` §6 单测覆盖、`05` 排查表、根 `README.md`（工具清单 16 → 18、深度思考）与 `CHANGELOG.md` | 同一代码基线 + 工作树（未提交） |
 | `docs v2.13` | 2026-12-02 | **README 截图 + 发版准备**：根 `README.md` 新增 Screenshots（桌面 7 张、移动 4 张，取自 `frontend/prototype/*-light.html` 静态原型并注明示例数据）、快速开始示例账号与 SMTP 账号脱敏（`acme`/`alice`、`workbench@example.com`）、`config.yaml` 的 `site_url` 与 SMTP user 改占位值；新增 `EMAIL_USER`/`EMAIL_FROM` 环境变量覆盖（部署侧注入真实账号）；`CHANGELOG.md` 的 `[Unreleased]` 归档为 `[1.4.0] - 2026-12-02`；同步 `docs/05` §1 环境变量表与配置段说明 | `v1.4.0`（待打 tag） |
 | `docs v2.12` | 2026-12-02 | **Todo 视图口径 + 审计目标名 + 提醒规则统一**：`02` 新增 §7.3 视图与交互（四象限判定、看板列规则、日历日/周/月/列表、月视图 6 周固定条带与「+N more」、拖拽 60px 与 ←/→ 切换）、§7.1 补 `tags`/`reminders`/`repeatRule`、§7.2 提醒改「显式优先 + 09:00 + 逾期 7 天 + 基准回退」、§8.3 工具 16 → 18（补 `send_email`/`run_job`）、§10 接口补 `POST /api/jobs/{id}/run`、§10.2 目标名快照与短 id 规则、§12 移动端 Todo 能力；`03` §4.1 迁移数 20 → 26、§4.2 恢复 `triggerJob`/`runJobTool` 与 MCP 审批、§6.1 补 `000013`、§6.2 `tasks` 补三列、§7.2 补站内信/审计接口并拆分 `index-status`、§9 工具数；`05` §2 配置表补 `ai.chat.default`/`gateways[]`/`thinking` 与示例项、§7 迁移基线改 `000013`；`06` §9 补提醒口径变更说明；`07` §2 现状表把已实施四项改为「已实施」；本文件头/§3.2/§4/§6 同步；根 `CHANGELOG.md` 记 MCP 审批恢复与提醒规则 | `2ac0c57` + 工作树 |
 

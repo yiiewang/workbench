@@ -9,6 +9,7 @@ import { showToast, baseName, extFromPath } from '../../lib/common'
 import { openShareModal } from '../../composables/useShare'
 import { openPrompt } from '../../lib/promptModal'
 import * as fileApi from '../../api/files'
+import { confirmAction } from '../../lib/confirm'
 
 const cm = contextMenu
 const target = computed(() => cm.target)
@@ -164,7 +165,13 @@ async function onDelete(t: { path: string; name: string; isDir: boolean }) {
   const msg = t.isDir
     ? `Delete folder "${t.name}" and ALL its contents? This cannot be undone.`
     : `Delete file "${t.name}"?`
-  if (!confirm(msg)) return
+  const ok = await confirmAction({
+    title: t.isDir ? '删除目录' : '删除文件',
+    message: msg,
+    confirmText: '删除',
+    danger: true,
+  })
+  if (!ok) return
   try {
     await fileApi.deletePath(t.path)
     await treeStore.refreshDir(parentOf(t.path))

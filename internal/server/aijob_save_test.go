@@ -246,8 +246,8 @@ func TestExecListAIJobsSummaryAndSingle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 贴近真实场景：中文长 prompt 让单条完整定义超过工具结果上限（4 KB）
-	longPrompt := strings.Repeat("分析今日行情并给出结论。", 260) // ~3.9 KB
+	// 贴近真实场景：中文长 prompt 让单条完整定义超过工具结果上限（16 KB）
+	longPrompt := strings.Repeat("分析今日行情并给出结论。", 600) // ~21 KB
 	target := fmt.Sprintf(`{"type":"pipeline","definition":{"steps":[
 		{"id":"run","uses":"llm","with":{"prompt":%q}},
 		{"id":"send","uses":"tool/notify_user","with":{"subject":"收盘总结"}}]}}`, longPrompt)

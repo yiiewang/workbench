@@ -20,6 +20,7 @@ import { useJobRuns } from '../composables/useJobRuns'
 import { useNow } from '../composables/useNow'
 import PageTopbar from '../components/shell/PageTopbar.vue'
 import PipelineBoard from '../components/pipeline/PipelineBoard.vue'
+import { confirmAction } from '../lib/confirm'
 
 const route = useRoute()
 const router = useRouter()
@@ -606,7 +607,13 @@ async function toggle() {
 async function remove() {
   const j = selectedJob.value
   if (!j || j.isGlobal) return
-  if (!confirm(`删除定时任务「${j.name}」？`)) return
+  const ok = await confirmAction({
+    title: '删除定时任务',
+    message: `删除定时任务「${j.name}」？此操作不可撤销。`,
+    confirmText: '删除',
+    danger: true,
+  })
+  if (!ok) return
   try {
     await deleteAIJob(j.id)
     showToast('已删除')

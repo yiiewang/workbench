@@ -125,12 +125,13 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | `status` | `todo` / `progress` / `done`（待办/进行中/已完成）；进度 100 与 `done` 联动 |
 | `priority` | `high` / `medium` / `low`，默认 `medium` |
 | `scheduled` / `due` | `YYYY-MM-DD` |
-| `scheduledTime` / `dueTime` | `HH:mm`；`00:00` 归一为空（避免凌晨提醒风暴） |
+| `scheduledTime` / `dueTime` | `HH:mm`；`00:00` 归一为空（避免凌晨提醒风暴）。**两个时刻都为空即「全天」任务**：日历进全天区，不参与精确时刻提醒，只有截止日 09:00 起的日期级提醒；编辑弹窗的「全天」开关就是清空这两个字段 |
 | `progress` / `assignee` / `postponedCount` / `autoPostponed` / `sortOrder` | 进度、负责人、延期次数等 |
 | `files` | 关联的用户根内路径，上限 20 条 |
 | `tags` | 标签数组；弹窗单标签输入带历史候选，侧栏可按标签隐藏/显示任务 |
 | `reminders` | 多重提醒：相对基准时刻提前的分钟数数组（`0` = 准时），见 §7.2「提醒」 |
-| `repeatRule` | 重复规则 `{freq: daily\|weekdays\|weekly\|monthly\|yearly, interval, until}`；只存规则，日历按规则展开虚拟实例（↻），完成状态记在基础任务上 |
+| `repeatRule` | 重复规则 `{freq: daily\|weekdays\|weekly\|monthly\|yearly, interval, byDay: [{weekday:1-7, ordinal:1\|-1}], until, count, leadDays}`；`byDay` 用于「每月第 N 个星期 X」（如非农第一个周五），`until` 即结束日期、`count` 为总次数（含首条），`leadDays` 为提前天数（0 = 准时，锚点 = 提醒日 + 提前量） |
+| `parentTaskId` | 自动生成实例指向的系列首条任务 id（空 = 一次性任务 / 系列首条）；只读，由服务端维护 |
 
 ### 7.2 流程与接口
 
@@ -140,10 +141,13 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | 拉详情 | `GET /api/tasks/{id}` | — | `{task（含 content 全文）, revision}` |
 | 轻量版本 | `GET /api/tasks/revision` | — | `{revision}`，30s 轮询对账 |
 | 增 / 改 / 删 | `POST` / `PATCH` / `DELETE /api/tasks/{id}` | `{task, baseRevision}`（DELETE 走 query） | 新 `{revision}`；落后返回 `40901` + 服务端副本 |
+| 跳过本次（重复任务） | `POST /api/tasks/{id}/skip?baseRevision=` | `baseRevision` | `{revision, nextTaskId}`（`nextTaskId` 为空 = 规则已结束）；生成下一条实例后删除当前实例 |
 | 成员日程 | `GET /api/tasks/user/{id}` | — | 同组织 active 成员任务（只读） |
 | 文件反查 / 未完成任务 | `GET /api/tasks/by-file?path=`、`GET /api/tasks/open` | — | 关联任务 / `status != done` |
 
 **多设备同步**：所有写携带 `baseRevision`；每 30 秒及页面回前台比对 `/api/tasks/revision`，不一致自动重拉（弹窗打开/冲突待裁决/离线/查看他人时跳过）。冲突时差异字段与服务端一致则静默采用服务端，否则弹**单任务字段级对比卡**逐项选「我的/服务器」；新增/删除冲突直接重拉。编辑弹窗先拉详情成功才打开，避免列表瘦身后保存清空正文。支持 JSON 导入导出、`Ctrl/Cmd+S`、`/todo?task=<id>` 定位。
+
+**重复任务**：完成（`status=done`）或点编辑弹窗的「跳过本次」后，服务端按下一条日期生成新的独立任务（`parentTaskId` 指向系列首条），并继承标题/正文/计划与截止时刻/提醒/标签/关联文件；日历仍按规则展开未来实例（↻）做预览，同系列同日期以已生成的真实实例为准。`until` / `count` 到点即停；`byDay` 指定「每月第 N 个星期 X」时，当前日期相对该日的提前/延后量会保留（非农提前一周 = 第一个周五 - 7 天，实例按 11-27 → 12-25 → 01-29 推进）。编辑弹窗的重复区按腾讯会议式组织：**重复**（不重复 / 自定义）→ **频率**（每 N 日/周/月/年/工作日）→ **发生于**（周：周一…周日单选；月：日期网格或「第 N 个 + 周X」）→ **结束于**（永不 / 某天 / 次数）。选定重复后不再展示「全天 / 计划开始 / 截止」，只保留**提醒时间**（默认 09:00，截止固定为 +1 小时）与**提前量**（准时 / 提前 1 / 3 / 7 天 / 自定义 N 天，上限为周期天数 − 1）：提醒日 = 锚点 − 提前量，锚点 = 提醒日 + 提前量；改提前量时锚点不动。首个实例在保存时按规则从今天起取第一个匹配日期（今天匹配但时刻已过则顺延一个周期），「发生于」点选按今天（编辑时取不早于现有锚点）重算，不会落到过去。短月超出的日期灰显不可选；后端仍以实例的 `scheduled` 星期/日作为锚点。
 
 **提醒**：`schedule.enabled=true` 时两条通道分工明确，且**每个任务只由一个来源负责**：
 
@@ -165,6 +169,7 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | 日历 · 月 | 六周固定行高；周内跨天任务合成横向条带并按跨度降序（长任务永远在上），同周最多 3 道泳道；格内 chip 按实测高度裁剪，放不下的折叠为「+N more」，点开浮层列出当日全部任务 |
 | 日历 · 日 / 列表 | 日视图是单日展开的周视图列；列表视图把今天起 7 天按日分组平铺，无任务的日子省略，已完成排在组内最后 |
 | 切换 | 日 / 周 / 月支持横向拖拽切换（60px 阈值 + 圆形方向提示）与键盘 ←/→（焦点在输入框内不拦截）；日历区禁止拖动选中文字 |
+| 全天 | `scheduledTime` / `dueTime` 都为空即全天：日视图落在顶部「全天」区、周/月视图进顶部全天行，不进时间轴。编辑弹窗日期行上方的「全天」开关就是清空这两个时刻（勾选后选择器降级为纯日期） |
 
 ## 8. AI 对话
 
@@ -196,10 +201,11 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 
 | 类别 | 工具 | 关键参数 | 需审批 |
 |---|---|---|---|
-| 文件 | `list_dir` / `read_file` | `path` | 否 |
-| 文件 | `write_file` | `path`, `content`（≤256 KB，父目录须已存在） | **是** |
+| 文件 | `list_dir` | `path` | 否 |
+| 文件 | `read_file` | `path`、`offset`（起始字节，默认 0）、`limit`（≤12 KB，默认 12 KB）；返回 `size`/`offset`/`hasMore`/`nextOffset` 分段续读 | 否 |
+| 文件 | `write_file` | `path`, `content`（≤256 KB，父目录缺失时逐级自动创建） | **是** |
 | 检索 | `search_files` | `query`, `topK`（1–10，默认 5） | 否 |
-| 任务 | `list_tasks` | `includeDone` | 否 |
+| 任务 | `list_tasks` | `status`（`open` 默认 / `done` / `all`）、`query`（标题包含）、`limit`（默认 50、上限 100）、`offset`；返回 `total`/`returned`/`hasMore` 供翻页。`includeDone` 保留为 `status=all` 的兼容写法 | 否 |
 | 任务 | `create_task` | `title`（必填）、`content`、`priority`、`scheduled`/`due`、`scheduledTime`/`dueTime`；省略时默认 开始=当前时刻、截止=开始+1 小时 | 否 |
 | 任务 | `update_task` | `taskId` + 待改字段（先读后合并） | **是** |
 | 定时任务 | `list_jobs` | 不传只回任务摘要；`jobId` 给步骤骨架（每步 `with` 只给字节数）；`jobId` + `stepId` 给该步完整定义（含 prompt 原文） | 否 |
@@ -212,7 +218,7 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | 编排 | `run_pipeline` | `name`, `allowWrite`, `steps`（步骤含 `needs` / `when` / `retry`，见 §9）, `returnStep`（可选：回传哪一步的产出） | **是** |
 | 定时任务 | `run_job` | `jobId`（立即执行一次已有任务，按任务配置投递通知；只能触发自己的任务） | **是** |
 
-写类工具执行前，SSE 流发 `approval_request` 并暂停；用户在工具卡片点「批准 / 拒绝」，决定经 `POST /api/ai/approval {id, approved, allowSession}` 提交。**5 分钟未确认按拒绝处理**，关闭面板或停止生成会作废未决审批；拒绝/超时以说明性结果回传模型继续对话。所有外部 MCP 工具（`mcp_<server>_<tool>`）一律需审批。工具结果上限 4 KB（超限降级：数组字段只回前 N 条 + `total`/`returned`），Agent 默认最多 5 轮工具调用（请求体 `maxRounds` 可调，上限 20），达到上限时强制用已有结果作答。
+写类工具执行前，SSE 流发 `approval_request` 并暂停；用户在工具卡片点「批准 / 拒绝」，决定经 `POST /api/ai/approval {id, approved, allowSession}` 提交。**5 分钟未确认按拒绝处理**，关闭面板或停止生成会作废未决审批；拒绝/超时以说明性结果回传模型继续对话。所有外部 MCP 工具（`mcp_<server>_<tool>`）一律需审批。工具结果上限 16 KB（超限降级：数组字段只回前 N 条 + `total`/`returned`），Agent 默认最多 5 轮工具调用（请求体 `maxRounds` 可调，上限 20），达到上限时强制用已有结果作答。
 
 写类卡片另有「**本会话内允许**」：批准的同时把该工具记入本次对话的放行表，后续同类调用直接执行、不再弹确认（卡片标「会话内已授权」）。放行表只在内存里按「用户 + 会话」保存、12 小时无使用即失效，服务重启或新开对话即清空；`delete_job` 与全部 MCP 工具（`AlwaysConfirm`）不参与放行，始终逐次确认。
 
@@ -247,13 +253,13 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 
 ### 8.6 会话与消息操作
 
-会话历史存 `ai_sessions`，流式期间节流保存快照（含工具调用、引用、token 用量），刷新后自动接上最近会话（同 tab 内主动「新对话」且尚未提问时除外）。列表最多 50 条、只取摘要；长会话按「轮」截断（展开后 ≤28 条），默认只渲染最近 5 条。消息支持复制、重新生成、保存为文件（`/ai/YYYY-MM-DD-主题.md`）。PC 与移动端共用 `components/ai/AiMessage.vue` 渲染单条消息（时序分段、正文 markdown、RAG 引用、token、hover 操作），通过 `aiChatKey` 注入各自的 `useAIChat` 实例，避免审批/重新生成作用到错误会话；PC 面板左栏 `.ai-rail` 用 `railOpen` + `railTab` 把会话列表、索引状态、消息目录合成三个 tab（同 tab 再点或 Esc 收起，窄视口退化为覆盖式抽屉），原来的消息目录刻度条与独立索引状态抽屉已并入其中；宽度拖拽与剧场模式保留。
+会话历史存 `ai_sessions`，流式期间节流保存快照（含工具调用、引用、token 用量），刷新后自动接上最近会话（同 tab 内主动「新对话」且尚未提问时除外）。列表最多 50 条、只取摘要；长会话按「轮」截断（展开后 ≤28 条），默认只渲染最近 5 条。消息支持复制、重新生成、保存为文件（`/ai/YYYY-MM-DD-主题.md`）。PC 与移动端共用 `components/ai/AiMessage.vue` 渲染单条消息（时序分段、正文 markdown、RAG 引用、token、hover 操作）；正文里的 ```mermaid 代码块在**该条消息输出结束**后由 `lib/mermaid.ts`（CDN 懒加载，与文件预览共用单例）渲染成图，流式过程中仍显示源码（半截语法必然报错），渲染容器统一用浅色底以兼容暗色主题，通过 `aiChatKey` 注入各自的 `useAIChat` 实例，避免审批/重新生成作用到错误会话；PC 面板左栏 `.ai-rail` 用 `railOpen` + `railTab` 把会话列表、索引状态、消息目录合成三个 tab（同 tab 再点或 Esc 收起，窄视口退化为覆盖式抽屉），原来的消息目录刻度条与独立索引状态抽屉已并入其中；宽度拖拽与剧场模式保留。
 
 **长会话压缩**：历史装不下预算（`contextTokens × 0.75` 或 28 条）时，前端先调 `POST /api/ai/sessions/{id}/compact`，把"装不下且未被摘要覆盖"的旧轮次交给**当前所选模型**摘要，摘要与水位（最后一条被摘要的消息 clientMsgId）存入 `ai_sessions`；此后发送用「摘要 + 水位之后的原文」替代被裁掉的轮次，早期定下的约束不再静默丢失。触发条件仅限超预算，同一会话串行；后端单次最多并入 24k 字、单条约 2k 字，剩余部分下次继续，`keepRounds` 默认保留最近 4 轮（上限 10）。会话顶部「上下文摘要」可展开查看模型实际看到的内容。压缩失败不阻塞提问，退回原有的丢弃最旧轮次；重新生成（截断消息）会让摘要作废并本地同步清空。
 
 **调用轨迹**：每条回答下方「调用轨迹 · N 轮」默认收起，展开为逐轮表格——轮次、首字延迟（开始读流 → 首个增量分片，思考增量也算）、耗时（发出请求 → 流结束，含建连与排队）、输入/输出 token、上下文（估算，悬停看构成）、本轮工具名与失败数；表下另列末轮上下文构成「系统 / 检索 / 工具 / 历史」四项。数据由 `trace` 事件一次性下发并随消息快照落库，刷新后仍在；上游未返回 usage 时 token 列显示 0。上下文四项按字符估算（ASCII 约 4 字符 / token、中日韩约 1 字符 / token），与网关返回的 `prompt_tokens` 同量级但不逐 token 相等。轨迹只记工具名，参数与结果见对应的工具卡片。
 
-**其他限制**：`@` 引用仅文本类文件，单文件截断 20k 字；`read_file` 本体 ≤4 MB、内容 ≤64 KB，前 512 字节含 NUL 视为二进制；检索 8 秒超时静默降级；修改 `ai.embedding.dim` 会作废全部向量，必须全量 reindex；上游不支持 `include_usage` 时不显示 token 消耗。
+**其他限制**：`@` 引用仅文本类文件，单文件截断 20k 字；`read_file` 单次 ≤12 KB、文件本体不限（按 `offset`/`limit` 分段续读），前 512 字节含 NUL 视为二进制；检索 8 秒超时静默降级；修改 `ai.embedding.dim` 会作废全部向量，必须全量 reindex；上游不支持 `include_usage` 时不显示 token 消耗。
 
 ## 9. 声明式编排（`/jobs`）
 
@@ -313,7 +319,7 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 - **写操作必须预授权**：写类工具与非 GET 的 `api` 步骤必须在 `allowWrite` 显式列出，否则该步失败；这是「一次确认覆盖整条流程」的安全前提。
 - 最多 50 步、每步 5 分钟、`retry` ≤5；后台直调 / 定时触发各有 15 分钟总超时。
 - `api/<path>` 只能调站内 `/api/*`，不能访问外部地址；工具执行仍走各自沙箱与结果限长。
-- **结果长度**：单个工具结果上限 4 KB，超限降级（`map` 里的数组字段只回前 N 条 + `total`/`returned`/`bytes`，其它形状回错误 + 前 4 KB 原文 + `remain`）；`run_pipeline` 回传的步骤产出按 `4 KB - 1 KB` 预算截断，保证整条结果不被降级替换。
+- **结果长度**：单个工具结果上限 16 KB，超限降级（`map` 里的数组字段只回前 N 条 + `total`/`returned`/`bytes`，其它形状回错误 + 前 16 KB 原文 + `remain`）；`run_pipeline` 回传的步骤产出按 `16 KB - 1 KB` 预算截断，保证整条结果不被降级替换。
 - 定时任务、触发规则与运行记录均按 org+user 隔离；跨身份访问返回 `40401`（而非 403）。
 - 定时触发依赖 `schedule.enabled`，为进程内每分钟扫描，无持久化队列；任务增删改下一分钟生效。
 - 每步输出在运行结束时写入 `pipeline_runs.steps`，大结果会增大数据库；运行中的进度只在进程内存里，服务重启后该次运行的 `running` 记录会被标成 `failed`（`service restarted`）。
@@ -418,7 +424,7 @@ Workbench 是个人开发工作台，交付形态为**一个 Go 二进制**：Vu
 | 上传 | 512 MB / 100 文件每请求；同名跳过；目标目录须已存在 |
 | 认证 | token 默认 30 天（示例配置 7 天）；不能单独吊销，轮换密钥使全部失效；登录失败 5 次/分钟/IP |
 | 分享 | 密码错误 5 次/5 分钟；次数/时间窗服务端校验 |
-| AI 对话 | 请求体 512 KB、消息 ≤30 条、单次上游 10 分钟、**后台 run 总超时 15 分钟**、Agent 默认 ≤5 轮工具（`maxRounds` 可调 ≤20）、工具结果 4 KB（超限降级）、`write_file` 256 KB、`read_file` 4 MB（内容 64 KB）、审批 5 分钟 |
+| AI 对话 | 请求体 512 KB、消息 ≤30 条、单次上游 10 分钟、**后台 run 总超时 15 分钟**、Agent 默认 ≤5 轮工具（`maxRounds` 可调 ≤20）、工具结果 16 KB（超限降级）、`write_file` 256 KB、`read_file` 单次 12 KB（`offset`/`limit` 分段，文件本体不限）、审批 5 分钟 |
 | 断连恢复 | 300ms 轮询 `/api/ai/runs/{id}?offset=` 取 `delta` 增量，上限 15 分钟；本地 runId 30 分钟过期保护；运行状态不跨进程重启 |
 | 会话 | 快照 JSON ≤256 KB，列表最多 50 条，回传历史展开 ≤28 条；多个会话可同时生成并自由切换 |
 | 编排 | ≤50 步、每步 5 分钟、`retry` ≤5、同层并发 ≤4；写操作须 `allowWrite` 预授权；任务/规则/运行记录按 org+user 隔离；定时触发依赖 `schedule.enabled` |

@@ -121,21 +121,22 @@ P0 全部落在编排已有能力内：站内接口链路、自签短期 token +
 
 ## 6. 执行架构
 
-```
-cron_triggers_runner 整分钟 tick（唯一扫描器）
-  → ClaimCronTrigger（CAS 加租约）→ 按 target_type 分发
-      └─ job → triggerJob（读 ai_jobs.target）
-  → ResolveTarget
-      ├─ ai        → prelude 渲染 prompt + llm 单步
-      ├─ tool      → tool/<name> 单步
-      ├─ interface → api/<path> 单步
-      └─ pipeline  → 内联 Definition
-  → ValidateJobTarget（黑名单 + allowWrite 预检）→ Definition.Validate
-  → 共享 runPipeline 核心
-       withToolContext 合成 iris.Context，预置 job 归属 userID/orgID
-       Executor 分派 tool/api/llm；with 插值 {{ steps.<id>.output }}
-  → onStep 落 pipeline_runs + ai_job_runs
-  → 归一化 output（前 4KB）→ bus.Publish(context.Background(), user.notify)
+```mermaid
+flowchart TD
+  T["cron_triggers_runner<br/>整分钟 tick（唯一扫描器）"] --> C["ClaimCronTrigger（CAS 加租约）<br/>按 target_type 分发"]
+  C --> J["job → triggerJob<br/>读 ai_jobs.target"]
+  J --> RT["ResolveTarget"]
+  RT --> R1["ai → prelude 渲染 prompt + llm 单步"]
+  RT --> R2["tool → tool/name 单步"]
+  RT --> R3["interface → api/path 单步"]
+  RT --> R4["pipeline → 内联 Definition"]
+  R1 --> V
+  R2 --> V
+  R3 --> V
+  R4 --> V["ValidateJobTarget（黑名单 + allowWrite 预检）<br/>→ Definition.Validate"]
+  V --> P["共享 runPipeline 核心<br/>withToolContext 合成 iris.Context，预置归属 userID / orgID<br/>Executor 分派 tool / api / llm；with 插值 steps 引用"]
+  P --> S["onStep 落 pipeline_runs + ai_job_runs"]
+  S --> O["归一化 output（前 4KB）<br/>→ bus.Publish(context.Background(), user.notify)"]
 ```
 
 三条入口——对话里的 `run_pipeline` 工具、`POST /api/pipeline/run` 直调、定时触发——只保留 `runPipeline` 一个执行核心。`triggerJob` 是装配层注册的 handler；`ResolveTarget` / `ValidateJobTarget` 都放在 server 装配层，`internal/schedule` 不含任何业务标识符。发布事件使用独立长生命周期 `ctx`，不绑定 `runCtx`。

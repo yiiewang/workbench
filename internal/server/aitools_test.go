@@ -7,9 +7,15 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kataras/iris/v12"
+	"github.com/yiiewang/workbench/internal/db"
 )
 
 // flushBuffer 实现流式输出接口，记录写入内容（模拟 iris ResponseWriter）
@@ -243,7 +249,7 @@ func TestSummarizeToolArgsSteps(t *testing.T) {
 func TestDegradeToolResultTruncatesLargestSlice(t *testing.T) {
 	items := make([]map[string]any, 0, 60)
 	for i := 0; i < 60; i++ {
-		items = append(items, map[string]any{"id": i, "prompt": strings.Repeat("x", 200)})
+		items = append(items, map[string]any{"id": i, "prompt": strings.Repeat("x", 400)})
 	}
 	full := map[string]any{"jobs": items, "note": "n"}
 	total := len(mustJSON(full))
@@ -302,5 +308,112 @@ func TestLargestSliceField(t *testing.T) {
 	}
 	if key, _, count := largestSliceField(map[string]any{"n": 1}); count != 0 || key != "" {
 		t.Fatalf("no slice should return empty, got (%q, %d)", key, count)
+	}
+}
+
+// write_file 父目录缺失时逐级创建：AI 想写 /memory/x.md 但根下没有 memory 目录，
+// 不应报 "parent directory not found"，而是建好目录再落盘。
+func TestExecWriteFileCreatesParentDirs(t *testing.T) {
+	srv, d := newAIJobSaveTestServer(t)
+	ctx := context.Background()
+	orgID, err := d.EnsureOrg(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, err := d.UpsertUser(ctx, orgID, "alice", "hash", db.RoleIDUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execWriteFile(srv, ictx, map[string]any{
+			"path":    "/memory/黄金投资核心逻辑笔记.md",
+			"content": "核心逻辑",
+		})
+	})
+	m, ok := out.(map[string]any)
+	if !ok || m["ok"] != true {
+		t.Fatalf("write_file failed: %+v", out)
+	}
+	if m["path"] != "/memory/黄金投资核心逻辑笔记.md" {
+		t.Fatalf("path = %v", m["path"])
+	}
+	fsPath := filepath.Join(srv.serDirAbs, "acme", "alice", "memory", "黄金投资核心逻辑笔记.md")
+	data, err := os.ReadFile(fsPath)
+	if err != nil {
+		t.Fatalf("file not written: %v", err)
+	}
+	if string(data) != "核心逻辑" {
+		t.Fatalf("content = %q", data)
+	}
+	// 越界路径（../ 穿越或绝对路径逃逸）仍应被拒
+	bad := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execWriteFile(srv, ictx, map[string]any{"path": "/../../etc/x.md", "content": "x"})
+	})
+	if bm, _ := bad.(map[string]any); bm["error"] == nil {
+		t.Fatalf("path traversal must be rejected, got %+v", bad)
+	}
+}
+
+// read_file 分段：按 offset/limit 只读窗口，首尾相接可还原全文；
+// 窗口尾部切断多字节字符时退到 rune 边界，且不漏字节。
+func TestReadFileWindow(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.txt")
+	body := strings.Repeat("0123456789", 10) // 100 字节
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	size := int64(len(body))
+
+	var got strings.Builder
+	offset := int64(0)
+	for page := 0; page < 10; page++ {
+		content, end := readFileWindow(f, size, offset, 30)
+		if end <= offset {
+			t.Fatalf("page %d made no progress, end=%d", page, end)
+		}
+		got.WriteString(content)
+		offset = end
+		if offset >= size {
+			break
+		}
+	}
+	if got.String() != body {
+		t.Fatalf("concatenated pages = %q, want %q", got.String(), body)
+	}
+	// 末尾窗口不足一页：end 落在文件尾，调用方据此判定 hasMore=false
+	if _, end := readFileWindow(f, size, 90, 30); end != size {
+		t.Fatalf("tail end = %d, want %d", end, size)
+	}
+}
+
+func TestReadFileWindowRuneBoundary(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "cn.txt")
+	body := "中文中文" // 每字 3 字节，共 12 字节
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	size := int64(len(body))
+
+	// 窗口 4 字节：第 2 个汉字只读到 1 字节，必须整体退回，内容只剩第一个字
+	content, end := readFileWindow(f, size, 0, 4)
+	if content != "中" || end != 3 {
+		t.Fatalf("content = %q end = %d, want 中/3", content, end)
+	}
+	// 从 nextOffset 续读不能出现乱码或缺字
+	rest, end := readFileWindow(f, size, end, 9)
+	if rest != "文中文" || end != size {
+		t.Fatalf("rest = %q end = %d, want 文中文/%d", rest, end, size)
 	}
 }

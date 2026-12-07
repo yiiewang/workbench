@@ -7,6 +7,7 @@ import { authToken } from '../../stores/auth'
 import { showToast, copyToClipboard } from '../../lib/common'
 import * as shareApi from '../../api/share'
 import type { ShareItem } from '../../api/share'
+import { confirmAction } from '../../lib/confirm'
 
 const shares = ref<ShareItem[]>([])
 
@@ -48,7 +49,13 @@ function onCopyShare(token: string, remark: string) {
 }
 
 async function onDeleteShare(id: string) {
-  if (!confirm('Revoke this share?')) return
+  const ok = await confirmAction({
+    title: 'Revoke share',
+    message: 'Revoke this share? The link will stop working immediately.',
+    confirmText: 'Revoke',
+    danger: true,
+  })
+  if (!ok) return
   try {
     await shareApi.deleteShare(id)
     showToast('Share revoked')

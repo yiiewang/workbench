@@ -3,6 +3,7 @@
 // 布局由子路由的 layout 组件决定（DefaultLayout 或无布局的独立页面如 LoginView）。
 import ShareModal from './components/modal/ShareModal.vue'
 import SharePasswordModal from './components/modal/SharePasswordModal.vue'
+import ConfirmHost from './components/ui/ConfirmHost.vue'
 </script>
 
 <template>
@@ -10,6 +11,7 @@ import SharePasswordModal from './components/modal/SharePasswordModal.vue'
 <RouterView />
 <ShareModal />
 <SharePasswordModal />
+<ConfirmHost />
 </template>
 
 <style>

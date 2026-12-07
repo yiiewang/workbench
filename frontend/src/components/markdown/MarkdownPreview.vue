@@ -6,6 +6,7 @@ import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { wrapMarkdownTables } from '../../lib/markdownTable'
+import { renderMermaidIn } from '../../lib/mermaid'
 import { setupHeadingFold, scrollToId, type MdHeading } from '../../lib/markdownFold'
 import MarkdownToc from './MarkdownToc.vue'
 
@@ -71,37 +72,11 @@ async function render() {
 
 watch(() => props.content, render, { immediate: true })
 
-// mermaid 脚本按需加载，结果缓存（加载失败后不再重试，避免每次输入都打网络）
-let mermaidReady: boolean | null = null
-function ensureMermaid(): Promise<boolean> {
-  return new Promise((resolve) => {
-    if (mermaidReady !== null) return resolve(mermaidReady)
-    const s = document.createElement('script')
-    s.src = 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js'
-    s.crossOrigin = 'anonymous'
-    s.onload = () => {
-      mermaidReady = true
-      ;(window as any).mermaid?.initialize?.({ startOnLoad: false, theme: 'default' })
-      resolve(true)
-    }
-    s.onerror = () => {
-      mermaidReady = false
-      console.warn('[MarkdownPreview] Failed to load mermaid script; mermaid blocks will render as plain code')
-      resolve(false)
-    }
-    document.head.appendChild(s)
-  })
-}
-
+// mermaid 脚本与渲染逻辑抽到 lib/mermaid.ts：AI 对话（AiMessage）也要用，
+// 两边共用同一份单例，避免各自往 head 里插脚本、各自维护 ready 状态。
 async function runMermaid() {
-  const ok = await ensureMermaid()
-  if (!ok) return
   await nextTick()
-  const nodes = root.value?.querySelectorAll('.language-mermaid')
-  if (!nodes?.length) return
-  try {
-    await (window as any).mermaid.run({ nodes, suppressErrors: true })
-  } catch {}
+  await renderMermaidIn(root.value)
 }
 
 // 边输入边渲染时每个按键都会重排一次图，成本较高：300ms 防抖，

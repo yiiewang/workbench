@@ -168,6 +168,70 @@ func (s *Server) resolveUserPathSafe(ctx iris.Context, relPath string) (string, 
 	return realPath, cleanRel, true
 }
 
+// ensureUserDir 以当前用户根为基准逐级创建目录（已存在则复用），返回 (fsPath, cleanRel, ok)。
+// 逐段的理由：safeJoin 只能挡 `..` 与绝对路径，不能挡「中间层是指向根外的符号链接」——
+// 一次性 MkdirAll 会顺着链接把目录建到沙箱外。这里每建一层前先确认当前层真实路径仍在根内，
+// 已存在的条目必须是目录（AllowSymlink 关闭时不允许穿链接）。
+func (s *Server) ensureUserDir(ctx iris.Context, relDir string) (string, string, bool) {
+	root := s.userRoot(ctx)
+	if root == "" {
+		return "", "", false
+	}
+	realRoot := root
+	if !s.cfg.Server.AllowSymlink {
+		if resolved, err := filepath.EvalSymlinks(root); err == nil {
+			realRoot = resolved
+		}
+	}
+	cur := root
+	cleanRel := ""
+	for _, seg := range strings.Split(strings.Trim(relDir, "/"), "/") {
+		if seg == "" {
+			continue
+		}
+		if !validEntryName(seg) {
+			return "", "", false
+		}
+		// 建下一层之前，当前层必须真实落在根内
+		if !s.cfg.Server.AllowSymlink {
+			realCur, err := filepath.EvalSymlinks(cur)
+			if err != nil {
+				return "", "", false
+			}
+			if realCur != realRoot && !strings.HasPrefix(realCur, realRoot+string(filepath.Separator)) {
+				return "", "", false
+			}
+		}
+		next := filepath.Join(cur, seg)
+		info, err := os.Lstat(next)
+		switch {
+		case err == nil && info.IsDir():
+		case err == nil && info.Mode()&os.ModeSymlink != 0 && s.cfg.Server.AllowSymlink && isDirSafe(next):
+			// 允许符号链接目录（仅 AllowSymlink 时），真实路径校验交给末尾的 resolveUserPathSafe
+		case err == nil:
+			return "", "", false
+		case os.IsNotExist(err):
+			if err := os.Mkdir(next, 0755); err != nil {
+				return "", "", false
+			}
+		default:
+			return "", "", false
+		}
+		cur = next
+		cleanRel += "/" + seg
+	}
+	if cleanRel == "" {
+		cleanRel = "/"
+	}
+	return s.resolveUserPathSafe(ctx, cleanRel)
+}
+
+// isDirSafe 符号链接条目是否指向目录（断链或指向文件返回 false）。
+func isDirSafe(fsPath string) bool {
+	info, err := os.Stat(fsPath)
+	return err == nil && info.IsDir()
+}
+
 // safeJoin 将 baseDir 与 relPath 安全拼接，确保结果落在 baseDir 目录内，防止路径遍历。
 // 返回拼接后的绝对路径、相对于 baseDir 的规范化路径（以 / 开头，根目录为 /）。
 func safeJoin(baseDir, relPath string) (fsPath, cleanRel string, ok bool) {

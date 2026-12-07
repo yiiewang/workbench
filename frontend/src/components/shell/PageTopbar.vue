@@ -11,7 +11,7 @@ defineProps<{
   <div class="page-head">
     <div class="ttl">{{ title }}</div>
     <div v-if="subtitle" class="crumbs" :title="subtitle">{{ subtitle }}</div>
-    <span class="spacer"></span>
-    <slot />
+    <!-- 操作区整体成组：窄屏（平板）空间不足时整组换行，而不是各自被压窄 -->
+    <div class="acts"><slot /></div>
   </div>
 </template>

@@ -2,9 +2,10 @@
 // 单条消息渲染：PC 浮动面板与移动端全屏页共用，消除两份重复模板。
 // 会话状态与操作函数由父级 provide（aiChatKey），子组件不再调用 useAIChat——
 // 否则会生成独立会话状态，审批/复制/重新生成会作用在错误的实例上。
-import { computed, inject, reactive } from 'vue'
+import { computed, inject, reactive, ref, watch, nextTick, onMounted } from 'vue'
 import type { ChatMessage } from '../../api/ai'
 import { aiChatKey, type MsgSegment } from '../../composables/useAIChat'
+import { renderMermaidIn } from '../../lib/mermaid'
 import ToolCallList from './ToolCallList.vue'
 import RagCitations from './RagCitations.vue'
 
@@ -15,7 +16,24 @@ const streaming = chat.streaming
 
 const segments = computed(() => chat.messageSegments(props.message))
 const isLast = computed(() => props.index === chat.visibleMessages.value.length - 1)
+
 const streamingTail = computed(() => chat.isStreamingTail(props.index))
+
+// mermaid 代码块（```mermaid）在 v-html 落地后由 CDN 懒加载渲染成图。
+// 这条消息还在输出时不渲染：半截语法必然报错，且每个增量都重排一次图的代价太高；
+// 输出结束（或历史消息首次挂载）后一次性渲染，已有图由 data-processed 跳过。
+const root = ref<HTMLElement | null>(null)
+async function renderMermaid() {
+  if (streamingTail.value) return
+  await nextTick()
+  renderMermaidIn(root.value)
+}
+onMounted(renderMermaid)
+watch(
+  () => [segments.value.map(s => s.text || '').join('\n'), streamingTail.value] as const,
+  renderMermaid,
+  { flush: 'post' },
+)
 const usage = computed(() => chat.usageText(props.message))
 const traceRows = computed(() => chat.traceRows(props.message))
 // 末轮上下文构成：首轮含检索全文、后续轮为摘要，末轮最能反映"上下文被谁占着"
@@ -69,7 +87,7 @@ function processTitle(seg: MsgSegment, si: number): string {
 </script>
 
 <template>
-  <div class="ai-msg" :class="message.role" :data-idx="index">
+  <div ref="root" class="ai-msg" :class="message.role" :data-idx="index">
     <div class="ai-msg-col">
       <!-- AI 元信息行：思考耗时 + 读取文件数（原型 .who） -->
       <div v-if="whoText" class="ai-who"><span class="dot"></span>{{ whoText }}</div>

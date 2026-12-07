@@ -21,6 +21,7 @@ import {
   closeCreate,
 } from '../stores/adminStore'
 import { isAdmin, currentUser, refreshFeatures } from '../stores/auth'
+import { confirmAction } from '../lib/confirm'
 
 // ============ 成员功能配置（per-user-per-org） ============
 // 功能标识 → 展示名（UI 全英文）
@@ -246,7 +247,13 @@ async function submitPwd() {
 async function onDelete() {
   const u = selectedUser.value
   if (!u) return
-  if (!confirm(`Delete user "${u.name}" (${u.orgName})? This cannot be undone.`)) return
+  const ok = await confirmAction({
+    title: 'Delete user',
+    message: `Delete user "${u.name}" (${u.orgName})? This cannot be undone.`,
+    confirmText: 'Delete',
+    danger: true,
+  })
+  if (!ok) return
   deleting.value = true
   try {
     await adminApi.deleteUser(u.id)

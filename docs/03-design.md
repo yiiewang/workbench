@@ -18,37 +18,47 @@
 
 ### 2.1 分层与交付形态
 
-```
-┌───────────────────────────────────────────────────────────────────┐
-│ 浏览器  Vue3 SPA（PC DefaultLayout / 移动 /m/*）                  │
-│   lib/common.ts：authHeaders / X-Org-Id / apiCall / 401 拦截      │
-│   composables/useAIChat.ts：SSE / 审批 / runId 轮询恢复           │
-└───────────────────────────┬───────────────────────────────────────┘
-                            │ 同源 /api/*（HTTPS 由 nginx 终结）
-┌───────────────────────────▼───────────────────────────────────────┐
-│ 单 Go 二进制（cmd/workbench，iris v12）                           │
-│  全局中间件：压缩 → 访问日志 → 安全头/CORS                        │
-│  路由级：AuthMiddleware（Bearer + X-Org-Id）→ RequireUserManager │
-│  ┌─────────────────────────────────────────────────────────────┐ │
-│  │ internal/server  handler / 沙箱 / 分享 / AI 代理与工具 /     │ │
-│  │                 后台 run / 编排执行器装配                    │ │
-│  └───────┬───────────┬──────────┬──────────┬──────────┬────────┘ │
-│  ┌───────▼──┐ ┌──────▼─────┐ ┌──▼───────┐ ┌──▼──────┐ ┌──▼─────┐│
-│  │internal/ │ │internal/rag│ │ schedule │ │mcpclient│ │pipeline ││
-│  │   db     │ │ 索引+检索  │ │cron+Bus  │ │JSON-RPC │ │声明式编排││
-│  └───────┬──┘ └──────┬─────┘ └──┬───────┘ └─────────┘ └─────────┘│
-│          │           │          │ notify（邮件订阅者）            │
-│  ┌───────▼───────────▼──────────▼───────────────────────────────┐ │
-│  │ SQLite 单文件：业务表 + ai_runs + pipeline_runs + inbox/audit │ │
-│  │                + schedule_triggers + vec0 + FTS5             │ │
-│  │ sqlitevec 静态扩展 / sqlite_fts5 build tag                    │ │
-│  └───────────────────────────────────────────────────────────────┘ │
-│  ┌───────────────────────────────────────────────────────────────┐ │
-│  │ embed.go：//go:embed frontend/dist（UI 静态资源）            │ │
-│  └───────────────────────────────────────────────────────────────┘ │
-└───────────────────────────┬───────────────────────────────────────┘
-                            │ 可选外部依赖
-     OpenAI 兼容 chat 网关 · /embeddings · SMTP 587 · stateless HTTP MCP
+```mermaid
+flowchart LR
+  subgraph FE["浏览器 · Vue3 SPA（PC DefaultLayout / 移动 /m/*）"]
+    direction TB
+    F1["lib/common.ts<br/>authHeaders / X-Org-Id / apiCall / 401 拦截"]
+    F2["composables/useAIChat.ts<br/>SSE / 审批 / runId 轮询恢复"]
+  end
+
+  subgraph BE["单 Go 二进制（cmd/workbench · iris v12）"]
+    direction TB
+    MW["全局中间件<br/>压缩 → 访问日志 → 安全头 / CORS"]
+    AU["路由级鉴权<br/>AuthMiddleware（Bearer + X-Org-Id）<br/>→ RequireUserManager"]
+    SRV["internal/server<br/>handler / 沙箱 / 分享 / AI 代理与工具<br/>后台 run / 编排执行器装配"]
+    MW --> AU --> SRV
+  end
+
+  subgraph PKG["internal/* 包"]
+    direction TB
+    DB["db<br/>SQLite 连接 / 迁移 / RBAC"]
+    RAG["rag<br/>索引 + 检索"]
+    SCH["schedule<br/>cron + EventBus"]
+    MCP["mcpclient<br/>JSON-RPC"]
+    PIPE["pipeline<br/>声明式编排"]
+    MAIL["notify<br/>邮件订阅者"]
+  end
+
+  SQL[("SQLite 单文件<br/>业务表 · ai_runs · pipeline_runs<br/>inbox / audit · schedule_triggers<br/>vec0 + FTS5")]
+  EMB["embed.go<br/>//go:embed frontend/dist"]
+
+  F1 -->|"同源 /api/*"| MW
+  F2 --> MW
+  SRV --> DB
+  SRV --> RAG
+  SRV --> SCH
+  SRV --> MCP
+  SRV --> PIPE
+  SRV --> EMB
+  SCH -. "发布事件" .-> MAIL
+  DB --> SQL
+  RAG --> SQL
+  SCH --> SQL
 ```
 
 **两条存储通道刻意解耦**：UI 资源来自编译期 embed 的 `frontend/dist`（运行时只读），用户文件来自 `server.static_dir` 磁盘目录（按 `orgName/userName` 分根），不共用路径空间。
@@ -108,19 +118,26 @@
 
 ### 3.3 依赖关系
 
-```
-cmd/workbench/main.go
-  └─ config ─────────────┐
-  └─ db ──┬─ sqlitevec   │
-          └─ migrations  │
-  └─ server ─┬─ db ──────┤
-             ├─ config ──┘
-             ├─ rag ───────── db / embedding 网关
-             ├─ schedule ──── db / bus（handler 由 server 装配注入）
-             ├─ notify ────── schedule.EventBus / db / SMTP
-             ├─ mcpclient ─── 外部 MCP HTTP 服务
-             ├─ pipeline ──── 仅标准库；Executor 由 server 注入
-             └─ workbench.UIFS（embed）
+```mermaid
+flowchart LR
+  MAIN["cmd/workbench/main.go"] --> CFG["config"]
+  MAIN --> DB["db"]
+  DB --> VEC["sqlitevec"]
+  DB --> MIG["migrations"]
+  MAIN --> SRV["server"]
+  SRV --> DB
+  SRV --> CFG
+  SRV --> RAG["rag"]
+  SRV --> SCH["schedule"]
+  SRV --> NTF["notify"]
+  SRV --> MCPC["mcpclient"]
+  SRV --> PL["pipeline"]
+  SRV --> UIFS["workbench.UIFS（embed）"]
+  NTF -. "订阅 EventBus" .-> SCH
+  RAG -. "embedding 网关" .-> EXT["OpenAI 兼容 / embeddings"]
+  NTF -. "SMTP 587" .-> SMTP["外部 SMTP"]
+  MCPC -. "HTTP" .-> MCPX["外部 MCP 服务"]
+  PL -. "Executor 由 server 注入" .-> SRV
 ```
 
 | 类别 | 依赖 |
@@ -170,53 +187,61 @@ cmd/workbench/main.go
 
 ### 5.1 认证与组织上下文
 
-```
-POST /api/login {userId,password,orgId?}
-  → 登录失败限流（rate_limits）→ FindUserByName / FindUserByGlobalName
-  → VerifyPassword（bcrypt；失败时兼容旧 SHA-256 无盐 hex）
-  → ResolveUserOrgIdentity → GenerateToken
-      payload "<userID>:<expiryUnix>" + HMAC-SHA256 签名 → base64.URLEncoding
-  → {token, user{...}}
+```mermaid
+flowchart TD
+  subgraph LOGIN["登录：POST /api/login"]
+    direction TB
+    L1["{userId, password, orgId?}"] --> L2["登录失败限流（rate_limits）"]
+    L2 --> L3["FindUserByName / FindUserByGlobalName"]
+    L3 --> L4["VerifyPassword<br/>bcrypt；失败时兼容旧 SHA-256 无盐 hex"]
+    L4 --> L5["ResolveUserOrgIdentity"]
+    L5 --> L6["GenerateToken<br/>payload = userID:expiryUnix<br/>HMAC-SHA256 签名 → base64.URLEncoding"]
+    L6 --> L7["{token, user}"]
+  end
 
-每个受保护请求
-  → Bearer 解码 → hmac.Equal 校验签名 → 检查 expiry
-  → X-Org-Id（缺省 0）→ ResolveUserOrgIdentity 校验 status='active'
-  → 写入 ctx：userID / orgID / userName / orgName / orgRole / isPlatformAdmin / role
+  subgraph AUTH["每个受保护请求"]
+    direction TB
+    A1["Bearer 解码"] --> A2["hmac.Equal 校验签名"]
+    A2 --> A3["检查 expiry"]
+    A3 --> A4["X-Org-Id（缺省 0）"]
+    A4 --> A5["ResolveUserOrgIdentity<br/>校验 status = active"]
+    A5 --> A6["写入 ctx：userID / orgID / userName / orgName<br/>orgRole / isPlatformAdmin / role"]
+  end
 ```
 
 `externalRole`：平台超管 → `admin`，组织 `owner`/`admin` → `org_admin`，其余 → `user`。token **不固化 orgID**（组织切换无需重新签发），代价是每请求一次身份查询。首用户初始化见 `handleSetPassword`（`AdminSetupToken` 用 `subtle.ConstantTimeCompare` 校验）。
 
 ### 5.2 文件路径沙箱与写操作
 
-```
-userRoot(ctx) = {serDirAbs}/{orgName}/{userName}/
-  └─ safeJoin：Clean → Join → Rel 校验，拒绝 ".."/"../"
-      └─ resolveUserPathSafe：AllowSymlink=false 时 EvalSymlinks(fsPath) 与
-                              EvalSymlinks(root) 双重校验真实路径
-      └─ resolveFsEntrySafe：条目本身是软链接时只操作链接，不跟随目标
+```mermaid
+flowchart TD
+  R["userRoot(ctx)<br/>{staticDir}/{orgName}/{userName}/"] --> S["safeJoin<br/>Clean → Join → Rel 校验"]
+  S -->|"含 .. 或越界"| X["拒绝访问"]
+  S --> P["resolveUserPathSafe<br/>AllowSymlink=false：EvalSymlinks(fsPath)<br/>与 EvalSymlinks(root) 双重校验真实路径"]
+  P --> E["resolveFsEntrySafe<br/>条目是软链接时只操作链接，不跟随目标"]
 ```
 
 所有文件 handler、分享（`userRootByOwner` 反查 name）、AI 工具路径复用该链路。RAG 写钩子挂在操作之后：`HandleWrite`（异步，上传/AI `write_file`）、`HandleDelete`（同步，目录按前缀删）、`HandleRename`（重命名/移动）；`mkdir` 无钩子。删除钩子清 `file_chunk_vec` / `file_chunk_fts` / `file_chunks` / `file_index_state` 四表，细节见 [`05-operations.md`](05-operations.md#52-删除文件时会清理哪些-rag-数据)。
 
 ### 5.3 AI 对话：Agent 循环与后台 run
 
-```
-POST /api/ai/chat（SSE）
-  → 校验 messages（≤30）/ body（512KB）/ qaId、sessionId
-  → 创建后台 run：runCtx = context.Background() + 15min 总超时，
-     写入 ctx.Values()[aiRunCtxKey]；db.CreateAIRun(status=running)
-  → aiRunWriter 包装 ResponseWriter（首次写失败 → disconnected，
-     后续写入静默丢弃，循环继续）；header 就绪先推 run_id 事件
-  → RAG 前置检索（8s 超时静默降级）→ 编号片段注入 → rag_hits
-  → 循环 round = 0..5：
-       上游 /chat/completions（stream=true, include_usage=true），
-       upCtx 由 runCtx 派生（10min）；tools 仅在 tools=true 且未达上限轮下发
-       forwardAIStream 逐行透传；tool_calls 分片按 index 累积
-       无 tool_calls → 补 [DONE]；有 → tool_call/tool_result → 回传继续
-       达上限轮：不下发 tools + system 提示「基于已有结果直接回答」
-  → 增量落库（aiRunWriter 按 300ms maybeFlush 写 result + defer 最终态 done/failed）
-  → 每轮组装 trace 快照（ttft/duration/usage/工具名/失败数/上下文构成）
-  → usage + trace 事件（多轮累加）→ [DONE]
+```mermaid
+flowchart TD
+  C0["POST /api/ai/chat（SSE）"] --> C1["校验 messages / body / qaId / sessionId"]
+  C1 --> C2["创建后台 run<br/>15min 总超时 · CreateAIRun（running）"]
+  C2 --> C3["aiRunWriter 包装<br/>断连后静默丢弃，先推 run_id"]
+  C3 --> C4["RAG 前置检索（8s，静默降级）<br/>→ rag_hits"]
+  C4 --> LOOP["round = 0 … 上限（默认 5）"]
+  LOOP --> UP["上游 /chat/completions<br/>stream + include_usage"]
+  UP --> FWD["逐行透传<br/>tool_calls 按 index 累积"]
+  FWD --> DEC{"有 tool_calls 且未达上限？"}
+  DEC -->|"是"| TOOL["tool_call / tool_result<br/>结果回灌 messages"]
+  TOOL --> NEXT["round++"]
+  NEXT --> LOOP
+  DEC -->|"否"| FIN["补 data: [DONE]<br/>达上限轮不下发 tools"]
+  FIN --> FLUSH["300ms 增量落库<br/>defer 写终态 done / failed"]
+  FIN --> TRACE["每轮 trace 快照"]
+  TRACE --> OUT["usage + trace 事件 → [DONE]"]
 ```
 
 工具执行统一经 `aiToolRunCtx` 取 `runCtx`，断连后 DB/RAG 操作仍可继续。写类工具走 `runToolWithApproval`：`approval_request` → 三路 `select`（用户决定 / 5 分钟超时 / 客户端断开）→ `approval_resolved`；**断连后写类工具无人确认，直接跳过并回传说明性错误**让模型收尾。审批 ID 复用上游 `tool_call.ID`，`aiApprovalHub` 校验绑定用户、一次性、作废语义，`POST /api/ai/approval` 对不存在/已处理/非本人统一 404。
@@ -225,55 +250,60 @@ POST /api/ai/chat（SSE）
 
 ### 5.4 前端断连恢复（1b）
 
-```
-chatStream 分发 run_id → useAIChat 把 PendingRun 存 sessionStorage
-  ├─ 正常收到 [DONE] → onDone → 常规收尾，清 runId
-  ├─ 静默断流（reader 正常结束但无 [DONE]）→ 保持 streaming → pollRun
-  │    每 300ms GET /api/ai/runs/{id}?offset=<游标>，上限 15min
-  │    服务端 splitRunResult 按 offset 切出 delta → 续写到对应 ChatSession
-  │    的消息并推进 offset；工具/引用/usage 按 id 补齐
-  └─ 用户主动停止 / 服务端业务错误（error.business）→ 原有收尾
-     刷新/网络中断的 ReadableStream 原生异常判为可恢复，保留 pending 记录
+```mermaid
+flowchart TD
+  ST["chatStream 收到 run_id<br/>useAIChat 把 PendingRun 写入 sessionStorage"] --> D1{"流怎么结束"}
+  D1 -->|"收到 [DONE]"| OK["onDone → 常规收尾，清 runId"]
+  D1 -->|"静默断流（reader 结束但无 [DONE]）"| POLL["保持 streaming → pollRun<br/>每 300ms GET /api/ai/runs/{id}?offset=游标（上限 15min）<br/>splitRunResult 按 offset 切 delta 续写并推进游标<br/>工具 / 引用 / usage 按 id 补齐"]
+  D1 -->|"主动停止 / error.business"| STOP["原有收尾"]
+  D1 -.->|"ReadableStream 原生异常（刷新 / 断网）"| KEEP["判为可恢复：保留 pending 记录"]
 
-刷新 / 打开面板 → maybeRestoreLastSession → resumePendingRuns()
-    sessionStorage 的 PendingRun[] 按 ChatSession 归属逐个 resumeOne
-    （含已完成遗留，30min 过期保护）
-    本地丢失 → GET /api/ai/runs 找仍 running 的兜底
+  RF["刷新 / 打开面板"] --> MR["maybeRestoreLastSession → resumePendingRuns"]
+  MR --> R1["sessionStorage 的 PendingRun<br/>按 ChatSession 归属逐个 resumeOne<br/>含已完成遗留，30min 过期保护"]
+  MR --> R2["本地丢失 → GET /api/ai/runs<br/>找仍 running 的兜底"]
 ```
 
 PC 面板与移动端共用 `useAIChat` 与 `AiMessage.vue`（经 `aiChatKey` provide/inject 各自实例），恢复逻辑只落在 composable 里；多个会话可同时生成并各自恢复。
 
 ### 5.5 RAG：索引与混合检索
 
-```
-索引（写钩子 / reindex）
-  Indexable（24 类扩展名、≤2MiB、非隐藏）→ HTML 剥标签 → SHA-256 判重
-  → SplitChunks（空行分段，800 字 + 100 字重叠，1-based start_line）
-  → [可选 digest 摘要卡 chunk_index=-1] → Embedder（批 16、降维、L2 归一化）
-  → ReplaceFileIndex 事务：删 vec/fts/chunks → 写三表 → upsert file_index_state
-  → 失败记 error 状态，下次钩子/重建重试
+```mermaid
+flowchart LR
+  subgraph IDX["索引（写钩子 / reindex）"]
+    direction TB
+    A1["Indexable<br/>24 类扩展名 · ≤2MiB · 非隐藏"] --> A2["HTML 剥标签 → SHA-256 判重"]
+    A2 --> A3["SplitChunks<br/>空行分段 · 800 字 + 100 字重叠 · 1-based start_line"]
+    A3 --> A4["可选 digest 摘要卡<br/>chunk_index = -1"]
+    A4 --> A5["Embedder<br/>批 16 · 降维 · L2 归一化"]
+    A5 --> A6["ReplaceFileIndex 事务<br/>删 vec / fts / chunks → 写三表<br/>→ upsert file_index_state"]
+    A6 --> A7["失败记 error 状态<br/>下次钩子 / 重建重试"]
+  end
 
-检索（Search，8s 预算）
-  query ≤2000 字 → 向量 KNN(topK*4，owner 分区，max_distance 过滤)
-                 → FTS bm25(topK*4，trigram，query≥3 字)
-  → RRF score = Σ 1/(60+rank) → topK（对话 5）
-  → [可选 judge_model 批量预判，失败保留原结果]
-  → ContextPrompt 编号 [1]..[n] 注入 + rag_hits 事件
+  subgraph SEA["检索（Search · 8s 预算）"]
+    direction TB
+    B1["query ≤ 2000 字"] --> B2["向量 KNN<br/>topK×4 · owner 分区 · max_distance 过滤"]
+    B1 --> B3["FTS bm25<br/>topK×4 · trigram · query ≥ 3 字"]
+    B2 --> B4["RRF score = Σ 1/(60+rank) → topK（对话 5）"]
+    B3 --> B4
+    B4 --> B5["可选 judge_model 批量预判<br/>失败保留原结果"]
+    B5 --> B6["ContextPrompt 编号 1..n 注入<br/>+ rag_hits 事件"]
+  end
 ```
 
 `EnsureVecIndex(dim)` 双信号判定（meta 一致 **且** vec 表存在），否则 DROP 重建并作废 `file_index_state`；`EnsureFTS` 表缺失时重建回填。**`ReindexTree` 在收集完文件后先按 owner 清孤儿索引**：`db.ListIndexedPaths` 取该用户全部已索引路径 → `orphanPaths` 用 `os.Stat` 判「文件已不存在」 → `DeleteFileIndex` 事务清四表，计数写入 `ReindexStats.Pruned` / 进度 `pruned` / 完成日志。刻意**不用「本次遍历文件差集」**：`collect` 遇 `os.ReadDir` 失败只记 warn 并跳过子树，差集会误删整棵仍存在文件的索引；清理失败只记 warn 不中断重建。详见 [`05-operations.md`](05-operations.md#5-rag-索引运维)。
 
 ### 5.6 Todo：revision 乐观锁
 
-```
-GET /api/tasks → {orgs.{orgId}.{userId}: {revision, tasks}}（仅本人任务摘要）
-  列表无 content 全文；正文 > 24 rune 才给 contentPreview（24 字 + …），短正文不下发
-GET /api/tasks/{id} → {task（含 content 全文）, revision}
-写路径 PATCH/POST/DELETE /api/tasks/{id} 携带 baseRevision
-  → 与 users.revision 比对：不一致 409 + 40901 + 服务端任务副本
-  → 一致：单条写入 + revision +1 → 返回新 revision
-前端 todoSync：30s GET /api/tasks/revision 轮询 + 回前台对账；
-             409 → 差异字段对比卡（POST/DELETE 直接重拉）
+```mermaid
+flowchart TD
+  G1["GET /api/tasks<br/>{revision, tasks} 摘要<br/>无 content 全文；正文超过 24 rune 才给 contentPreview"]
+  G2["GET /api/tasks/{id}<br/>{task 含 content 全文, revision}"]
+  S1["前端 todoSync<br/>30s GET /api/tasks/revision 轮询 + 回前台对账"] --> S2{"revision 变了"}
+  S2 -->|"是"| G1
+  W1["写路径 PATCH / POST / DELETE /api/tasks/{id}<br/>携带 baseRevision"] --> W2{"与 users.revision 一致"}
+  W2 -->|"否"| W3["409 + 40901 + 服务端任务副本"]
+  W3 --> S3["差异字段对比卡<br/>POST / DELETE 直接重拉"]
+  W2 -->|"是"| W4["单条写入 + revision + 1 → 返回新 revision"]
 ```
 
 `db.UpdateTask` 是全字段覆盖写，故 `patchTask` 探测请求体中 `task.content` 是否存在：缺失回填服务端现值，显式空串才是主动清空。
@@ -284,35 +314,37 @@ GET /api/tasks/{id} → {task（含 content 全文）, revision}
 
 ### 5.8 定时任务与事件投递
 
-```
-Scheduler（整分钟 ticker，Vixie cron bitset 匹配）
-  ├─ todo_due_scan      cron = schedule.todo_due_cron（默认 */5 * * * *）
-  │    ScanDueTasks → MarkNotified(INSERT OR IGNORE) → task.due
-  │    口径：09:00 前不发；跳过 reminders 非空的任务；当天到期且有 due_time 的跳过；
-  │          逾期 > 7 天不再催；去重键 = 任务ID + 日期
-  ├─ todo_time_reminder cron = * * * * *
-  │    ScanTimeReminders → MarkNotified → task.reminder（start / due）
-  │    只扫 reminders 为空的任务（显式优先），去重键 = 任务ID + HH:mm
-  │    ScanCustomReminders → MarkNotified → task.reminder（kind=custom）
-  │    基准 = scheduled+scheduled_time → due+due_time → 当天 09:00
-  └─ cron_triggers_runner cron = * * * * *
-       ListEnabledCronTriggers → Matches && last_run_at != 当前分钟
-       → ClaimCronTrigger(nowKey, leaseUntil) CAS 占租约
-         （同分钟不重跑；超过 1 分钟的长任务租约未过期不会被重复触发）
-       → handlers[target_type]（15min 独立 runCtx，状态回写用独立 ctx）
-            job               → triggerJob：读 jobs → ResolveTarget/Validate
-                                → runPipeline → job_runs + 站内信 + 审计
-                                →（仅 notify.email=true 时）user.notify
-       → MarkCronTriggerRun(ok / "error: ...", nowKey)（同时清租约）
+```mermaid
+flowchart TD
+  TICK["Scheduler<br/>整分钟 ticker · Vixie cron bitset 匹配"]
+  TICK --> DUE["todo_due_scan<br/>cron = schedule.todo_due_cron（默认 */5 * * * *）"]
+  TICK --> TIM["todo_time_reminder<br/>cron = * * * * *"]
+  TICK --> TRG["cron_triggers_runner<br/>cron = * * * * *"]
 
-EventBus.Publish → 每 handler 独立 goroutine（panic recover）
-  → EmailNotifier.onTaskDue / onTaskReminder / onUserNotify
-  → onUserNotify：To 非空用该地址，否则查 UserID 本人邮箱
-     JobName 非空 → BodyFormatter（60s，AI 排版任意格式正文）→ sanitizeAIHTML
-     失败/未配置/非定时任务通知 → mdToHTML
-     两者都嵌入同一封信件式模板（notify_user / send_email 外观一致）
-  → GetUserEmail（空跳过）→ SMTP STARTTLS → multipart/alternative（text + html）
+  DUE --> DUE1["ScanDueTasks → MarkNotified（INSERT OR IGNORE）"] --> DUE2["task.due"]
+  TIM --> TIM1["ScanTimeReminders → MarkNotified"] --> TIM2["task.reminder（start / due）"]
+  TIM --> TIM3["ScanCustomReminders → MarkNotified"] --> TIM4["task.reminder（kind = custom）"]
+
+  TRG --> TRG1["ListEnabledCronTriggers<br/>Matches && last_run_at ≠ 当前分钟"]
+  TRG1 --> TRG2["ClaimCronTrigger（nowKey, leaseUntil）<br/>CAS 占租约"]
+  TRG2 --> TRG3["handlers[target_type]<br/>15min 独立 runCtx"]
+  TRG3 --> JOB["job → triggerJob<br/>读 jobs → ResolveTarget / Validate<br/>→ runPipeline → job_runs + 站内信 + 审计<br/>（仅 notify.email = true 时）user.notify"]
+  TRG3 --> MARK["MarkCronTriggerRun（ok / error, nowKey）<br/>同时清租约"]
+
+  DUE2 --> BUS["EventBus.Publish<br/>每 handler 独立 goroutine（panic recover）"]
+  TIM2 --> BUS
+  TIM4 --> BUS
+  BUS --> MAIL["EmailNotifier.onUserNotify<br/>BodyFormatter（60s，AI 排版）→ sanitizeAIHTML<br/>失败 / 未配置 → mdToHTML"]
+  MAIL --> SMTP["GetUserEmail（空跳过）→ SMTP STARTTLS<br/>multipart/alternative（text + html）"]
 ```
+
+扫描口径与去重：
+
+- 到期扫描：09:00 前不发；跳过 `reminders` 非空的任务（显式优先）；当天到期且有 `due_time` 的跳过（交给精确提醒）；逾期 > 7 天不再催；去重键 = 任务 ID + 日期。
+- 精确提醒：只扫 `reminders` 为空的任务，去重键 = 任务 ID + HH:mm。
+- 自定义提醒：基准依次取 `scheduled + scheduled_time` → `due + due_time` → 当天 09:00，去重键同「任务 + 分钟」。
+- 触发租约：同分钟不重跑；跨分钟的长任务因租约未过期不会被重复触发；状态回写用独立 ctx。
+- 邮件：`notify_user` / `send_email` 共用同一套信件式模板，`To` 非空用该地址，否则查本人邮箱。
 
 结果投递策略（`docs/08`）：任务执行结束默认只写 `inbox_messages`(source=`job_run`) + `audit_logs`（`job.run.start` / `job.run.finish`），不发布 `user.notify`；邮件必须显式——任务 `notify_json.email=true`，或 Definition 里含 `tool/send_email` 步骤（该步自行发布 `user.notify`）。`send_email` 收件人默认本人邮箱，其他地址需在 `allow_write` 列出 `email:<地址>`（`execPipelineTool` 把 allowWrite 放进工具上下文，`emailRecipientAllowed` 校验）。
 
@@ -324,54 +356,32 @@ EventBus.Publish → 每 handler 独立 goroutine（panic recover）
 
 三条执行入口共用 `runPipeline(ctx, org, user, runID, def)`（`server/pipeline.go`）：
 
+```mermaid
+flowchart TD
+  E1["run_pipeline 工具<br/>一次界面确认"] --> CORE
+  E2["POST /api/pipeline/run<br/>直调 Definition / 立即执行"] --> CORE
+  E3["triggerJob<br/>读 jobs.target_json → ResolveTarget 归一化"] --> CORE
+
+  CORE["runPipeline（ctx, org, user, runID, def）"] --> CR["db.CreatePipelineRun（status = running）"]
+  CR --> VAL["Definition.Validate<br/>步骤非空 · ≤50 · id 唯一合法<br/>uses / when / retry 合法 · needs 存在且无环"]
+  VAL --> LAY["Definition.Layers 拓扑分层<br/>同层并行（maxParallelSteps = 4）"]
+  LAY --> CTX["withToolContext 合成 iris.Context<br/>预置 userID / orgID 并反查 userName / orgName<br/>Request ctx 绑后台 run"]
+  LAY --> ITP["RunContext.Interpolate<br/>启动前替换 steps 引用"]
+  LAY --> WH["when 判定<br/>on_success（默认）/ on_failure / always"]
+  LAY --> EXE["Executor 按 uses 分派"]
+  EXE --> T1["tool/name → execAITool<br/>复用内置 / MCP 工具"]
+  EXE --> T2["api/path → 站内 /api/*<br/>自签短期 token + X-Org-Id"]
+  EXE --> T3["llm → aiChatOnce 单轮<br/>有 with.tools 则 aiChatAgent<br/>最多 maxRounds 轮，默认 5"]
+  EXE --> RT["execWithRetry<br/>retry ≤5 · 退避 200ms×次数 · 每步 5min 超时"]
+
+  EXE --> ST["步骤状态<br/>pending → running（attempt / attempts / startedAt）<br/>→ ok / failed；未执行回落 skipped"]
+  ST --> LIVE["onStep → 内存态 pipelineLive + SSE 广播<br/>日志经 SetLogHook 追加（单步 64KB 截断）"]
+  LIVE --> ARCH["Runner 返回：日志并入步骤结果<br/>终态归档一次 pipeline_runs"]
+  ARCH --> OUT["工具回步骤摘要 + 指定步骤产出<br/>默认最后一步 · returnStep 取中间 · 3KB 截断<br/>直调返回 runId"]
+  LIVE --> SSE["GET /api/pipeline/runs/{id}/stream<br/>progress 整份快照 · log 200ms 合批 · end 关闭"]
 ```
-run_pipeline 工具（一次界面确认） / POST /api/pipeline/run（直调 Definition，
-                                    供 /jobs 任务详情页「立即执行」使用）
-triggerJob（定时任务：读 jobs.target_json 里的内联 Definition，
-           ResolveTarget 归一化后进入同一核心）
-  → db.CreatePipelineRun(status=running)
-  → Definition.Validate：步骤非空、≤50、id 唯一合法、uses/when/retry 合法、
-    needs 引用存在且无环
-  → Definition.Layers() 拓扑分层，同层并行（maxParallelSteps=4）
-       withToolContext 从 app.ContextPool 合成 iris.Context 预置 userID/orgID
-       （并经 db.GetUserNames 反查补齐 userName/orgName——真实请求由 auth
-       中间件写入这两个 name，userRoot 拼用户目录依赖它们），
-       Request().Context() 绑后台 run ctx（工具层零改动）
-       RunContext.Interpolate 在启动 goroutine 前替换 {{ steps.<id>.output }}
-       when 判定：缺省 on_success；on_failure / always 作补偿步骤
-       Executor 按 uses 分派：
-         tool/<name> → execAITool（复用内置/MCP 工具）
-         api/<path>  → 站内 /api/*，自签短期 token + X-Org-Id，
-                        经 app.ServeHTTP 内部调用
-         llm         → aiChatOnce 单轮（上游按流读取、后台汇总）；
-                        with.tools 有白名单时走 aiChatAgent（流式
-                        tool_calls → 工具执行 → role:"tool" 结果回灌，
-                        最多 maxRounds 轮，默认 5）。两条路径都把轮次/首字/耗时/工具
-                        调用与返回大小写进 RunContext 步骤日志
-       execWithRetry：retry ≤5、固定退避 200ms×次数、每步 5min 超时
-  → 每次步骤状态迁移 onStep 回调 → 更新内存态 pipelineLive 并广播给订阅的
-    SSE（不写库）；步骤日志经 RunContext.SetLogHook 追加进同一内存态
-    （单步 64KB 上限，超出截断加提示）；Runner 返回后先把日志并进步骤结果、
-    再归档一次终态到 pipeline_runs；主流程失败即停
-    步骤状态：pending（未执行，仅运行中快照）→ running（带 attempt/attempts/
-    startedAt）→ ok / failed；when 不满足与失败后未执行的步骤最终回落为 skipped
-  → 前端据此在 DAG 上做运行动效：running 节点呼吸环 + 色条脉冲 + 徽标旋转，
-    指向 running 节点的连线流动高亮，pending 虚线弱化、skipped 淡出；
-    节点 chip 与 Inspector 显示「第 N/M 次」并用 startedAt 本地每秒走秒
-  → 运行视图（一次 run 上下文）：DAG 只管状态，日志进「运行控制台」按到达顺序
-    分块合并（相邻同步聚成一块，可按步骤过滤、复制、运行中自动跟底）。
-    进入方式统一：立即执行 / 执行记录「查看运行日志」/ 进页面自动跟随最近的
-    running 执行；同一个 SSE 订阅同时驱动 DAG 与日志，执行记录不再轮询
-  → 工具回步骤摘要 + 指定步骤产出（默认最后一步，returnStep 取中间；
-    rune 边界按 3KB 预算截断）；直调返回 runId；完整输出走
-    GET /api/pipeline/runs/{id}
-    （运行中该接口把内存态步骤覆盖到库里的行上）
-  → GET /api/pipeline/runs/{id}/stream（SSE）：订阅内存态，状态迁移即推
-    progress（整份快照），日志按 200ms 合批推 log（{step,text}；订阅时先
-    回放已有日志，带 reset:true 由前端覆盖），终态推 end 后关闭；无内存态
-    则读库推一次终态。15s 心跳注释行防代理掐断，连接寿命上限 = 执行总超时
-    + 1min
-```
+
+图中两处细节：`RunContext.Interpolate` 在每个步骤的 goroutine **启动之前**替换 `{{ steps.<id>.output }}`；`withToolContext` 之所以要反查 `userName` / `orgName`，是因为真实请求由 auth 中间件写入这两个 name，而 `userRoot` 拼用户目录依赖它们（定时任务没有中间件，缺了会拼出空根目录）。前端 DAG 动效与运行控制台（呼吸环 / 流动连线 / 「第 N/M 次」/ `startedAt` 本地走秒 / 日志按到达顺序合并、可过滤可复制）都由同一个 SSE 订阅驱动。
 
 **领域解耦**：编排 Definition 内联在 `jobs.target_json` 里（`000027` 删除独立模板表与版本表）；`jobs` 只存执行定义（`target_type` / `target_json` / `allow_write` / context / notify，000023 删掉 4 个调度列），cron / 启停 / 最近状态由 `target_type='job'` 的 `schedule_triggers` 规则提供。`db` 层不解析 Definition。`schedule.NewTriggersJob` 只按 `target_type` 分发，`supportedTriggerTargets` 白名单只登记 `job`，目标是否存在与归谁所有由 `server/schedule_triggers.go` 的 `validateTriggerTarget` 在装配层校验（创建后目标绑定不可变）；删除任务经 `DeleteCronTriggersForTarget` 清理孤儿规则。`jobs` / `pipeline_runs` / `schedule_triggers` 都按 `org_id + user_id` 隔离，跨身份读任务返回 `40401`。
 
@@ -387,7 +397,7 @@ triggerJob（定时任务：读 jobs.target_json 里的内联 Definition，
 
 `internal/db/migrations/` 用 golang-migrate，`//go:embed migrations/*.sql` 内嵌，每版本一对 `.up.sql` / `.down.sql`。`db.migrate()` 用 `sqlite3.Config{NoTxWrap:true}`（PRAGMA 在事务内无效）；存量库无 `schema_migrations` 但有 `users` 时 `Force(baselineVersion)` 跳过 baseline。禁止手写 `BEGIN`/`COMMIT`；仅 baseline 允许 `IF NOT EXISTS`。
 
-**现行文件（squash 后）**：`000001_core` ~ `000006_jobs` 六组按域合并的 baseline（`baselineVersion = 6`），其后为 7 个增量迁移：`000007_session_summary`（长会话压缩：`ai_sessions.summary` / `summary_upto`）、`000008_task_tags`（任务标签）、`000009_task_reminders`（精确提醒）、`000010_inbox_audit`（站内信 + 审计）、`000011_task_repeat`（重复规则）、`000012_audit_scope`（审计分类 / 网段）、`000013_audit_target_label`（审计目标可读名快照）。下方表格是 squash **前**的历史版本链，仅作决策追溯，不代表当前文件清单。
+**现行文件（squash 后）**：`000001_core` ~ `000006_jobs` 六组按域合并的 baseline（`baselineVersion = 6`），其后为 8 个增量迁移：`000007_session_summary`（长会话压缩：`ai_sessions.summary` / `summary_upto`）、`000008_task_tags`（任务标签）、`000009_task_reminders`（精确提醒）、`000010_inbox_audit`（站内信 + 审计）、`000011_task_repeat`（重复规则）、`000012_audit_scope`（审计分类 / 网段）、`000013_audit_target_label`（审计目标可读名快照）、`000014_task_parent`（重复实例链 `tasks.parent_task_id`）。下方表格是 squash **前**的历史版本链，仅作决策追溯，不代表当前文件清单。
 
 | 版本 | 主题 | 版本 | 主题 |
 |---|---|---|---|
@@ -415,7 +425,7 @@ triggerJob（定时任务：读 jobs.target_json 里的内联 Definition，
 | 组 | 表 | 关键列 / 约束 |
 |---|---|---|
 | 组织权限 | `orgs`、`roles`、`users`、`user_orgs`、`user_org_feature`、`app_secrets`、`rate_limits` | `users` 含 `is_platform_admin`/`revision`/`email`；`user_org_feature` 唯一 `(user_id,org_id,feature_code)` |
-| 业务 | `tasks`、`shares`、`notify_log` | `tasks.PK(id,user_id,org_id)` + `files`/`scheduled_time`/`due_time`/`tags`/`reminders`/`repeat_rule`（000008/000009/000011）；`notify_log` 唯一 `(topic,dedup_key,notify_date)` |
+| 业务 | `tasks`、`shares`、`notify_log` | `tasks.PK(id,user_id,org_id)` + `files`/`scheduled_time`/`due_time`/`tags`/`reminders`/`repeat_rule`/`parent_task_id`（000008/000009/000011/000014）；`notify_log` 唯一 `(topic,dedup_key,notify_date)` |
 | AI 会话调度 | `ai_sessions`、`ai_session_messages`、`jobs`、`job_runs` | `ai_session_messages` 行级存消息（`(session_id, client_msg_id)` 唯一，`extras JSON` 存展示态字段，`role`/`content` 独立列）；`ai_sessions.summary`/`summary_upto` 为长会话压缩摘要与其覆盖的最后一条 clientMsgId；`jobs` 只存执行定义（`target_type`/`target_json`/`allow_write`/context/notify/`retry`，无调度列）；`job_runs` 含 `target_type`/`pipeline_run_id`/`steps_summary`/`err_msg`/`duration_ms`/`finished_at` |
 | **后台运行** | `ai_runs` | `id TEXT PK`、org/user、`qa_id`/`session_id`、`status running/done/failed`、`events JSON`、`result`、`err_msg`、时间戳；索引 `(org_id,user_id,started_at DESC)` |
 | **编排运行** | `pipeline_runs` | `id TEXT PK`、org/user、`name`、`definition JSON`、`status`、`steps JSON`、`err_msg`、时间戳；同款 owner 索引；Definition 由任务 `target_json` 内联提供 |
@@ -429,21 +439,28 @@ triggerJob（定时任务：读 jobs.target_json 里的内联 Definition，
 
 ### 6.3 关系与约束要点
 
-```
-orgs ─< user_orgs >─ users ─< tasks / ai_sessions / jobs / shares
-                        └─< ai_runs / pipeline_runs
-                             / schedule_triggers（org_id+user_id 隔离）
-user_orgs ─< user_org_feature
-jobs ─< job_runs
-jobs ─< schedule_triggers（target_type='job' + target_id；逻辑关联，无外键）
-users ─< inbox_messages（org_id + user_id 隔离；source_id 回指 job_runs / pipeline_run）
-orgs ─< audit_logs（org_id + user_id 隔离，只追加，无更新/删除接口）
-RAG 五表 ← 按 (org_id,user_id) 分区，vec0 用 owner PARTITION KEY
+```mermaid
+erDiagram
+  ORGS ||--o{ USER_ORGS : "成员关系"
+  USERS ||--o{ USER_ORGS : "成员关系"
+  USER_ORGS ||--o{ USER_ORG_FEATURE : "功能开关"
+  USERS ||--o{ TASKS : "拥有"
+  USERS ||--o{ AI_SESSIONS : "拥有"
+  USERS ||--o{ JOBS : "拥有"
+  USERS ||--o{ SHARES : "拥有"
+  USERS ||--o{ AI_RUNS : "拥有"
+  USERS ||--o{ PIPELINE_RUNS : "拥有"
+  USERS ||--o{ SCHEDULE_TRIGGERS : "拥有"
+  USERS ||--o{ INBOX_MESSAGES : "拥有"
+  ORGS ||--o{ AUDIT_LOGS : "产生"
+  JOBS ||--o{ JOB_RUNS : "运行历史"
+  JOBS ||--o{ SCHEDULE_TRIGGERS : "target_type = job，逻辑关联无外键"
 ```
 
 - 外键 `PRAGMA foreign_keys=on`，WAL + `busy_timeout=5000` + `SetMaxOpenConns(1)` 串行写。
 - 存储层整数 id / 磁盘路径 `orgName/userName` 双轨，改名需同步迁移目录。
 - `users.revision` 是所有任务写入的单调版本号；`tasks.files` 为 JSON 数组，空关联归一 `nil` + `omitempty`。
+- **重复任务实例链**：`tasks.repeat_rule` 存规则（`{freq, interval, byDay:[{weekday,ordinal}], until, count, leadDays}`，`until` 即 endDate，`leadDays` 为提前天数、锚点 = 提醒日 + 提前量）；`parent_task_id` 为空表示一次性任务或系列首条，非空表示自动生成的实例。完成（`status` 非 done → done）或 `POST /api/tasks/{id}/skip` 时，在 `UpdateTask` / `SkipTask` 的同一事务内生成下一条真实任务：`status=todo`，`scheduled/due` 按规则推进（保留 scheduled→due 跨度），`scheduledTime/dueTime/reminders/tags/files` 继承，`parent_task_id` 指向系列首条；`until` / `count`（含首条，按系列现有行数判定）到点即停。`monthly + byDay` 支持「每月第 N 个星期 X / 最后一个」，实例相对锚点的日差会被保留（如「非农日提前一周」= 第一个周五 - 7 天），`ordinal=5` 遇短月跳过该周期、按日期推进遇短月夹到月末。日历仍按规则展开虚拟实例做预览，前端按 `parent_task_id` 去重：同系列同日期以真实实例为准。
 - `notify_log` 去重在 **Publish 之前**用 `INSERT OR IGNORE` + `RowsAffected` 原子判定，SMTP 失败不重投；`user.notify` 不去重。
 - `ai_runs` / `pipeline_runs` / `jobs` / `schedule_triggers` 均按 org+user 隔离；列表不含大字段（events / steps / definition 由详情接口返回）；任务详情跨身份访问返回 `40401`。
 
@@ -640,7 +657,7 @@ RAG 五表 ← 按 (org_id,user_id) 分区，vec0 用 owner PARTITION KEY
 | 层 | 位置 | 职责 |
 |---|---|---|
 | 令牌 | `styles/desktop.css` 的 `:root` | 颜色、阴影、页面骨架尺寸（`--dw-*`） |
-| 外壳 | `styles/desktop.css` 的 `.d-shell` | 窗口、左栏、侧栏头、页面骨架（`.page-head`） |
+| 外壳 | `styles/desktop.css` 的 `.d-shell` | 窗口、左栏、侧栏头、页面骨架（`.page-head`：标题 / 副标题 / `.acts` 操作组，窄屏整组换行） |
 | 通用控件 | `styles/desktop.css` | `.btn` / `.btn-primary` / `.btn-secondary` / `.btn-danger(-ghost)` / `.pill` / `.icon-btn` / `.form-input` |
 | 页面 / 组件 | 各自 `<style scoped>` 或带前缀的全局块 | 只写本页特有布局与内容 |
 

@@ -92,6 +92,32 @@ func TestExecCreateTaskWithRepeat(t *testing.T) {
 		len(task.Repeat.ByDay) != 1 || task.Repeat.ByDay[0].Weekday != 5 || task.Repeat.ByDay[0].Ordinal != 1 {
 		t.Fatalf("repeat = %+v", task.Repeat)
 	}
+	// 回显结束条件：设了 until 时明确「至 X」，且不该再提示补 until
+	if got := m["repeatEnd"]; got != "至 2027-12-31" {
+		t.Fatalf("repeatEnd = %v, want 至 2027-12-31", got)
+	}
+	if hint, ok := m["repeatHint"]; ok {
+		t.Fatalf("设了 until 不应有 repeatHint: %v", hint)
+	}
+
+	// 没设结束条件 → 明确提示「会一直生成」，避免模型把 due 当成系列结束
+	open := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execCreateTask(srv, ictx, map[string]any{
+			"title":  "每工作日提醒",
+			"due":    "2026-12-11",
+			"repeat": map[string]any{"freq": "weekdays"},
+		})
+	})
+	om, ok := open.(map[string]any)
+	if !ok || om["error"] != nil {
+		t.Fatalf("create_task(open repeat) = %+v", open)
+	}
+	if got := om["repeatEnd"]; got != "无限重复（不随任务的 due 结束）" {
+		t.Fatalf("repeatEnd = %v", got)
+	}
+	if om["repeatHint"] == nil {
+		t.Fatal("未设 until/count 时应回显 repeatHint")
+	}
 
 	bad := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
 		return execCreateTask(srv, ictx, map[string]any{

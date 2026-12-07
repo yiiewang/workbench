@@ -22,6 +22,8 @@ export interface TodoEditorContext {
   applyMutation: (method: 'PATCH' | 'POST' | 'DELETE', task: any, changedFields: string[]) => Promise<boolean>
   /** 跳过本次重复任务：返回下一条实例 id（空串 = 规则已结束），失败返回 null */
   skipTask: (id: string | number) => Promise<string | null>
+  /** 按范围删除（one / after / series）：返回删除条数，失败/冲突返回 null */
+  deleteScopedTask: (id: string | number, scope: 'one' | 'after' | 'series') => Promise<number | null>
 }
 
 /** 编辑保存时的同步字段集（冲突对比卡按此全量展示） */
@@ -320,8 +322,8 @@ export function createTodoEditor(ctx: TodoEditorContext) {
     }
   }
 
-  /** 删除任务：周期任务（系列首条或已生成实例）先二次确认，说清「只删这一条」 */
-  async function deleteTask(id: string | number) {
+  /** 删除任务：周期任务按范围删（one / after / series），先二次确认并说清影响面 */
+  async function deleteTask(id: string | number, scope: 'one' | 'after' | 'series' = 'one') {
     if (ctx.viewingMember.value) return
     if (!ctx.currentUser.value) {
       ctx.showToast('请先填写用户信息', 'error')
@@ -329,18 +331,31 @@ export function createTodoEditor(ctx: TodoEditorContext) {
     }
     const target = ctx.tasks.value.find(t => String(t.id) === String(id))
     if (target && (target.repeat || target.parentTaskId)) {
+      const root = target.parentTaskId || String(target.id)
+      const series = ctx.tasks.value.filter(t => String(t.id) === String(root) || String(t.parentTaskId) === String(root))
+      // 「本条及以后」按计划日比较（与后端一致）：本条 + 同系列里不早于它的
+      const affected = scope === 'one'
+        ? [target]
+        : series.filter(t => String(t.id) === String(id) || (t.scheduled || '') >= (target.scheduled || ''))
+      const count = affected.length
+      const doneCount = affected.filter(t => t.status === 'done').length
       const ok = await confirmAction({
-        title: '删除周期任务',
-        message: '只删除这一条，后续实例不受影响。',
-        confirmText: '删除本条',
+        title: scope === 'one' ? '删除周期任务' : scope === 'after' ? '删除本条及以后' : '删除整个系列',
+        message: scope === 'one'
+          ? '只删除这一条，后续实例不受影响。'
+          : scope === 'after'
+            ? `将删除本条及之后的 ${count} 条${doneCount ? `（含已完成 ${doneCount} 条）` : ''}，更早的实例保留。`
+            : `将删除整个系列共 ${count} 条${doneCount ? `（含已完成 ${doneCount} 条）` : ''}。`,
+        confirmText: '删除',
         danger: true,
       })
       if (!ok) return
     }
-    ctx.tasks.value = ctx.tasks.value.filter(t => t.id !== id)
-    ctx.applyMutation('DELETE', { id }, [])
+    // 删首条会提升新首条、批量删除会改多行 → 一律由服务端处理并整体重拉
+    const deleted = await ctx.deleteScopedTask(id, scope)
+    if (deleted === null) return
     closeModal()
-    ctx.showToast('任务已删除', 'warning')
+    ctx.showToast(scope === 'one' ? '任务已删除' : `已删除 ${deleted} 条`, 'warning')
   }
 
   /** 跳过本次（仅重复任务）：服务端生成下一条并删除当前实例，本地整体重拉 */

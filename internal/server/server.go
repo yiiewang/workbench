@@ -703,13 +703,28 @@ func (s *Server) deleteTask(ctx iris.Context) {
 		return
 	}
 
-	rev, err := s.db.DeleteTask(rctx, orgID, userID, taskID)
+	// scope：one（默认，只删本条）/ after（本条及以后）/ series（整个系列）
+	scope := ctx.URLParamDefault("scope", "one")
+	deleted, promoted, rev, err := s.db.DeleteTaskScoped(rctx, orgID, userID, taskID, scope)
+	if errors.Is(err, db.ErrTaskNotFound) {
+		writeFail(ctx, iris.StatusNotFound, CodeNotFound)
+		return
+	}
+	if errors.Is(err, db.ErrInvalidDeleteScope) {
+		writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "scope must be one|after|series")
+		return
+	}
 	if err != nil {
 		serverError(ctx, "delete task failed", err, "task", taskID)
 		return
 	}
-	slog.Info("task deleted", "user", userID, "task", taskID)
-	writeOK(ctx, map[string]any{"status": "ok", "revision": rev})
+	slog.Info("task deleted", "user", userID, "task", taskID, "scope", scope, "deleted", deleted)
+	writeOK(ctx, map[string]any{
+		"status":         "ok",
+		"revision":       rev,
+		"deleted":        deleted,
+		"promotedRootId": promoted,
+	})
 }
 
 // skipTask 跳过本次重复任务（POST /api/tasks/{id}/skip?baseRevision=12）：

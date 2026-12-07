@@ -104,6 +104,29 @@ export function createTodoSync(ctx: TodoSyncContext) {
     }
   }
 
+  // 按范围删除（one / after / series）：可能删多条、也可能提升新首条 → 一律整体重拉。
+  // 返回实际删除条数；失败/冲突返回 null。
+  async function deleteTaskScoped(taskID: string | number, scope: 'one' | 'after' | 'series'): Promise<number | null> {
+    try {
+      const data: any = await taskApi.deleteTask(String(taskID), lastRevision, scope)
+      if (data && typeof data.revision === 'number') lastRevision = data.revision
+      await reloadFromServer()
+      ctx.syncStatus.value = 'idle'
+      ctx.lastSyncError.value = ''
+      return typeof data?.deleted === 'number' ? data.deleted : 1
+    } catch (err: any) {
+      if (err && err.code === 40901) {
+        await reloadFromServer()
+        ctx.showToast('任务已被其他设备修改，已刷新，请重试', 'warning')
+        return null
+      }
+      ctx.syncStatus.value = 'error'
+      ctx.lastSyncError.value = err?.message || '删除失败'
+      ctx.showToast('删除失败，请重试', 'error')
+      return null
+    }
+  }
+
   // 跳过本次重复任务：服务端删除当前实例并生成下一条（新 id 本地不知道）→ 整体重拉。
   // 返回 nextTaskId（空串 = 规则已结束）；失败/冲突返回 null。
   async function skipRepeatTask(taskID: string | number): Promise<string | null> {
@@ -259,6 +282,7 @@ export function createTodoSync(ctx: TodoSyncContext) {
     reloadFromServer,
     applyMutation,
     skipRepeatTask,
+    deleteTaskScoped,
     resolveConflictCard,
     discardConflictCard,
     pollRevision,

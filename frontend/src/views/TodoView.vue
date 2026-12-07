@@ -314,6 +314,10 @@ export default {
       },
     })
 
+    /** 间隔上限按频率给，避免「每 30 个工作日」这类无意义组合：
+     *  天 30、工作日 5（一周最多 5 天）、周 8、月 12、年 5 */
+    const REPEAT_INTERVAL_MAX = { daily: 30, weekdays: 5, weekly: 8, monthly: 12, yearly: 5 }
+
     /** 频率单位：日 / 周 / 月 / 年 / 工作日（切换保留间隔与结束条件） */
     const repeatFreq = computed({
       get: () => todoApp.editingTask.value.repeat?.freq || 'weekly',
@@ -321,6 +325,9 @@ export default {
         const r = todoApp.editingTask.value.repeat
         if (!r) return
         const next = { ...r, freq }
+        // 换单位后原来的间隔可能超出新单位上限（30 天 → 每 30 周），夹回上限
+        const max = REPEAT_INTERVAL_MAX[freq] || 30
+        if ((next.interval || 1) > max) next.interval = max
         // 频率切走后「发生于」不再适用：显式提示规则已重置，避免用户以为还留着
         if (freq !== 'monthly' && next.byDay?.length) {
           next.byDay = undefined
@@ -330,16 +337,21 @@ export default {
       },
     })
 
-    /** 间隔：每 N 个单位（1-30） */
+    /** 间隔：每 N 个单位 */
     const repeatInterval = computed({
       get: () => todoApp.editingTask.value.repeat?.interval || 1,
       set: (n) => {
         const r = todoApp.editingTask.value.repeat
         if (!r) return
-        const interval = Math.min(Math.max(Math.floor(Number(n) || 1), 1), 30)
+        const max = REPEAT_INTERVAL_MAX[r.freq] || 30
+        const interval = Math.min(Math.max(Math.floor(Number(n) || 1), 1), max)
         todoApp.editingTask.value.repeat = { ...r, interval }
       },
     })
+
+    /** 间隔下拉的选项数：老数据可能超出当前频率的上限（如每周 30），取较大值以免当前值不在选项里 */
+    const repeatIntervalMax = computed(() =>
+      Math.max(REPEAT_INTERVAL_MAX[repeatFreq.value] || 30, repeatInterval.value || 1))
 
     /** 计划日期对应的星期（RFC 5545：1=周一 … 7=周日） */
     function scheduledWeekday() {
@@ -607,6 +619,13 @@ export default {
       return t.repeat?.byDay?.length ? repeatMonthlyAnchor(t.repeat, t.scheduled) : ''
     })
 
+    /** 删除范围（周期任务）：one / after / series；每次打开弹窗重置为「仅删本条」 */
+    const deleteScope = ref('one')
+    const deleteButtonText = computed(() => (
+      deleteScope.value === 'after' ? '删除及以后'
+        : deleteScope.value === 'series' ? '删除整个系列' : '删除'))
+    watch(() => todoApp.showModal.value, (open) => { if (open) deleteScope.value = 'one' })
+
     /** 重复规则一句话摘要（日历块 / 列表项共用同一拼装函数） */
     function repeatSummary(task) {
       return formatRepeatSummary(task?.repeat, {
@@ -714,9 +733,9 @@ export default {
       monthlyMode, repeatMonthDay, repeatMonthDays, MONTH_DAY_CELLS,
       REPEAT_ORDINAL_OPTIONS, REPEAT_WEEKDAY_OPTIONS, repeatOrdinal, repeatWeekday,
       repeatEndMode, repeatCount, repeatUntil, repeatTime, repeatPreview, repeatLead,
-      repeatLeadOverlap, repeatLeadSelection, repeatLeadLegacy, repeatLeadLegacyKey, toggleRepeatLead,
+      repeatIntervalMax, repeatLeadOverlap, repeatLeadSelection, repeatLeadLegacy, repeatLeadLegacyKey, toggleRepeatLead,
       REPEAT_LEAD_OPTIONS, repeatAnchorLabel, repeatMark, openSeriesRoot,
-      repeatTodayPassed, repeatSummary,
+      repeatTodayPassed, repeatSummary, deleteScope, deleteButtonText,
       dayPopover, openDayPopover, closeDayPopover,
       monthWeeksRef, monthChipCap, monthMoreCount, hoverBarKey,
       onSwipeStart, onSwipeMove, onSwipeEnd, onSwipeCancel, swipeHint,
@@ -1230,7 +1249,7 @@ export default {
                                     <div class="td-repeat-row">
                                         <span class="td-repeat-prefix">每</span>
                                         <select v-model.number="repeatInterval" class="td-repeat-interval">
-                                            <option v-for="n in 30" :key="n" :value="n">{{ n }}</option>
+                                            <option v-for="n in repeatIntervalMax" :key="n" :value="n">{{ n }}</option>
                                         </select>
                                         <select v-model="repeatFreq" class="td-repeat-unit">
                                             <option v-for="opt in REPEAT_UNIT_OPTIONS" :key="opt.freq" :value="opt.freq">{{ opt.label }}</option>
@@ -1293,6 +1312,9 @@ export default {
                                     </div>
                                     <div class="fld-hint" v-if="repeatEndMode === 'count'">含本条共 {{ repeatCount || 0 }} 条；填 1 等于不重复。</div>
                                     <div class="fld-hint" v-else-if="repeatEndMode === 'until'">最后一条不晚于 {{ repeatUntil || '—' }}，之后不再生成。</div>
+                                    <div class="fld-hint warn" v-else>
+                                        系列会一直生成，不随本条截止日（{{ editingTask.due || '—' }}）结束；要结束请选「某天」或「次数」。
+                                    </div>
                                 </div>
                                 <div class="form-field">
                                     <label>提醒时间</label>
@@ -1372,14 +1394,15 @@ export default {
                     </div>
 
                 <template #actions>
-                    <!-- 删除范围：与原型一致先给三档，跨本条/系列的批量删除待后端支持（禁用占位） -->
+                    <!-- 删除范围：仅本条 / 本条及以后 / 整个系列（周期任务才显示） -->
                     <select v-if="!isCreating && (editingTask.repeat || editingTask.parentTaskId)"
-                        class="td-del-scope" title="删除范围">
+                        v-model="deleteScope" class="td-del-scope" title="删除范围">
                         <option value="one">仅删本条</option>
-                        <option value="after" disabled>本条及以后（待支持）</option>
-                        <option value="series" disabled>整个系列（待支持）</option>
+                        <option value="after">本条及以后</option>
+                        <option value="series">整个系列</option>
                     </select>
-                    <button v-if="!isCreating" class="btn btn-danger" @click="deleteTask(editingTask.id)">删除</button>
+                    <button v-if="!isCreating" class="btn btn-danger"
+                        @click="deleteTask(editingTask.id, deleteScope)">{{ deleteButtonText }}</button>
                     <button v-if="!isCreating && (editingTask.repeat || editingTask.parentTaskId)"
                         class="btn btn-secondary" title="跳过本次，直接生成下一条实例"
                         @click="skipEditingTask">跳过本次</button>

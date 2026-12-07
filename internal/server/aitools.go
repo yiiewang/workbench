@@ -929,7 +929,7 @@ func execListTasks(s *Server, ctx iris.Context, args map[string]any) any {
 func repeatParamSchema() map[string]any {
 	return map[string]any{
 		"type":        "object",
-		"description": "重复规则（可选）。建任务时传了就按规则生成后续实例：完成/跳过当前实例后自动生成下一条（新的独立任务）。不传 = 一次性任务。做「每月第一个周五提前一周提醒」这类任务时，scheduled 填第一个实例的真实日期，repeat 用 {freq:\"monthly\", byDay:[{weekday:5, ordinal:1}]}；提前量体现在 scheduled 与锚点的日差上，后续实例会自动保留同样的提前量",
+		"description": "重复规则（可选）。建任务时传了就按规则生成后续实例：完成/跳过当前实例后自动生成下一条（新的独立任务）。不传 = 一次性任务。做「每月第一个周五提前一周提醒」这类任务时，scheduled 填第一个实例的真实日期，repeat 用 {freq:\"monthly\", byDay:[{weekday:5, ordinal:1}]}；提前量体现在 scheduled 与锚点的日差上，后续实例会自动保留同样的提前量。注意：任务的 due 只是「本条截止」，不会终止系列；用户说「到某天/本周五为止」「持续到这周」又要求重复时，必须把那个日期同时写进 until，否则系列会一直生成",
 		"properties": map[string]any{
 			"freq": map[string]any{
 				"type":        "string",
@@ -954,7 +954,7 @@ func repeatParamSchema() map[string]any {
 			},
 			"until": map[string]any{
 				"type":        "string",
-				"description": "结束日期 YYYY-MM-DD（含当天），不传 = 无限重复",
+				"description": "系列结束日期 YYYY-MM-DD（含当天），不传 = 无限重复。用户说「到 X 截止」并要重复时填这里（等价于 Calendar 的 endDate）——只写任务的 due 不会停止生成",
 			},
 			"count": map[string]any{
 				"type":        "integer",
@@ -967,6 +967,21 @@ func repeatParamSchema() map[string]any {
 		},
 		"required": []string{"freq"},
 	}
+}
+
+// repeatEndLabel 把重复规则的结束条件翻成一句话回给模型。
+// 模型经常把任务的 due 当成系列结束，回显能立刻暴露「其实没设 until」。
+func repeatEndLabel(r *db.RepeatRule) string {
+	if r == nil {
+		return ""
+	}
+	if r.Until != "" {
+		return "至 " + r.Until
+	}
+	if r.Count > 0 {
+		return fmt.Sprintf("共 %d 次", r.Count)
+	}
+	return "无限重复（不随任务的 due 结束）"
 }
 
 // repeatRuleFromArgs 解析模型给出的 repeat 参数；非法取值返回错误让模型纠正。
@@ -1088,6 +1103,10 @@ func execCreateTask(s *Server, ctx iris.Context, args map[string]any) any {
 		"due": due, "dueTime": dueTime, "revision": rev}
 	if repeat != nil {
 		out["repeat"] = repeat
+		out["repeatEnd"] = repeatEndLabel(repeat)
+		if repeat.Until == "" && repeat.Count == 0 {
+			out["repeatHint"] = "该规则没有结束条件，会一直生成；若用户说的「到某天截止」是要停止重复，请补 repeat.until 再更新一次"
+		}
 	}
 	return out
 }
@@ -1822,9 +1841,17 @@ func execUpdateTask(s *Server, ctx iris.Context, args map[string]any) any {
 	if err != nil {
 		return map[string]any{"error": "update task failed"}
 	}
-	return map[string]any{
+	out := map[string]any{
 		"ok": true, "taskId": taskID, "title": cur.Title,
 		"status": cur.Status, "priority": cur.Priority,
 		"due": cur.Due, "progress": cur.Progress, "revision": rev,
 	}
+	if cur.Repeat != nil {
+		out["repeat"] = cur.Repeat
+		out["repeatEnd"] = repeatEndLabel(cur.Repeat)
+		if cur.Repeat.Until == "" && cur.Repeat.Count == 0 {
+			out["repeatHint"] = "该规则没有结束条件，会一直生成；若用户说的「到某天截止」是要停止重复，请补 repeat.until 再更新一次"
+		}
+	}
+	return out
 }

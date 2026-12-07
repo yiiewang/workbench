@@ -87,7 +87,7 @@ export function setupTodoApp() {
         showToast, autoUpdateStatus, loadOrgMembers,
     })
     const {
-        loadUserTasks, saveLocal, applyMutation, skipRepeatTask,
+        loadUserTasks, saveLocal, applyMutation, skipRepeatTask, deleteTaskScoped,
         resolveConflictCard, discardConflictCard,
         startRevisionPolling, stopRevisionPolling,
     } = sync
@@ -113,7 +113,7 @@ export function setupTodoApp() {
     const editor = createTodoEditor({
         tasks, currentUser, viewingMember,
         showModal, isCreating, editingTask, editingDateRange, activeTaskId,
-        showToast, applyMutation, skipTask: skipRepeatTask,
+        showToast, applyMutation, skipTask: skipRepeatTask, deleteScopedTask: deleteTaskScoped,
     })
 
     // ========== 身份与初始化 ==========

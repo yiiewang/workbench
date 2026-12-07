@@ -238,3 +238,136 @@ func TestTasks_SkipTaskGeneratesNext(t *testing.T) {
 		t.Fatal("non-repeat task must not be deleted")
 	}
 }
+
+// 按范围删除：one（含首条被删时提升新首条）/ after / series，以及非法 scope 与不存在的任务。
+func TestDeleteTaskScoped(t *testing.T) {
+	t.Parallel()
+
+	setup := func(t *testing.T) (*DB, int64, int64) {
+		t.Helper()
+		d := newTestDB(t)
+		orgID, err := d.EnsureOrg(ctx(), "org-rep-del")
+		if err != nil {
+			t.Fatal(err)
+		}
+		userID, err := d.UpsertUser(ctx(), orgID, "erin", "h", RoleIDUser)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rule := &RepeatRule{Freq: "daily"}
+		rows := []TaskItem{
+			{ID: "r1", Title: "t", Status: "todo", Scheduled: "2026-12-01", Due: "2026-12-01", Repeat: rule},
+			{ID: "r2", Title: "t", Status: "todo", Scheduled: "2026-12-02", Due: "2026-12-02", ParentTaskID: "r1", Repeat: rule},
+			{ID: "r3", Title: "t", Status: "todo", Scheduled: "2026-12-03", Due: "2026-12-03", ParentTaskID: "r1", Repeat: rule},
+		}
+		for _, row := range rows {
+			if _, err := d.AddTask(ctx(), orgID, userID, row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return d, orgID, userID
+	}
+
+	exists := func(t *testing.T, d *DB, orgID, userID int64, id string) bool {
+		t.Helper()
+		_, ok, err := d.GetTaskByID(ctx(), orgID, userID, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+
+	t.Run("one 删中间条不动系列", func(t *testing.T) {
+		d, orgID, userID := setup(t)
+		deleted, promoted, rev, err := d.DeleteTaskScoped(ctx(), orgID, userID, "r2", "one")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if deleted != 1 || promoted != "" || rev == 0 {
+			t.Fatalf("deleted=%d promoted=%q rev=%d", deleted, promoted, rev)
+		}
+		if !exists(t, d, orgID, userID, "r1") || exists(t, d, orgID, userID, "r2") || !exists(t, d, orgID, userID, "r3") {
+			t.Fatal("删中间条应只影响 r2")
+		}
+		r3, _, _ := d.GetTaskByID(ctx(), orgID, userID, "r3")
+		if r3.ParentTaskID != "r1" {
+			t.Fatalf("r3.parent = %q, want r1", r3.ParentTaskID)
+		}
+	})
+
+	t.Run("one 删首条提升最早实例", func(t *testing.T) {
+		d, orgID, userID := setup(t)
+		deleted, promoted, _, err := d.DeleteTaskScoped(ctx(), orgID, userID, "r1", "one")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if deleted != 1 || promoted != "r2" {
+			t.Fatalf("deleted=%d promoted=%q, want 1/r2", deleted, promoted)
+		}
+		root, ok, err := d.GetTaskByID(ctx(), orgID, userID, "r2")
+		if err != nil || !ok {
+			t.Fatalf("r2 应保留: ok=%v err=%v", ok, err)
+		}
+		if root.ParentTaskID != "" {
+			t.Fatalf("r2.parent = %q, want 空（新首条）", root.ParentTaskID)
+		}
+		if root.Repeat == nil || root.Repeat.Freq != "daily" {
+			t.Fatalf("新首条应保留重复规则: %+v", root.Repeat)
+		}
+		child, _, _ := d.GetTaskByID(ctx(), orgID, userID, "r3")
+		if child.ParentTaskID != "r2" {
+			t.Fatalf("r3.parent = %q, want r2", child.ParentTaskID)
+		}
+	})
+
+	t.Run("after 删本条及以后", func(t *testing.T) {
+		d, orgID, userID := setup(t)
+		deleted, promoted, _, err := d.DeleteTaskScoped(ctx(), orgID, userID, "r2", "after")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if deleted != 2 || promoted != "" {
+			t.Fatalf("deleted=%d promoted=%q, want 2/空", deleted, promoted)
+		}
+		if !exists(t, d, orgID, userID, "r1") || exists(t, d, orgID, userID, "r2") || exists(t, d, orgID, userID, "r3") {
+			t.Fatal("after 应保留 r1、删除 r2/r3")
+		}
+	})
+
+	t.Run("after 落在首条等于整个系列", func(t *testing.T) {
+		d, orgID, userID := setup(t)
+		deleted, _, _, err := d.DeleteTaskScoped(ctx(), orgID, userID, "r1", "after")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if deleted != 3 {
+			t.Fatalf("deleted=%d, want 3", deleted)
+		}
+	})
+
+	t.Run("series 删整个系列", func(t *testing.T) {
+		d, orgID, userID := setup(t)
+		deleted, _, _, err := d.DeleteTaskScoped(ctx(), orgID, userID, "r3", "series")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if deleted != 3 {
+			t.Fatalf("deleted=%d, want 3", deleted)
+		}
+		for _, id := range []string{"r1", "r2", "r3"} {
+			if exists(t, d, orgID, userID, id) {
+				t.Fatalf("%s 应被删除", id)
+			}
+		}
+	})
+
+	t.Run("非法 scope 与不存在的任务", func(t *testing.T) {
+		d, orgID, userID := setup(t)
+		if _, _, _, err := d.DeleteTaskScoped(ctx(), orgID, userID, "r1", "all"); err != ErrInvalidDeleteScope {
+			t.Fatalf("非法 scope err = %v, want ErrInvalidDeleteScope", err)
+		}
+		if _, _, _, err := d.DeleteTaskScoped(ctx(), orgID, userID, "nope", "one"); err != ErrTaskNotFound {
+			t.Fatalf("不存在 err = %v, want ErrTaskNotFound", err)
+		}
+	})
+}

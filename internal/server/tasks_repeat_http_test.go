@@ -4,6 +4,8 @@ package server
 // PATCH 显式传 null → 清空规则（证明「设了重复却被重置为不重复」不是服务端丢字段）。
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -91,4 +93,61 @@ func TestHandler_TaskRepeatCreatePatchAndClear(t *testing.T) {
 		t.Fatalf("repeat after null patch = %+v, want nil", saved.Repeat)
 	}
 	var _ = db.TaskItem{}
+}
+
+// 删除范围：DELETE ?scope=after 删本条及以后、非法 scope 400、不存在 404。
+func TestHandler_TaskDeleteScoped(t *testing.T) {
+	e, d, secret, _ := setupTestServer(t)
+	tok := createUser(t, d, secret, "org2", "bob", "p")
+
+	orgID, err := d.EnsureOrg(context.Background(), "org2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	userID, err := d.UpsertUser(context.Background(), orgID, "bob", "h", db.RoleIDUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := &db.RepeatRule{Freq: "daily"}
+	rows := []db.TaskItem{
+		{ID: "d1", Title: "系列首条", Status: "todo", Scheduled: "2026-12-01", Due: "2026-12-01", Repeat: rule},
+		{ID: "d2", Title: "实例二", Status: "todo", Scheduled: "2026-12-02", Due: "2026-12-02", ParentTaskID: "d1", Repeat: rule},
+		{ID: "d3", Title: "实例三", Status: "todo", Scheduled: "2026-12-03", Due: "2026-12-03", ParentTaskID: "d1", Repeat: rule},
+	}
+	for _, row := range rows {
+		if _, err := d.AddTask(context.Background(), orgID, userID, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rev := e.GET("/api/tasks").WithHeader("Authorization", authHeader(tok)).
+		Expect().Status(http.StatusOK).JSON().Object().
+		Value("data").Object().Value("orgs").Object().Value(fmt.Sprint(orgID)).Object().Value(fmt.Sprint(userID)).Object().
+		Value("revision").Number().Raw()
+
+	// 非法 scope
+	e.DELETE("/api/tasks/d2").WithHeader("Authorization", authHeader(tok)).
+		WithQuery("baseRevision", rev).WithQuery("scope", "all").
+		Expect().Status(http.StatusBadRequest)
+
+	// 不存在
+	e.DELETE("/api/tasks/nope").WithHeader("Authorization", authHeader(tok)).
+		WithQuery("baseRevision", rev).WithQuery("scope", "one").
+		Expect().Status(http.StatusNotFound)
+
+	// after：删 d2、d3
+	res := e.DELETE("/api/tasks/d2").WithHeader("Authorization", authHeader(tok)).
+		WithQuery("baseRevision", rev).WithQuery("scope", "after").
+		Expect().Status(http.StatusOK).JSON().Object()
+	res.Value("data").Object().Value("deleted").Number().IsEqual(2)
+	rev2 := res.Value("data").Object().Value("revision").Number().Raw()
+
+	// 只剩首条
+	tasks := e.GET("/api/tasks").WithHeader("Authorization", authHeader(tok)).
+		Expect().Status(http.StatusOK).JSON().Object().
+		Value("data").Object().Value("orgs").Object().Value(fmt.Sprint(orgID)).Object().Value(fmt.Sprint(userID)).Object().
+		Value("tasks").Array()
+	tasks.Length().IsEqual(1)
+	tasks.First().Object().Value("id").String().IsEqual("d1")
+	_ = rev2
 }

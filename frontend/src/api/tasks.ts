@@ -135,11 +135,14 @@ export async function skipTask(taskId: string, baseRevision: number) {
   return parseMutationResponse(r)
 }
 
-// 增量删除单条任务（DELETE /api/tasks/{id}?baseRevision=，必填）
-export async function deleteTask(taskId: string, baseRevision: number) {
-  const r = await authFetch(`/api/tasks/${encodeURIComponent(taskId)}?baseRevision=${baseRevision}`, {
-    method: 'DELETE',
-  })
+// 增量删除任务（DELETE /api/tasks/{id}?baseRevision= 必填 &scope=one|after|series）
+// scope 缺省 one：只删本条；after：本条及以后；series：整个系列
+export type DeleteScope = 'one' | 'after' | 'series'
+export async function deleteTask(taskId: string, baseRevision: number, scope: DeleteScope = 'one') {
+  const r = await authFetch(
+    `/api/tasks/${encodeURIComponent(taskId)}?baseRevision=${baseRevision}&scope=${scope}`,
+    { method: 'DELETE' },
+  )
   return parseMutationResponse(r)
 }
 

@@ -25,6 +25,9 @@ var ErrTaskNotFound = errors.New("task not found")
 // ErrNotRepeatable 一次性任务不能「跳过本次」
 var ErrNotRepeatable = errors.New("task is not repeating")
 
+// ErrInvalidDeleteScope 删除范围非法（只接受 one / after / series）
+var ErrInvalidDeleteScope = errors.New("invalid delete scope")
+
 const taskDateLayout = "2006-01-02"
 
 const day = 24 * time.Hour
@@ -281,4 +284,118 @@ func (d *DB) SkipTask(ctx context.Context, orgID, userID int64, taskID string) (
 		return "", 0, err
 	}
 	return nextID, rev, tx.Commit()
+}
+
+// DeleteTaskScoped 按范围删除任务（DELETE /api/tasks/{id}?scope=）：
+//   - one：只删本条。删的是系列首条且还有实例时，把计划日最早的实例提升为新首条，
+//     其余实例改指它——否则剩下的实例 parent_task_id 指向已删除行，系列会哑掉。
+//   - after：本条 + 同系列计划日不早于本条的行（首条被删时退化为整个系列）。
+//   - series：首条 + 该系列全部实例（含已完成）。
+//
+// 返回删除条数、被提升的新首条 id（无则空串）与新 revision。
+func (d *DB) DeleteTaskScoped(ctx context.Context, orgID, userID int64, taskID, scope string) (int, string, int64, error) {
+	if scope == "" {
+		scope = "one"
+	}
+	if scope != "one" && scope != "after" && scope != "series" {
+		return 0, "", 0, ErrInvalidDeleteScope
+	}
+	tx, err := d.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, "", 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var parentID, scheduled, repeatJSON string
+	err = tx.QueryRowContext(ctx,
+		`SELECT COALESCE(parent_task_id, ''), scheduled, COALESCE(repeat_rule, '')
+		 FROM tasks WHERE org_id=? AND user_id=? AND id=?`, orgID, userID, taskID).
+		Scan(&parentID, &scheduled, &repeatJSON)
+	if err == sql.ErrNoRows {
+		return 0, "", 0, ErrTaskNotFound
+	}
+	if err != nil {
+		return 0, "", 0, err
+	}
+
+	root := parentID
+	if root == "" {
+		root = taskID
+	}
+	// 首条就是系列起点，「本条及以后」等同于删整个系列
+	if scope == "after" && parentID == "" {
+		scope = "series"
+	}
+
+	deleted := int64(0)
+	promoted := ""
+	// 只有 DELETE 计入 deleted；提升新首条时的 UPDATE 不算删除条数
+	del := func(q string, args ...any) error {
+		res, err := tx.ExecContext(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			deleted += n
+		}
+		return nil
+	}
+
+	switch scope {
+	case "series":
+		if err := del(`DELETE FROM tasks WHERE org_id=? AND user_id=? AND (id=? OR parent_task_id=?)`,
+			orgID, userID, root, root); err != nil {
+			return 0, "", 0, err
+		}
+	case "after", "one":
+		// after：本条 + 计划日不早于本条的同系列实例（scheduled 为空时只删本条，避免误删整段）
+		if scope == "after" && parentID != "" && scheduled != "" {
+			if err := del(`DELETE FROM tasks WHERE org_id=? AND user_id=? AND parent_task_id=? AND scheduled>=?`,
+				orgID, userID, root, scheduled); err != nil {
+				return 0, "", 0, err
+			}
+		}
+		if err := del(`DELETE FROM tasks WHERE org_id=? AND user_id=? AND id=?`, orgID, userID, taskID); err != nil {
+			return 0, "", 0, err
+		}
+		// 首条被删：把剩余实例里计划日最早的那条扶正，接住后续生成
+		if parentID == "" {
+			var newRoot string
+			if err := tx.QueryRowContext(ctx,
+				`SELECT id FROM tasks WHERE org_id=? AND user_id=? AND parent_task_id=?
+				 ORDER BY scheduled, id LIMIT 1`, orgID, userID, root).Scan(&newRoot); err == nil && newRoot != "" {
+				if _, err := tx.ExecContext(ctx, `UPDATE tasks SET parent_task_id='' WHERE org_id=? AND user_id=? AND id=?`,
+					orgID, userID, newRoot); err != nil {
+					return 0, "", 0, err
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE tasks SET parent_task_id=? WHERE org_id=? AND user_id=? AND parent_task_id=?`,
+					newRoot, orgID, userID, root); err != nil {
+					return 0, "", 0, err
+				}
+				// 实例创建时就带规则副本；万一为空（历史数据）用原首条的规则补上
+				if repeatJSON != "" {
+					if _, err := tx.ExecContext(ctx,
+						`UPDATE tasks SET repeat_rule=? WHERE org_id=? AND user_id=? AND id=? AND COALESCE(repeat_rule,'')=''`,
+						repeatJSON, orgID, userID, newRoot); err != nil {
+						return 0, "", 0, err
+					}
+				}
+				promoted = newRoot
+			} else if err != nil && err != sql.ErrNoRows {
+				return 0, "", 0, err
+			}
+		}
+	}
+
+	rev, err := bumpUserRevision(ctx, tx, userID)
+	if err != nil {
+		return 0, "", 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET updated_at = datetime('now') WHERE id = ?`, userID); err != nil {
+		return 0, "", 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, "", 0, err
+	}
+	return int(deleted), promoted, rev, nil
 }

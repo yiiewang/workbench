@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -117,14 +118,14 @@ var aiTools = []aiTool{
 	},
 	{
 		Name: "list_tasks",
-		Desc: "查询当前用户的 Todo 任务列表（默认只返回未完成的 todo/progress，按 sort_order）。结果可能超量，返回带 total/returned/offset/hasMore 供翻页；找特定任务用 query 按标题过滤，不要先拉全量再筛",
+		Desc: "查询当前用户的 Todo 任务列表（默认只返回未完成的 todo/progress，按 sort_order）。非必要不要查已完成任务：找任务、看进度、做规划都用默认的 open；只有用户明确要求回顾/统计/核对已完成任务时才传 done 或 all。结果可能超量，返回带 total/returned/offset/hasMore 供翻页；找特定任务用 query 按标题过滤，不要先拉全量再筛。每条含 id/title/status/priority/due/progress；配了抄送的会多一个 cc（users.id 数组，要显示人名先用 list_contacts 映射），没抄送时不出现该字段",
 		Params: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"status": map[string]any{
 					"type":        "string",
 					"enum":        []string{"open", "done", "all"},
-					"description": "open = 未完成（默认）/ done = 已完成 / all = 全部",
+					"description": "open = 未完成（默认，绝大多数情况用这个）/ done = 已完成（仅用户明确要求时）/ all = 全部（仅用户明确要求时）",
 				},
 				"query": map[string]any{
 					"type":        "string",
@@ -140,11 +141,25 @@ var aiTools = []aiTool{
 				},
 				"includeDone": map[string]any{
 					"type":        "boolean",
-					"description": "兼容参数：true 等价于 status=all",
+					"description": "兼容参数：true 等价于 status=all；非必要不要打开",
 				},
 			},
 		},
 		Exec: execListTasks,
+	},
+	{
+		Name: "list_contacts",
+		Desc: "列出同组织里可以被抄送的成员（含未激活的邮箱联系人），返回 id / 名字 / 昵称 / 邮箱 / 是否有邮箱。给任务配抄送时先用它查 id，再传 create_task / update_task 的 cc；用户只说了姓名就用 query 过滤，不要编造 id",
+		Params: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"query": map[string]any{
+					"type":        "string",
+					"description": "按姓名 / 昵称 / 邮箱模糊过滤，不区分大小写；省略 = 全部",
+				},
+			},
+		},
+		Exec: execListContacts,
 	},
 	{
 		Name: "create_task",
@@ -174,6 +189,7 @@ var aiTools = []aiTool{
 					"description": "截止日期 YYYY-MM-DD（省略 = 开始时刻 + 1 小时，跨零点顺延到次日）；「明天/下周五」等相对表述按当前时间换算",
 				},
 				"repeat": repeatParamSchema(),
+				"cc":     taskCCParamSchema(false),
 				"scheduledTime": map[string]any{
 					"type":        "string",
 					"description": "计划开始时刻 HH:mm，到点自动邮件提醒。用户给出明确时刻（如「下午3点」「晚上8点前」）时必须换算为 24 小时制传入；未提及时刻时省略本字段（省略且开始日是今天则取当前时刻），不要传 00:00",
@@ -226,12 +242,34 @@ var aiTools = []aiTool{
 				"dueTime":       map[string]any{"type": "string", "description": "截止时刻 HH:mm，到点自动邮件提醒；用户给出明确时刻时换算为 24 小时制传入，未提及时刻省略本字段（勿默认 00:00）；传空串清除"},
 				"scheduledTime": map[string]any{"type": "string", "description": "计划开始时刻 HH:mm，到点自动邮件提醒；用户给出明确时刻时换算为 24 小时制传入，未提及时刻省略本字段（勿默认 00:00）；传空串清除"},
 				"progress":      map[string]any{"type": "integer", "description": "进度百分比 0-100"},
-				"repeat":        repeatParamSchema(),
+				"repeat":        repeatUpdateParamSchema(),
+				"cc":            taskCCParamSchema(true),
 			},
 			"required": []string{"taskId"},
 		},
 		NeedApproval: true,
 		Exec:         execUpdateTask,
+	},
+	{
+		Name: "delete_task",
+		Desc: "删除当前用户的 Todo 任务（不可恢复，执行前需要用户在界面上确认）。默认只删这一条；周期任务可指定删除范围。只把任务标为完成时不要用它，用 update_task 改 status=done",
+		Params: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"taskId": map[string]any{
+					"type":        "string",
+					"description": "任务 ID（可用 list_tasks 查询），必填",
+				},
+				"scope": map[string]any{
+					"type":        "string",
+					"enum":        []string{"one", "after", "series"},
+					"description": "删除范围，默认 one：one = 只删这一条 / after = 本条及之后（同系列计划日不早于它）/ series = 整个系列（含已完成）。只有用户明确说要删后续或整个系列时才传 after/series",
+				},
+			},
+			"required": []string{"taskId"},
+		},
+		NeedApproval: true,
+		Exec:         execDeleteTask,
 	},
 	{
 		Name: "list_events",
@@ -401,6 +439,11 @@ var aiTools = []aiTool{
 		},
 		Exec: execReindexStatus,
 	},
+	activityTool(),
+	memoryTool(),
+	updateMemoryTool(),
+	recallTool(),
+	forgetTool(),
 }
 
 // pipelineTool 运行时合成的编排工具。不能直接放进 aiTools 包级注册表：
@@ -887,14 +930,20 @@ func execListTasks(s *Server, ctx iris.Context, args map[string]any) any {
 		if query != "" && !strings.Contains(strings.ToLower(t.Title), query) {
 			continue
 		}
-		matched = append(matched, map[string]any{
+		item := map[string]any{
 			"id":       string(t.ID),
 			"title":    t.Title,
 			"status":   t.Status,
 			"priority": t.Priority,
 			"due":      t.Due,
 			"progress": t.Progress,
-		})
+		}
+		// 抄送只在有值时出现：多数任务没有抄送，空数组会白白占工具结果长度。
+		// 值是 users.id，模型要显示人名时先 list_contacts 映射（同 create/update 的入参口径）。
+		if len(t.CC) > 0 {
+			item["cc"] = t.CC
+		}
+		matched = append(matched, item)
 	}
 
 	limit := argInt(args, "limit")
@@ -929,7 +978,7 @@ func execListTasks(s *Server, ctx iris.Context, args map[string]any) any {
 func repeatParamSchema() map[string]any {
 	return map[string]any{
 		"type":        "object",
-		"description": "重复规则（可选）。建任务时传了就按规则生成后续实例：完成/跳过当前实例后自动生成下一条（新的独立任务）。不传 = 一次性任务。做「每月第一个周五提前一周提醒」这类任务时，scheduled 填第一个实例的真实日期，repeat 用 {freq:\"monthly\", byDay:[{weekday:5, ordinal:1}]}；提前量体现在 scheduled 与锚点的日差上，后续实例会自动保留同样的提前量。注意：任务的 due 只是「本条截止」，不会终止系列；用户说「到某天/本周五为止」「持续到这周」又要求重复时，必须把那个日期同时写进 until，否则系列会一直生成",
+		"description": "重复规则（可选）。两种含义由任务的跨度决定：(1) 单日任务（scheduled 与 due 同一天）传了 repeat 就按规则生成后续实例，完成/跳过当前实例后自动生成下一条独立任务；(2) 跨天任务（due 晚于 scheduled，例如持续 5 天）的 repeat 只表示「持续期内按 freq 重复提醒」，任务本身覆盖这几天，不生成任何实例，此时 until/count/byDay/leadDays 无意义。做「每月第一个周五提前一周提醒」这类任务时，scheduled 填第一个实例的真实日期，repeat 用 {freq:\"monthly\", byDay:[{weekday:5, ordinal:1}]}；提前量体现在 scheduled 与锚点的日差上，后续实例会自动保留同样的提前量。注意单日系列的任务的 due 只是「本条截止」，不会终止系列；用户说「到某天/本周五为止」「持续到这周」又要求重复时，必须把那个日期同时写进 until，否则系列会一直生成",
 		"properties": map[string]any{
 			"freq": map[string]any{
 				"type":        "string",
@@ -961,8 +1010,16 @@ func repeatParamSchema() map[string]any {
 				"description": "总次数（含首条），不传 = 无限重复",
 			},
 			"leadDays": map[string]any{
-				"type":        "integer",
-				"description": "提前天数（0/不传 = 准时）。配合 monthly+byDay 的锚点使用：scheduled 填「锚点 − 提前天数」。例：非农「提前一周提醒」→ byDay 第一个周五、leadDays 7、scheduled 填前一周同一天的 20:00",
+				"description": "提前量（天）：单值 = 只提前这一档（0/不传 = 准时）；数组 = 多档同时提前（如 [7,3,1] 表示提前 7 天、3 天、1 天各提醒一次）。数组的最小档决定 scheduled 与锚点的日差——scheduled = 锚点 − min(leadDays)，其余档由服务端换算成额外提醒，不要为每一档单独建任务。例：每月 10 号为锚点、三档提前 → leadDays [1,3,7]、scheduled 填每月 9 号 09:00；只要提前一周 → leadDays 7、scheduled 填每月 3 号 09:00",
+				"oneOf": []any{
+					map[string]any{"type": "integer"},
+					map[string]any{
+						"type":     "array",
+						"items":    map[string]any{"type": "integer"},
+						"minItems": 1,
+						"maxItems": 8,
+					},
+				},
 			},
 		},
 		"required": []string{"freq"},
@@ -984,12 +1041,115 @@ func repeatEndLabel(r *db.RepeatRule) string {
 	return "无限重复（不随任务的 due 结束）"
 }
 
+// repeatOutcome 回给模型的重复结论。跨天任务（due 晚于 scheduled）的 repeat 只表示
+// 「持续期内重复提醒」，结束条件就是跨度终点，不该再提示「无限重复、请补 until」。
+func repeatOutcome(t db.TaskItem) (label, hint string) {
+	if t.Repeat == nil {
+		return "", ""
+	}
+	if t.Due != "" && t.Due > t.Scheduled {
+		return "持续期内提醒（至 " + t.Due + "）", ""
+	}
+	label = repeatEndLabel(t.Repeat)
+	if t.Repeat.Until == "" && t.Repeat.Count == 0 {
+		hint = "该规则没有结束条件，会一直生成；若用户说的「到某天截止」是要停止重复，请补 repeat.until 再更新一次"
+	}
+	return label, hint
+}
+
+// taskCCParamSchema 任务抄送参数：create 与 update 共用；update 补「传 [] 清空」。
+func taskCCParamSchema(forUpdate bool) map[string]any {
+	desc := "邮件抄送人：同组织用户 id 数组（最多 10 个，自动剔除本人），任务到期与时刻提醒邮件会带上 Cc。id 用 list_contacts 查（按姓名 / 邮箱过滤），不要编造"
+	if forUpdate {
+		desc += "；传 [] 清空抄送，不传则保留原值"
+	}
+	return map[string]any{
+		"type":        "array",
+		"items":       map[string]any{"type": "integer"},
+		"description": desc,
+	}
+}
+
+// taskCCFromArgs 解析 cc 参数；given=true 表示模型显式传了该字段（update 据此覆盖或清空）。
+func taskCCFromArgs(args map[string]any) (ids []int64, given bool, err error) {
+	raw, ok := args["cc"]
+	if !ok {
+		return nil, false, nil
+	}
+	if raw == nil {
+		return nil, true, nil
+	}
+	arr, ok := raw.([]any)
+	if !ok {
+		return nil, true, fmt.Errorf("cc must be an array of user ids")
+	}
+	ids = make([]int64, 0, len(arr))
+	for _, it := range arr {
+		n, ok := it.(float64)
+		if !ok || n <= 0 || n != float64(int64(n)) {
+			return nil, true, fmt.Errorf("cc items must be positive user ids")
+		}
+		ids = append(ids, int64(n))
+	}
+	return ids, true, nil
+}
+
+// execListContacts 同组织可抄送成员（只读）：给 cc 选人用，不做任何写操作。
+func execListContacts(s *Server, ctx iris.Context, args map[string]any) any {
+	items, err := s.db.ListOrgUserOptions(aiToolRunCtx(ctx), currentOrgID(ctx), currentUserID(ctx))
+	if err != nil {
+		return map[string]any{"error": "list contacts failed"}
+	}
+	q, _ := args["query"].(string)
+	q = strings.ToLower(strings.TrimSpace(q))
+	out := make([]map[string]any, 0, len(items))
+	for _, u := range items {
+		if q != "" && !strings.Contains(strings.ToLower(u.Name+" "+u.Nickname+" "+u.Email), q) {
+			continue
+		}
+		out = append(out, map[string]any{
+			"id": u.ID, "name": u.Name, "nickname": u.Nickname,
+			"email": u.Email, "hasEmail": u.HasEmail, "disabled": u.Disabled,
+		})
+	}
+	total := len(out)
+	if len(out) > 50 {
+		out = out[:50]
+	}
+	return map[string]any{
+		"contacts": out, "total": total, "returned": len(out),
+		"note": "id 可直接用于 create_task / update_task 的 cc；未激活联系人只能抄送、不能登录",
+	}
+}
+
+// repeatUpdateParamSchema update_task 用：在共用描述上补「传 null 取消重复」，
+// 否则模型只看 type=object，不知道能显式清空规则。
+func repeatUpdateParamSchema() map[string]any {
+	s := repeatParamSchema()
+	if d, ok := s["description"].(string); ok {
+		s["description"] = d + "。update_task 传 null = 取消重复（不再按规则生成后续实例）"
+	}
+	return s
+}
+
+// repeatLead 是 repeat.leadDays 的解析结果。
+// give = 模型这次给了 leadDays（区分「没给、别动提醒」与「给了单值、清掉残留多档」）；
+// reminders = 要写入任务的提醒偏移（升序、含最小档 0；单值时为 nil）；
+// maxDays = 最大档，用于和前端同款的「提前量压过周期」校验。
+type repeatLead struct {
+	reminders []int
+	give      bool
+	maxDays   int
+}
+
 // repeatRuleFromArgs 解析模型给出的 repeat 参数；非法取值返回错误让模型纠正。
 // 兼容 Calendar 命名：frequency 等价 freq，endDate 等价 until。
-func repeatRuleFromArgs(v any) (*db.RepeatRule, error) {
+// leadDays 支持多档：最小档写进 rule.LeadDays（决定 scheduled 与锚点的日差），
+// 全档（含最小档 = 0）换算成 (d − min) × 1440 的提醒偏移，与前端 chips 语义一致。
+func repeatRuleFromArgs(v any) (*db.RepeatRule, repeatLead, error) {
 	m, ok := v.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("repeat must be an object")
+		return nil, repeatLead{}, fmt.Errorf("repeat must be an object")
 	}
 	freq, _ := m["freq"].(string)
 	if freq == "" {
@@ -998,7 +1158,7 @@ func repeatRuleFromArgs(v any) (*db.RepeatRule, error) {
 	switch freq {
 	case "daily", "weekdays", "weekly", "monthly", "yearly":
 	default:
-		return nil, fmt.Errorf("repeat.freq must be daily|weekdays|weekly|monthly|yearly")
+		return nil, repeatLead{}, fmt.Errorf("repeat.freq must be daily|weekdays|weekly|monthly|yearly")
 	}
 	r := &db.RepeatRule{Freq: freq}
 	if n, ok := m["interval"].(float64); ok && n > 0 {
@@ -1010,40 +1170,118 @@ func repeatRuleFromArgs(v any) (*db.RepeatRule, error) {
 	}
 	if until != "" {
 		if _, err := time.Parse("2006-01-02", until); err != nil {
-			return nil, fmt.Errorf("repeat.until must be YYYY-MM-DD")
+			return nil, repeatLead{}, fmt.Errorf("repeat.until must be YYYY-MM-DD")
 		}
 		r.Until = until
 	}
 	if n, ok := m["count"].(float64); ok && n > 0 {
 		r.Count = int(n)
 	}
-	if n, ok := m["leadDays"].(float64); ok {
-		if n < 0 || n > 365 {
-			return nil, fmt.Errorf("repeat.leadDays must be 0-365")
+	var lead repeatLead
+	leadDays, err := leadDaysFromArgs(m["leadDays"])
+	if err != nil {
+		return nil, repeatLead{}, err
+	}
+	if len(leadDays) > 0 {
+		lead.give = true
+		lead.maxDays = leadDays[len(leadDays)-1]
+		r.LeadDays = leadDays[0]
+	}
+	if len(leadDays) > 1 {
+		for _, d := range leadDays {
+			lead.reminders = append(lead.reminders, (d-leadDays[0])*1440)
 		}
-		r.LeadDays = int(n)
 	}
 	if arr, ok := m["byDay"].([]any); ok {
 		for _, it := range arr {
 			im, ok := it.(map[string]any)
 			if !ok {
-				return nil, fmt.Errorf("repeat.byDay items must be objects")
+				return nil, repeatLead{}, fmt.Errorf("repeat.byDay items must be objects")
 			}
 			wd, _ := im["weekday"].(float64)
 			if wd < 1 || wd > 7 {
-				return nil, fmt.Errorf("repeat.byDay.weekday must be 1-7 (1=Monday, 7=Sunday)")
+				return nil, repeatLead{}, fmt.Errorf("repeat.byDay.weekday must be 1-7 (1=Monday, 7=Sunday)")
 			}
 			ord := 0
 			if o, ok := im["ordinal"].(float64); ok {
 				ord = int(o)
 			}
 			if ord < -1 || ord > 5 {
-				return nil, fmt.Errorf("repeat.byDay.ordinal must be -1..5")
+				return nil, repeatLead{}, fmt.Errorf("repeat.byDay.ordinal must be -1..5")
 			}
 			r.ByDay = append(r.ByDay, db.RepeatByDay{Weekday: int(wd), Ordinal: ord})
 		}
 	}
-	return r, nil
+	return r, lead, nil
+}
+
+// leadDaysFromArgs 解析提前量：单值 int 或多档 int 数组，返回升序去重后的天数。
+// 数值非法（负数/超 365/非整数）直接报错，让模型改；空数组视为未提供。
+func leadDaysFromArgs(v any) ([]int, error) {
+	switch lv := v.(type) {
+	case nil:
+		return nil, nil
+	case float64:
+		if lv < 0 || lv > 365 || lv != float64(int(lv)) {
+			return nil, fmt.Errorf("repeat.leadDays must be an integer 0-365")
+		}
+		return []int{int(lv)}, nil
+	case []any:
+		if len(lv) == 0 {
+			return nil, fmt.Errorf("repeat.leadDays array must not be empty")
+		}
+		if len(lv) > 8 {
+			return nil, fmt.Errorf("repeat.leadDays supports at most 8 entries")
+		}
+		seen := make(map[int]bool, len(lv))
+		days := make([]int, 0, len(lv))
+		for _, it := range lv {
+			n, ok := it.(float64)
+			if !ok || n < 0 || n > 365 || n != float64(int(n)) {
+				return nil, fmt.Errorf("repeat.leadDays items must be integers 0-365")
+			}
+			if d := int(n); !seen[d] {
+				seen[d] = true
+				days = append(days, d)
+			}
+		}
+		sort.Ints(days)
+		return days, nil
+	default:
+		return nil, fmt.Errorf("repeat.leadDays must be an integer or an array of integers")
+	}
+}
+
+// validateRepeatLead 提前量必须小于周期间隔（与前端 leadOverlapDays 同一口径），
+// 否则最早的提醒会压到上一条任务上。周期天数按名义值估：月 28 天、年 365 天。
+func validateRepeatLead(r *db.RepeatRule, maxDays int) error {
+	if r == nil || maxDays <= 0 {
+		return nil
+	}
+	interval := r.Interval
+	if interval < 1 {
+		interval = 1
+	}
+	var unit string
+	var period int
+	switch r.Freq {
+	case "daily":
+		unit, period = "天", interval
+	case "weekdays":
+		unit, period = "个工作日", interval*7
+	case "weekly":
+		unit, period = "周", interval*7
+	case "monthly":
+		unit, period = "月", interval*28
+	case "yearly":
+		unit, period = "年", interval*365
+	default:
+		return nil
+	}
+	if maxDays >= period {
+		return fmt.Errorf("repeat.leadDays 最大 %d 天不小于周期「每 %d %s」（约 %d 天）：最早的提醒会与上一条重叠，请缩短提前量或拉长间隔", maxDays, interval, unit, period)
+	}
+	return nil
 }
 
 // execCreateTask 建任务：字段取值与前端 Todo 应用保持一致
@@ -1072,14 +1310,35 @@ func execCreateTask(s *Server, ctx iris.Context, args map[string]any) any {
 	content, _ := args["content"].(string)
 
 	var repeat *db.RepeatRule
+	var lead repeatLead
 	if v, ok := args["repeat"]; ok && v != nil {
-		r, err := repeatRuleFromArgs(v)
+		r, ld, err := repeatRuleFromArgs(v)
 		if err != nil {
 			return map[string]any{"error": err.Error()}
 		}
-		repeat = r
+		repeat, lead = r, ld
 	}
 
+	// 跨天重复（due 晚于 scheduled）的 repeat 只表示「持续期内按频率提醒」：
+	// 与前端 normalizeSpanRepeatTask 一致，只留 freq/interval，提前量不写 reminders。
+	spanRepeat := due > scheduled
+	if spanRepeat && repeat != nil {
+		repeat = &db.RepeatRule{Freq: repeat.Freq, Interval: repeat.Interval}
+	}
+	if !spanRepeat {
+		if err := validateRepeatLead(repeat, lead.maxDays); err != nil {
+			return map[string]any{"error": err.Error()}
+		}
+	}
+	// 抄送：与 HTTP 接口同一套归一/校验（去重、剔本人、≤10、同组织）
+	ccIDs, _, err := taskCCFromArgs(args)
+	if err != nil {
+		return map[string]any{"error": err.Error()}
+	}
+	ccIDs = normalizeCCIDs(ccIDs, currentUserID(ctx))
+	if err := s.validateTaskCC(aiToolRunCtx(ctx), currentOrgID(ctx), currentUserID(ctx), ccIDs); err != nil {
+		return map[string]any{"error": err.Error()}
+	}
 	task := db.TaskItem{
 		ID:            db.FlexString("ai-" + newAITaskID()),
 		Title:         title,
@@ -1092,7 +1351,11 @@ func execCreateTask(s *Server, ctx iris.Context, args map[string]any) any {
 		ScheduledTime: scheduledTime,
 		Progress:      0,
 		Repeat:        repeat,
+		CC:            ccIDs,
 		Assignee:      db.FlexString(strconv.FormatInt(currentUserID(ctx), 10)),
+	}
+	if !spanRepeat {
+		task.Reminders = lead.reminders
 	}
 	rev, err := s.db.AddTask(aiToolRunCtx(ctx), currentOrgID(ctx), currentUserID(ctx), task)
 	if err != nil {
@@ -1101,14 +1364,43 @@ func execCreateTask(s *Server, ctx iris.Context, args map[string]any) any {
 	out := map[string]any{"ok": true, "taskId": string(task.ID), "title": title, "priority": priority,
 		"scheduled": scheduled, "scheduledTime": scheduledTime,
 		"due": due, "dueTime": dueTime, "revision": rev}
+	if len(task.CC) > 0 {
+		out["cc"] = task.CC
+	}
 	if repeat != nil {
 		out["repeat"] = repeat
-		out["repeatEnd"] = repeatEndLabel(repeat)
-		if repeat.Until == "" && repeat.Count == 0 {
-			out["repeatHint"] = "该规则没有结束条件，会一直生成；若用户说的「到某天截止」是要停止重复，请补 repeat.until 再更新一次"
+		if len(lead.reminders) > 0 && !spanRepeat {
+			out["reminders"] = lead.reminders
+			out["repeatLead"] = repeatLeadLabel(repeat.LeadDays, lead.reminders)
+		}
+		if spanRepeat {
+			out["repeatNormalized"] = "跨天重复任务只保留 freq/interval（持续期内按频率提醒），提前量与结束条件已忽略"
+		}
+		label, hint := repeatOutcome(task)
+		out["repeatEnd"] = label
+		if hint != "" {
+			out["repeatHint"] = hint
 		}
 	}
 	return out
+}
+
+// repeatLeadLabel 把多档提醒偏移翻成「提前 7 天 / 提前 3 天 / 提前 1 天 / 准时」，
+// 回给模型确认落库的档位，避免它以为多档需要建多条任务。
+func repeatLeadLabel(leadDays int, reminders []int) string {
+	parts := make([]string, 0, len(reminders))
+	for i := len(reminders) - 1; i >= 0; i-- { // reminders 升序，倒着拼让大档在前
+		off := reminders[i]
+		switch {
+		case off == 0 && leadDays == 0:
+			parts = append(parts, "准时")
+		case off%1440 == 0:
+			parts = append(parts, fmt.Sprintf("提前 %d 天", leadDays+off/1440))
+		default:
+			parts = append(parts, fmt.Sprintf("提前 %d 分钟", off))
+		}
+	}
+	return strings.Join(parts, " / ")
 }
 
 // resolveTaskWindow 归一化 create_task 的时间窗（与前端「新建任务」的默认一致）：
@@ -1617,7 +1909,7 @@ func (s *Server) sendEmail(ctx iris.Context, subject, body, to, source string) (
 		Topic: schedule.TopicUserNotify,
 		Payload: schedule.UserNotifyEvent{
 			UserID: uid, OrgID: oid, Subject: subject, Body: body, To: recipient,
-			UserName: currentUserName(ctx),
+			UserName: currentUserName(ctx), Source: "tool." + source,
 		},
 	})
 	detail, _ := json.Marshal(map[string]any{"subject": subject, "to": recipient, "source": source})
@@ -1692,49 +1984,31 @@ const aiWriteFileMaxBytes = 256 * 1024
 // 父目录缺失时逐级创建（ensureUserDir 沙箱内校验），已有同名文件则覆盖。
 func execWriteFile(s *Server, ctx iris.Context, args map[string]any) any {
 	path, _ := args["path"].(string)
-	path = strings.TrimSpace(path)
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	path = strings.TrimSuffix(path, "/")
 	content, _ := args["content"].(string)
-	if strings.TrimSpace(path) == "" || path == "/" {
-		return map[string]any{"error": "path is required"}
-	}
-	if len(content) > aiWriteFileMaxBytes {
-		return map[string]any{"error": "content too large (max 256KB)"}
-	}
-	idx := strings.LastIndex(path, "/")
-	parent, name := path[:idx], path[idx+1:]
-	if parent == "" {
-		parent = "/"
-	}
-	if !validEntryName(name) {
-		return map[string]any{"error": "invalid file name"}
-	}
-	// 父目录不存在就建（如 /memory/xxx.md 这类首次使用的分类目录）；
-	// 逐级创建 + 沙箱校验在 ensureUserDir 内完成，失败统一按非法路径处理。
-	parentFs, parentRel, ok := s.ensureUserDir(ctx, parent)
-	if !ok {
-		return map[string]any{"error": "invalid path"}
-	}
-	overwritten := false
-	dst := filepath.Join(parentFs, name)
-	if _, err := os.Lstat(dst); err == nil {
-		overwritten = true
-	}
-	if err := os.WriteFile(dst, []byte(content), 0644); err != nil {
-		return map[string]any{"error": "write file failed: " + err.Error()}
+	result, err := s.fsWriteUnder(s.userRoot(ctx), path, content, aiWriteFileMaxBytes)
+	if err != nil {
+		// 保持既有错误文案：模型靠这些字判断该改路径还是改大小
+		msg := err.Error()
+		switch msg {
+		case "path is required":
+			return map[string]any{"error": "path is required"}
+		case "invalid file name":
+			return map[string]any{"error": "invalid file name"}
+		case "invalid path":
+			return map[string]any{"error": "invalid path"}
+		}
+		return map[string]any{"error": msg}
 	}
 	// RAG 索引钩子：AI 写入的文件同样进语义索引
 	if s.rag != nil {
-		s.rag.HandleWrite(currentOrgID(ctx), currentUserID(ctx), dst, parentRel+"/"+name)
+		s.rag.HandleWrite(currentOrgID(ctx), currentUserID(ctx),
+			filepath.Join(s.userRoot(ctx), strings.TrimPrefix(result.Path, "/")), result.Path)
 	}
 	return map[string]any{
 		"ok":          true,
-		"path":        parentRel + "/" + name,
-		"overwritten": overwritten,
-		"bytes":       len(content),
+		"path":        result.Path,
+		"overwritten": result.Overwritten,
+		"bytes":       result.Bytes,
 	}
 }
 
@@ -1825,15 +2099,45 @@ func execUpdateTask(s *Server, ctx iris.Context, args map[string]any) any {
 		}
 		cur.Progress = p
 	}
+	repeatGiven := false
+	leadMax := 0
 	if v, ok := args["repeat"]; ok {
 		if v == nil { // 显式 null = 取消重复
 			cur.Repeat = nil
 		} else {
-			r, err := repeatRuleFromArgs(v)
+			r, ld, err := repeatRuleFromArgs(v)
 			if err != nil {
 				return map[string]any{"error": err.Error()}
 			}
 			cur.Repeat = r
+			repeatGiven = true
+			leadMax = ld.maxDays
+			// 给了 leadDays 就整体覆盖提前档位，避免旧的多档提醒残留
+			if ld.give {
+				cur.Reminders = ld.reminders
+			}
+		}
+	}
+	// 抄送：显式传了就覆盖（[] = 清空），不传保留原值；与 HTTP 同一套归一/校验
+	if ccIDs, ccGiven, err := taskCCFromArgs(args); err != nil {
+		return map[string]any{"error": err.Error()}
+	} else if ccGiven {
+		ccIDs = normalizeCCIDs(ccIDs, userID)
+		if err := s.validateTaskCC(rctx, orgID, userID, ccIDs); err != nil {
+			return map[string]any{"error": err.Error()}
+		}
+		cur.CC = ccIDs
+	}
+	// 与前端 normalizeSpanRepeatTask 一致：跨天重复任务只留频率，
+	// 提前量档位与结束条件一律清掉，避免「看不见的提醒」继续生效（改 due 变跨天的路径也会走到）。
+	spanRepeat := cur.Repeat != nil && cur.Due > cur.Scheduled
+	if spanRepeat {
+		cur.Reminders = nil
+		cur.Repeat = &db.RepeatRule{Freq: cur.Repeat.Freq, Interval: cur.Repeat.Interval}
+	}
+	if !spanRepeat {
+		if err := validateRepeatLead(cur.Repeat, leadMax); err != nil {
+			return map[string]any{"error": err.Error()}
 		}
 	}
 
@@ -1846,12 +2150,56 @@ func execUpdateTask(s *Server, ctx iris.Context, args map[string]any) any {
 		"status": cur.Status, "priority": cur.Priority,
 		"due": cur.Due, "progress": cur.Progress, "revision": rev,
 	}
+	if len(cur.CC) > 0 {
+		out["cc"] = cur.CC
+	}
 	if cur.Repeat != nil {
 		out["repeat"] = cur.Repeat
-		out["repeatEnd"] = repeatEndLabel(cur.Repeat)
-		if cur.Repeat.Until == "" && cur.Repeat.Count == 0 {
-			out["repeatHint"] = "该规则没有结束条件，会一直生成；若用户说的「到某天截止」是要停止重复，请补 repeat.until 再更新一次"
+		if len(cur.Reminders) > 0 {
+			out["reminders"] = cur.Reminders
+			out["repeatLead"] = repeatLeadLabel(cur.Repeat.LeadDays, cur.Reminders)
 		}
+		label, hint := repeatOutcome(*cur)
+		out["repeatEnd"] = label
+		if hint != "" {
+			out["repeatHint"] = hint
+		}
+		if repeatGiven && spanRepeat {
+			out["repeatNormalized"] = "跨天重复任务只保留 freq/interval（持续期内按频率提醒），提前量与结束条件已忽略"
+		}
+	}
+	return out
+}
+
+// execDeleteTask 删除任务：与 HTTP DELETE /api/tasks/{id}?scope= 共用 db 逻辑。
+// 工具侧不传 baseRevision（AI 场景没有前端版本号），删除不可恢复，
+// 审批由注册表的 NeedApproval 负责。
+func execDeleteTask(s *Server, ctx iris.Context, args map[string]any) any {
+	taskID, _ := args["taskId"].(string)
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" {
+		return map[string]any{"error": "taskId is required"}
+	}
+	scope, _ := args["scope"].(string)
+	scope = strings.TrimSpace(scope)
+	if scope == "" {
+		scope = "one"
+	}
+	deleted, promoted, _, err := s.db.DeleteTaskScoped(
+		aiToolRunCtx(ctx), currentOrgID(ctx), currentUserID(ctx), taskID, scope)
+	if errors.Is(err, db.ErrTaskNotFound) {
+		return map[string]any{"error": "task not found"}
+	}
+	if errors.Is(err, db.ErrInvalidDeleteScope) {
+		return map[string]any{"error": "scope must be one|after|series"}
+	}
+	if err != nil {
+		return map[string]any{"error": "delete task failed"}
+	}
+	out := map[string]any{"ok": true, "deleted": deleted, "scope": scope}
+	if promoted != "" {
+		out["promotedRootId"] = promoted
+		out["note"] = "系列首条已删除，计划日最早的实例已提升为新首条"
 	}
 	return out
 }

@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -100,12 +101,13 @@ func TestExecCreateTaskWithRepeat(t *testing.T) {
 		t.Fatalf("设了 until 不应有 repeatHint: %v", hint)
 	}
 
-	// 没设结束条件 → 明确提示「会一直生成」，避免模型把 due 当成系列结束
+	// 没设结束条件（单日任务，due 与 scheduled 同日）→ 明确提示「会一直生成」，避免模型把 due 当成系列结束
 	open := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
 		return execCreateTask(srv, ictx, map[string]any{
-			"title":  "每工作日提醒",
-			"due":    "2026-12-11",
-			"repeat": map[string]any{"freq": "weekdays"},
+			"title":     "每工作日提醒",
+			"scheduled": "2026-12-07",
+			"due":       "2026-12-07",
+			"repeat":    map[string]any{"freq": "weekdays"},
 		})
 	})
 	om, ok := open.(map[string]any)
@@ -119,6 +121,31 @@ func TestExecCreateTaskWithRepeat(t *testing.T) {
 		t.Fatal("未设 until/count 时应回显 repeatHint")
 	}
 
+	// 跨天任务（due 晚于 scheduled）：repeat 只表示「持续期内重复提醒」，回显跨度终点、无 repeatHint
+	span := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execCreateTask(srv, ictx, map[string]any{
+			"title":         "持续 5 天每天提醒",
+			"scheduled":     "2026-12-07",
+			"scheduledTime": "10:00",
+			"due":           "2026-12-11",
+			"repeat":        map[string]any{"freq": "daily"},
+		})
+	})
+	sm, ok := span.(map[string]any)
+	if !ok || sm["error"] != nil {
+		t.Fatalf("create_task(span repeat) = %+v", span)
+	}
+	if got := sm["repeatEnd"]; got != "持续期内提醒（至 2026-12-11）" {
+		t.Fatalf("repeatEnd = %v, want 持续期内提醒（至 2026-12-11）", got)
+	}
+	if hint, ok := sm["repeatHint"]; ok {
+		t.Fatalf("跨天任务不应有 repeatHint: %v", hint)
+	}
+	if spanTask, exists, _ := d.GetTaskByID(ctx, orgID, uid, sm["taskId"].(string)); !exists ||
+		spanTask.Due != "2026-12-11" || spanTask.Repeat == nil || spanTask.Repeat.Freq != "daily" {
+		t.Fatalf("span task = %+v", spanTask)
+	}
+
 	bad := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
 		return execCreateTask(srv, ictx, map[string]any{
 			"title":  "bad repeat",
@@ -127,6 +154,294 @@ func TestExecCreateTaskWithRepeat(t *testing.T) {
 	})
 	if bm, ok := bad.(map[string]any); !ok || bm["error"] == nil {
 		t.Fatalf("invalid weekday should fail: %+v", bad)
+	}
+
+	// 多档提前量：leadDays 给数组 → 最小档决定 scheduled 与锚点的日差，
+	// 全档换算成 reminders（一条任务即可同时提前 7/3/1 天，不必建多条循环任务）。
+	multi := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execCreateTask(srv, ictx, map[string]any{
+			"title":         "CPI 三档提前",
+			"scheduled":     "2027-01-09",
+			"scheduledTime": "09:00",
+			"due":           "2027-01-09",
+			"repeat": map[string]any{
+				"freq":     "monthly",
+				"leadDays": []any{float64(7), float64(3), float64(1)},
+			},
+		})
+	})
+	mm, ok := multi.(map[string]any)
+	if !ok || mm["error"] != nil {
+		t.Fatalf("create_task(multi lead) = %+v", multi)
+	}
+	multiTask, exists, err := d.GetTaskByID(ctx, orgID, uid, mm["taskId"].(string))
+	if err != nil || !exists {
+		t.Fatalf("get task: exists=%v err=%v", exists, err)
+	}
+	if multiTask.Repeat == nil || multiTask.Repeat.LeadDays != 1 {
+		t.Fatalf("repeat = %+v, want leadDays 1（最小档）", multiTask.Repeat)
+	}
+	if want := []int{0, 2 * 1440, 6 * 1440}; !reflect.DeepEqual(multiTask.Reminders, want) {
+		t.Fatalf("reminders = %v, want %v", multiTask.Reminders, want)
+	}
+	if got := mm["repeatLead"]; got != "提前 7 天 / 提前 3 天 / 提前 1 天" {
+		t.Fatalf("repeatLead = %v", got)
+	}
+
+	// 跨天重复任务：提前量无意义，不写 reminders，并回显 leadIgnored
+	spanLead := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execCreateTask(srv, ictx, map[string]any{
+			"title":         "跨天 + 提前量",
+			"scheduled":     "2027-01-09",
+			"scheduledTime": "09:00",
+			"due":           "2027-01-12",
+			"repeat":        map[string]any{"freq": "daily", "leadDays": []any{float64(3)}},
+		})
+	})
+	slm, ok := spanLead.(map[string]any)
+	if !ok || slm["error"] != nil {
+		t.Fatalf("create_task(span lead) = %+v", spanLead)
+	}
+	if slm["repeatNormalized"] == nil {
+		t.Fatalf("跨天任务的 repeat 应回显 repeatNormalized: %+v", slm)
+	}
+	if st, _, _ := d.GetTaskByID(ctx, orgID, uid, slm["taskId"].(string)); len(st.Reminders) != 0 {
+		t.Fatalf("跨天任务不应写 reminders: %v", st.Reminders)
+	}
+
+	// 把带着多档提醒的任务改成跨天：残留提醒要清掉（与前端 normalizeSpanRepeatTask 一致）
+	toBeSpan := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execCreateTask(srv, ictx, map[string]any{
+			"title":         "多档改跨天",
+			"scheduled":     "2027-01-09",
+			"scheduledTime": "09:00",
+			"due":           "2027-01-09",
+			"repeat":        map[string]any{"freq": "monthly", "leadDays": []any{float64(3), float64(1)}},
+		})
+	})
+	tsm, ok := toBeSpan.(map[string]any)
+	if !ok || tsm["error"] != nil {
+		t.Fatalf("create_task(toBeSpan) = %+v", toBeSpan)
+	}
+	spanID := tsm["taskId"].(string)
+	toSpan := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execUpdateTask(srv, ictx, map[string]any{"taskId": spanID, "due": "2027-01-12"})
+	})
+	if um, ok := toSpan.(map[string]any); !ok || um["error"] != nil {
+		t.Fatalf("update_task(to span) = %+v", toSpan)
+	}
+	if ct, _, _ := d.GetTaskByID(ctx, orgID, uid, spanID); len(ct.Reminders) != 0 ||
+		ct.Repeat == nil || ct.Repeat.LeadDays != 0 || len(ct.Repeat.ByDay) != 0 {
+		t.Fatalf("改成跨天后应归一为纯频率: reminders %v repeat %+v", ct.Reminders, ct.Repeat)
+	}
+
+	// 0 档要显示成「准时」，不是「提前 0 天」
+	if got := repeatLeadLabel(0, []int{0, 10080}); got != "提前 7 天 / 准时" {
+		t.Fatalf("repeatLeadLabel(zero) = %s", got)
+	}
+
+	// update 只给单值 leadDays：旧的多档提醒要被清掉，回到到点提醒
+	upd := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execUpdateTask(srv, ictx, map[string]any{
+			"taskId": mm["taskId"],
+			"repeat": map[string]any{"freq": "monthly", "leadDays": float64(7)},
+		})
+	})
+	if um, ok := upd.(map[string]any); !ok || um["error"] != nil {
+		t.Fatalf("update_task(single lead) = %+v", upd)
+	}
+	updTask, _, _ := d.GetTaskByID(ctx, orgID, uid, mm["taskId"].(string))
+	if updTask.Repeat == nil || updTask.Repeat.LeadDays != 7 || len(updTask.Reminders) != 0 {
+		t.Fatalf("updated task = repeat %+v reminders %v", updTask.Repeat, updTask.Reminders)
+	}
+
+	// 非法档位（负数）明确报错，让模型纠正而不是静默丢弃
+	badLead := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execCreateTask(srv, ictx, map[string]any{
+			"title":  "bad lead",
+			"repeat": map[string]any{"freq": "monthly", "leadDays": []any{float64(-1)}},
+		})
+	})
+	if bm, ok := badLead.(map[string]any); !ok || bm["error"] == nil {
+		t.Fatalf("negative leadDays should fail: %+v", badLead)
+	}
+
+	// 提前量 ≥ 周期（每天 + 提前 7 天）与前端同一口径阻断，不静默建出重叠提醒
+	overlap := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execCreateTask(srv, ictx, map[string]any{
+			"title":         "每天提前 7 天",
+			"scheduled":     "2027-01-09",
+			"scheduledTime": "09:00",
+			"due":           "2027-01-09",
+			"repeat":        map[string]any{"freq": "daily", "leadDays": []any{float64(7)}},
+		})
+	})
+	if om, ok := overlap.(map[string]any); !ok || om["error"] == nil {
+		t.Fatalf("提前量压过周期应报错: %+v", overlap)
+	}
+}
+
+// delete_task：与 HTTP DELETE 同一套删除逻辑，默认删单条，系列可指定范围。
+func TestExecDeleteTask(t *testing.T) {
+	srv, d := newAIJobSaveTestServer(t)
+	ctx := context.Background()
+	orgID, err := d.EnsureOrg(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, err := d.UpsertUser(ctx, orgID, "alice", "hash", db.RoleIDUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := &db.RepeatRule{Freq: "daily"}
+	rows := []db.TaskItem{
+		{ID: "s1", Title: "系列首条", Status: "todo", Scheduled: "2026-12-01", Due: "2026-12-01", Repeat: rule},
+		{ID: "s2", Title: "系列实例", Status: "todo", Scheduled: "2026-12-02", Due: "2026-12-02", Repeat: rule, ParentTaskID: "s1"},
+		{ID: "x1", Title: "独立任务", Status: "todo", Scheduled: "2026-12-03", Due: "2026-12-03"},
+	}
+	for _, r := range rows {
+		if _, err := d.AddTask(ctx, orgID, uid, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 默认 one：只删这一条
+	out := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execDeleteTask(srv, ictx, map[string]any{"taskId": "x1"})
+	})
+	m, ok := out.(map[string]any)
+	if !ok || m["error"] != nil || m["deleted"] != 1 {
+		t.Fatalf("delete_task(one) = %+v", out)
+	}
+	if _, exists, _ := d.GetTaskByID(ctx, orgID, uid, "x1"); exists {
+		t.Fatal("x1 应已删除")
+	}
+	if _, exists, _ := d.GetTaskByID(ctx, orgID, uid, "s1"); !exists {
+		t.Fatal("删单条不应影响系列任务")
+	}
+
+	// 非法 scope 明确报错，不静默按 one 处理
+	bad := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execDeleteTask(srv, ictx, map[string]any{"taskId": "s1", "scope": "bogus"})
+	})
+	if bm, ok := bad.(map[string]any); !ok || bm["error"] == nil {
+		t.Fatalf("invalid scope should fail: %+v", bad)
+	}
+
+	// series：首条 + 全部实例一起删
+	all := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execDeleteTask(srv, ictx, map[string]any{"taskId": "s1", "scope": "series"})
+	})
+	am, ok := all.(map[string]any)
+	if !ok || am["error"] != nil || am["deleted"] != 2 {
+		t.Fatalf("delete_task(series) = %+v", all)
+	}
+	for _, id := range []string{"s1", "s2"} {
+		if _, exists, _ := d.GetTaskByID(ctx, orgID, uid, id); exists {
+			t.Fatalf("%s 应已删除", id)
+		}
+	}
+
+	// 不存在的任务：明确回 not found，让模型向用户解释
+	missing := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execDeleteTask(srv, ictx, map[string]any{"taskId": "nope"})
+	})
+	if mm, ok := missing.(map[string]any); !ok || mm["error"] == nil {
+		t.Fatalf("missing task should fail: %+v", missing)
+	}
+}
+
+// 任务抄送：create/update 的 cc 与 HTTP 同一套归一/校验；list_contacts 提供 id 来源。
+func TestExecTaskCC(t *testing.T) {
+	srv, d := newAIJobSaveTestServer(t)
+	ctx := context.Background()
+	orgID, err := d.EnsureOrg(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, err := d.UpsertUser(ctx, orgID, "alice", "hash", db.RoleIDUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobID, err := d.UpsertUser(ctx, orgID, "bob", "hash", db.RoleIDUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherOrg, err := d.EnsureOrg(ctx, "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	daveID, err := d.UpsertUser(ctx, otherOrg, "dave", "hash", db.RoleIDUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// create：重复 id 与本人自动剔除，只留同组织的 bob
+	out := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execCreateTask(srv, ictx, map[string]any{
+			"title": "带抄送", "scheduled": "2027-01-09", "due": "2027-01-09",
+			"cc": []any{float64(bobID), float64(bobID), float64(uid)},
+		})
+	})
+	m, ok := out.(map[string]any)
+	if !ok || m["error"] != nil {
+		t.Fatalf("create_task(cc) = %+v", out)
+	}
+	taskID := m["taskId"].(string)
+	task, _, err := d.GetTaskByID(ctx, orgID, uid, taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(task.CC) != 1 || task.CC[0] != bobID {
+		t.Fatalf("cc after create = %v, want [%d]", task.CC, bobID)
+	}
+
+	// 跨组织成员：明确报错，不静默丢弃
+	bad := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execCreateTask(srv, ictx, map[string]any{
+			"title": "坏抄送", "scheduled": "2027-01-09", "due": "2027-01-09",
+			"cc": []any{float64(daveID)},
+		})
+	})
+	if bm, ok := bad.(map[string]any); !ok || bm["error"] == nil {
+		t.Fatalf("cross-org cc should fail: %+v", bad)
+	}
+
+	// update 不带 cc：保留原值
+	upd := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execUpdateTask(srv, ictx, map[string]any{"taskId": taskID, "title": "改名"})
+	})
+	if um, ok := upd.(map[string]any); !ok || um["error"] != nil {
+		t.Fatalf("update_task(no cc) = %+v", upd)
+	}
+	task, _, _ = d.GetTaskByID(ctx, orgID, uid, taskID)
+	if len(task.CC) != 1 || task.CC[0] != bobID {
+		t.Fatalf("cc should be kept on update without cc: %v", task.CC)
+	}
+
+	// update 传 []：清空抄送
+	clr := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execUpdateTask(srv, ictx, map[string]any{"taskId": taskID, "cc": []any{}})
+	})
+	if cm, ok := clr.(map[string]any); !ok || cm["error"] != nil {
+		t.Fatalf("update_task(clear cc) = %+v", clr)
+	}
+	task, _, _ = d.GetTaskByID(ctx, orgID, uid, taskID)
+	if len(task.CC) != 0 {
+		t.Fatalf("cc should be cleared: %v", task.CC)
+	}
+
+	// list_contacts：按名字过滤并给出 id（cc 的查询入口）
+	lc := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+		return execListContacts(srv, ictx, map[string]any{"query": "bob"})
+	})
+	lm, ok := lc.(map[string]any)
+	if !ok || lm["error"] != nil {
+		t.Fatalf("list_contacts = %+v", lc)
+	}
+	contacts, _ := lm["contacts"].([]map[string]any)
+	if len(contacts) != 1 || contacts[0]["id"] != bobID {
+		t.Fatalf("contacts = %+v, want only bob(%d)", contacts, bobID)
 	}
 }
 

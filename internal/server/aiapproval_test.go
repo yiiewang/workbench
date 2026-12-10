@@ -97,12 +97,15 @@ func aiApprovalTestServer(t *testing.T, upstreamURL string) (baseURL, staticDir,
 	staticDir = t.TempDir()
 	cfg := config.DefaultConfig()
 	cfg.Server.StaticDir = staticDir
+	// 关掉对话结束后的记忆抽取：下面的上游调用计数按"只有对话本身"断言
+	memoryExtractOff := false
 	cfg.AI.Chat = config.ChatConfig{
 		Gateways: []config.ChatGateway{{
 			ID: "test", BaseURL: upstreamURL,
 			APIKey: "test-key", Model: "mock-model",
 		}},
-		Tools: true,
+		Tools:         true,
+		MemoryExtract: &memoryExtractOff,
 	}
 	secret := []byte("test-secret-key")
 	srv, err := New(d, cfg, secret, filepath.Join(t.TempDir(), "access.log"))

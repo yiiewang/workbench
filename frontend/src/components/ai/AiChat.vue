@@ -160,6 +160,15 @@ async function onExternalAsk(e: Event) {
   await askWith(Array.isArray(files) ? files : [], question || '')
 }
 
+/** 外部预填（站内信「回复」）：打开面板并写入输入框，不自动发送 */
+function onExternalPrefill(e: Event) {
+  const { text } = (e as CustomEvent).detail || {}
+  if (!loggedIn.value) return
+  railOpen.value = false
+  panelOpen.value = true
+  input.value = String(text || '')
+}
+
 function onExternalOpen() {
   if (!loggedIn.value) return
   if (!aiEnabled.value) {
@@ -215,11 +224,13 @@ function onListScroll() {
 
 onMounted(() => {
   window.addEventListener('workbench:ai-ask', onExternalAsk as EventListener)
+  window.addEventListener('workbench:ai-prefill', onExternalPrefill)
   window.addEventListener('workbench:ai-open', onExternalOpen)
   window.addEventListener('workbench:ai-open-session', onExternalOpenSession as EventListener)
 })
 onUnmounted(() => {
   window.removeEventListener('workbench:ai-ask', onExternalAsk as EventListener)
+  window.removeEventListener('workbench:ai-prefill', onExternalPrefill)
   window.removeEventListener('workbench:ai-open', onExternalOpen)
   window.removeEventListener('workbench:ai-open-session', onExternalOpenSession as EventListener)
   window.removeEventListener('resize', onWindowResize)

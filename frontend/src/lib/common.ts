@@ -8,7 +8,6 @@ export const STORAGE_KEY_TOKEN = 'workbench_auth_token';
 export const STORAGE_KEY_USER = 'workbench-current-user';
 export const STORAGE_KEY_ORG = 'workbench-current-org';
 export const STORAGE_KEY_FEATURES = 'workbench-current-features';
-export const STORAGE_KEY_SHARE_PWD = 'workbench-share-pwd';
 
 // ============================================================
 // 认证工具
@@ -170,7 +169,6 @@ export function escapeHtml(str: any) {
 }
 
 /** HTML 属性转义 */
-export function escapeAttr(s: any) { return String(s).replace(/"/g, '&quot;'); }
 
 /** 复制文本到剪贴板（带 fallback） */
 export function copyToClipboard(text: string) {
@@ -246,10 +244,6 @@ export function base64ToBytes(b64: string) {
 }
 
 /** base64 → 文本字符串 */
-export function base64ToText(b64: string) {
-  return new TextDecoder().decode(base64ToBytes(b64));
-}
-
 // 图片不走二进制卡片（有独立预览分支），不要加入此表
 const BINARY_EXTS = [
   // 压缩包 / 打包产物

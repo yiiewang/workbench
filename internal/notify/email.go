@@ -87,11 +87,17 @@ func (n *EmailNotifier) onTaskDue(ctx context.Context, evt schedule.Event) {
 	}
 
 	subject, text, html := dueMailContent(ev, n.siteURL)
-	if err := n.send(ctx, to, subject, text, html); err != nil {
-		slog.Error("email notify: send failed", "to", to, "task", ev.Task.ID, "err", err)
+	cc := n.taskCCEmails(ctx, ev.Task, ev.OrgID, ev.UserID)
+	rec := db.MailLog{
+		OrgID: ev.OrgID, UserID: ev.UserID, Source: "task.due",
+		To: to, CC: cc, Subject: subject, Body: text,
+		RelatedType: "task", RelatedID: string(ev.Task.ID), RelatedLabel: ev.Task.Title,
+	}
+	if err := n.deliver(ctx, rec, html); err != nil {
+		slog.Error("email notify: send failed", "to", to, "cc", len(cc), "task", ev.Task.ID, "err", err)
 		return
 	}
-	slog.Info("email notify: sent", "to", to, "task", string(ev.Task.ID), "overdue", ev.OverdueDays)
+	slog.Info("email notify: sent", "to", to, "cc", len(cc), "task", string(ev.Task.ID), "overdue", ev.OverdueDays)
 }
 
 // onUserNotify 用户自定义通知事件处理（notify_user / send_email 发布）：
@@ -120,11 +126,58 @@ func (n *EmailNotifier) onUserNotify(ctx context.Context, evt schedule.Event) {
 	}
 	actionURL := siteActionURL(n.siteURL, actionPath)
 	text, html := n.notifyUserBody(ctx, ev, actionURL, actionLabel)
-	if err := n.send(ctx, to, ev.Subject, text, html); err != nil {
-		slog.Error("email notify: send failed", "to", to, "subject", ev.Subject, "err", err)
+	rec := db.MailLog{
+		OrgID: ev.OrgID, UserID: ev.UserID, Source: userNotifySource(ev),
+		To: to, CC: ev.CC, Subject: ev.Subject, Body: text,
+	}
+	switch {
+	case ev.JobID > 0:
+		rec.RelatedType, rec.RelatedID, rec.RelatedLabel = "job", fmt.Sprint(ev.JobID), ev.JobName
+	case strings.HasPrefix(rec.Source, "tool."):
+		rec.RelatedType, rec.RelatedID = "tool", strings.TrimPrefix(rec.Source, "tool.")
+	}
+	// 定时任务结果邮件支持抄送（jobs.notify_json.cc 解析而来）
+	if err := n.deliver(ctx, rec, html); err != nil {
+		slog.Error("email notify: send failed", "to", to, "cc", len(ev.CC), "subject", ev.Subject, "err", err)
 		return
 	}
 	slog.Info("email notify: sent (user.notify)", "to", to, "subject", ev.Subject)
+}
+
+// userNotifySource 邮件来源：新代码在事件里显式给；旧生产者没给时按 JobName 推断。
+func userNotifySource(ev schedule.UserNotifyEvent) string {
+	if ev.Source != "" {
+		return ev.Source
+	}
+	if ev.JobName != "" {
+		return "job.run"
+	}
+	return "tool.notify_user"
+}
+
+// deliver 统一投递 + 记录：先写 queued，再发，成功回写 sent、失败回写 failed。
+// 所有邮件（Todo 提醒 / 定时任务结果 / 工具发信）都经这里，避免出现「发了但查不到」。
+func (n *EmailNotifier) deliver(ctx context.Context, rec db.MailLog, html string) error {
+	if n.db == nil {
+		return n.send(ctx, rec.To, rec.CC, rec.Subject, rec.Body, html)
+	}
+	rec.Status = "queued"
+	id, err := n.db.InsertMailLog(ctx, rec)
+	if err != nil {
+		slog.Warn("mail log insert failed", "source", rec.Source, "err", err)
+	}
+	sendErr := n.send(ctx, rec.To, rec.CC, rec.Subject, rec.Body, html)
+	if id > 0 {
+		status, errMsg, sentAt := "sent", "", time.Now().Format("2006-01-02 15:04:05")
+		if sendErr != nil {
+			status, errMsg, sentAt = "failed", sendErr.Error(), ""
+		}
+		// 独立 ctx：订阅者在 goroutine 里跑，请求 ctx 可能已取消
+		if uerr := n.db.UpdateMailLogStatus(context.Background(), id, status, errMsg, sentAt); uerr != nil {
+			slog.Warn("mail log update failed", "id", id, "err", uerr)
+		}
+	}
+	return sendErr
 }
 
 // notifyUserBody 组装 user.notify 的纯文本与 HTML：所有 user.notify 邮件
@@ -182,11 +235,41 @@ func (n *EmailNotifier) onTaskReminder(ctx context.Context, evt schedule.Event) 
 		return
 	}
 	subject, text, html := reminderMailContent(ev, n.siteURL)
-	if err := n.send(ctx, to, subject, text, html); err != nil {
-		slog.Error("email notify: send failed", "to", to, "kind", ev.Kind, "err", err)
+	cc := n.taskCCEmails(ctx, ev.Task, ev.OrgID, ev.UserID)
+	rec := db.MailLog{
+		OrgID: ev.OrgID, UserID: ev.UserID, Source: "task.reminder",
+		To: to, CC: cc, Subject: subject, Body: text,
+		RelatedType: "task", RelatedID: string(ev.Task.ID), RelatedLabel: ev.Task.Title,
+	}
+	if err := n.deliver(ctx, rec, html); err != nil {
+		slog.Error("email notify: send failed", "to", to, "cc", len(cc), "kind", ev.Kind, "err", err)
 		return
 	}
-	slog.Info("email notify: sent (task.reminder)", "to", to, "kind", ev.Kind, "task", string(ev.Task.ID))
+	slog.Info("email notify: sent (task.reminder)", "to", to, "cc", len(cc), "kind", ev.Kind, "task", string(ev.Task.ID))
+}
+
+// taskCCEmails 解析任务抄送人邮箱：只取同组织、有邮箱的用户；跳过本人、去重。
+// 单个抄送人查询失败只跳过该人，不影响主收件人投递。
+func (n *EmailNotifier) taskCCEmails(ctx context.Context, task db.TaskItem, orgID, ownerID int64) []string {
+	if len(task.CC) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(task.CC))
+	seen := make(map[int64]bool, len(task.CC))
+	for _, uid := range task.CC {
+		if uid == 0 || uid == ownerID || seen[uid] {
+			continue
+		}
+		seen[uid] = true
+		// 同组织校验（不限状态：禁用账户也可被抄送）；跨组织 id 一律忽略
+		if ok, err := n.db.IsOrgMember(ctx, uid, orgID); err != nil || !ok {
+			continue
+		}
+		if email, err := n.db.GetUserEmail(ctx, uid); err == nil && strings.TrimSpace(email) != "" {
+			out = append(out, strings.TrimSpace(email))
+		}
+	}
+	return out
 }
 
 // reminderOffsetLabel 提前量的人话（0 = 准时，60 = 提前 1 小时，1440 = 提前 1 天）
@@ -216,6 +299,9 @@ func reminderMailContent(ev schedule.TaskReminderEvent, siteURL string) (subject
 		} else {
 			action = reminderOffsetLabel(ev.Offset) + "提醒"
 		}
+	case "repeat":
+		// 跨天任务：任务持续期内按 repeat 节拍每天提醒，今天仍在期内
+		head, action = "任务提醒", "持续期内每日提醒"
 	default:
 		head, action = "即将截止", "截止时间已到"
 	}
@@ -326,7 +412,7 @@ func escHTML(s string) string {
 }
 
 // send 经 SMTP 587 STARTTLS 投递（multipart/alternative：HTML + 纯文本兜底）
-func (n *EmailNotifier) send(ctx context.Context, to, subject, textBody, htmlBody string) error {
+func (n *EmailNotifier) send(ctx context.Context, to string, cc []string, subject, textBody, htmlBody string) error {
 	// 授权码优先取配置里的 ${EMAIL_PASS} 展开值；未配置时回落到环境变量 EMAIL_PASS（兼容旧部署）
 	pass := n.cfg.Password
 	if pass == "" {
@@ -363,14 +449,17 @@ func (n *EmailNotifier) send(ctx context.Context, to, subject, textBody, htmlBod
 	if err = conn.Mail(n.from()); err != nil {
 		return err
 	}
-	if err = conn.Rcpt(to); err != nil {
-		return err
+	rcpts := append([]string{to}, cc...)
+	for _, rcpt := range rcpts {
+		if err = conn.Rcpt(rcpt); err != nil {
+			return err
+		}
 	}
 	w, err := conn.Data()
 	if err != nil {
 		return err
 	}
-	msg := buildMail(n.from(), n.fromName(), to, subject, textBody, htmlBody)
+	msg := buildMail(n.from(), n.fromName(), to, cc, subject, textBody, htmlBody)
 	if _, err = w.Write([]byte(msg)); err != nil {
 		return err
 	}
@@ -387,12 +476,15 @@ func (n *EmailNotifier) fromName() string {
 
 // buildMail 组装 RFC 5322 报文：multipart/alternative（HTML + 纯文本兜底，
 // 邮件客户端按能力自动选择；UTF-8，base64 编码正文/主题/含非 ASCII 的显示名）
-func buildMail(from, fromName, to, subject, textBody, htmlBody string) string {
+func buildMail(from, fromName, to string, cc []string, subject, textBody, htmlBody string) string {
 	const layout = "Mon, 02 Jan 2006 15:04:05 -0700"
 	const boundary = "----=_wb_part_7f3a"
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("From: %s <%s>\r\n", encodeDisplayName(fromName), from))
 	b.WriteString(fmt.Sprintf("To: <%s>\r\n", to))
+	if len(cc) > 0 {
+		b.WriteString("Cc: " + strings.Join(cc, ", ") + "\r\n")
+	}
 	b.WriteString("Subject: " + encodeWord(subject) + "\r\n")
 	b.WriteString(fmt.Sprintf("Date: %s\r\n", time.Now().Format(layout)))
 	b.WriteString("MIME-Version: 1.0\r\n")

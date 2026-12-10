@@ -261,10 +261,13 @@ func (s *Server) purgeAuditLogs(days int) {
 	n, err := s.db.PurgeAuditLogs(context.Background(), before)
 	if err != nil {
 		slog.Warn("audit startup purge failed", "err", err)
-		return
-	}
-	if n > 0 {
+	} else if n > 0 {
 		slog.Info("audit startup purge", "before", before, "rows", n)
+	}
+	if m, merr := s.db.PurgeMailLogs(context.Background(), before); merr != nil {
+		slog.Warn("mail startup purge failed", "err", merr)
+	} else if m > 0 {
+		slog.Info("mail startup purge", "before", before, "rows", m)
 	}
 }
 

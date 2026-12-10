@@ -599,8 +599,10 @@
 }
 
 /* ========== 桌面表单控件（输入 / 下拉 / 文本域共用一套外观） ==========
-   宽度交给各页上下文决定（flex 行用 flex:1，flex 列默认拉伸），这里只管外观。 */
-.d-shell .form-input {
+   宽度交给各页上下文决定（flex 行用 flex:1，flex 列默认拉伸），这里只管外观。
+   ModalShell 会 Teleport 到 body（脱离 .d-shell 作用域），弹窗内控件同样需要这套外观。 */
+.d-shell .form-input,
+.modal-mask .form-input {
   box-sizing: border-box;
   padding: 7px 10px;
   border: 1px solid var(--dw-line);
@@ -612,19 +614,23 @@
   transition: border-color .15s, box-shadow .15s;
 }
 
-.d-shell .form-input:focus {
+.d-shell .form-input:focus,
+.modal-mask .form-input:focus {
   outline: none;
   border-color: var(--dw-v);
   box-shadow: 0 0 0 3px rgba(124, 92, 255, .14);
 }
 
-.d-shell .form-input[readonly] {
+.d-shell .form-input[readonly],
+.modal-mask .form-input[readonly] {
   background: rgba(var(--dw-w), .05);
   color: var(--dw-dim);
 }
 
-.d-shell textarea.form-input { resize: vertical; line-height: 1.6; }
-.d-shell .form-input.mono { font-family: var(--dw-mono, monospace); }
+.d-shell textarea.form-input,
+.modal-mask textarea.form-input { resize: vertical; line-height: 1.6; }
+.d-shell .form-input.mono,
+.modal-mask .form-input.mono { font-family: var(--dw-mono, monospace); }
 
 /* ========== 页面头部（原型 .topbar，组件 components/shell/PageTopbar.vue） ==========
    首页的工作台头（品牌 + 全局搜索）与文件页的标签栏不是 topbar，不套这一层。 */
@@ -1803,6 +1809,24 @@
   color: var(--dw-code); background: rgba(34, 211, 238, .1);
   border-color: rgba(34, 211, 238, .3);
 }
+/* 抄送选人：没配邮箱的成员不可选 */
+.tdlg .td-remind-chip:disabled { opacity: .35; cursor: not-allowed; }
+/* 抄送已选 token（弹窗选人回填后展示） */
+.tdlg .cc-selected { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.tdlg .cc-token {
+  display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 4px 0 9px;
+  border-radius: 7px; border: 1px solid rgba(124, 92, 255, .35);
+  background: rgba(124, 92, 255, .10); color: var(--dw-accent-text); font-size: 10.5px;
+}
+.tdlg .cc-token em {
+  font-style: normal; font-size: 9px; padding: 0 4px; border-radius: 5px;
+  background: rgba(255, 77, 157, .12); color: var(--dw-err);
+}
+.tdlg .cc-token button {
+  width: 16px; height: 16px; line-height: 16px; padding: 0; border: none; border-radius: 50%;
+  background: transparent; color: inherit; cursor: pointer; opacity: .65; font-size: 12px;
+}
+.tdlg .cc-token button:hover { opacity: 1; background: rgba(124, 92, 255, .18); }
 .d-shell .td-side-nav .avatar.sm {
   width: 20px;
   height: 20px;
@@ -2350,8 +2374,12 @@
   box-shadow: inset 3px 0 0 #7c5cff;
   border: 1px solid rgba(124, 92, 255, .22);
 }
-.d-shell #todo-app .td-dev b { font-size: 9.5px; font-weight: 600; color: var(--dw-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* flex: none 防止矮块内容超高时标题/时间被 flex-shrink 压成 0 高：
+   overflow:hidden 使 min-height:auto 下限为 0，装不下时这两行会被挤没，
+   而备注行会沉底——收缩应只落在允许裁切的尾部行 */
+.d-shell #todo-app .td-dev b { flex: none; font-size: 9.5px; font-weight: 600; color: var(--dw-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .d-shell #todo-app .td-dev-time {
+  flex: none;
   display: flex; align-items: center; gap: 3px; font-size: 8px; color: var(--dw-dim);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
@@ -2442,12 +2470,19 @@
 .modal-mask:has(.tdlg) .tdlg-title .t { font-size: 15px; font-weight: 650; line-height: 1.2; }
 .modal-mask:has(.tdlg) .tdlg-title .sub { margin-top: 4px; font-size: 10px; line-height: 1.6; color: var(--dw-mute); }
 .modal-mask:has(.tdlg) .modal-header .spacer { flex: 1; }
-.modal-mask:has(.tdlg) .modal-header .pill { margin-top: 2px; }
+/* 头部右侧两个控件统一为 26px 高：此前徽章 21px（11px 圆角）与关闭按钮 26px（7px 圆角）并排，
+   高度与圆角都对不上；徽章只改弹窗头部这一处，列表/表格里的 .pill 仍是 21px */
+.modal-mask:has(.tdlg) .modal-header .pill {
+  height: 26px; padding: 0 11px; border-radius: 13px; font-size: 10.5px;
+}
 .tdlg-close {
-  width: 26px; height: 26px; flex: none; border-radius: 7px;
-  font-size: 17px; line-height: 1; color: var(--dw-mute);
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; flex: none; border-radius: 8px;
+  color: var(--dw-mute);
   border: 1px solid transparent; background: transparent;
 }
+/* 关闭用 SVG 图标（与其他弹窗一致），不再用 17px 的文字「×」——字重与居中都不稳 */
+.tdlg-close svg { width: 14px; height: 14px; }
 .tdlg-close:hover { color: var(--dw-text); background: rgba(var(--dw-w), .06); }
 .tdlg-body { display: grid; grid-template-columns: 296px minmax(0, 1fr); }
 .tdlg-side {
@@ -2484,7 +2519,11 @@
 .tdlg .allday-toggle .txt { font-size: 10.5px; letter-spacing: 0; color: var(--dw-text); }
 .tdlg .allday-row .fld-hint-inline { font-size: 9.5px; color: var(--dw-mute); }
 .tdlg .fld-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.tdlg .form-field input:not(.el-input__inner):not([class*="el-"]),
+/* 原生输入/下拉统一：todo.css 的旧规则给 input 多带一个 :not(.el-range-input)，
+   特异性更高，会把 height/圆角/字号盖回 30px/4px/13px——同一行里「责任人」下拉与
+   「标签 · 日历」输入框就会一矮一高、圆角一圆一方。这里补齐同一个 :not() 与之等价，
+   靠引入顺序（desktop.css 最后）稳定取胜；el-input 的 28px 基准见下一条。 */
+.tdlg .form-field input:not(.el-input__inner):not(.el-range-input):not([class*="el-"]),
 .tdlg .form-field select {
   height: 28px; border-radius: 7px; font-size: 10.5px;
   border: 1px solid var(--dw-line); background: rgba(var(--dw-w), .035);
@@ -2584,11 +2623,15 @@
 .tdlg .td-month-cell:hover { background: rgba(var(--dw-w), .08); }
 .tdlg .td-month-cell.on { background: var(--dw-v); color: #fff; }
 .tdlg .td-month-cell.out { color: var(--dw-mute); opacity: .3; pointer-events: none; }
-/* 弹窗底部「删除范围」下拉（仅周期任务显示，批量删除待支持故后两项禁用） */
+/* 弹窗底部「删除范围」下拉（仅周期任务显示）：与同排按钮同高（34px）同圆角同字号，
+   此前 26px/7px/9.5px 的提示条尺寸挨着按钮，视觉上一排控件高低不齐 */
 .td-del-scope {
-  height: 26px; padding: 0 6px; border-radius: 7px; font-size: 9.5px;
-  border: 1px solid var(--dw-line); background: rgba(var(--dw-w), .05); color: var(--dw-mute);
+  height: 34px; padding: 0 8px 0 10px; border-radius: 10px;
+  font-family: inherit; font-size: 12px; font-weight: 600;
+  border: 1px solid var(--dw-line); background: rgba(var(--dw-w), .06); color: var(--dw-text);
+  cursor: pointer; transition: background .15s, border-color .15s;
 }
+.td-del-scope:hover { background: rgba(var(--dw-w), .1); border-color: rgba(var(--dw-w), .18); }
 .td-del-scope option:disabled { color: var(--dw-mute); }
 .tdlg .task-files-link-btn { font-size: 10px; color: var(--dw-accent-text); }
 .tdlg .task-file-chip {

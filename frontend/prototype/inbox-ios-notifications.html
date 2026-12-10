@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Workbench 原型 · 站内信 iOS 式通知堆叠</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #0e1018; color: #e6e9f2;
+    font: 13px/1.6 -apple-system, "SF Pro Text", "PingFang SC", system-ui, sans-serif;
+  }
+
+  /* ===== 页面外壳 ===== */
+  .page-head { max-width: 1240px; margin: 0 auto; padding: 30px 24px 8px; }
+  .page-head h1 { margin: 0 0 6px; font-size: 18px; font-weight: 700; letter-spacing: .2px; }
+  .page-head h1 span { background: linear-gradient(135deg, #7c5cff, #22d3ee); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .page-head p { margin: 0; font-size: 12px; color: rgba(230,233,242,.55); line-height: 1.8; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 12px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: rgba(230,233,242,.6); }
+  .legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+
+  /* ===== 模拟工作台外壳 ===== */
+  .stage-wrap { max-width: 1240px; margin: 22px auto 0; padding: 0 24px; }
+  .stage {
+    position: relative; height: 620px; border-radius: 18px; overflow: hidden;
+    border: 1px solid rgba(255,255,255,.09);
+    background: radial-gradient(1200px 500px at 20% -10%, rgba(124,92,255,.14), transparent 60%),
+                radial-gradient(900px 420px at 95% 110%, rgba(34,211,238,.10), transparent 55%),
+                #10121c;
+  }
+  .rail {
+    position: absolute; left: 0; top: 0; bottom: 0; width: 46px;
+    border-right: 1px solid rgba(255,255,255,.07);
+    background: rgba(255,255,255,.02);
+    display: flex; flex-direction: column; align-items: center; gap: 16px; padding-top: 14px;
+  }
+  .rail i { width: 18px; height: 18px; border-radius: 5px; background: rgba(230,233,242,.16); }
+  .rail i.on { background: linear-gradient(135deg, #7c5cff, #22d3ee); }
+
+  .topbar {
+    position: absolute; left: 46px; right: 0; top: 0; height: 46px;
+    border-bottom: 1px solid rgba(255,255,255,.07);
+    background: rgba(14,16,24,.72); backdrop-filter: blur(12px);
+    display: flex; align-items: center; gap: 12px; padding: 0 16px;
+  }
+  .search {
+    width: 300px; height: 26px; border-radius: 8px; border: 1px solid rgba(255,255,255,.09);
+    background: rgba(255,255,255,.04); display: flex; align-items: center; gap: 8px; padding: 0 10px;
+    font-size: 11px; color: rgba(230,233,242,.4);
+  }
+  .search kbd { margin-left: auto; font-size: 9px; border: 1px solid rgba(255,255,255,.14); border-radius: 4px; padding: 0 4px; }
+  .topbar .spacer { flex: 1; }
+  .bell { position: relative; width: 26px; height: 26px; border-radius: 8px; border: 1px solid transparent; display: grid; place-items: center; cursor: pointer; }
+  .bell:hover { background: rgba(255,255,255,.06); }
+  .bell svg { width: 14px; height: 14px; stroke: rgba(230,233,242,.75); fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .bell-badge {
+    position: absolute; top: -4px; right: -5px; min-width: 14px; height: 14px; padding: 0 4px;
+    border-radius: 8px; background: #7c5cff; color: #fff; font-size: 8.5px; line-height: 14px;
+    text-align: center; font-weight: 700;
+  }
+  .avatar { width: 22px; height: 22px; border-radius: 50%; background: linear-gradient(135deg, #ff4d9d, #7c5cff); }
+
+  /* 模拟主区内容（占位骨架） */
+  .mock-main { position: absolute; left: 46px; right: 0; top: 46px; bottom: 0; padding: 18px; display: flex; gap: 14px; }
+  .mock-col { flex: 1; display: flex; flex-direction: column; gap: 10px; }
+  .mock-card { border-radius: 12px; border: 1px solid rgba(255,255,255,.07); background: rgba(255,255,255,.03); padding: 12px; }
+  .mock-card b { font-size: 11px; color: rgba(230,233,242,.65); display: block; margin-bottom: 8px; }
+  .mock-line { height: 7px; border-radius: 4px; background: rgba(255,255,255,.06); margin-bottom: 7px; }
+  .mock-line.short { width: 55%; }
+  .mock-flash {
+    position: absolute; left: 46px; right: 0; top: 46px; bottom: 0; display: none;
+    align-items: center; justify-content: center; pointer-events: none;
+    background: rgba(14,16,24,.55); backdrop-filter: blur(2px); z-index: 40;
+  }
+  .mock-flash.on { display: flex; }
+  .mock-flash .tip {
+    padding: 9px 16px; border-radius: 10px; border: 1px solid rgba(124,92,255,.5);
+    background: rgba(124,92,255,.16); color: #d9d2ff; font-size: 12px;
+  }
+
+  /* ===== 控制条 ===== */
+  .controls {
+    position: absolute; left: 62px; bottom: 14px; display: flex; gap: 8px; align-items: center; z-index: 60;
+  }
+  .controls button {
+    border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.05); color: rgba(230,233,242,.85);
+    font-size: 11px; padding: 5px 12px; border-radius: 9px; cursor: pointer;
+  }
+  .controls button:hover { border-color: rgba(124,92,255,.55); background: rgba(124,92,255,.14); }
+  .state-tag { font-size: 10px; color: rgba(230,233,242,.4); font-family: ui-monospace, Menlo, monospace; }
+
+  /* ============================================================
+     iOS 式通知堆叠（右上角常驻）
+     ============================================================ */
+  .ntf-zone {
+    position: absolute; top: 54px; right: 16px; width: 372px; z-index: 50;
+    display: flex; flex-direction: column; align-items: flex-end;
+  }
+  .ntf-stack { position: relative; width: 100%; }
+
+  /* 折叠态：底层露出的旧卡片边缘（iOS 堆叠效果） */
+  .ntf-edge {
+    position: absolute; left: 0; right: 0; border-radius: 18px;
+    background: rgba(31,34,50,.85); border: 1px solid rgba(255,255,255,.14);
+    transition: all .28s ease;
+  }
+  .ntf-edge.e1 { top: calc(100% - 26px); height: 42px; transform: scale(.965); }
+  .ntf-edge.e2 { top: calc(100% - 14px); height: 22px; transform: scale(.93); opacity: .7; }
+  .ntf-edge.hide { opacity: 0; transform: scale(1); pointer-events: none; }
+
+  /* 单张通知卡片 */
+  .ntf-card {
+    position: relative; width: 100%; display: flex; gap: 10px; padding: 11px 12px;
+    border-radius: 18px; border: 1px solid rgba(255,255,255,.10);
+    background: rgba(28,30,44,.78); backdrop-filter: blur(22px) saturate(1.35);
+    -webkit-backdrop-filter: blur(22px) saturate(1.35);
+    box-shadow: 0 14px 36px rgba(0,0,0,.45);
+    cursor: pointer; overflow: hidden;
+    transition: transform .25s ease, opacity .25s ease, box-shadow .2s ease;
+  }
+  .ntf-card:hover { box-shadow: 0 16px 42px rgba(0,0,0,.55); }
+  .ntf-card:hover .ntf-x { opacity: 1; }
+  .ntf-card:hover { background: rgba(34,37,54,.86); }
+  .ntf-card + .ntf-card { margin-top: 8px; }
+  /* 折叠态：只全显最新一条，其余交给堆叠边缘与计数 */
+  .ntf-stack:not(.expanded) .ntf-card.extra { display: none; }
+
+  /* 新通知到达：右侧滑入 */
+  @keyframes ntfIn { from { transform: translateX(130%); opacity: 0; } to { transform: none; opacity: 1; } }
+  .ntf-card.arrive { animation: ntfIn .45s cubic-bezier(.22,.9,.36,1.05); }
+
+  .ntf-icon {
+    flex: none; width: 36px; height: 36px; border-radius: 10px; margin-top: 1px;
+    background: linear-gradient(135deg, #7c5cff, #22d3ee);
+    display: grid; place-items: center; font-weight: 800; font-size: 15px; color: #fff;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.22);
+  }
+  .ntf-main { flex: 1; min-width: 0; }
+  .ntf-row1 { display: flex; align-items: baseline; gap: 8px; }
+  .ntf-title { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 650; color: #f2f4fa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ntf-time { flex: none; font-size: 10px; color: rgba(230,233,242,.45); }
+  .ntf-src { flex: none; font-size: 9px; padding: 1px 6px; border-radius: 6px; }
+  .ntf-src.job { color: #cabfff; background: rgba(124,92,255,.16); border: 1px solid rgba(124,92,255,.3); }
+  .ntf-src.notify { color: #a9ecf7; background: rgba(34,211,238,.12); border: 1px solid rgba(34,211,238,.28); }
+  .ntf-src.fail { color: #ffb3c8; background: rgba(255,77,157,.14); border: 1px solid rgba(255,77,157,.32); }
+  .ntf-body {
+    margin-top: 3px; font-size: 11px; line-height: 1.55; color: rgba(230,233,242,.72);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .ntf-x {
+    position: absolute; top: 7px; right: 7px; width: 18px; height: 18px; border-radius: 50%;
+    border: none; cursor: pointer; opacity: .55; transition: opacity .15s ease;
+    background: rgba(255,255,255,.14); color: rgba(255,255,255,.85);
+    font-size: 11px; line-height: 18px; text-align: center; padding: 0;
+  }
+  .ntf-card:hover .ntf-x { opacity: 1; }
+  .ntf-x:hover { background: rgba(255,255,255,.26); }
+
+  /* 展开态：卡片下方显示逐条处理动作 */
+  .ntf-acts { display: none; gap: 6px; margin-top: 8px; }
+  .ntf-stack.expanded .ntf-acts { display: flex; }
+  .ntf-acts button {
+    border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.05);
+    color: rgba(230,233,242,.8); font-size: 10px; padding: 3px 10px; border-radius: 8px; cursor: pointer;
+  }
+  .ntf-acts button:hover { border-color: rgba(124,92,255,.55); background: rgba(124,92,255,.16); color: #fff; }
+  .ntf-acts button.read { color: #a9ecf7; }
+  .ntf-acts button.read:hover { border-color: rgba(34,211,238,.5); background: rgba(34,211,238,.12); }
+
+  /* 折叠态「还有 N 条」pill */
+  .ntf-more {
+    position: absolute; left: 50%; transform: translateX(-50%);
+    bottom: -34px; z-index: 5;
+    border: 1px solid rgba(255,255,255,.12); border-radius: 999px;
+    background: rgba(20,22,34,.85); backdrop-filter: blur(10px);
+    color: rgba(230,233,242,.7); font-size: 10.5px; padding: 4px 13px;
+    cursor: pointer; white-space: nowrap;
+  }
+  .ntf-more:hover { color: #fff; border-color: rgba(124,92,255,.55); }
+  .ntf-more.hide { display: none; }
+
+  /* 展开态底部操作条 */
+  .ntf-foot {
+    display: none; margin-top: 8px; width: 100%;
+    border-radius: 14px; border: 1px solid rgba(255,255,255,.10);
+    background: rgba(20,22,34,.78); backdrop-filter: blur(14px);
+    padding: 7px 10px; gap: 6px; align-items: center;
+  }
+  .ntf-stack.expanded .ntf-foot { display: flex; }
+  .ntf-foot button {
+    border: none; background: none; cursor: pointer;
+    font-size: 10.5px; color: rgba(230,233,242,.65); padding: 3px 8px; border-radius: 7px;
+  }
+  .ntf-foot button:hover { background: rgba(255,255,255,.07); color: #fff; }
+  .ntf-foot .cnt { margin-left: auto; font-size: 9.5px; color: rgba(230,233,242,.35); font-family: ui-monospace, Menlo, monospace; }
+
+  .ntf-empty {
+    width: 100%; text-align: center; padding: 14px 0; border-radius: 16px;
+    border: 1px dashed rgba(255,255,255,.10); color: rgba(230,233,242,.35); font-size: 11px;
+  }
+
+  /* ===== 设计规格表 ===== */
+  .spec { max-width: 1240px; margin: 26px auto 40px; padding: 0 24px; }
+  .spec h2 { font-size: 13px; color: #fff; margin: 0 0 10px; }
+  .spec table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  .spec th, .spec td { text-align: left; padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,.07); vertical-align: top; }
+  .spec th { color: rgba(230,233,242,.45); font-weight: 600; font-size: 10.5px; }
+  .spec td:first-child { color: #cabfff; white-space: nowrap; }
+  .spec td { color: rgba(230,233,242,.75); line-height: 1.7; }
+  .spec code { font-family: ui-monospace, Menlo, monospace; font-size: 10px; color: #a9ecf7; }
+</style>
+</head>
+<body>
+
+<div class="page-head">
+  <h1>Workbench 原型 · <span>站内信 iOS 式通知</span></h1>
+  <p>右上角弹出 · 常驻等待处理 · 多条折叠堆叠（iOS 通知中心一致）。点卡片=跳转并标记已读；hover 出 ×=仅清除；展开后逐条处理，或「全部已读」一键清堆。铃铛未读数与堆内剩余实时同步。</p>
+  <div class="legend">
+    <span><i style="background:#7c5cff"></i>任务通知 job_run</span>
+    <span><i style="background:#22d3ee"></i>提醒 notify_user</span>
+    <span><i style="background:#ff4d9d"></i>失败标记</span>
+    <span><i style="background:rgba(28,30,44,.8);border:1px solid rgba(255,255,255,.15)"></i>Dark Glass + Blur 22</span>
+    <span>Radius 18 / 卡宽 372</span>
+  </div>
+</div>
+
+<div class="stage-wrap">
+  <div class="stage" id="stage">
+    <div class="rail"><i class="on"></i><i></i><i></i><i></i><i></i></div>
+    <div class="topbar">
+      <div class="search">
+        <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <span>搜索文件、任务…</span><kbd>⌘K</kbd>
+      </div>
+      <span class="spacer"></span>
+      <div class="bell" id="bell" title="通知堆叠（点击展开/收起）">
+        <svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+        <span class="bell-badge" id="bellBadge">4</span>
+      </div>
+      <div class="avatar"></div>
+    </div>
+
+    <div class="mock-main">
+      <div class="mock-col">
+        <div class="mock-card"><b>今日待办</b><div class="mock-line"></div><div class="mock-line short"></div><div class="mock-line"></div><div class="mock-line short"></div></div>
+        <div class="mock-card"><b>最近文件</b><div class="mock-line short"></div><div class="mock-line"></div></div>
+      </div>
+      <div class="mock-col">
+        <div class="mock-card"><b>定时任务</b><div class="mock-line"></div><div class="mock-line"></div><div class="mock-line short"></div></div>
+        <div class="mock-card"><b>AI 动态</b><div class="mock-line short"></div><div class="mock-line short"></div></div>
+      </div>
+    </div>
+    <div class="mock-flash" id="flash"><span class="tip" id="flashTip"></span></div>
+
+    <div class="ntf-zone">
+      <div class="ntf-stack" id="stack">
+        <div class="ntf-edge e2 hide" id="edge2"></div>
+        <div class="ntf-edge e1 hide" id="edge1"></div>
+        <!-- 卡片由 JS 渲染 -->
+        <button class="ntf-more hide" id="morePill">还有 3 条通知</button>
+        <div class="ntf-foot" id="foot">
+          <button id="readAll">全部已读</button>
+          <button id="collapse">收起</button>
+          <span class="cnt" id="cnt">4 / 4 未读</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button id="btnAdd">＋ 模拟新通知</button>
+      <button id="btnReset">重置</button>
+      <span class="state-tag" id="stateTag">folded · 4</span>
+    </div>
+  </div>
+</div>
+
+<div class="spec">
+  <h2>交互规格（与 iOS 通知一致）</h2>
+  <table>
+    <tr><th>状态 / 动作</th><th>行为</th></tr>
+    <tr><td>新通知到达</td><td>右上角滑入并置顶，旧卡整体下推；<b>常驻不自动消失</b>（区别于 iOS 横幅的自动隐藏），直到用户逐条处理或全部已读</td></tr>
+    <tr><td>单条</td><td>仅一张卡片常驻；不显示堆叠边缘与「还有 N 条」</td></tr>
+    <tr><td>多条折叠（默认）</td><td>最新一条全显，下方露出最多两层旧卡片边缘（iOS 堆叠），底部 pill「还有 N 条通知」；超过 3 条时边缘层数封顶、只涨计数</td></tr>
+    <tr><td>展开</td><td>点击堆叠边缘 / pill / 铃铛：展开为完整列表，每条显示动作行（打开 · 回复 · 清除），底部出现「全部已读 / 收起」；Esc 或点空白收起，不清除任何消息</td></tr>
+    <tr><td>逐条处理</td><td>折叠态点卡片 = 展开堆叠；展开态点卡片主体 = <code>link</code> 跳转并标记已读、移出堆；「回复」= 预填引用进对话（<code>/api/inbox/{id}/reply</code>）；卡片右上角 ×= 仅清除（标记已读，不跳转）</td></tr>
+    <tr><td>全部已读</td><td>清空堆并收起（<code>/api/inbox/read-all</code>）；铃铛 badge 同步清零</td></tr>
+    <tr><td>失败通知</td><td><code>source=job_run</code> 且运行失败的加<span style="color:#ffb3c8">「失败」</span>标记，置顶优先展示，处理方式与普通通知一致</td></tr>
+    <tr><td>与现状的关系</td><td>替换首页铃铛下拉面板的「被动查收」：数据源不变（<code>/api/inbox</code> 轮询），新增到达即弹的常驻堆叠层</td></tr>
+  </table>
+</div>
+
+<script>
+// ===== 原型数据（取自真实站内信） =====
+const SEED = [
+  { id: 46, src: 'job',    srcName: '任务', title: '每日观察', time: '8 分钟前',
+    body: '12:00 的「每日观察」跑挂了，报 unknown tool "recall"；14:37 同一工具已正常，判断是单次失败。今天到期的 3 条建议先收尾。',
+    link: '/jobs?id=18' },
+  { id: 44, src: 'job',    srcName: '任务', title: 'A股盘前情报汇总（每交易日 8:30）', time: '6 小时前',
+    body: '执行步骤 run（llm）ok，耗时 126s；send_email ok。详细结果已投邮件。',
+    link: '/jobs?id=12' },
+  { id: 42, src: 'job',    srcName: '任务', title: '每日午夜索引重建与结果邮件', time: '昨天 00:00',
+    body: 'reindex ok；analyze ok（3.8s）；analyze_fail skipped。结果邮件已发送。',
+    link: '/jobs?id=11' },
+  { id: 41, src: 'notify', srcName: '提醒', title: '每日索引重建结果', time: '昨天 00:00',
+    body: '全量索引重建已在后台异步执行，可用 reindex_status 查询进度。',
+    link: '/todo' },
+]
+const POOL = [
+  { id: 901, src: 'fail',  srcName: '失败', title: '失败 · 每日观察', time: '刚刚',
+    body: '12:00 运行失败：unknown tool "recall"。点击查看运行日志与错误详情。',
+    link: '/jobs?id=18' },
+  { id: 902, src: 'job',   srcName: '任务', title: '每周五个人周报与下周计划', time: '刚刚',
+    body: '周报已生成：本周完成 12 项、延期 2 项；下周计划 8 项，已写入文件。',
+    link: '/jobs?id=15' },
+  { id: 903, src: 'notify', srcName: '提醒', title: '任务到期提醒', time: '刚刚',
+    body: '「【12/10盘前】FOMC 仓位准备」将于 15:00 到期，请及时处理。',
+    link: '/todo' },
+]
+
+let msgs = SEED.slice()
+let expanded = false
+let nextPool = 0
+
+const stack = document.getElementById('stack')
+const edge1 = document.getElementById('edge1')
+const edge2 = document.getElementById('edge2')
+const morePill = document.getElementById('morePill')
+const foot = document.getElementById('foot')
+const cnt = document.getElementById('cnt')
+const badge = document.getElementById('bellBadge')
+const stateTag = document.getElementById('stateTag')
+
+function render(arriveFirst) {
+  // 清掉旧卡片（保留 edge / pill / foot）
+  stack.querySelectorAll('.ntf-card').forEach(el => el.remove())
+  const anchor = morePill
+  msgs.forEach((m, i) => {
+    const card = document.createElement('div')
+    card.className = 'ntf-card' + (arriveFirst && i === 0 ? ' arrive' : '') + (i > 0 ? ' extra' : '')
+    card.innerHTML = `
+      <div class="ntf-icon">W</div>
+      <div class="ntf-main">
+        <div class="ntf-row1">
+          <span class="ntf-title"></span>
+          <span class="ntf-src ${m.src}">${m.srcName}</span>
+          <span class="ntf-time">${m.time}</span>
+        </div>
+        <div class="ntf-body"></div>
+        <div class="ntf-acts">
+          <button data-act="open">打开</button>
+          <button data-act="reply" class="read">回复</button>
+          <button data-act="clear">清除</button>
+        </div>
+      </div>
+      <button class="ntf-x" data-act="clear" title="清除">×</button>`
+    card.querySelector('.ntf-title').textContent = m.title
+    card.querySelector('.ntf-body').textContent = m.body
+    card.querySelectorAll('[data-act]').forEach(btn => {
+      btn.addEventListener('click', ev => { ev.stopPropagation(); act(m.id, btn.dataset.act) })
+    })
+    // iOS 语义：折叠态点卡片 = 展开堆叠；展开态点卡片 = 打开（跳转并移出）
+    card.addEventListener('click', () => {
+      if (!expanded) { expand(true); return }
+      act(m.id, 'open')
+    })
+    stack.insertBefore(card, anchor === foot ? foot : anchor)
+  })
+  if (!msgs.length) {
+    const empty = document.createElement('div')
+    empty.className = 'ntf-empty'
+    empty.textContent = '通知已清空：处理完的消息会逐条移出堆，不会自动消失'
+    stack.insertBefore(empty, morePill)
+  }
+  syncChrome()
+}
+
+function syncChrome() {
+  const n = msgs.length
+  badge.textContent = n
+  badge.style.display = n ? '' : 'none'
+  // 折叠边缘：仅折叠态且 >1 条时露出，最多两层
+  edge1.classList.toggle('hide', expanded || n < 2)
+  edge2.classList.toggle('hide', expanded || n < 3)
+  edge1.style.top = expanded ? '100%' : 'calc(100% - 30px)'
+  edge2.style.top = expanded ? '100%' : 'calc(100% - 44px)'
+  morePill.classList.toggle('hide', expanded || n < 2)
+  morePill.textContent = `还有 ${n - 1} 条通知`
+  cnt.textContent = `${n} / ${n} 未读`
+  stateTag.textContent = `${expanded ? 'expanded' : n ? 'folded' : 'empty'} · ${n}`
+}
+
+function act(id, what) {
+  const m = msgs.find(x => x.id === id)
+  if (!m) return
+  if (what === 'clear' || what === 'open' || what === 'reply') {
+    // 已读语义：三种处理都让消息离开堆（回复/打开跳转；清除仅移除）
+    msgs = msgs.filter(x => x.id !== id)
+    if (what === 'reply') flash(`回复「${m.title}」→ 预填引用进对话（已标记已读）`)
+    if (what === 'open') flash(`已跳转 ${m.link}（消息标记已读并移出堆）`)
+  }
+  render(false)
+}
+
+function flash(text) {
+  const f = document.getElementById('flash')
+  document.getElementById('flashTip').textContent = text
+  f.classList.add('on')
+  clearTimeout(flash._t)
+  flash._t = setTimeout(() => f.classList.remove('on'), 1400)
+}
+
+function expand(on) {
+  expanded = on === undefined ? !expanded : on
+  stack.classList.toggle('expanded', expanded)
+  // 展开时把 pill 挪出可视（CSS 已 hide）；foot 始终插在 stack 末尾
+  render(false)
+}
+
+// 模拟新通知：滑入置顶，旧的被推下
+document.getElementById('btnAdd').addEventListener('click', () => {
+  const m = POOL[nextPool++ % POOL.length]
+  msgs = [{ ...m, id: m.id + nextPool }, ...msgs]
+  expanded = false
+  stack.classList.remove('expanded')
+  render(true)
+})
+document.getElementById('btnReset').addEventListener('click', () => {
+  msgs = SEED.slice(); expanded = false; stack.classList.remove('expanded'); render(false)
+})
+morePill.addEventListener('click', ev => { ev.stopPropagation(); expand(true) })
+edge1.addEventListener('click', ev => { ev.stopPropagation(); expand(true) })
+edge2.addEventListener('click', ev => { ev.stopPropagation(); expand(true) })
+document.getElementById('bell').addEventListener('click', ev => { ev.stopPropagation(); expand() })
+// 通知堆叠区内的点击不冒泡给 stage 的「点空白收起」
+document.querySelector('.ntf-zone').addEventListener('click', ev => ev.stopPropagation())
+document.getElementById('collapse').addEventListener('click', () => expand(false))
+document.getElementById('readAll').addEventListener('click', () => {
+  msgs = []; expanded = false; stack.classList.remove('expanded'); render(false)
+  flash('全部已读（/api/inbox/read-all），堆已清空收起')
+})
+document.addEventListener('keydown', e => { if (e.key === 'Escape') expand(false) })
+// 展开态点堆叠区以外的地方 = 收起（不清除）
+document.getElementById('stage').addEventListener('click', e => {
+  if (expanded && !e.target.closest('.ntf-zone')) expand(false)
+})
+
+render(false)
+// 便于原型总览/截图直接进入指定状态：#expanded
+if (location.hash === '#expanded') expand(true)
+</script>
+</body>
+</html>

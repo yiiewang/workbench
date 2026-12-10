@@ -43,6 +43,42 @@ func (s *Server) handleInboxRead(ctx iris.Context) {
 	writeOK(ctx, map[string]any{"ok": true})
 }
 
+// handleInboxReply POST /api/inbox/{id}/reply
+// 语义：人从这条消息进了对话。写 replied_at（首次），返回预填文本。
+func (s *Server) handleInboxReply(ctx iris.Context) {
+	id, ok := pathID(ctx)
+	if !ok {
+		return
+	}
+	msg, found, err := s.db.MarkInboxReplied(ctx.Request().Context(), currentUserID(ctx), id)
+	if err != nil {
+		serverError(ctx, "mark inbox replied failed", err)
+		return
+	}
+	if !found {
+		writeFailMsg(ctx, iris.StatusNotFound, 404, "站内信不存在")
+		return
+	}
+	writeOK(ctx, map[string]any{
+		"id":      msg.ID,
+		"subject": msg.Subject,
+		"link":    msg.Link,
+		"prefill": inboxReplyPrefill(msg.CreatedAt, msg.Subject),
+	})
+}
+
+// inboxReplyPrefill 预填的第一行：让模型知道这句回复在接哪条消息。
+func inboxReplyPrefill(createdAt, subject string) string {
+	when := strings.TrimSpace(createdAt)
+	if len(when) >= 16 {
+		when = when[5:16] // 12-07 16:30
+	}
+	if when == "" {
+		return "关于你上一条消息（" + subject + "）："
+	}
+	return "关于你 " + when + " 的那条消息（" + subject + "）："
+}
+
 // handleInboxReadAll POST /api/inbox/read-all
 func (s *Server) handleInboxReadAll(ctx iris.Context) {
 	if err := s.db.MarkAllInboxRead(ctx.Request().Context(), currentUserID(ctx)); err != nil {

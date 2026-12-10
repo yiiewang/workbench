@@ -5,6 +5,8 @@ package db
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -188,6 +190,31 @@ func (d *DB) ListInboxMessages(ctx context.Context, userID int64, limit int, bef
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// MarkInboxReplied 记录「用户从这条消息进了对话」的时刻；重复点击保留首次时间。
+// 返回该条消息（用于前端预填引用），不存在或不属于该用户时 ok=false。
+func (d *DB) MarkInboxReplied(ctx context.Context, userID, id int64) (InboxMessage, bool, error) {
+	if _, err := d.conn.ExecContext(ctx,
+		`UPDATE inbox_messages
+		 SET replied_at = CASE WHEN replied_at = '' THEN datetime('now','localtime') ELSE replied_at END,
+		     read_at    = CASE WHEN read_at    = '' THEN datetime('now','localtime') ELSE read_at    END
+		 WHERE id = ? AND user_id = ?`, id, userID); err != nil {
+		return InboxMessage{}, false, err
+	}
+	var m InboxMessage
+	err := d.conn.QueryRowContext(ctx,
+		`SELECT id, org_id, user_id, source, source_id, subject, body, link, read_at, created_at
+		 FROM inbox_messages WHERE id = ? AND user_id = ?`, id, userID).
+		Scan(&m.ID, &m.OrgID, &m.UserID, &m.Source, &m.SourceID,
+			&m.Subject, &m.Body, &m.Link, &m.ReadAt, &m.CreatedAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return InboxMessage{}, false, nil
+		}
+		return InboxMessage{}, false, err
+	}
+	return m, true, nil
 }
 
 // CountUnreadInbox 未读数（顶栏铃铛 badge）

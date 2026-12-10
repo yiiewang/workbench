@@ -23,6 +23,19 @@ export async function markInboxRead(id: number): Promise<void> {
   return apiCall(`/api/inbox/${id}/read`, { method: 'POST' })
 }
 
+export interface InboxReply {
+  id: number
+  subject: string
+  link?: string
+  /** 预填进对话输入框的第一行（带上原消息时间与标题） */
+  prefill: string
+}
+
+/** 「回复」：记录接话时刻（replied_at）并取回预填文本 */
+export async function replyInbox(id: number): Promise<InboxReply> {
+  return apiCall(`/api/inbox/${id}/reply`, { method: 'POST' })
+}
+
 export async function markAllInboxRead(): Promise<void> {
   return apiCall('/api/inbox/read-all', { method: 'POST' })
 }

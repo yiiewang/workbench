@@ -4,13 +4,15 @@
 // 数据来自现有接口：根目录文件列表 + 我的任务；接口失败只降级为空态，不阻塞页面。
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { currentUser, canManageUsers, hasFeature } from '../stores/auth'
-import { showToast } from '../lib/common'
+import { currentUser, canManageUsers, hasFeature, checkAuth } from '../stores/auth'
 import { getTree } from '../api/files'
 import { getTasks } from '../api/tasks'
 import type { Task } from '../api/tasks'
-import { listInbox, markInboxRead, markAllInboxRead, type InboxMessage } from '../api/inbox'
+import { fetchUserInfo, updateMyEmail, updateMyNickname } from '../api/auth'
+import { showToast, errMsg } from '../lib/common'
+import { useInboxCenter } from '../composables/useInboxCenter'
 import QuickSearchModal from '../components/modal/QuickSearchModal.vue'
+import ModalShell from '../components/ui/ModalShell.vue'
 
 const router = useRouter()
 
@@ -25,8 +27,7 @@ function onGlobalKeydown(e: KeyboardEvent) {
 }
 onMounted(() => window.addEventListener('keydown', onGlobalKeydown))
 onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
-// 铃铛未读数：进首页拉一次（站内信是默认投递渠道，见 docs/08）
-onMounted(refreshUnread)
+// 站内信轮询挂载在下方「站内信」段（syncInbox）
 
 // 按时段问候
 const greeting = computed(() => {
@@ -218,62 +219,45 @@ function openAi() {
   window.dispatchEvent(new CustomEvent('workbench:ai-open'))
 }
 
-// ---------- 站内信（原型顶栏铃铛） ----------
-// 定时任务结果默认落到站内信（docs/08）：铃铛显示未读数，点开拉最近一页。
-const inboxOpen = ref(false)
-const inboxLoading = ref(false)
-const inboxMessages = ref<InboxMessage[]>([])
-const inboxUnread = ref(0)
+// ---------- 站内信（全局通知层：components/shell/NotificationCenter.vue） ----------
+// 数据/轮询/处理逻辑在 useInboxCenter 单例里，任何页面都能收到通知；
+// 首页这里只保留铃铛入口：未读 badge + 展开/收起全局通知层。
+const { unread: inboxUnread, toggle: toggleInbox } = useInboxCenter()
 
-async function refreshUnread() {
+// ---------- 个人资料（昵称 / 通知邮箱） ----------
+// 昵称：显示名，留空回退登录名；登录名（name）不可在此修改，它仍是唯一键。
+const profileVisible = ref(false)
+const profileSaving = ref(false)
+const profileForm = ref({ nickname: '', email: '' })
+const profileLoginName = ref('')
+
+async function openProfile() {
+  profileVisible.value = true
+  profileLoginName.value = currentUser.value?.userName || ''
   try {
-    const data = await listInbox(1)
-    inboxUnread.value = data?.unread || 0
-  } catch { /* 静默：未读数不影响首页 */ }
+    const data = await fetchUserInfo()
+    profileForm.value = {
+      nickname: data?.user?.nickname || '',
+      email: data?.user?.email || '',
+    }
+    profileLoginName.value = data?.user?.userName || profileLoginName.value
+  } catch { /* 静默：允许直接编辑后提交 */ }
 }
 
-async function loadInbox() {
-  inboxLoading.value = true
+async function saveProfile() {
+  profileSaving.value = true
   try {
-    const data = await listInbox(20)
-    inboxMessages.value = data?.messages || []
-    inboxUnread.value = data?.unread || 0
-  } catch {
-    inboxMessages.value = []
+    await updateMyNickname(profileForm.value.nickname.trim())
+    await updateMyEmail(profileForm.value.email.trim())
+    // 刷新 userinfo：展示名（昵称 || 登录名）即时生效
+    await checkAuth()
+    profileVisible.value = false
+    showToast('个人资料已保存')
+  } catch (err: any) {
+    showToast('保存失败：' + errMsg(err))
   } finally {
-    inboxLoading.value = false
+    profileSaving.value = false
   }
-}
-
-function toggleInbox() {
-  inboxOpen.value = !inboxOpen.value
-  if (inboxOpen.value) loadInbox()
-}
-
-async function openMessage(m: InboxMessage) {
-  inboxOpen.value = false
-  if (!m.readAt) {
-    try {
-      await markInboxRead(m.id)
-      m.readAt = 'now'
-      inboxUnread.value = Math.max(0, inboxUnread.value - 1)
-    } catch { /* 静默 */ }
-  }
-  if (m.link) router.push(m.link)
-}
-
-async function readAllInbox() {
-  try {
-    await markAllInboxRead()
-    inboxMessages.value = inboxMessages.value.map(m => ({ ...m, readAt: m.readAt || 'now' }))
-    inboxUnread.value = 0
-  } catch {
-    showToast('标记已读失败')
-  }
-}
-
-function inboxTime(m: InboxMessage): string {
-  return (m.createdAt || '').slice(5, 16)
 }
 </script>
 
@@ -288,36 +272,13 @@ function inboxTime(m: InboxMessage): string {
         <span>搜索文件、任务…</span>
         <kbd>⌘K</kbd>
       </div>
-      <div class="inbox-wrap">
+      <div class="inbox-wrap" @click.stop>
         <button class="icon-btn plain" title="站内信" @click="toggleInbox">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
           <span v-if="inboxUnread" class="inbox-badge">{{ inboxUnread > 99 ? '99+' : inboxUnread }}</span>
         </button>
-        <div v-if="inboxOpen" class="inbox-panel">
-          <div class="inbox-head">
-            <span>站内信</span>
-            <span class="spacer"></span>
-            <button v-if="inboxUnread" class="inbox-link" @click="readAllInbox">全部已读</button>
-          </div>
-          <div v-if="inboxLoading" class="inbox-empty">加载中…</div>
-          <div v-else-if="!inboxMessages.length" class="inbox-empty">暂无站内信<br /><span>定时任务跑完会投递到这里</span></div>
-          <div v-else class="inbox-list">
-            <button
-              v-for="m in inboxMessages" :key="m.id"
-              class="inbox-item" :class="{ unread: !m.readAt }"
-              @click="openMessage(m)"
-            >
-              <div class="inbox-item-top">
-                <span class="inbox-dot" :class="{ on: !m.readAt }"></span>
-                <span class="inbox-subject">{{ m.subject }}</span>
-                <span class="inbox-time">{{ inboxTime(m) }}</span>
-              </div>
-              <div class="inbox-body">{{ (m.body || '').slice(0, 120) }}</div>
-            </button>
-          </div>
-        </div>
       </div>
-      <div class="avatar">{{ initial }}</div>
+      <div class="avatar" title="个人资料" @click="openProfile">{{ initial }}</div>
     </div>
 
     <div class="home-content">
@@ -416,6 +377,28 @@ function inboxTime(m: InboxMessage): string {
       </div>
     </div>
 
+    <!-- 个人资料：昵称（显示名）+ 通知邮箱 -->
+    <ModalShell v-if="profileVisible" title="个人资料" width="400px" @close="profileVisible = false">
+      <div class="profile-form">
+        <div class="profile-row">
+          <label>登录名</label>
+          <div class="profile-static">{{ profileLoginName || '—' }}</div>
+        </div>
+        <div class="profile-row">
+          <label>昵称</label>
+          <input v-model="profileForm.nickname" class="form-input" placeholder="显示用，留空则显示登录名" maxlength="24" />
+        </div>
+        <div class="profile-row">
+          <label>通知邮箱</label>
+          <input v-model="profileForm.email" class="form-input" placeholder="任务到期提醒投递目标" />
+        </div>
+        <p class="profile-hint">昵称只影响展示；登录名不变（登录仍可用邮箱 / 手机号 / 登录名）。</p>
+      </div>
+      <template #actions>
+        <button class="btn" @click="profileVisible = false">取消</button>
+        <button class="btn btn-primary" :disabled="profileSaving" @click="saveProfile">保存</button>
+      </template>
+    </ModalShell>
     <!-- 全局 ⌘K 快速搜索 -->
     <QuickSearchModal v-if="quickSearchOpen" :tasks="tasks" :root-files="rootFiles" @close="quickSearchOpen = false" />
   </div>
@@ -474,45 +457,17 @@ function inboxTime(m: InboxMessage): string {
 .icon-btn.plain { background: transparent; border-color: transparent; }
 .icon-btn svg { width: 15px; height: 15px; }
 .icon-btn:hover { color: var(--dw-text); background: rgba(var(--dw-w), .06); }
-/* 站内信：铃铛未读 badge + 浮层列表 */
+/* 站内信：铃铛未读 badge（通知堆叠在全局层 components/shell/NotificationCenter.vue） */
 .inbox-wrap { position: relative; flex: none; }
 .inbox-badge {
   position: absolute; top: -3px; right: -3px; min-width: 15px; height: 15px;
   padding: 0 4px; border-radius: 8px; background: var(--dw-p); color: #fff;
   font-size: 9px; line-height: 15px; text-align: center; font-weight: 600;
 }
-.inbox-panel {
-  position: absolute; top: 38px; right: 0; width: 320px; max-height: 380px;
-  display: flex; flex-direction: column; overflow: hidden; z-index: 30;
-  border-radius: 12px; border: 1px solid var(--dw-line);
-  background: var(--dw-card); box-shadow: 0 14px 40px rgba(0, 0, 0, .35);
-}
-.inbox-head {
-  display: flex; align-items: center; gap: 8px; padding: 10px 12px;
-  border-bottom: 1px solid var(--dw-line-soft); font-size: 11px; color: var(--dw-mute);
-}
-.inbox-head .spacer { flex: 1; }
-.inbox-link { border: none; background: none; color: var(--dw-accent-text); font-size: 10.5px; cursor: pointer; padding: 0; }
-.inbox-list { overflow-y: auto; }
-.inbox-empty { padding: 26px 12px; text-align: center; font-size: 11px; color: var(--dw-mute); line-height: 1.9; }
-.inbox-empty span { font-size: 10px; color: var(--dw-mute); opacity: .8; }
-.inbox-item {
-  display: block; width: 100%; text-align: left; border: none; background: none;
-  padding: 9px 12px; border-bottom: 1px solid var(--dw-line-soft); cursor: pointer;
-}
-.inbox-item:hover { background: rgba(var(--dw-w), .04); }
-.inbox-item-top { display: flex; align-items: center; gap: 6px; }
-.inbox-dot { width: 6px; height: 6px; border-radius: 50%; background: transparent; flex: none; }
-.inbox-dot.on { background: var(--dw-accent-text); box-shadow: 0 0 6px var(--dw-accent-text); }
-.inbox-subject { flex: 1; min-width: 0; font-size: 11.5px; color: var(--dw-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inbox-item.unread .inbox-subject { font-weight: 600; }
-.inbox-time { flex: none; font-size: 9.5px; color: var(--dw-mute); font-family: var(--dw-mono); }
-.inbox-body {
-  margin-top: 3px; padding-left: 12px; font-size: 10px; line-height: 1.6; color: var(--dw-mute);
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-}
+
 .avatar {
   width: 30px; height: 30px; border-radius: 10px; flex: none;
+  cursor: pointer;
   display: flex; align-items: center; justify-content: center;
   font-size: 12px; font-weight: 700; color: #0d0f18;
   background: linear-gradient(145deg, #c9bcff, var(--dw-c));
@@ -520,6 +475,19 @@ function inboxTime(m: InboxMessage): string {
 .avatar.sm { width: 20px; height: 20px; border-radius: 7px; font-size: 9px; }
 .avatar.pink { background: linear-gradient(145deg, #ffd0e4, var(--dw-p)); }
 .avatar.amber { background: linear-gradient(145deg, #ffe0ac, var(--dw-y)); }
+
+/* 个人资料弹窗：登录名只读展示 + 两行可编辑字段 */
+.profile-form { display: flex; flex-direction: column; gap: 12px; }
+.profile-row { display: flex; align-items: center; gap: 12px; }
+.profile-row label {
+  flex: 0 0 68px; font-size: 12px; font-weight: 600; color: var(--dw-dim); text-align: right;
+}
+.profile-row .form-input { flex: 1; min-width: 0; }
+.profile-static {
+  flex: 1; min-width: 0; padding: 7px 10px; border-radius: 8px;
+  border: 1px dashed var(--dw-line); font-size: 12px; color: var(--dw-mute);
+}
+.profile-hint { margin: 2px 0 0 80px; font-size: 10.5px; line-height: 1.7; color: var(--dw-mute); }
 
 /* ---------- 内容 ---------- */
 .home-content {

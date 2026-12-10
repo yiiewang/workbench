@@ -31,7 +31,7 @@ var letterEmailTmpl = template.Must(template.New("letter").Parse(`<!DOCTYPE html
 <body style="margin:0;padding:28px 12px 56px;background:#ffffff;font-family:-apple-system,'PingFang SC','Microsoft YaHei','Helvetica Neue',Arial,sans-serif;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;">
 <tr><td align="center" style="padding:0 12px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#ffffff;padding:44px 48px 36px;">
+<table role="presentation" width="80%" cellpadding="0" cellspacing="0" style="max-width:880px;margin:0 auto;background:#ffffff;padding:44px 48px 36px;">
 <tr><td align="center" style="padding-bottom:34px;">
 <div style="font-size:15px;font-weight:600;color:#1a1f27;letter-spacing:1px;"><span style="display:inline-block;width:16px;height:16px;margin-right:8px;vertical-align:-2px;background:#2563eb;border-radius:4px;"></span>Workbench</div>
 </td></tr>

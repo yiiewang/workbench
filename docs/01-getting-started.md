@@ -1,6 +1,6 @@
 # 快速开始
 
-> 面向：使用者、部署运维 ｜ 代码基线：`v1.3.0-26-gc0577c4` + 工作树迁移 000021–000024
+> 面向：使用者、部署运维 ｜ 代码基线：`v1.3.0-26-gc0577c4` + 工作树迁移 000020
 > 构建链、Makefile target 与发布流程见 [`04-build-and-release.md`](04-build-and-release.md)；配置与运维见 [`05-operations.md`](05-operations.md)；功能与参数见 [`02-functional-guide.md`](02-functional-guide.md)。
 
 ## 1. 前置条件
@@ -64,7 +64,7 @@ curl -s -X POST http://localhost:8001/api/set-password \
 
 ## 5. 登录与组织切换
 
-浏览器打开 `/login`，输入 User ID + Password（用户名全局唯一，`orgId` 可省略）。登录返回 Bearer token，前端随后调 `/api/userinfo` 拉取全部组织、角色与功能开关，之后每个请求自动带 `Authorization: Bearer <token>` 与 `X-Org-Id`。Account 弹窗（移动端「我的」页）可切换组织、修改通知邮箱、登出。
+浏览器打开 `/login`，输入**邮箱** + Password（邮箱是用户唯一键，必填）。登录返回 Bearer token，前端随后调 `/api/userinfo` 拉取全部组织、角色与功能开关，之后每个请求自动带 `Authorization: Bearer <token>` 与 `X-Org-Id`。Account 弹窗（移动端「我的」页）可切换组织、登出。
 
 ## 6. SPA 路由注册（部署必做）
 

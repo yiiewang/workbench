@@ -1,6 +1,6 @@
 # 配置与运维
 
-> 面向：部署运维、开发者 ｜ 代码基线：`v1.3.0-36-g2ac0c57` + 工作树（迁移 `000007`–`000013`）
+> 面向：部署运维、开发者 ｜ 代码基线：同一基线 + 工作树（迁移 `000007`–`000019`）
 > 首次启动见 [`01-getting-started.md`](01-getting-started.md)；构建与发布见 [`04-build-and-release.md`](04-build-and-release.md)；功能参数见 [`02-functional-guide.md`](02-functional-guide.md)。
 
 ## 1. 配置加载与合并语义
@@ -193,9 +193,19 @@ HTTP 与 Agent 共用同一套「RAG 可用性检查 → org:user 防重 → 后
 
 ## 7. 升级与迁移
 
-`internal/db/migrations/` 用 golang-migrate 管理，`//go:embed` 内嵌；当前共 **13 个版本 / 26 个脚本**（每个版本一对 `.up.sql` / `.down.sql`），最高版本 `000013_audit_target_label`。`000001`–`000006` 为按域合并的 baseline（`baselineVersion = 6`）：`000001_core`（组织/用户/角色/成员/分享/限流/密钥/通知）、`000002_tasks`、`000003_files_rag`（文件索引 + FTS5；向量表由启动时 `EnsureVecIndex` 创建）、`000004_ai_sessions`、`000005_pipeline_runs`、`000006_jobs`（`jobs` / `job_runs` / `schedule_triggers`）；其后 7 个增量：`000007_session_summary`、`000008_task_tags`、`000009_task_reminders`、`000010_inbox_audit`、`000011_task_repeat`、`000012_audit_scope`、`000013_audit_target_label`。原 000001–000028 历史迁移已 squash 为这 6 组最终 schema。
+`internal/db/migrations/` 用 golang-migrate 管理，`//go:embed` 内嵌；当前共 **23 个版本 / 46 个脚本**（每个版本一对 `.up.sql` / `.down.sql`），最高版本 `000023_users_email_key`。`000001`–`000006` 为按域合并的 baseline（`baselineVersion = 6`）：`000001_core`（组织/用户/角色/成员/分享/限流/密钥/通知）、`000002_tasks`、`000003_files_rag`（文件索引 + FTS5；向量表由启动时 `EnsureVecIndex` 创建）、`000004_ai_sessions`、`000005_pipeline_runs`、`000006_jobs`（`jobs` / `job_runs` / `schedule_triggers`）；其后 17 个增量：
 
-- squash 前 000001–000028 的历史演进不再逐版本回放；存量库（已有 `schema_migrations`）由版本记录直接视为 000006，新库从 000001 全量建，再顺序执行 000007–000013。squash 前如需回滚到中间版本，只能用备份库。
+| 版本 | 主题 | 是否影响存量数据 |
+|---|---|---|
+| `000007`–`000014` | 会话压缩 / 任务标签 / 精确提醒 / 站内信审计 / 重复规则 / 审计范围与目标名 / 重复实例链 | 只加列加表 |
+| `000015` + `000017` | 建 `research_topics` → 回填进 `job_state` 后删表（研究对象概念已回收） | 是：回填后不可逆（`.down.sql` 只重建空表） |
+| `000016` | 建 `job_state`；`inbox_messages.replied_at` | 只加表加列 |
+| `000018` | 预置任务 6 的定义追加 `tool/send_email` | 是：幂等改写 job 定义 |
+| `000019` | `tasks.completed_at`，并按 `updated_at` 回填存量已完成任务 | 是：回填为近似值 |
+
+原 000001–000028 历史迁移已 squash 为这 6 组最终 schema。
+
+- squash 前 000001–000028 的历史演进不再逐版本回放；存量库（已有 `schema_migrations`）由版本记录直接视为 000006，新库从 000001 全量建，再顺序执行 000007–000023。squash 前如需回滚到中间版本，只能用备份库。
 - 启动时自动 `m.Up()`；`sqlite3.Config{NoTxWrap:true}`（`PRAGMA foreign_keys` 在事务内无效）。
 - 存量库无 `schema_migrations` 但有 `users` 时 `Force(baselineVersion=6)` 跳过 baseline。
 - **生产不自动执行 down**；需要回滚时用 CLI 或显式调用 `m.Steps(-1)` / `m.Down()`。

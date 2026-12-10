@@ -120,4 +120,3 @@ func TestDeleteCronTriggersForTarget(t *testing.T) {
 		t.Fatalf("other user's rules must be untouched: (%+v, %v)", otherUser, err)
 	}
 }
-

@@ -218,11 +218,6 @@ export async function getAIRun(id: string, offset?: number): Promise<AIRun> {
   return apiCall(`/api/ai/runs/${id}${q}`)
 }
 
-// 最近运行列表（不含 events）— GET /api/ai/runs
-export async function listAIRuns(limit = 20): Promise<{ runs: AIRun[] }> {
-  return apiCall(`/api/ai/runs?limit=${limit}`)
-}
-
 // 最近会话列表 — GET /api/ai/sessions
 export async function listAISessions(): Promise<{ sessions: AISessionSummary[] }> {
   return apiCall('/api/ai/sessions')

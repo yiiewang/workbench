@@ -39,7 +39,7 @@ func TestDueMailContent(t *testing.T) {
 }
 
 func TestBuildMail(t *testing.T) {
-	msg := buildMail("from@ex.com", "Workbench Robot", "to@ex.com", "主题", "正文内容", "<p>正文</p>")
+	msg := buildMail("from@ex.com", "Workbench Robot", "to@ex.com", nil, "主题", "正文内容", "<p>正文</p>")
 	// 必备头 + multipart 结构
 	for _, want := range []string{
 		"From: Workbench Robot <from@ex.com>",
@@ -70,7 +70,7 @@ func TestBuildMail(t *testing.T) {
 	}
 
 	// 中文显示名 → RFC 2047 编码
-	msg = buildMail("from@ex.com", "工作台机器人", "to@ex.com", "s", "b", "<p>b</p>")
+	msg = buildMail("from@ex.com", "工作台机器人", "to@ex.com", nil, "s", "b", "<p>b</p>")
 	if !strings.Contains(msg, "From: =?UTF-8?B?") {
 		t.Errorf("non-ASCII display name should be RFC2047 encoded:\n%s", msg)
 	}
@@ -207,5 +207,18 @@ func TestMdToHTML_Links(t *testing.T) {
 	html = string(mdToHTML("[任务看板](https://wb.example.com/todo)", ""))
 	if strings.Contains(html, "<a ") {
 		t.Errorf("link should degrade to text without site_url: %s", html)
+	}
+}
+
+// 抄送：有 cc 时加 Cc 头，多个地址逗号分隔；没有则完全不出现
+func TestBuildMailCC(t *testing.T) {
+	msg := buildMail("from@ex.com", "Workbench", "to@ex.com",
+		[]string{"a@ex.com", "b@ex.com"}, "主题", "正文", "<p>正文</p>")
+	if !strings.Contains(msg, "Cc: a@ex.com, b@ex.com\r\n") {
+		t.Fatalf("missing Cc header:\n%s", msg)
+	}
+	plain := buildMail("from@ex.com", "Workbench", "to@ex.com", nil, "s", "b", "<p>b</p>")
+	if strings.Contains(plain, "Cc:") {
+		t.Fatalf("no cc must not emit header:\n%s", plain)
 	}
 }

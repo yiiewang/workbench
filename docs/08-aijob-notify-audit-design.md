@@ -105,6 +105,35 @@ CREATE INDEX idx_audit_category ON audit_logs(org_id, category, id DESC);
 
 保留策略：审计保留 **180 天**（启动时清理一次 + 每天 04:30 定时清理，调度关闭时仅启动清理）；站内信按用户保留最近 200 条（写入时裁剪）。
 
+**邮件记录（000027 `mail_logs`）**：`audit_logs` 只记「发生了发信」（action=`notify.email`，detail 只有 subject/to/source），看不到抄送、正文与真实投递结果。邮件明细单独落 `mail_logs`，由 `notify.EmailNotifier` 在投递前写入、投递后回写状态：
+
+```sql
+CREATE TABLE mail_logs (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts            TEXT NOT NULL,              -- 入队时间
+    org_id        INTEGER NOT NULL,
+    user_id       INTEGER NOT NULL,           -- 归属人（任务所有者 / 工具调用者）
+    source        TEXT NOT NULL,              -- task.due | task.reminder | job.run | tool.send_email | tool.notify_user
+    to_addr       TEXT NOT NULL,
+    cc_addrs      TEXT NOT NULL DEFAULT '[]', -- JSON 数组（已解析成邮箱）
+    subject       TEXT NOT NULL,
+    body          TEXT NOT NULL DEFAULT '',   -- 纯文本正文，上限 64KB（rune 边界截断）
+    status        TEXT NOT NULL,              -- queued | sent | failed
+    error         TEXT NOT NULL DEFAULT '',
+    sent_at       TEXT NOT NULL DEFAULT '',
+    related_type  TEXT NOT NULL DEFAULT '',   -- task | job | tool
+    related_id    TEXT NOT NULL DEFAULT '',
+    related_label TEXT NOT NULL DEFAULT ''    -- 写入时快照：任务标题 / 定时任务名
+);
+CREATE INDEX idx_mail_logs_org_ts ON mail_logs(org_id, ts);
+CREATE INDEX idx_mail_logs_user_ts ON mail_logs(user_id, ts);
+```
+
+- **状态机**：投递前 `queued` → 成功后 `sent` + `sent_at`，失败 `failed` + `error`。SMTP 结果是真回写，不再是「入队即写 ok」。
+- **覆盖范围**：Todo 到期/时刻提醒（含抄送）、定时任务结果、工具发信全部经 `deliver()` 埋点，不存在「发了但查不到」。
+- **保留**：与审计同窗口（180 天），`audit_retention` 定时任务与启动清理一并清 `mail_logs`。
+- **隔离**：同审计——组织管理员看全组织，普通成员只看自己的。
+
 **目标名快照（000013 起）**：审计页此前的目标列只有 `target_type #target_id`（`job #15`、`task #ai-1796…`），看不出跑的是哪个任务、改的哪篇任务、聊的哪个会话。写入时由 `db.AuditTargetLabel` 查一次名字落进 `target_label`（`job`→`jobs.name`、`task`→`tasks.title`、`ai`→`ai_sessions.title`、`user`→`users.name`、`pipeline_run`→`pipeline_runs.name`，按字截断 80 字），`job.run.*` 直接用 `jobs.name` 不额外查库；只对新增记录生效，不回填历史。`tool` 这类目标的 id 本身就是名字、`ai_run` 只有 uuid，都不做快照，展示层退回 `类型 #id` 并把超长 id 截成 8 位（悬停看全量）。
 
 **全平台采集（000012 起）**：`auditHTTPMiddleware` 挂在 `/api` 上，鉴权后记录所有 `POST/PUT/PATCH/DELETE`（GET 只记 `export` 类，审计自身查询/站内信已读/`/api/ai/chat`/`/api/ai/approval` 不重复记）；AI 侧另有 `ai.chat`（网关/消息条数/run id）、`ai.run.finish`（run 终态与输出字节数）、`tool.<name>`（每次工具调用，含参数键/结果大小/错误）、`ai.approval`（approve / allow-session / deny）。分类由路径首段映射：`login|set-password→auth`、`me/profile/org→user`、`tasks→task`、`share→share`、`ai→ai`、`jobs→job`、`admin→user`、`file|upload|media|tree→file`，其余 `system`。隐私边界：不落请求体原文、不落响应体、不落对话内容，`detail` 只有路由模板/方法/状态码/耗时/JSON 顶层字段名与错误文本；IP 只存网段。
@@ -135,6 +164,9 @@ CREATE INDEX idx_audit_category ON audit_logs(org_id, category, id DESC);
 | POST | `/api/inbox/read-all` | 全部已读 |
 | GET | `/api/audit?target=job&id=&limit=` | 审计查询（按 org 隔离；本人可查自己任务，admin 可查全组织） |
 | GET | `/api/audit/export?target=&id=&limit=` | 审计 CSV 导出（同隔离规则，UTF-8 BOM，默认最多 5000 行） |
+| GET | `/api/mail?source=&status=&q=&from=&to=&limit=&offset=` | 邮件记录列表：不带正文，返回 `bodyPreview`/`total`/`hasMore` |
+| GET | `/api/mail/{id}` | 邮件详情：正文全文 + 抄送地址；他人记录 404 |
+| GET | `/api/mail/export?…` | 邮件记录 CSV（筛选与隔离同列表，默认最多 5000 行） |
 
 响应字段与前端约定：`inbox` 项含 `id / subject / body / link / source / createdAt / read`。
 
@@ -143,6 +175,7 @@ CREATE INDEX idx_audit_category ON audit_logs(org_id, category, id DESC);
 - **顶栏铃铛**（`HomeView.vue:232`）：未读数 badge + 点击打开右侧抽屉列表；点击条目跳 `link` 并标记已读。
 - **任务详情右栏「结果投递」卡**：改为显示当前策略——`站内信 ✓ / 邮件 ✗（未在流程中定义）`，并在检测到 Definition 含 `tool/send_email` 时显示 `邮件 ✓`；提供「允许邮件投递」开关（写 `notify.email`）。
 - **执行记录行**：运行完成的行若同时有站内信，展开区顶部给「查看站内信」链接（复用 `link`）。
+- **审计页双页签**：`/audit` 顶部「审计日志 / 邮件记录」；邮件行点开右侧抽屉看收件人/抄送/正文/投递结果，关联可跳任务或定时任务；审计行展开改为「结构化键值 + 原始 JSON 折叠」，不再只有一段 JSON 原文。
 
 ## 9. 兼容与迁移
 

@@ -27,11 +27,15 @@ func mcpToolName(server, tool string) string {
 	return "mcp_" + clean(server) + "_" + clean(tool)
 }
 
-// allTools 内置 + 运行时合成的编排/触发工具 + MCP 工具（顺序稳定）
+// allTools 内置 + 运行时合成的编排/触发工具 + 条件注册的 run_code + MCP 工具（顺序稳定）
 func (s *Server) allTools() []aiTool {
-	tools := make([]aiTool, 0, len(aiTools)+2+len(s.mcpTools))
+	tools := make([]aiTool, 0, len(aiTools)+3+len(s.mcpTools))
 	tools = append(tools, aiTools...)
 	tools = append(tools, pipelineTool(), runJobTool())
+	// run_code 只在沙箱可用时出现：模型看不见未启用的能力
+	if code := s.codeTool(); code != nil {
+		tools = append(tools, *code)
+	}
 	return append(tools, s.mcpTools...)
 }
 

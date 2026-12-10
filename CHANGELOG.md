@@ -7,6 +7,399 @@
 
 ### Added
 
+- **邮件记录（`mail_logs`，000027）+ 审计详情升级**
+  - 新表 `mail_logs`：每封真实投递一行（入队时间、来源、收件人、抄送、主题、纯文本正文、状态、错误、发送成功时间、关联任务/定时任务、归属用户），索引 `(org_id,ts)`/`(user_id,ts)`，与审计同窗口保留 180 天
+  - 埋点收敛到 `EmailNotifier.deliver()`：投递前写 `queued`，成功后回写 `sent + sent_at`，失败回写 `failed + error`——覆盖 Todo 到期/时刻提醒（含抄送）、定时任务结果、工具发信；此前 Todo 提醒完全没有记录，`notify.email` 审计也只能看到 subject/to/source 且「入队即 ok」
+  - 事件 payload 扩展：`UserNotifyEvent` 增加 `Source`/`JobID`，`sendEmail` 与 `aijob_trigger` 显式带上来源，用于区分 `tool.send_email` / `tool.notify_user` / `job.run`
+  - 清理：`audit_retention` 定时任务与启动清理一并清 `mail_logs`（`schedule.AuditPurger` 加 `PurgeMailLogs`）
+  - 接口：`GET /api/mail`（列表，不带正文、给 200 字预览与 total/hasMore）、`GET /api/mail/{id}`（正文全文 + 抄送，他人 404）、`GET /api/mail/export`（CSV，UTF-8 BOM，默认最多 5000 行）；隔离同审计
+  - 前端：`/audit` 顶部「审计日志 / 邮件记录」双页签；邮件列表支持来源/状态/关键词/日期筛选与分页，点行打开右侧抽屉看收件人、抄送 chips、正文全文、SMTP 错误与关联跳转（任务 → `/todo?task=`，定时任务 → `/jobs?id=`）；审计行展开从「JSON 原文」改为「结构化键值 + 原始 JSON 折叠」
+  - 文档：`08` §5 增补表结构/状态机/保留、§7 接口、§8 前端；`02` §10.2 详情与 §10.2.1 邮件记录；`03` §6.1 迁移表补 000024–000027、§6.2 表清单；`docs/README.md` 迁移基线
+  - 校验：新增 `TestMailLogsCRUD` / `TestMailLogBodyTruncate` / `TestPurgeMailLogs` / `TestHandler_MailLogs`（列表隔离、来源过滤、详情正文、他人 404、CSV 头）；`go test -tags sqlite_fts5 ./internal/db/ ./internal/server/ -run 'TestMailLog|TestPurgeMailLogs|TestHandler_MailLogs'` 与 `vue-tsc --noEmit` 通过
+
+- **AI 工具支持任务抄送：`create_task` / `update_task` 增加 `cc`，新增 `list_contacts` 查人**
+  - 此前 Todo 任务本身有抄送（`tasks.cc`，到期/时刻提醒邮件带 `Cc`），但 AI 工具没暴露：模型只能建议用户去界面里设置
+  - `cc`：同组织 user id 数组，复用 HTTP 同款 `normalizeCCIDs` + `validateTaskCC`（去重、剔本人、≤10、同组织），非法值明确报错；`update_task` 不传保留原值、传 `[]` 清空
+  - `list_contacts`（只读）：`query` 按姓名/昵称/邮箱模糊过滤，返回 `id`/`hasEmail`/`disabled`，给 `cc` 提供 id 来源（模型不知道 id 时先查再建，不编造）；未激活联系人也可被抄送
+  - 文档：`02` §8.3 工具表（19 → 20）、`03` §10 工具数、`docs/README.md` §3.2 与偏差 D04/D10
+  - 校验：新增 `TestExecTaskCC`（create 归一 / 跨组织报错 / update 不传保留 / 传 `[]` 清空 / `list_contacts` 过滤）；`go test -tags sqlite_fts5 ./internal/server/ -run TestExecTaskCC` 通过
+
+- **新增 `delete_task` 工具：AI 可以真正删任务，不再只能改成 done**
+  - 入参 `taskId` + `scope`（`one` 默认 / `after` / `series`），直接复用 `db.DeleteTaskScoped`，与 HTTP `DELETE /api/tasks/{id}?scope=` 同一套逻辑：`series` 连已完成实例一起删，删首条时把计划日最早的实例扶正；回显 `deleted` 与 `promotedRootId`
+  - `NeedApproval: true`；任务不存在回 `not found`、非法 `scope` 明确报错；描述里点明「只标记完成请用 `update_task` 改 `status=done`」，避免模型把删除当完成用
+  - 文档同步：`02` §8.3 工具表（18 → 19）、`03` §10 工具数、`docs/README.md` §3.2 与偏差 D04/D10
+  - 校验：新增 `TestExecDeleteTask`（单条 / 非法 scope / 系列整删 / 任务不存在）；`go test -tags sqlite_fts5 ./internal/server/ -run TestExecDeleteTask` 通过
+
+- **提示词收紧任务查询口径：非必要不查已完成任务**
+  - 系统提示词新增第 7 条（原记忆条顺延为 8）：查 Todo 默认 `status=open`，只有用户明确要求回顾、统计、核对已完成任务时才传 `done`/`all`，避免完成任务挤占上下文（`aiSystemPrompt`；`TestAISystemPromptProtocol` 加断言）
+  - `list_tasks` 工具描述与 `status`/`includeDone` 参数描述同步劝退：`done`/`all` 标注「仅用户明确要求时」，找任务、看进度、做规划一律走默认 `open`
+
+- **AI 建任务支持多档提前提醒（`repeat.leadDays` 数组）**：`create_task` / `update_task` 的 `repeat.leadDays` 此前只收单个整数，模型表达不了「提前 7 天 + 3 天 + 1 天」，只能给单档或建议建多条循环任务；实际前端 chips 早已支持多选（最小天档写 `leadDays`、其余档换算成 `reminders` 分钟偏移），缺的只是工具入口
+  - schema：`leadDays` 改为 `oneOf(integer | integer[])`（≤8 档），描述写明「`scheduled` = 锚点 − min(`leadDays`)」与「不要为每一档单独建任务」
+  - 解析：`repeatRuleFromArgs` 改回 `(*RepeatRule, repeatLead, error)`；数组升序去重后最小档进 `rule.LeadDays`，全档（含最小档 = 0）换算成 `(d − min) × 1440` 写 `task.Reminders`；单值保持旧行为（不写 `reminders`，不改变到点提醒）
+  - 更新语义：`update_task` 给了 `leadDays` 就整体覆盖提醒（单值会清掉旧的多档残留）；跨天重复任务（`due > scheduled`）不落提前量，与前端 `normalizeSpanRepeatTask` 归一一致
+  - 回显：新增 `reminders` 与 `repeatLead`（如「提前 7 天 / 提前 3 天 / 提前 1 天」），模型可自查档位；非法值（负数 / 非整数 / >365 / 空数组）明确报错
+  - 一致性收尾（同日复审补齐）：
+    - 跨天归一两端对齐：`create_task` / `update_task` 在 `repeat != nil && due > scheduled` 时把规则压成 `{freq, interval}` 并清 `reminders`（此前只有前端 `normalizeSpanRepeatTask` 会清，AI 把单日任务改成跨天会留下「看不见的提醒」），回显 `repeatNormalized` 说明提前量/结束条件已忽略
+    - 提前量 ≥ 周期：AI 侧补 `validateRepeatLead`（名义周期 天 N / 工作日 7N / 周 7N / 月 28N / 年 365N），与前端 `leadOverlapDays` 同口径报错，不静默建出与上一条重叠的提醒
+    - `repeatLead` 的 0 偏移按最小档显示：`leadDays>0` 时输出「提前 1 天」，只有 `leadDays=0` 才是「准时」（原先一律显示「准时」，三档会被念成两档加准时）
+    - 前端 `formatRepeatSummary` 补回最小档（原 `if (!off) continue` 把 `leadDays` 那档漏掉，多档摘要少一档）；`leadOverlapDays(rule, scheduled, reminders)` 改看最大档并接收 `reminders`，`editor.ts` 校验与 `TodoView.vue` 行内警告同步传参
+    - `update_task` 的 `repeat` 描述补「传 null = 取消重复」（实现在此前就支持，schema 没写导致模型不知道）
+    - 文档同步：`02` §7.1 `repeatRule`/§7.2 提前量改多选口径/§8.3 `create_task`·`update_task` 参数、`03` §6.2 重复规则结构
+  - 校验：`TestExecCreateTaskWithRepeat` 补多档（`leadDays [7,3,1]` → `LeadDays=1`、`reminders [0,2880,8640]`）、跨天给提前量（不落库 + `repeatNormalized`）、单日改跨天（规则归一 + reminders 清空）、`update` 单值清残留、负值报错、提前量压过周期报错六个用例；`go test -tags sqlite_fts5 ./internal/server/ ./internal/db/` 与 `vue-tsc --noEmit` 通过（`TestAIWriteToolApprovalSessionAllow` 稳定失败，失败点在 `write_file` 审批自动放行的 `approval_resolved`，与本次改动无交集）
+
+- **记忆可改写：`update_memory` 工具**（第 1 步「自动写入/维护/更新」的基础件）
+  - `db.UpdateMemory` / `db.GetMemory` / `MemoryPatch{Content,Kind,Tags,Pinned}`：nil 字段表示不改；改正文重算 `content_hash`，撞上另一条的同一句话返回 `ErrMemoryDuplicate{ID}`（由调用方决定合并还是改写措辞，不静默删行）；只能改自己的，不存在返回 `sql.ErrNoRows`
+  - `update_memory(id, content?, kind?, tags?, pinned?)`：id 来自 `recall`，`tags` 是替换而非增量；`remember` 的描述补一句「同一件事已有记忆时改写，不要写第二条」，避免自动写入堆近义条目
+  - 顺手修掉一处与设计不符：`SearchMemories` 原先在 query 非空时只按关键词过滤，pinned 会被裁掉，并没有"每轮都带上"；改为 `pinned = 1 OR 关键词命中`，pinned 恒在且排最前（`memories_test.go` 按新契约更新）
+  - 校验：`TestUpdateMemory`（部分更新不丢字段 / 不多出行 / pinned 进每轮注入 / 重复报对方 id / 跨用户改不动）、`TestMemoryToolsRegistered` 扩到四个工具；`go test -tags sqlite_fts5 ./...` 全绿
+
+- **记忆自动抽取：对话结束后自动写入 / 改写 / 删除**（第 2 步，`internal/server/aimemory_extract.go`）
+  - 触发：正常对话与「深度思考」两条路径在 `[DONE]` 之后各调一次 `asyncExtractMemories`；`context.WithoutCancel` 剥掉请求取消信号（`runCtx` 在 handler 返回时会被 cancel），自带 60s 超时后台跑，失败只记 `slog.Warn`
+  - 输入：本轮 user 提问（`lastUserContent`）+ 最终回答（`run.content`，正文只含最终稿）+ 候选记忆（pinned + 最近 10 条——`SearchMemories` 的关键词是整串 LIKE，一句话那么长的 query 基本命不中，故不按原话检索）
+  - 输出契约：`{"ops":[{"op":"add|update|delete",...}]}`，一次最多 4 条；`update` 用 `*bool` 区分「没传 pinned」与「显式取消固定」；空白 content 丢弃；`parseAIMemoryOps` 容忍代码块围栏与前后解释，解析不了当作「没有要记的」
+  - 落库：复用 `AddMemory` / `UpdateMemory` / `DeleteMemory`，`source=auto`、`source_ref=会话 id`；撞 `ErrMemoryDuplicate` 视为已合并、跳过；单条失败不打断其余
+  - 成本开关：`ai.chat.memory_extract`（缺省开；`config.yaml` 写 `${AI_MEMORY_EXTRACT:-true}`，显式 false 关闭——`*bool` 才能穿过 `mergeConfig` 的零值合并）
+  - 跳过：user 提问 < 6 字（"好""继续"）或回答为空时不花这次调用
+  - 校验：`TestExtractMemoriesAppliesOps`（update/add/delete 全路径 + 空白 op 丢弃 + 输入带 id）、`TestExtractMemoriesIgnoresJunkReply`、`TestAsyncExtractSkipsTrivialTurn`、`TestHandleAIChatTriggersMemoryExtract`（端到端接线：对话后库里真多一条 `source=auto`）；HTTP 用例默认关抽取（`setupTestServerWith` / `aiApprovalTestServer`），避免上游调用计数被多打一次；`go test -tags sqlite_fts5 ./...` 全绿
+
+### Removed
+
+- **移除文件树的「显示隐藏文件」开关**：过程数据目录已回退到数据库、`/.agent` 不再使用，开关失去存在意义，整条链路删干净而不留半截
+  - 后端：`listTreeItems` 去掉 `showHidden` 参数，恒按 `server.hidden` 规则过滤（`pathfs.go`）；`/api/tree` 不再解析 `showHidden=1`（`server.go`），分享目录视图同步改单参调用（`share.go`）；删除 `tree_hidden_test.go`
+  - 前端：`getTree(path)` 去掉可选参数（`api/files.ts`）；`indexStore` 删 `showHidden` / `setShowHidden` 与 `localStorage['wb-show-hidden']`；侧栏删眼睛按钮、`onToggleHidden`、激活态样式 `.d-shell .icon-btn.active`（`ExplorerSidebar.vue`、`desktop.css`）
+  - 保留：配置项 `server.hidden` 与过滤逻辑本身不变（点号目录仍默认不出现在树里）
+  - 校验：`go build` / `go vet` 通过，`go test -tags sqlite_fts5 ./internal/server/ ./internal/config/` 全绿；`vue-tsc --noEmit` 无错
+
+### Fixed
+
+- **任务到期提醒邮件没有任务详情**：邮件正文区恒为空，只有标题、状态行和「查看任务」按钮。`dueMailContent` 取 `ev.Task.Content` 渲染正文，而数据源 `ScanDueTasks` 的 SELECT 漏了 `t.content` 列（`tasks.go`），`TaskItem.Content` 恒为零值 → `mdToHTML("")` 输出空串，模板的正文 `<td>` 无条件渲染成一片空白
+  - 现象只出现在「到期兜底」这一路：精确时刻提醒（`ScanTimeReminders` / `ScanSpanRepeatReminders` / `ScanCustomReminders`）的 SQL 都带 `content`，所以配了 `scheduled_time`/`due_time`/自定义提醒的任务收到的邮件是有详情的，日期级到期邮件没有——同一任务按不同通道触发，表现不一致
+  - 修复：`ScanDueTasks` 补 `t.content` 并同步 Scan 参数顺序（与 `GetTasks`/`GetTaskByID` 一致）
+  - 校验：`go build ./...`、`go test -tags sqlite_fts5 ./internal/db/ ./internal/schedule/ ./internal/notify/` 全绿
+
+- **`list_tasks` 看不到任务抄送，模型只能瞎猜 cc**：`tasks.cc` 早就存在（迁移 `000024`，`TaskItem.CC` 已由 `GetTasks` 读出），但工具结果只拼了 id/title/status/priority/due/progress，`cc` 被漏掉。于是对话里出现「我的 API 查不到 cc 字段，如果你在界面上看到了，我可以直接 `update_task` 清空」这种凭描述盲改的回答——清空/改人全靠用户口述，改错也没有依据
+  - `execListTasks` 每条带 `cc`（`users.id` 数组，仅在非空时出现，避免空数组白占工具结果长度）；工具描述同步说明 cc 语义与「人名先用 `list_contacts` 映射」
+  - 校验：`TestExecListTasksExposesCC`（有抄送 → 返回 `[bobID]`；无抄送 → 不出现该字段）；`go test -tags sqlite_fts5 ./...` 全绿
+
+- **原型画廊页 `prototype/index.html` 控制台报错**（在文件查看器里以 iframe `srcdoc` 打开时暴露）
+  - `Uncaught SyntaxError: redeclaration of const solo`：同一个 `?solo=` 片段被内联了两次，两份 `<script>` 顶层 `const solo` 共用一个全局作用域 → 整块脚本被丢弃；删掉后一份
+  - `can't access property "innerHTML", root is null`：日历脚本查 `getElementById('weeks')`，而标记里是 `p6-weeks`（内联时统一加了 `p6-` 前缀）；`#daypop` 的点击外部收起与 CSS 选择器同步改成 `p6-daypop`
+  - `can't access property "appendChild", dayGrid is null`：重复区脚本查 12 个无前缀 id（`repeatSel`/`dayGrid`/`endMode`…），标记里全是 `p9-*`；12 处补齐前缀
+  - 图标 404（`/src/assets/icons/jetbrains/*.svg`）：`srcdoc` 文档的相对路径按父页面 URL 解析，`../src/assets/...` 变成站点根的 `/src/assets/...`，服务端不提供该路径。把 `desktop-ui.html` / `desktop-ui-light.html` / `index.html` 里 64 处引用（14 个图标）全部内联成 `data:image/svg+xml;base64,`，原型自此不依赖任何外部资源，双击打开与查看器预览表现一致；逐个 base64 解码比对源 SVG 哈希全部一致
+
+- **弹窗表单控件裸奔（浏览器原生输入框）**：输入框外观由 `.d-shell .form-input` 提供，而 `ModalShell` Teleport 到 body 后脱离了 `.d-shell` 作用域，管理端新建/编辑/重置密码弹窗的输入框、下拉全是原生样式。把 `.form-input` 基础外观/焦点/只读/mono 规则扩展到 `.modal-mask .form-input`；管理端三个弹窗的英文标签（Org/Name/Password…）同步改中文对齐原型
+
+- **日视图矮事件块标题消失、时间行被裁半截**：`.td-dev` 固定高度 flex 列装不下内容时（如 13:00–15:00 的 68px 块放标题+时间+chips+两行备注），标题 `<b>` 与时间行因自身 `overflow:hidden` 使 flex 的 `min-height:auto` 下限归零，被 `flex-shrink` 压成 0 高（实测 height=0），标题凭空消失、时间只剩半行字形，chips/备注沉底。给两行补 `flex: none`（与 `.td-dev-rep` 既有处理一致），收缩只落在允许裁切的尾部备注行；用真实数据静态复现页验证（修复前可复现、修复后标题时间恒可见）
+
+- **大写用户名登录返回 403「Password not set」**：`FindUserByIdentity` 的用户名回退 `u.name = ?` 是大小写敏感的，而邮箱（`lower(email)`）与手机号（`NormalizeMobile`）都已归一化，`ALICE` 这类大写写法查不到用户，误走「用户不存在」分支。改为 `LOWER(u.name) = LOWER(?)`；`users_identity_test.go` 补 `"ALICE"` 用例（大小写/空格/区号等 7 种写法全部命中同一用户），handler 层 `TestHandler_LoginByIdentity` 覆盖四种登录写法
+
+- **`query_activity` 没进工具表，保存观察型任务报 `unknown tool "query_activity"`**：实现时只在 `aiactivity.go` 定义了 `activityTool()`，`aiTools` 里那次插入因锚点后多了空行而**静默失败**（`strings.replace` 未命中却未校验），导致工具从未注册；`aiToolByName` 查不到，`checkToolAllowWrite` 直接判未知工具。补注册 + 加回归测试 `TestQueryActivityRegistered`（断言工具在表里、且观察型 Definition 能过保存校验），避免同类静默失败再次发生
+  - 教训：脚本化改代码后必须断言替换命中，不能只看构建通过——`query_activity` 的单测都是直接调 `execQueryActivity`，绕过了注册表，所以全绿也没发现
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **站内信改为 iOS 式通知堆叠（全局层）**（`components/shell/NotificationCenter.vue`，替换首页下拉列表）
+  - 全局常驻：挂到 App 根，任何页面（/file /todo /admin）右上角都会弹出；30s 轮询 + 标签页可见时立即补拉，新消息滑入置顶（仅 id 超过已见最大值时播放入场动画）
+  - 折叠态：只全显最新一条 + 两层旧卡堆叠边缘 + 「还有 N 条通知」pill；展开态逐条处理（打开=跳转 link 并已读、回复=预填引用进对话、×=仅清除）+「全部已读 / 收起」
+  - 深浅色适配：卡片/边缘/文字/chip 全部走主题令牌（浅色白玻璃、深色暗玻璃），修掉浅色主题下深色卡片、边缘半透明透出页面文字、计数 pill 压住边缘的问题；点空白或 Esc 收起
+  - 首页顶栏只保留铃铛未读 badge（与全局层共用单例状态 `useInboxCenter`，轮询只起一份）；移动端（≤900px）不显示该层
+  - 层级 `--z-notify: 950`：低于业务弹窗（1000）、高于侧栏；原型同步在 `frontend/prototype/inbox-ios-notifications.html`
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **邮箱联系人：抄送可直接录入平台外的邮箱**（落库为禁用账户，仅抄送；启用需管理员操作）
+  - `POST /api/users/contacts`：邮箱不存在则建禁用用户（users 行 + `user_orgs.status='disabled'`，密码为空无法登录，默认登录名取邮箱前缀）；`nickname` 可选，缺省取 @ 前内容占位（迁移 `000026_contact_nickname_prefix` 把历史「昵称=完整邮箱」的存量用户/邮箱联系人统一归一）；已存在则幂等复用（带昵称重复录入会更新显示名，已激活成员的真实昵称不会被覆盖）
+  - `/api/users/directory` 与用户选择器返回 `disabled` 标记：下次填写可直接快选（显示「未激活 · 仅抄送」）
+  - 抄送校验与解析放行禁用账户（同组织校验不限状态）；job 抄送站内信副本跳过禁用账户（只发邮件）
+  - 管理端：用户列表包含未激活账户并带 `disabled` 标记；选中后「启用」弹窗（必填密码、可改名）→ `POST /api/admin/users/{id}/activate` 补密码 + 关系翻 active，启用后即可登录
+  - 前端：job / task 两处抄送改为 Outlook 式内联 token 选人（`components/ui/CcTokenInput.vue`）：已选显示为 token，输入姓名/昵称/邮箱即时过滤下拉（成员在前、未激活单列），↑↓/回车选中、Backspace 删末个、点外收起；目录里没有的邮箱可直接添加（支持 `邮箱(昵称)` 写法，回车即选中），不再平铺全组织成员
+  - 校验：`TestEmailContact` / `TestEmailContactFlow` / `TestTaskCCAllowsDisabledContact` / `TestTaskCCEmails`（禁用联系人可解析邮箱）
+
+- **用户显示昵称（nickname）**：昵称只影响展示，登录名 `name` 不变（仍是唯一键与目录层路径来源），展示统一「昵称 || 登录名」
+  - 迁移 `000025_users_nickname`；`db.SetUserNickname`；`Member/UserInfo/UserProfile/UserOption` 全带上 nickname
+  - 用户自助：首页头像 → 个人资料弹窗（昵称 + 通知邮箱），新增 `POST /api/profile/nickname`（≤24 字，空 = 清除回退登录名）
+  - 管理端：新建/编辑用户加「昵称」字段，列表与成员看板展示昵称
+  - 展示侧：登录响应、`/api/me`、`/api/userinfo`、管理端列表/侧栏、抄送选人、首页问候与头像首字母一律昵称优先
+  - 原型：`desktop-ui.html` 第 17 屏与浅色版 New User 弹窗补「昵称（可选）」字段
+  - 校验：`TestNicknameSelfService` / `TestNicknameAdmin`
+
+- **任务提醒支持邮件抄送**（与 job 抄送同一套口径，`tasks.cc` 存同组织用户 id）
+  - 迁移 `000024_task_cc`：`tasks.cc TEXT NOT NULL DEFAULT '[]'`；`db.TaskItem` 增 `CC []int64`，读写/重复实例/提醒扫描/到期扫描全链路带上
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateTaskCC`，POST/PATCH 共用）；快捷 PATCH 缺 `cc` 字段时回填服务端现值，不会误清空
+  - 投递：`task.due` / `task.reminder` 事件携带任务 cc，`EmailNotifier.taskCCEmails` 解析同组织+有邮箱的地址（本人/重复/跨组织跳过），作为 `Cc:` 头随到期与提醒邮件发出
+  - 站内信：任务提醒本身没有站内信渠道（owner 也不收），抄送只作用于邮件
+  - 前端：任务编辑弹窗新增「邮件抄送」选人（复用 `/api/users/directory`，无邮箱成员置灰不可选）
+  - 校验：`TestTaskCCRoundTrip` / `TestHandler_TaskCC` / `TestValidateTaskCCMax` / `TestTaskCCEmails`
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **决策记录：观察型任务不预置**（2026-12-08）：明确由用户在 `/jobs` 点「模板 → 观察型」创建，服务端不在启动时幂等建任务。理由：创建即授权；启动预置会在未同意前消耗 token，且删除后会被重建。已写入 `docs/09` §7 判据第 4 条。本轮无代码改动
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **会话正文不再入库：文件成为唯一事实来源（不做兼容）**
+  - 迁移 `000022_drop_session_messages` 删除 `ai_session_messages`；`ai_sessions` 只留 `title`/`file_id`/时间/`summary`/`summary_upto`
+  - 消息读写迁到 `server/aisession_store.go`：`PUT /messages` 在文件上做增量（按 `clientMsgId` 覆盖/追加、`truncateAfter` 截断、锚点不存在回 404），写完再刷 `updated_at`；`GET` 详情从文件读正文
+  - 列表与压缩摘要仍走库（小字段）；活动查询 `chats` 改为「按 `updated_at` 收窄会话 → 读文件里的 user 消息」
+  - `DeleteAISession` 只删元数据，文件由 `removeSessionFile` 删；`CreateAISession` 返回 `(id, fileId)`
+  - 修一个越权写风险：`userRootByOwner` 在属主被删除（`GetUserNames` 返回空名）时不再退化成 `preview/<org>/`，回填时按「跳过」计数
+  - 存量已于本地库执行：`sessions: total=11 written=9 skipped=2 failed=0`（2 个属主已删除）；顺带清掉误写到 `preview/cm/.agent` 的 2 个文件与 1 个孤儿文件
+  - 校验：`TestAISessionCRUD`/`TestAISessionSummaryAndTouch`（元数据与 touch 语义）、`TestApplyMessageUpsert`（追加/覆盖/截断/锚点未命中/不改入参）、`TestHandler_AISessionMessages`（接口层往返与 404）、`TestSessionFileLifecycle`、`TestBackfillSessionFiles`
+
+- **存量会话回填 + 维护开关 `-sync-sessions`**
+  - `./workbench -sync-sessions`：只做回填，不启动 HTTP/调度，打印 `total/written/skipped/failed`；实现为 `server.BackfillSessionFiles`（复用 `syncSessionFile`，幂等，重复执行只覆盖不新增）
+  - 新增 `db.ListAISessionRefs`（跨用户取会话定位信息）与 `syncSessionFile`（返回相对路径，接口与回填共用）
+  - 已在本地库执行：11 个会话 → `/.agent/sessions/<fileId>.json`（43KB–435KB），`fileId` 由迁移 `000021` 回填
+  - 校验：`TestBackfillSessionFiles`（全量写入、文件数与后缀、二次执行幂等）
+
+- **会话文件改用短 ID 命名（不再用标题）**
+  - 迁移 `000021_session_file_id`：`ai_sessions.file_id`（存量用 `randomblob(8)` 回填并建唯一索引）；新会话由 `newSessionFileID()` 生成 12 位小写 base32（字符集去掉 `l/o/0/1`，60 bit 熵）
+  - 文件路径 `/.agent/sessions/<fileId>.json`；标题继续留在 JSON 的 `name` 里，随时可改而不影响文件名；`fileId` 同时下发到接口与文件内容
+  - 早期按标题命名的 `<id>-<slug>.md` / `.json` 在下次写入时清理
+  - 校验：`TestNewSessionFileID`（定长、字符集、千次不重复）、`TestSessionDataPath`（用 fileId、缺失退化为数字 id）、`TestSessionFileLifecycle` 同步更新
+
+- **过程数据根目录改名并隐藏：`/.agent/`（原 `/workbench/`）**
+  - 名字与仓库/产品重名容易混淆，改为点号开头；命中 `server.hidden: [".*"]` 默认不出现在文件树
+  - `/api/tree` 新增 `showHidden=1`；侧栏头部加「眼睛」按钮切换，偏好存 `localStorage['wb-show-hidden']`，切换后整树重载（`treeStore.reset()` 后重读根）
+  - 开关状态可见化：按钮加激活态（`.icon-btn.active`，紫色描边）、`aria-pressed`、title 标注当前状态；切换后 toast 反馈，且当 `/.agent` 尚未生成时提示「还没有内容，跑一次任务或发一条消息后出现」——避免"点了没反应"的误判
+  - 目录结构：`jobs/<id>-<slug>/{memory.md,runs/<runId>/output.md}`、`pipelines/<runId>/steps.json`、`sessions/<id>-<slug>.md`、`skills/`（预留）
+  - **对话写入文件（不再是"预留导出"）**：会话消息保存成功后覆盖写 `/.agent/sessions/<id>-<slug>.json`，压缩后同步更新，删除会话时一并删文件；库仍是唯一事实来源，文件是镜像
+  - **格式为 JSON 而非 Markdown**：`{schema:"workbench.conversation", schemaVersion:1, exportedAt, data:{conversation:{id,name,createdAt,lastMessageAt,summary,summaryUpto,messageCount,messages[]}}}`；`messages[]` 保留 `role` / `content` / `clientMsgId` / `createdAt` / `extras`（工具调用、引用文件等），比 Markdown 保真且可被程序再消费（导出、迁移、切片）。消息读取补 `createdAt`；旧版 `.md` 镜像在下次写入时自动清理
+  - 索引与感知口径：`memory.md` 与 `sessions/*.json` 进 RAG；`pipelines/**` 与 `**/runs/**` 跳过；`query_activity(files)` 额外跳过会话镜像（每条消息都在变，不算「动静」）
+  - 修一个隐藏目录带来的回归：RAG 遍历原本跳过所有点号目录，会让 `/.agent` 里的记忆与对话永不进索引；抽出 `shouldSkipEntry` 对 `.agent` 开例外（其它点号目录仍跳过），并补 `TestShouldSkipEntry` / `TestProcessPayloadPath`
+  - 校验：`TestRenderSessionMarkdown`（标题/摘要/角色映射/空消息跳过）、`TestSessionDataPath`、`TestSessionMarkdownLifecycle`（落盘内容与删除）；`TestWorkbenchLayout` 等路径断言同步到 `/.agent`
+
+- **用户工作区目录规范：过程数据统一收敛到 `/workbench/`**
+  - 布局：`/workbench/jobs/<id>-<slug>/memory.md`、`.../runs/<runId>/output.md`、`/workbench/pipelines/<runId>/steps.json`，`sessions/` 与 `skills/` 预留
+  - 记忆路径改由系统生成（`context_json.memory` 可覆盖），执行前注入 prompt；模板不再写死 `/memory/...`（该目录是用户自己的笔记，已有真实内容，不混入系统数据）
+  - RAG 跳过载荷子树（`pipelines/**`、`**/runs/**`），`memory.md` 照常索引；`query_activity(files)` 同样跳过，避免执行明细淹没真实改动
+  - 新增 `workbench_dir.go`（路径构造 + `isProcessDataPath` / `isProcessPayloadPath`）；旧路径函数删除
+  - 校验：`TestWorkbenchLayout`、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`，并更新受影响的产物路径测试
+
+- **编排运行明细外置（P1 收尾）**：`pipeline_runs.steps` 只留摘要，`output` / `reasoning` / `log` 写文件
+  - 迁移 `000020_pipeline_payload_path` 加 `payload_path`；落库闭包改为「摘要 JSON + `/runs/_pipeline/<runId>/steps.json`（8MB 上限）」
+  - 读侧 `hydratePipelineRun`：详情与 SSE 首帧按 `payload_path` 合并明细回来；文件缺失/损坏时退回摘要，不报错——前端结构不变，无需改动
+  - 收益：列表与轮询不再搬运大字段；单步日志可在文件浏览器里直接看、RAG 可索引
+  - 校验：`TestSlimSteps`（摘要不含 output/reasoning/log、保留 id/status/耗时）、`TestPipelinePayloadRoundtrip`（落盘→合并→删文件后退回摘要）
+
+- **写入能力抽出共用层 `fsWriteUnder`，AI 工具与任务执行共用同一套路径规则**
+  - `pathfs.go` 把 `resolveUserPathSafe` / `ensureUserDir` 拆出以 root 为参数的 `resolvePathUnder` / `ensureDirUnder`（iris 版变成薄壳），新增 `fsx.go` 的 `fsWriteUnder(root, path, content, maxBytes)`：路径归一 → 逐级建目录（每层校验真实路径在根内）→ 写文件，返回 `{Path, Bytes, Overwritten}`
+  - `write_file` 改为调用它，行为不变（256KB 上限、错误文案、`overwritten` 标记、RAG 索引钩子都保持；`gofmt`+全量测试通过即验证）
+  - 任务执行产物落盘：`/runs/<jobID>-<slug>/<runId>/output.md`，上限 512KB；空跑（`SKIP`）与空输出不写；写失败只记日志，不影响任务成败；落盘路径进 `job.run.finish` 审计的 `artifact` 字段
+  - `artifactSlug` 只保留字母数字/中文/`-_`，截断 24 字符，空名退化为 `job-<id>`
+  - 校验：`TestFsWriteUnder`（多级建目录、归一、覆盖标记、上限、非法名、穿越拒绝）、`TestRunArtifactPath`、`TestWriteRunArtifact`（落盘内容、空跑/空输出不写）
+
+- **「回复」把记忆文件挂进对话（第 3 步，闭环）**
+  - `POST /api/inbox/{id}/reply` 新增返回 `memoryPath`：从消息 `link`（`/file#/<编码路径>`）反解，只认这一种形态，其它返回空
+  - 前端回复时把该路径塞进 `workbench:ai-prefill` 的 `files`；`AiChat` 收到后并入 `pendingCtxFiles`（去重），用户直接提问即可让模型读到任务写的那份记忆
+  - 对话侧写回沿用现有 `write_file`（需审批）；任务下一轮 `read_file` 读到的就是改过的内容——**改记忆 = 给 agent 下指令**
+  - 校验：`TestMemoryPathFromLink`（编码/未编码/空/坏转义/非文件落点）、既有 `TestInboxReply` 与 `TestJobInboxLink` 保持通过
+
+- **站内信落点指向记忆文件（第 2 步）**
+  - 任务 `context_json.memory` 存记忆文件路径；有值时站内信 `link` 直接打开该文件（`/file#/<url 编码路径>`），正文末尾补一行「记忆：/memory/xxx.md（本轮结论已写入，点标题可直接打开）」
+  - 无记忆文件的任务仍回 `/jobs?id=N`；空跑（`SKIP`）不投递也不改落点
+  - hash 构造与前端 `getHashPath()` 对齐：`#/` 自带一个前导斜杠，所以编码前先去掉路径首 `/`，`decodeURIComponent` 后正好是绝对路径（否则会变成 `//memory/...`）
+  - 观察型模板预填 `memoryPath=/memory/daily-observe.md`，随表单回落 `context.memory`
+  - 校验：`TestJobMemoryPath`（解析容错）、`TestJobInboxLink`（无记忆回任务详情、有记忆可逆编解码、前导斜杠不重复）
+
+- **任务记忆改为文件承载（`/memory/*.md`），DB 只留控制字段**
+  - 观察型模板改造：cron `0 */2 * * *`、`tools: [read_file, query_activity, write_file]`、`allowWrite: [write_file]`、记忆文件 `/memory/daily-observe.md`；prompt 规定「先读记忆 → 查动静 → 无新结论输出 SKIP 且不写文件 → 有结论则追加记忆并输出 ≤4 行」
+  - 理由：文件已有沙箱/浏览器/RAG/对话引用，「人改文件 = 给 agent 下指令」；`job_state` 只保留 `status`/`iteration`/`meta`（游标、配额），因为调度正确性不能交给模型写文件
+  - 引导卡与模板说明同步（每 2 小时、记忆文件路径、除记忆外不写）
+  - 校验：`TestObserveTemplateDefinition`（三工具在表内、Definition 可过保存校验、未知工具在保存期被拒）；`go test -tags sqlite_fts5 ./...` 与 `pnpm build` 通过
+
+- **`/jobs` 观察任务引导（能力铺路，不替用户决定）**
+  - 列表顶部出现一条引导卡，条件：当前没有任何任务的 Definition 把 `query_activity` 当工具、且未被手动忽略、且没在搜索
+  - 卡片说明「让我每天读一遍最近的动静，只在有结论时发站内信；预算 3 条/天、夜间不打扰」，两个动作：`暂时不用`（写 `localStorage['wb-observer-hint']=1`，之后不再出现）/ `创建观察任务`
+  - 「创建观察任务」跳 `?id=new&tpl=observe`，新建表单直接套用「观察型」模板（不新增页面、不预置任务）；保存后 URL 的 `tpl` 参数被清掉
+  - 模板 prompt 改为管家口吻（同事发消息式：一句结论、不寒暄、不列长清单），仍保留 `SKIP` 契约
+  - 校验：`pnpm build` 通过；检测条件走 `definition.steps[].with.tools` 结构判定，不依赖任务名
+
+- **任务完成时间 + 日历按完成日收窄**（已完成的任务不再铺到原定截止日）
+  - 新增列 `tasks.completed_at`（迁移 `000019_task_completed_at`）：`status` 迁到 `done` 时写一次，已完成任务再保存其它字段**不刷新**，迁出 `done` 清空；存量的已完成任务按 `updated_at` 近似回填
+  - `TaskItem.CompletedAt` 随列表/详情下发（`completedAt`）；`AddTask` 直接建成 done 也会带时间
+  - 前端 `taskSpanEnd(t)`：已完成且有完成时间 → 结束日取 `min(due, 完成日)`；无 `due` → 收到完成日；完成日晚于截止 → 仍按 `due`；缺完成时间/未完成 → 原逻辑不变
+  - 日历的 5 处跨度计算（周甘特取数、轨道打包排序、甘特条宽度、覆盖日期、时间轴裁剪）统一改走该函数
+  - 校验：`TestTaskCompletedAt`（写入 / 重复保存不刷新 / 迁出清空 / 直接建成 done）；`taskSpanEnd` 用 5 组样例验证（含「完成早于截止」「无 due」「完成晚于截止」「缺完成时间」）
+  - 说明：`updated_at` 在改标题、调优先级、拖排序时都会变，所以不能顶替完成时间
+
+- **原型合并页 `frontend/prototype/index.html`**：把 10 份独立原型（桌面深/浅、移动三套、Todo 月视图/看板/日历、编辑弹窗两份）合成一页，顶部导航跳转
+  - 各原型样式按作用域重命名（`.p1` … `.p10`），`:root` 令牌、`body` 复位、`*` 重置都收敛在各自作用域内，互不覆盖
+  - 合并前做了三处等价改写：`position: fixed` → `absolute`（浮层/弹窗不再盖住整页）、`min-height:100vh` → `0`、`id` 加 `pN-` 前缀并同步 `url(#…)` / `href="#…"` / `for="…"`（跨节不会再撞 `uid`、`ringGrad` 这类同名 id）
+  - 原文件全部保留，可单独打开对照；合并页只做展示，不替代源文件
+  - 校验：headless Chrome 逐节渲染（深色桌面、浅色桌面、移动端、编辑弹窗），确认样式不串味、弹层不溢出；`grep` 确认合并页无重复 id
+
+- **`query_activity`：agent 的感知原语**（一个聚合只读工具，`scope` 枚举 `files` / `tasks` / `jobs` / `chats` / `inbox`）
+  - 只回摘要行、不回正文（需要细节时模型再用 `read_file` / `list_tasks`），整体按 8KB 截断并标 `truncated`；`limit` 默认 20 / 上限 50
+  - `since` 支持 `24h` / `3d` / `7d`（默认 7d，封顶 30 天），非法值直接报错而不是静默兜底
+  - `files` 走用户根目录遍历：不跟符号链接、隐藏目录与 `node_modules/vendor/target/build/dist/preview` 整棵跳过、按 mtime 倒序、扫描上限 2 万文件
+  - 只查当前用户自己的行（org/user 隔离），永不写库，因此不占 `allow_write`；定时任务里把它加进 `with.tools` 白名单即可用
+  - 新增 `db.RecentTasks` / `RecentUserMessagesOf` / `RecentInboxOf` / `RecentAuditOf` 四个只读查询（复用现有表，不新增表）
+  - `audit` scope：读 `audit_logs`（写请求 / 工具调用 / 任务执行），行内只给 action + 目标名 + 状态 + detail 摘要（`error` / `args` 键名 / `path`），不搬 detail 全文
+  - **观察扫描改为 agent 自己查**：不再预取消息塞进 prompt（那等于替模型判断），改为给它**只一个** `query_activity` 工具跑一轮 agent 循环（≤4 轮），自己决定查 tasks / files / audit / chats / inbox；值得说就输出 ≤4 行，不值得输出 `SKIP`。站内信由 runner 写（`postObservation`，唯一写入口），模型不直接发信
+  - 校验：`TestParseActivitySince`（默认/小时/天/封顶/非法）、`TestExecQueryActivityRejectsUnknownScope`、`TestClipActivityItems`、`TestRecentFiles`（跳过忽略目录、按 mtime 倒序、时间窗过滤）、`TestActivityTasks` / `TestActivityAudit`（摘要字段与窗口过滤）、`TestAuditDetailSummary`（只挑 error/args/path）、`TestObservationPrompt` / `TestObservationSubject` / `TestPostObservation`（SKIP 语义与落库形态）；`go build`/`vet`/`go test -tags sqlite_fts5 ./...` 全绿
+
+- **任务记忆闭环：`update_state` + 执行前注入**
+  - 执行前由 runner 把 `job_state` 渲染成 prompt 前缀（目标 / 已推进轮次 / 目前最好 / 进展正文 + 「结束前写回」提示），模型不必从头再来
+  - 新增 `update_state` 工具（`state` 整段替换、`best` 一行、`status` 枚举），**只在任务作用域注册**（`RunContext.JobID > 0`），对话里不可见；无任务作用域调用直接报错
+  - 任务标识经 `withJobScope(ctx, jobID)` 传到 `RunContext.JobID` 与工具上下文（`jobID`），不新增表/列
+  - `job_state.status = done/paused` 后 cron 与事件都不再推进（手动执行仍可跑），替代已删除的 `researchSkip` 门禁
+  - 校验：`TestStatePreamble`（有状态才注入、字段齐全）、`TestScheduledAgentToolsScoped`（对话无 / 任务有）、`TestExecUpdateState`（写入、局部更新不串字段、非法 status、空参数、无作用域报错）、`TestJobPolicySkip` 增补 done/paused/manual 分支
+
+- **事件触发：任务能被「平台里发生的事」唤醒**
+  - **不加表、不加配置**：订阅写 `jobs.context_json.subscribe`（白名单 `job.failed` / `task.overdue`），游标写 `job_state.meta.cursor`（失败按 `job_runs.id`，逾期按日期一天一次）
+  - 派发器 `job_events` 每分钟一轮：命中事件 → `runAIJobOnce(trigger="event")`，与 cron 走同一条执行路径；失败不前进游标，下一分钟重试
+  - 打扰预算同样生效（`manual` 才豁免），命中静默/配额时跳过并留日志；全局公共任务不参与订阅（事件按用户隔离）
+  - 新增 `db.RecentFailedRuns` / `db.CountOverdueTasks`；表单加「事件订阅」两枚 chip，清空时显式写 `[]`（否则被 `COALESCE` 留下旧订阅）
+  - 校验：`TestJobSubscribe`（白名单过滤）、`TestEventCursor`（编解码/坏 JSON）、`TestDispatchJobEventsCheck`（失败命中一次、游标抑制、逾期每天一次）；`go build`/`vet`/`go test -tags sqlite_fts5 ./...` 与 `pnpm build` 通过
+
+- **站内信「回复」→ 对话预填**（补上「人接话」闭环，agent 能看出哪条被接话）
+  - 后端 `POST /api/inbox/{id}/reply`：写 `replied_at`（首次，不覆盖）同时把 `read_at` 补齐，返回 `{subject, link, prefill}`；越权（别人点）404；新增 `db.MarkInboxReplied`
+  - 前端：站内信条目里加「回复」（条目由 `<button>` 改为 `div[role=button]`，避免按钮嵌套）；点击后关面板、派发 `workbench:ai-prefill`，`AiChat` 打开面板并写入输入框——**不自动发送**
+  - 预填文案：`关于你 12-07 10:12 的那条消息（<标题>）：`，与设计稿一致
+  - 校验：`TestInboxReply`（首次写入、返回预填、幂等不覆盖、越权读不到）；`go test -tags sqlite_fts5 ./...` 与 `pnpm build` 通过
+
+- **任务模板 + 空跑不投递**（让「观察型任务」不用新页面就能建出来，也让「没什么可说」真的不打扰）
+  - 新建任务表单加一排 `模板`：`空白` / `观察型`；观察型预填名称、`0 9 * * *`、只读 Definition（`tools: ["query_activity"]`，`maxRounds: 4`）、`quota.perDay=3`、静默 `23:00–08:00`，`allowWrite` 留空（全程不可写）
+  - `isNoOpOutput`：输出首行为 `SKIP` / `NOOP` / `无需打扰` / 无新进展 时，跳过站内信与邮件投递，`job_runs` 与审计照记并标 `noop: true`——「今天没什么可说」不该占用用户注意力
+  - 判定只看首行且长度 ≤12 字，避免正文里偶然出现 skip 被整条吞掉；手动执行同样适用
+  - 校验：`TestIsNoOpOutput`（多种标记命中、长句与正文出现 skip 不误判）；`go build`/`vet`/`go test -tags sqlite_fts5 ./...` 与 `pnpm build` 通过
+
+- **任务打扰预算：静默时段 + 每天执行上限**（由 runner 强制，不靠模型自觉）
+  - 配置复用任务已有的 `context_json`（**不新增列、不新增页面**）：`{"policy":{"quota":{"perDay":3},"quiet":["23:00","08:00"]}}`
+  - 门禁在 `runAIJobOnce` 入口：命中即整轮跳过——不写 `job_runs`、不发站内信、不烧 token；跳过不算失败，调度器照常推进（新增 `db.CountJobRunsSince` 按天计数，含手动执行——预算是「打扰」次数）
+  - 手动「立即执行」不受限：那是人当下的要求，不是打扰
+  - 表单加两栏「每天最多执行次数」「静默时段（支持跨天）」；编辑时保留 `context_json` 其余键（`tasks` / `ragTopK`），清空预算时写 `policy:null`（后端 `COALESCE(NULLIF(...))` 会保留空值，必须显式置空）
+  - 校验：`TestJobPolicyFromContext`（缺省/坏 JSON）、`TestInQuiet`（同日区间、跨天、端点排他、非法格式）、`TestJobPolicySkip`（静默跳过、手动绕过、配额达上限、无 policy 不跳过）；`go test -tags sqlite_fts5 ./...` 与 `pnpm build` 通过
+
+- **通用任务状态 `job_state` + 站内信接话位**（迁移 `000016_state`）：任意 job 都可带一段自己维护的状态（`goal` / `state` / `best` / `iteration` / `status` / `meta`），跨 cron 轮次冷启动；写状态不刷新定义行 `updated_at`，列表查询也不搬正文。`inbox_messages.replied_at` 记录"用户从这条消息进了对话"的时刻，供 agent 下一轮判断人接没接话
+- **观察型扫描（只发一条站内信）**：`schedule.interest_scan_cron` 到点读用户最近 7 天的提问，模型判断有没有「值得主动说一句」的事，有就投一条站内信（`source=interest_scan`，跳 `/chat`）——**不建任务、不建对象、不新增页面**；解析失败不产生任何副作用
+- **`run_code`：AI 在 docker 沙箱里跑代码**（补齐 Agent 的「实验」环节——此前只有文件/任务/编排类工具，「枚举 100 万个候选、筛出满足约束的组合」这类真计算做不了，只能靠模型估算）
+
+  - 工具形态：`run_code(interpreter, code, timeout_seconds?)`，`interpreter` 只接受白名单 `python3` / `node`（脚本分别落到容器内 `/sandbox/main.py`、`/sandbox/main.mjs`），返回 `{exit_code, stdout, stderr, duration_ms, timed_out, truncated}`
+  - 隔离：一次性 `docker run --rm`——`--network none`（`ai.code.network: true` 才切 bridge）、`--read-only` + 可写 `--tmpfs /tmp`、`--cap-drop ALL`、`--security-opt no-new-privileges`、`--memory/--memory-swap`（不留 swap 余量）、`--cpus`、`--pids-limit 128`、`--user <宿主 uid:gid>`；只挂载用户文件根目录到 `/work`（产物直接进文件浏览器）与只读的脚本目录（异常栈显示真实文件名而不是 `<stdin>`）
+  - 超时回收：先 `docker kill <容器名>`，再兜底按进程组 `SIGKILL`——只杀 docker CLI 会漏掉仍在运行的容器（`--rm` 只在容器自己退出时生效）
+  - 输出：stdout/stderr **共享**一个字节预算（两路各占一份会翻倍撑爆上下文），默认 8KB、硬上限 12KB（工具结果总上限 16KB，留 JSON 包装余量），超出置 `truncated` 并提示写文件后用 `read_file` 分段读
+  - 注册是条件式的：`ai.code.enabled=false`、docker 缺失、镜像不存在任一条成立时工具**不注册**（模型看不见该能力，而不是运行时报错）；启动探测只做一次，失败 warn 并给 `hint: make sandbox-image`
+  - 审批：`NeedApproval: true`，对话侧走既有审批弹窗；定时任务必须把 `run_code` 写进 job 的 `allowWrite` 才会被允许（复用 `execPipelineTool` 的静态预授权校验，零新增机制）
+  - 镜像：`scripts/sandbox/Dockerfile`（`node:22-slim` → `python:3.12-slim` 拷 node 二进制 + `numpy`，构建期冒烟两个运行时），`make sandbox-image` 构建；配置 `ai.code.{enabled,image,network,timeout_seconds,memory_mb,cpus,max_output_bytes}` 全部支持 `${VAR}` 引用
+  - 校验：新增 `TestCodeToolRegistration` / `TestCodeDockerArgsIsolation` / `TestCodeTimeout` / `TestCodeOutputLimit` / `TestCodeOutputSharedBudget` / `TestExecCodeProcessTimeout` / `TestExecCodeProcessExitCode` / `TestExecRunCodeRequiresSandbox`；`go test -tags sqlite_fts5 ./internal/config ./internal/server` 全绿；端到端实测：容器内 `/` 不可写、外连被拒、numpy 2.5.5 可用、写到 `/work` 的文件在宿主可见
+
 - **Todo 重复任务支持实例生成（`docs/platform-improvement-suggestions.md` A4）**：此前 `repeat_rule` 只是「视图展开」——日历能预览未来实例，但不会生成真实任务，未来周期没有提醒，也无法逐条完成/跳过
   - 数据模型：迁移 `000014_task_parent` 给 `tasks` 加 `parent_task_id`（空 = 一次性任务 / 系列首条）；`RepeatRule` 补齐 RFC 5545 子集——新增 `count`（总次数，含首条）与 `byDay`（`{weekday:1-7, ordinal:1|-1}`），`freq/interval/until` 不变（`until` 即 `endDate`）
   - 生成时机：完成（`status` 非 done → done）时在 `UpdateTask` 同一事务内插入下一条实例，`status=todo`、`scheduled/due` 按规则推进、`scheduledTime/dueTime/reminders/tags/files` 继承、`parent_task_id` 指向系列首条；`until`/`count` 到达终点不再生成（条数按系列现有行数判定）
@@ -28,7 +421,7 @@
     - 月视图：chip 补「第 N 条」序号，chip / 跨天条带的 `title` 显示规则摘要；当日浮层 `↻` 判据补 `parentTaskId`
     - 未来预览实例（由规则展开、库里没有对应行）改用虚线描边，与已生成的真实实例区分；点击行为不变（预览打开系列首条）
     - 判定收敛：`repeatMark()` 统一标题前的 `↻`、`repeatMonthlyAnchor()` 统一「每月第一个周五」、`leadOverlapDays()` 统一「提前量压过周期」；`calendar.seriesSeq()` 改为基于一张 `seriesSeqMap`（一次分组排序），删掉弹窗里重复实现的 `seriesIndex`，模板不再逐 chip 排序
-  - 系列可见性与高风险确认：已生成实例弹窗顶部显示「↻ 周期任务 · 第 N 条 / 查看系列」（按计划日排序定位，点击打开系列首条）；删除周期任务/实例二次确认「只删除这一条，后续实例不受影响」；已生成实例改规则后保存二次确认「只影响本条及之后，已完成的前几条不变」（规则未变则静默保存）；底部「删除范围」三档全部可用：`DELETE /api/tasks/{id}?scope=one|after|series`，事务内按范围删并返回 `{deleted, promotedRootId}`——`one` 只删本条、`after` 删本条 + 同系列计划日不早于它的行（落在首条时等同整个系列）、`series` 清掉首条与全部实例（含已完成）；**删首条时把剩余实例里计划日最早的扶正为新首条**（`parent_task_id` 置空、规则保留，否则其余实例指向已删除行、系列直接哑掉）。前端下拉可选，主按钮文案随档位变为「删除 / 删除及以后 / 删除整个系列」，确认弹窗按档位说明条数（含已完成几条），删除后整体重拉；非法 scope 返回 400、任务不存在返回 404；「跳过本次」toast 带上生成实例的提醒时间（如「已生成下一条 2026-12-25 20:00」），按钮显示条件改为 `repeat || parentTaskId`（此前用 `repeatFreq`，其默认值恒为 weekly，导致非重复任务也显示该按钮）
+  - 系列可见性与高风险确认：已生成实例弹窗顶部显示「↻ 周期任务 · 第 N 条 / 查看系列」（按计划日排序定位，点击打开系列首条）；删除周期任务/实例二次确认「只删除这一条，后续实例不受影响」；已生成实例改规则后保存二次确认「只影响本条及之后，已完成的前几条不变」（规则未变则静默保存）；底部「删除范围」三档全部可用：`DELETE /api/tasks/{id}?scope=one|after|series`，事务内按范围删并返回 `{deleted, promotedRootId}`——`one` 只删本条、`after` 删本条 + 同系列计划日不早于它的行（落在首条时等同整个系列）、`series` 清掉首条与全部实例（含已完成）；**删首条时把剩余实例里计划日最早的扶正为新首条**（`parent_task_id` 置空、规则保留，否则其余实例指向已删除行、系列直接哑掉）。前端下拉可选（`.td-del-scope` 与同排按钮统一为 34px 高 / 10px 圆角 / 12px 字号，此前是 26px / 7px / 9.5px 的提示条尺寸，挨着按钮一排控件高低不齐），主按钮文案随档位变为「删除 / 删除及以后 / 删除整个系列」，确认弹窗按档位说明条数（含已完成几条），删除后整体重拉；非法 scope 返回 400、任务不存在返回 404；「跳过本次」toast 带上生成实例的提醒时间（如「已生成下一条 2026-12-25 20:00」），按钮显示条件改为 `repeat || parentTaskId`（此前用 `repeatFreq`，其默认值恒为 weekly，导致非重复任务也显示该按钮）
   - AI 工具：`create_task` / `update_task` 增加 `repeat` 参数（`freq/interval/byDay/until/count/leadDays`，兼容 Calendar 命名 `frequency`/`endDate`；`update_task` 传 `null` 取消重复），非法 `weekday`/`ordinal`/日期/提前量明确报错。参数描述写明「任务的 `due` 只是本条截止、不会终止系列，用户说『到某天截止』又要求重复时必须同时写 `repeat.until`」；工具结果回显 `repeatEnd`（`至 2026-12-11` / `共 12 次` / `无限重复（不随任务的 due 结束）`），未设 `until`/`count` 时再附 `repeatHint` 提示模型补参数——此前模型只设 `freq`、口头把 `due` 当系列结束，弹窗里就显示「结束于：永不」
   - 校验：新增 `TestNextRepeatDate`（含非农 -7 天、最后一个周五、短月夹取）、`TestTasks_RepeatInstanceOnComplete`（连续两代 + count 用尽）、`TestTasks_RepeatUntilStops`、`TestTasks_SkipTaskGeneratesNext`、`TestExecCreateTaskWithRepeat`；`go test -tags sqlite_fts5 ./internal/db ./internal/server` 与 `vue-tsc --noEmit` 通过
 
@@ -59,7 +452,18 @@
   - 失败兜底：CDN 不可用或图语法错误时保留源码块（`suppressErrors`），不阻塞消息其余内容
   - 校验：`vue-tsc --noEmit`、`vite build` 通过；`docs/02` §8.6 补说明
 
-### Changed
+
+- **跨天任务的 `repeat` 改为「持续期内重复提醒」，不再生成实例**（现象：一条 12-07→12-11 的 5 天任务配 `repeat=daily`，周/月视图把规则展开成 5 条互相覆盖的 5 天长条，日历整片糊掉；完成一次还会再生成一条同样跨 5 天的新任务）
+  - 语义：`due === scheduled`（单日）的 `repeat` 仍是「系列」——完成/跳过生成下一条实例；`due > scheduled`（跨天）的 `repeat` 只决定提醒节奏——任务本身已覆盖这几天，不再产生新任务
+  - 视图：`calendar.ts` 三处展开（周甘特 / 月·日覆盖 / 列表）都加 `due === scheduled` 前置条件，跨天重复任务按普通跨天任务画一条，每个日期格里都能看到它
+  - 生成：`generateNextRepeatInstance` 遇到 `due > scheduled` 直接返回空——完成不生成下一条；「跳过本次」等价于删除当前条
+  - 提醒：新增 `ScanSpanRepeatReminders`（每分钟扫 `scheduled < due`、今天落在跨度内、`scheduled_time` 命中当前分钟的任务），再用 `repeatHitsDate()` 按 `freq/interval` 判断今天是否在提醒节拍上（每天 / 工作日 / 每周同星期 / 每月同日含短月夹月末 / 每年同日）；事件 `Kind=repeat`，邮件标题「任务提醒」、正文「持续期内每日提醒」；去重键仍为「任务:分钟」，与「准时」撞车只发一封
+  - 表单：选「重复」时若任务已有跨度（`due` 晚于 `scheduled`）就保留「计划开始 / 截止」（不再一起隐藏），默认频率给 `daily`；隐藏「发生于 / 结束于 / 提醒时间 / 提前量」——提醒时刻取自计划开始，改动时刻也不会把截止收回到 +1 小时；行内说明「任务持续 N 天（A → B）：期内按频率在 HH:mm 提醒，不会生成新任务」，缺时刻时警告色阻断保存
+  - 归一：跨天重复任务保存时 `repeat` 只留 `{freq, interval}`，清掉 `until/count/byDay/leadDays` 与 `reminders`（这些是系列专属，隐藏后仍生效会造成「看不见的提醒」）；单日任务路径不变，仍由 `normalizeRepeatTask` 推首个实例
+  - 动作区：跨天重复任务没有实例，隐藏「跳过本次」与「删除范围」下拉，只留「删除」
+  - AI 工具：`repeat` 参数描述按跨度说明两种含义（单日=生成实例、跨天=持续期内重复提醒），回显改用 `repeatOutcome()`——跨天任务 `repeatEnd` 为「持续期内提醒（至 2026-12-11）」且不再附 `repeatHint`
+  - 备注：存量那条跨天重复任务按「脏数据」直接删除处理，不做数据迁移
+  - 校验：新增 `TestTasks_RepeatSpanTaskNoInstance`、`TestRepeatHitsDate`、`TestScanSpanRepeatReminders`，`TestExecCreateTaskWithRepeat` 补跨天用例；`go test -tags sqlite_fts5 ./internal/db ./internal/schedule ./internal/notify ./internal/server`、`vue-tsc --noEmit`、`vite build` 通过
 
 - **删掉原生 `confirm()`，统一用应用内确认弹窗**
   - 现象：删除文件 / 目录、删除定时任务、删除用户、清空全部任务、撤销分享走的是 `window.confirm()`，浏览器渲染成带站点来源与「不再提示」勾选的系统对话框（即 localhost:4000 那个），样式与应用脱节，移动端更明显
@@ -173,6 +577,96 @@
 
 ### Fixed
 
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **沙箱镜像改用 Docker Hub 命名空间前缀**：`workbench-sandbox:latest` → `cloaks/workbench-sandbox:latest`，便于推送到个人仓库与他人区分。同步 `Makefile`（`SANDBOX_IMAGE`）、`config.yaml` 默认值、`internal/config` 默认值、`.env`、README 与 `aicode_test.go` 断言；本地已 `docker tag` 好新名，`make sandbox-image` 会直接构建该名
+- **预置任务「每日工作总结」补邮件投递**（迁移 `000018_global_daily_summary_email`）：全局任务 id=6 原定义只有单个 `llm` 步，结果只写站内信；迁移幂等地追加 `tool/send_email` 步（`needs: ["run"]`、`body: {{ steps.run.output }}`、主题固定「每日工作总结」），并同时写 `jobs.allow_write` 列与 `definition.allowWrite`——`buildAIJobDefinition` 以列为运行时权威，列侧缺 `send_email` 会被 `checkToolAllowWrite` 直接拒掉
+  - 守卫条件为「`user_id IS NULL` 且仍是单 `llm` 步」才改写，已手工加过 `send_email` 的库跳过；down 用 `json_remove` 摘掉该步与两处预授权，回到只发站内信
+  - 主题不用 `{{run.date}}`：`expandJobParams` 只在 `target.params` 非空时执行，无 params 的任务里占位符会原样输出
+  - 校验：临时库演练 up（步数 1→2、`allow_write` 落 `["send_email"]`）、重复执行幂等（步数仍 2）、down 回退（2→1、`allow_write` 回 `[]`）；`go test -tags sqlite_fts5 ./internal/db/` 通过
+
+### Removed
+
+- **清理废弃代码**（重构后留下的零引用实现与一次性脚本）
+  - `db.MarkAIJobRun`：旧版执行历史包装，零调用（`MarkAIJobRunDetail` 才是入口）
+  - `jobs.kind` 列 + `AIJobSpec.Kind`：从未读写的死字段；迁移 `000026_drop_jobs_kind` 用「重建表 + 改名」删除（兼容 SQLite < 3.35），重建时补回 `idx_jobs_owner` 与 `idx_jobs_file_id`
+  - 一次性数据迁移脚本 `scripts/migrate-agent-layout.py`、`migrate-run-artifacts.py`、`normalize-run-json.py`：目标布局已不存在，且都已执行完毕（迁移过程记在本文件与 `docs/03` 里）
+  - 前端零引用导出：`api/scheduleTriggers.ts`（整文件删除）、`listPipelineRuns`、`listAIRuns`、`fetchUserInfo`、`setPassword`、`restoreAuth`、`STORAGE_KEY_SHARE_PWD`、`base64ToText`、`escapeAttr`、`isPopstateNavigating`、`weekdayDateOf`
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿；`pnpm build` 全绿（TS 严格模式会直接报未使用 import，删完顺手清了一个）
+
+- **删除服务端专用的 `interest_scan` 路径**（与「观察型 job」重复，保留 job）：删 `internal/server/aiinterest.go`、`internal/db/interest.go` 及测试，`server.go` 里的 cron 装配、`config.schedule.interest_scan_cron`、`.env` 的 `AI_INTEREST_CRON`、README 的配置样例与特性条目、`config.yaml` 的注释一并移除。同一件事现在只有一条实现：用户在 `/jobs` 里用「观察型」模板建任务（可改 prompt、看历史、暂停、调预算），而不是由服务端代码另开一条路径
+- **回收「研究任务 / AI 管家」的功能化设计**（把一种 agent 用法做成了产品模块，已全部撤掉）：`jobs.kind`（research/concierge 标签）、`research_topics` 表（迁移 `000017_drop_research` 把 `goal/state/best/iteration/status` 回填进 `job_state` 后删表）、`/research` 路由与页面、`ResearchSidebar`、活动栏「研究」入口、首页卡片、`/api/research*` 三个端点、`get_research` / `update_research` / `create_research_job` 三个专用工具、pipeline 的 `with.researchId` 注入与 `triggerJob` 的研究跳过门禁、五屏原型 `docs/prototype/concierge-flows.html`；设计稿 `09` 改写为《AI Agent 能力设计》——一个执行体、四类原语（感知/计算/写/记忆）、三种 prompt 姿势，并写明判据：需要新表/页面/路由的是功能，只新增工具或字段的才是能力
+
+### Fixed
+
+- **编辑弹窗头部右上角三处不一致**（截图：「待办」青色徽章 + 纯文字「×」紧挨着）
+  - 状态徽章在模板里写死 `pill cool`：待办显示为青色，已完成同样青色，与列表卡片（已完成用 `pill ok` 绿）和看板列头（待办灰 / 进行中橙 / 已完成绿）语义对不上 → 新增 `statusPill()`：待办中性、进行中 `cool`、已完成 `ok`
+  - 关闭按钮是 17px 文字「×」装进 26px 方框，字重与居中都不稳，也与其他弹窗（文件选择等统一为 15px SVG 图标 + 30px 圆角按钮）不是一套 → 改为同一套 14px SVG 关闭图标（`stroke-width: 2`，26px 圆角按钮）
+  - 徽章 21px 高 / 11px 圆角、关闭按钮 26px 高 / 7px 圆角，同一行高度与圆角都对不齐 → 弹窗头部徽章提升到 26px 高 / 13px 圆角（`.pill` 全局仍是 21px，只覆盖 `:has(.tdlg) .modal-header`），并删掉原先用于补偿的 `margin-top: 2px`
+  - 校验：`vue-tsc --noEmit` 通过
+
+- **编辑弹窗「责任人」下拉与同一行的「标签 · 日历」输入框尺寸不一**（截图：左侧 select 28px 高 / 7px 圆角 / 10.5px 字号，右侧 input 30px 高 / 4px 圆角 / 13px 字号，并排时一矮一高、圆角一圆一方）
+  - 根因：`todo.css` 的旧规则给 input 多带一个 `:not(.el-range-input)`，特异性高于 `desktop.css` 的桌面规格（`.tdlg .form-field input:not(...)/select` → 28px / 7px / 10.5px），于是 input 停留在旧规格、select 走到新规格，两套尺寸同屏并存
+  - 修复：`desktop.css` 该选择器补齐同一个 `:not(.el-range-input)`，特异性等价后靠加载顺序（desktop.css 最后引入）稳定取胜；输入框与下拉统一为 28px 高 / 7px 圆角 / 10.5px 字号，与同弹窗 el-input（`min-height: 28px`）基准一致
+  - 校验：CSS 改动，`read_lints` 无告警
+
 - **编辑弹窗「时间 · 重复」卡片内的控件规格与弹窗外其他表单不一致**（截图：提前量 chips 偏大、天数输入框撑满整行且原生上下箭头巨大、「自定义」前缀被挤成一字一行、原生 time 控件字号明显大于其他字段）
   - 根因：`.tdlg .form-field input:not(...)/select` 用两级 `:not()` 堆高了优先级，把卡片内定宽规则（`.td-lead-input{width:64px}`、`.td-repeat-interval{max-width:72px}`）压掉，`width:100%` 生效后输入框拉满；`td-lead-chip` 另写了一套 padding/圆角，和「提醒」presets 不是同一规格；`.td-lead-custom` 的 flex 允许前缀压缩，「自定义」三字被折成竖排
   - 修复：提前量 chips 与「提醒」presets 统一为 24px 高 / 7px 圆角 / 10px 字号（同一套底色与选中态）；天数框固定 64px 并隐藏原生 spinner；前缀 `flex: none` + `nowrap`；频率行间隔框 64px、单位框弹性、模式框 92px 均显式给 width 与 flex；卡片内 `input/select` 兜底 28px / 10.5px / 7px 圆角；time 控件内部文本与取色器按钮对齐表单字号
@@ -215,6 +709,13 @@
 
 ### Removed
 
+- **清理废弃代码**（重构后留下的零引用实现与一次性脚本）
+  - `db.MarkAIJobRun`：旧版执行历史包装，零调用（`MarkAIJobRunDetail` 才是入口）
+  - `jobs.kind` 列 + `AIJobSpec.Kind`：从未读写的死字段；迁移 `000026_drop_jobs_kind` 用「重建表 + 改名」删除（兼容 SQLite < 3.35），重建时补回 `idx_jobs_owner` 与 `idx_jobs_file_id`
+  - 一次性数据迁移脚本 `scripts/migrate-agent-layout.py`、`migrate-run-artifacts.py`、`normalize-run-json.py`：目标布局已不存在，且都已执行完毕（迁移过程记在本文件与 `docs/03` 里）
+  - 前端零引用导出：`api/scheduleTriggers.ts`（整文件删除）、`listPipelineRuns`、`listAIRuns`、`fetchUserInfo`、`setPassword`、`restoreAuth`、`STORAGE_KEY_SHARE_PWD`、`base64ToText`、`escapeAttr`、`isPopstateNavigating`、`weekdayDateOf`
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿；`pnpm build` 全绿（TS 严格模式会直接报未使用 import，删完顺手清了一个）
+
 - **删除两个被取代的原型文件**：
   - `docs/notify-email-prototype.svg`：静态矢量版停留在「卡片式 vs 信件式对照 / 不建议封装」的旧立论，与现行「一条发信路径、一个模板」相反，留着只会误导
   - `docs/email-template-preview.html`：信件式模板的旧样张，外观已由 `docs/notify-email-prototype.html`（含结构标注与真实效果切换）覆盖；`docs/03` 此前已按「预览已移除」记述，本次让文件与记述一致
@@ -227,7 +728,66 @@
 
 ## [1.4.2] - 2026-12-02
 
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
 ### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
 
 - **AI 会话消息瘦身：工具结果不再存两份、截断从 32KB 收到 4KB**：
   - **重复**：`steps[].call` 与 `toolCalls[]` 是同一个对象，`onToolResult` 赋值后同一份结果被 JSON 序列化两次。线上一条 130KB 的会话消息里约 64KB 是重复内容
@@ -261,17 +821,134 @@
 
 ## [1.4.1] - 2026-12-02
 
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
 ### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
 
 - **更换 favicon 为品牌标（原来借用的是 VS Code 图标）**：
   - `frontend/index.html` 的 icon 从「蓝色 #007acc 方块 + 白色文件路径」换成品牌标：紫青渐变（`#7c5cff → #22d3ee`）圆角方块 + 白色 W 字形（`<text>` 渲染，比路径描边在 16px 下更清晰），内联 SVG data URI（不新增静态资源，embed 白名单无需改动）
   - 顺带补 `theme-color`：浅色 `#f7f8fd`、深色 `#0a0b13`，移动端 Safari/Chrome 地址栏跟随明暗
   - 校验：`vite build` 后浏览器加载该 SVG 正常（naturalWidth 150、无解析错误），128/32/16 px 三档预览清晰；`make build` 通过
 
-
 ## [1.4.0] - 2026-12-02
 
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
 ### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
 
 - **README 截图与发版准备（v1.4.0）**：
   - 根 `README.md` 新增 Screenshots 段：桌面 7 张（首页 / 文件浏览器 / Markdown 预览 / Todo 四象限 / 定时任务 / AI 对话 / 审计日志）+ 移动端 4 张（首页 / 文件 / 待办 / 我的），图片存 `docs/images/`（共 1.8 MB），并注明截图取自 `frontend/prototype/*-light.html` 静态原型、数据为示例
@@ -332,7 +1009,66 @@
   - 覆盖看板卡、四象限、周甘特条、日期格等所有走同一 `onDragStart` 的拖拽源；`setDragImage` 不可用时静默跳过
   - 校验：`pnpm build`（含 `vue-tsc --noEmit`）通过；已重编 `build/workbench`（需重启）
 
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
 ### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
 
 - **文件图标改用 JetBrains 官方图标集（原型 + 实现）**：
   - 去掉原来的灰底字母药丸（`MD`/`HTML` 挤在 17×17 圆角块里），改用 VS Code 扩展「JetBrains Icon Theme for VSCode」（`ardonplay.vscode-jetbrains-icon-theme` 0.0.4，MIT）里 2023+ 新 UI 的原图：Go 地鼠、Markdown `M↓`、HTML 绿 `<>`、YAML 红框 `Y`、图片蓝框、通用文本灰页、目录灰文件夹
@@ -612,7 +1348,226 @@
   - **不动的两处**：首页工作台头（品牌 + 全局搜索 + 站内信 + 头像，原型里本就不是 `.topbar`）与文件页标签栏（44px + 面包屑 + 状态栏，原型 04 同构）；移动端已有统一的 `.m-page-header`，未改
   - 校验：`vue-tsc --noEmit` 通过；界面渲染未在本环境验证
 
+### Fixed
+
+- **`query_activity` 没进工具表，保存观察型任务报 `unknown tool "query_activity"`**：实现时只在 `aiactivity.go` 定义了 `activityTool()`，`aiTools` 里那次插入因锚点后多了空行而**静默失败**（`strings.replace` 未命中却未校验），导致工具从未注册；`aiToolByName` 查不到，`checkToolAllowWrite` 直接判未知工具。补注册 + 加回归测试 `TestQueryActivityRegistered`（断言工具在表里、且观察型 Definition 能过保存校验），避免同类静默失败再次发生
+  - 教训：脚本化改代码后必须断言替换命中，不能只看构建通过——`query_activity` 的单测都是直接调 `execQueryActivity`，绕过了注册表，所以全绿也没发现
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
 ### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **决策记录：观察型任务不预置**（2026-12-08）：明确由用户在 `/jobs` 点「模板 → 观察型」创建，服务端不在启动时幂等建任务。理由：创建即授权；启动预置会在未同意前消耗 token，且删除后会被重建。已写入 `docs/09` §7 判据第 4 条。本轮无代码改动
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **会话正文不再入库：文件成为唯一事实来源（不做兼容）**
+  - 迁移 `000022_drop_session_messages` 删除 `ai_session_messages`；`ai_sessions` 只留 `title`/`file_id`/时间/`summary`/`summary_upto`
+  - 消息读写迁到 `server/aisession_store.go`：`PUT /messages` 在文件上做增量（按 `clientMsgId` 覆盖/追加、`truncateAfter` 截断、锚点不存在回 404），写完再刷 `updated_at`；`GET` 详情从文件读正文
+  - 列表与压缩摘要仍走库（小字段）；活动查询 `chats` 改为「按 `updated_at` 收窄会话 → 读文件里的 user 消息」
+  - `DeleteAISession` 只删元数据，文件由 `removeSessionFile` 删；`CreateAISession` 返回 `(id, fileId)`
+  - 修一个越权写风险：`userRootByOwner` 在属主被删除（`GetUserNames` 返回空名）时不再退化成 `preview/<org>/`，回填时按「跳过」计数
+  - 存量已于本地库执行：`sessions: total=11 written=9 skipped=2 failed=0`（2 个属主已删除）；顺带清掉误写到 `preview/cm/.agent` 的 2 个文件与 1 个孤儿文件
+  - 校验：`TestAISessionCRUD`/`TestAISessionSummaryAndTouch`（元数据与 touch 语义）、`TestApplyMessageUpsert`（追加/覆盖/截断/锚点未命中/不改入参）、`TestHandler_AISessionMessages`（接口层往返与 404）、`TestSessionFileLifecycle`、`TestBackfillSessionFiles`
+
+- **存量会话回填 + 维护开关 `-sync-sessions`**
+  - `./workbench -sync-sessions`：只做回填，不启动 HTTP/调度，打印 `total/written/skipped/failed`；实现为 `server.BackfillSessionFiles`（复用 `syncSessionFile`，幂等，重复执行只覆盖不新增）
+  - 新增 `db.ListAISessionRefs`（跨用户取会话定位信息）与 `syncSessionFile`（返回相对路径，接口与回填共用）
+  - 已在本地库执行：11 个会话 → `/.agent/sessions/<fileId>.json`（43KB–435KB），`fileId` 由迁移 `000021` 回填
+  - 校验：`TestBackfillSessionFiles`（全量写入、文件数与后缀、二次执行幂等）
+
+- **会话文件改用短 ID 命名（不再用标题）**
+  - 迁移 `000021_session_file_id`：`ai_sessions.file_id`（存量用 `randomblob(8)` 回填并建唯一索引）；新会话由 `newSessionFileID()` 生成 12 位小写 base32（字符集去掉 `l/o/0/1`，60 bit 熵）
+  - 文件路径 `/.agent/sessions/<fileId>.json`；标题继续留在 JSON 的 `name` 里，随时可改而不影响文件名；`fileId` 同时下发到接口与文件内容
+  - 早期按标题命名的 `<id>-<slug>.md` / `.json` 在下次写入时清理
+  - 校验：`TestNewSessionFileID`（定长、字符集、千次不重复）、`TestSessionDataPath`（用 fileId、缺失退化为数字 id）、`TestSessionFileLifecycle` 同步更新
+
+- **过程数据根目录改名并隐藏：`/.agent/`（原 `/workbench/`）**
+  - 名字与仓库/产品重名容易混淆，改为点号开头；命中 `server.hidden: [".*"]` 默认不出现在文件树
+  - `/api/tree` 新增 `showHidden=1`；侧栏头部加「眼睛」按钮切换，偏好存 `localStorage['wb-show-hidden']`，切换后整树重载（`treeStore.reset()` 后重读根）
+  - 开关状态可见化：按钮加激活态（`.icon-btn.active`，紫色描边）、`aria-pressed`、title 标注当前状态；切换后 toast 反馈，且当 `/.agent` 尚未生成时提示「还没有内容，跑一次任务或发一条消息后出现」——避免"点了没反应"的误判
+  - 目录结构：`jobs/<id>-<slug>/{memory.md,runs/<runId>/output.md}`、`pipelines/<runId>/steps.json`、`sessions/<id>-<slug>.md`、`skills/`（预留）
+  - **对话写入文件（不再是"预留导出"）**：会话消息保存成功后覆盖写 `/.agent/sessions/<id>-<slug>.json`，压缩后同步更新，删除会话时一并删文件；库仍是唯一事实来源，文件是镜像
+  - **格式为 JSON 而非 Markdown**：`{schema:"workbench.conversation", schemaVersion:1, exportedAt, data:{conversation:{id,name,createdAt,lastMessageAt,summary,summaryUpto,messageCount,messages[]}}}`；`messages[]` 保留 `role` / `content` / `clientMsgId` / `createdAt` / `extras`（工具调用、引用文件等），比 Markdown 保真且可被程序再消费（导出、迁移、切片）。消息读取补 `createdAt`；旧版 `.md` 镜像在下次写入时自动清理
+  - 索引与感知口径：`memory.md` 与 `sessions/*.json` 进 RAG；`pipelines/**` 与 `**/runs/**` 跳过；`query_activity(files)` 额外跳过会话镜像（每条消息都在变，不算「动静」）
+  - 修一个隐藏目录带来的回归：RAG 遍历原本跳过所有点号目录，会让 `/.agent` 里的记忆与对话永不进索引；抽出 `shouldSkipEntry` 对 `.agent` 开例外（其它点号目录仍跳过），并补 `TestShouldSkipEntry` / `TestProcessPayloadPath`
+  - 校验：`TestRenderSessionMarkdown`（标题/摘要/角色映射/空消息跳过）、`TestSessionDataPath`、`TestSessionMarkdownLifecycle`（落盘内容与删除）；`TestWorkbenchLayout` 等路径断言同步到 `/.agent`
+
+- **用户工作区目录规范：过程数据统一收敛到 `/workbench/`**
+  - 布局：`/workbench/jobs/<id>-<slug>/memory.md`、`.../runs/<runId>/output.md`、`/workbench/pipelines/<runId>/steps.json`，`sessions/` 与 `skills/` 预留
+  - 记忆路径改由系统生成（`context_json.memory` 可覆盖），执行前注入 prompt；模板不再写死 `/memory/...`（该目录是用户自己的笔记，已有真实内容，不混入系统数据）
+  - RAG 跳过载荷子树（`pipelines/**`、`**/runs/**`），`memory.md` 照常索引；`query_activity(files)` 同样跳过，避免执行明细淹没真实改动
+  - 新增 `workbench_dir.go`（路径构造 + `isProcessDataPath` / `isProcessPayloadPath`）；旧路径函数删除
+  - 校验：`TestWorkbenchLayout`、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`，并更新受影响的产物路径测试
+
+- **编排运行明细外置（P1 收尾）**：`pipeline_runs.steps` 只留摘要，`output` / `reasoning` / `log` 写文件
+  - 迁移 `000020_pipeline_payload_path` 加 `payload_path`；落库闭包改为「摘要 JSON + `/runs/_pipeline/<runId>/steps.json`（8MB 上限）」
+  - 读侧 `hydratePipelineRun`：详情与 SSE 首帧按 `payload_path` 合并明细回来；文件缺失/损坏时退回摘要，不报错——前端结构不变，无需改动
+  - 收益：列表与轮询不再搬运大字段；单步日志可在文件浏览器里直接看、RAG 可索引
+  - 校验：`TestSlimSteps`（摘要不含 output/reasoning/log、保留 id/status/耗时）、`TestPipelinePayloadRoundtrip`（落盘→合并→删文件后退回摘要）
+
+- **写入能力抽出共用层 `fsWriteUnder`，AI 工具与任务执行共用同一套路径规则**
+  - `pathfs.go` 把 `resolveUserPathSafe` / `ensureUserDir` 拆出以 root 为参数的 `resolvePathUnder` / `ensureDirUnder`（iris 版变成薄壳），新增 `fsx.go` 的 `fsWriteUnder(root, path, content, maxBytes)`：路径归一 → 逐级建目录（每层校验真实路径在根内）→ 写文件，返回 `{Path, Bytes, Overwritten}`
+  - `write_file` 改为调用它，行为不变（256KB 上限、错误文案、`overwritten` 标记、RAG 索引钩子都保持；`gofmt`+全量测试通过即验证）
+  - 任务执行产物落盘：`/runs/<jobID>-<slug>/<runId>/output.md`，上限 512KB；空跑（`SKIP`）与空输出不写；写失败只记日志，不影响任务成败；落盘路径进 `job.run.finish` 审计的 `artifact` 字段
+  - `artifactSlug` 只保留字母数字/中文/`-_`，截断 24 字符，空名退化为 `job-<id>`
+  - 校验：`TestFsWriteUnder`（多级建目录、归一、覆盖标记、上限、非法名、穿越拒绝）、`TestRunArtifactPath`、`TestWriteRunArtifact`（落盘内容、空跑/空输出不写）
+
+- **「回复」把记忆文件挂进对话（第 3 步，闭环）**
+  - `POST /api/inbox/{id}/reply` 新增返回 `memoryPath`：从消息 `link`（`/file#/<编码路径>`）反解，只认这一种形态，其它返回空
+  - 前端回复时把该路径塞进 `workbench:ai-prefill` 的 `files`；`AiChat` 收到后并入 `pendingCtxFiles`（去重），用户直接提问即可让模型读到任务写的那份记忆
+  - 对话侧写回沿用现有 `write_file`（需审批）；任务下一轮 `read_file` 读到的就是改过的内容——**改记忆 = 给 agent 下指令**
+  - 校验：`TestMemoryPathFromLink`（编码/未编码/空/坏转义/非文件落点）、既有 `TestInboxReply` 与 `TestJobInboxLink` 保持通过
+
+- **站内信落点指向记忆文件（第 2 步）**
+  - 任务 `context_json.memory` 存记忆文件路径；有值时站内信 `link` 直接打开该文件（`/file#/<url 编码路径>`），正文末尾补一行「记忆：/memory/xxx.md（本轮结论已写入，点标题可直接打开）」
+  - 无记忆文件的任务仍回 `/jobs?id=N`；空跑（`SKIP`）不投递也不改落点
+  - hash 构造与前端 `getHashPath()` 对齐：`#/` 自带一个前导斜杠，所以编码前先去掉路径首 `/`，`decodeURIComponent` 后正好是绝对路径（否则会变成 `//memory/...`）
+  - 观察型模板预填 `memoryPath=/memory/daily-observe.md`，随表单回落 `context.memory`
+  - 校验：`TestJobMemoryPath`（解析容错）、`TestJobInboxLink`（无记忆回任务详情、有记忆可逆编解码、前导斜杠不重复）
+
+- **任务记忆改为文件承载（`/memory/*.md`），DB 只留控制字段**
+  - 观察型模板改造：cron `0 */2 * * *`、`tools: [read_file, query_activity, write_file]`、`allowWrite: [write_file]`、记忆文件 `/memory/daily-observe.md`；prompt 规定「先读记忆 → 查动静 → 无新结论输出 SKIP 且不写文件 → 有结论则追加记忆并输出 ≤4 行」
+  - 理由：文件已有沙箱/浏览器/RAG/对话引用，「人改文件 = 给 agent 下指令」；`job_state` 只保留 `status`/`iteration`/`meta`（游标、配额），因为调度正确性不能交给模型写文件
+  - 引导卡与模板说明同步（每 2 小时、记忆文件路径、除记忆外不写）
+  - 校验：`TestObserveTemplateDefinition`（三工具在表内、Definition 可过保存校验、未知工具在保存期被拒）；`go test -tags sqlite_fts5 ./...` 与 `pnpm build` 通过
+
+- **`/jobs` 观察任务引导（能力铺路，不替用户决定）**
+  - 列表顶部出现一条引导卡，条件：当前没有任何任务的 Definition 把 `query_activity` 当工具、且未被手动忽略、且没在搜索
+  - 卡片说明「让我每天读一遍最近的动静，只在有结论时发站内信；预算 3 条/天、夜间不打扰」，两个动作：`暂时不用`（写 `localStorage['wb-observer-hint']=1`，之后不再出现）/ `创建观察任务`
+  - 「创建观察任务」跳 `?id=new&tpl=observe`，新建表单直接套用「观察型」模板（不新增页面、不预置任务）；保存后 URL 的 `tpl` 参数被清掉
+  - 模板 prompt 改为管家口吻（同事发消息式：一句结论、不寒暄、不列长清单），仍保留 `SKIP` 契约
+  - 校验：`pnpm build` 通过；检测条件走 `definition.steps[].with.tools` 结构判定，不依赖任务名
+
+- **任务完成时间 + 日历按完成日收窄**（已完成的任务不再铺到原定截止日）
+  - 新增列 `tasks.completed_at`（迁移 `000019_task_completed_at`）：`status` 迁到 `done` 时写一次，已完成任务再保存其它字段**不刷新**，迁出 `done` 清空；存量的已完成任务按 `updated_at` 近似回填
+  - `TaskItem.CompletedAt` 随列表/详情下发（`completedAt`）；`AddTask` 直接建成 done 也会带时间
+  - 前端 `taskSpanEnd(t)`：已完成且有完成时间 → 结束日取 `min(due, 完成日)`；无 `due` → 收到完成日；完成日晚于截止 → 仍按 `due`；缺完成时间/未完成 → 原逻辑不变
+  - 日历的 5 处跨度计算（周甘特取数、轨道打包排序、甘特条宽度、覆盖日期、时间轴裁剪）统一改走该函数
+  - 校验：`TestTaskCompletedAt`（写入 / 重复保存不刷新 / 迁出清空 / 直接建成 done）；`taskSpanEnd` 用 5 组样例验证（含「完成早于截止」「无 due」「完成晚于截止」「缺完成时间」）
+  - 说明：`updated_at` 在改标题、调优先级、拖排序时都会变，所以不能顶替完成时间
+
+- **原型合并页 `frontend/prototype/index.html`**：把 10 份独立原型（桌面深/浅、移动三套、Todo 月视图/看板/日历、编辑弹窗两份）合成一页，顶部导航跳转
+  - 各原型样式按作用域重命名（`.p1` … `.p10`），`:root` 令牌、`body` 复位、`*` 重置都收敛在各自作用域内，互不覆盖
+  - 合并前做了三处等价改写：`position: fixed` → `absolute`（浮层/弹窗不再盖住整页）、`min-height:100vh` → `0`、`id` 加 `pN-` 前缀并同步 `url(#…)` / `href="#…"` / `for="…"`（跨节不会再撞 `uid`、`ringGrad` 这类同名 id）
+  - 原文件全部保留，可单独打开对照；合并页只做展示，不替代源文件
+  - 校验：headless Chrome 逐节渲染（深色桌面、浅色桌面、移动端、编辑弹窗），确认样式不串味、弹层不溢出；`grep` 确认合并页无重复 id
 
 - **月视图：跨天任务改为连续条带（参考 iOS 月视图）**：
   - **问题**：此前月视图每个日期格各贴一个 chip，长周期任务在整月每天重复出现，看不出真实跨度
@@ -1123,7 +2078,66 @@
 - **邮件列表项里的 `**粗体**` 失效**：`mdToHTML` 原用 `strings.TrimLeft(t, "-*·• ")` 剥离列表符号，会一并吃掉内容前导的 `*`（`- **重点**` → `重点**`，粗体标记残缺）；改为按 `- ` / `* ` / `· ` / `• ` 具体前缀 `TrimPrefix`，只剥离列表符号本身
 - **AI 对话面板左缘拖拽调宽失效**：消息目录刻度容器 `.ai-toc`（z-index:2，left:0 宽 48px）盖住了拖拽条 `.ai-resizer`（z-index:1，宽 8px），面板中部拖拽条不可点击、仅头尾狭窄区域可触发；将 `.ai-resizer` 提到 z-index:3 恢复整条可拖拽
 
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
 ### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
 
 - **移动端布局与交互对齐浅色原型（`frontend/prototype/mobile-ui-light.html`），并把原型有、应用缺的模块以真实数据或占位补齐**：原移动端只做了功能收敛，信息层级与原型差距明显（首页无通知入口与最近文件、文件页无面包屑与分组、待办无分段筛选且详情是全屏弹窗、我的页没有概览与账户分区、AI 页摘要条混在消息流里、分享页没有只读提示）。按原型逐页重排：
   - 首页（`MHome.vue`）：问候区补通知铃铛（当前无通知中心，点击提示「暂无新通知」占位）；Hero 标签显示 AI 模型与在线状态（`getAIStatus`）；快捷入口描述改为实际计数（文件数 / 进行中任务数 / 已启用定时任务数）；新增「最近文件」区块（根目录前 3 个文件，点击进预览）与「全部 N →」入口
@@ -1445,7 +2459,226 @@
 - **邮件模板可读性与样式**：`mdToHTML` 输出由 `<br>` 连续拼接改为每项独立 `<div>`——列表项加 `padding:5px 0 5px 14px;text-indent:-14px` 悬挂缩进（长句折行与首行文字对齐）+ 项间留白，解决多个长 bullet 挤成一片文字墙；分节标题（`##` / 中文序号）加左侧 3px 蓝色色条与上间距，正文行距 1.9 → 1.8、段落自带下间距；新增行内代码（反引号）渲染为浅灰底小字，AI 日报里的 `done` / `CERTS_DELETE` 等内部标识不再露出反引号。行内标记统一由 `inlineRe` 正则（链接/粗体/代码）处理，用户内容仍经 `escHTML` 转义；`docs/email-template-preview.html` 同步更新
 - **`ai` 配置结构嵌套化（破坏性变更）**：聊天配置收进 `ai.chat` 子段（`ai.base_url/api_key/model/tools` → `ai.chat.*`），与 `ai.embedding` 子段对称——两者常指向不同服务。旧平铺写法不再识别，存量 config.yaml 需手动迁移；环境变量（`AI_BASE_URL`/`AI_API_KEY`/`AI_MODEL`/`AI_TOOLS`）不受影响
 
+### Fixed
+
+- **`query_activity` 没进工具表，保存观察型任务报 `unknown tool "query_activity"`**：实现时只在 `aiactivity.go` 定义了 `activityTool()`，`aiTools` 里那次插入因锚点后多了空行而**静默失败**（`strings.replace` 未命中却未校验），导致工具从未注册；`aiToolByName` 查不到，`checkToolAllowWrite` 直接判未知工具。补注册 + 加回归测试 `TestQueryActivityRegistered`（断言工具在表里、且观察型 Definition 能过保存校验），避免同类静默失败再次发生
+  - 教训：脚本化改代码后必须断言替换命中，不能只看构建通过——`query_activity` 的单测都是直接调 `execQueryActivity`，绕过了注册表，所以全绿也没发现
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
 ### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **决策记录：观察型任务不预置**（2026-12-08）：明确由用户在 `/jobs` 点「模板 → 观察型」创建，服务端不在启动时幂等建任务。理由：创建即授权；启动预置会在未同意前消耗 token，且删除后会被重建。已写入 `docs/09` §7 判据第 4 条。本轮无代码改动
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **会话正文不再入库：文件成为唯一事实来源（不做兼容）**
+  - 迁移 `000022_drop_session_messages` 删除 `ai_session_messages`；`ai_sessions` 只留 `title`/`file_id`/时间/`summary`/`summary_upto`
+  - 消息读写迁到 `server/aisession_store.go`：`PUT /messages` 在文件上做增量（按 `clientMsgId` 覆盖/追加、`truncateAfter` 截断、锚点不存在回 404），写完再刷 `updated_at`；`GET` 详情从文件读正文
+  - 列表与压缩摘要仍走库（小字段）；活动查询 `chats` 改为「按 `updated_at` 收窄会话 → 读文件里的 user 消息」
+  - `DeleteAISession` 只删元数据，文件由 `removeSessionFile` 删；`CreateAISession` 返回 `(id, fileId)`
+  - 修一个越权写风险：`userRootByOwner` 在属主被删除（`GetUserNames` 返回空名）时不再退化成 `preview/<org>/`，回填时按「跳过」计数
+  - 存量已于本地库执行：`sessions: total=11 written=9 skipped=2 failed=0`（2 个属主已删除）；顺带清掉误写到 `preview/cm/.agent` 的 2 个文件与 1 个孤儿文件
+  - 校验：`TestAISessionCRUD`/`TestAISessionSummaryAndTouch`（元数据与 touch 语义）、`TestApplyMessageUpsert`（追加/覆盖/截断/锚点未命中/不改入参）、`TestHandler_AISessionMessages`（接口层往返与 404）、`TestSessionFileLifecycle`、`TestBackfillSessionFiles`
+
+- **存量会话回填 + 维护开关 `-sync-sessions`**
+  - `./workbench -sync-sessions`：只做回填，不启动 HTTP/调度，打印 `total/written/skipped/failed`；实现为 `server.BackfillSessionFiles`（复用 `syncSessionFile`，幂等，重复执行只覆盖不新增）
+  - 新增 `db.ListAISessionRefs`（跨用户取会话定位信息）与 `syncSessionFile`（返回相对路径，接口与回填共用）
+  - 已在本地库执行：11 个会话 → `/.agent/sessions/<fileId>.json`（43KB–435KB），`fileId` 由迁移 `000021` 回填
+  - 校验：`TestBackfillSessionFiles`（全量写入、文件数与后缀、二次执行幂等）
+
+- **会话文件改用短 ID 命名（不再用标题）**
+  - 迁移 `000021_session_file_id`：`ai_sessions.file_id`（存量用 `randomblob(8)` 回填并建唯一索引）；新会话由 `newSessionFileID()` 生成 12 位小写 base32（字符集去掉 `l/o/0/1`，60 bit 熵）
+  - 文件路径 `/.agent/sessions/<fileId>.json`；标题继续留在 JSON 的 `name` 里，随时可改而不影响文件名；`fileId` 同时下发到接口与文件内容
+  - 早期按标题命名的 `<id>-<slug>.md` / `.json` 在下次写入时清理
+  - 校验：`TestNewSessionFileID`（定长、字符集、千次不重复）、`TestSessionDataPath`（用 fileId、缺失退化为数字 id）、`TestSessionFileLifecycle` 同步更新
+
+- **过程数据根目录改名并隐藏：`/.agent/`（原 `/workbench/`）**
+  - 名字与仓库/产品重名容易混淆，改为点号开头；命中 `server.hidden: [".*"]` 默认不出现在文件树
+  - `/api/tree` 新增 `showHidden=1`；侧栏头部加「眼睛」按钮切换，偏好存 `localStorage['wb-show-hidden']`，切换后整树重载（`treeStore.reset()` 后重读根）
+  - 开关状态可见化：按钮加激活态（`.icon-btn.active`，紫色描边）、`aria-pressed`、title 标注当前状态；切换后 toast 反馈，且当 `/.agent` 尚未生成时提示「还没有内容，跑一次任务或发一条消息后出现」——避免"点了没反应"的误判
+  - 目录结构：`jobs/<id>-<slug>/{memory.md,runs/<runId>/output.md}`、`pipelines/<runId>/steps.json`、`sessions/<id>-<slug>.md`、`skills/`（预留）
+  - **对话写入文件（不再是"预留导出"）**：会话消息保存成功后覆盖写 `/.agent/sessions/<id>-<slug>.json`，压缩后同步更新，删除会话时一并删文件；库仍是唯一事实来源，文件是镜像
+  - **格式为 JSON 而非 Markdown**：`{schema:"workbench.conversation", schemaVersion:1, exportedAt, data:{conversation:{id,name,createdAt,lastMessageAt,summary,summaryUpto,messageCount,messages[]}}}`；`messages[]` 保留 `role` / `content` / `clientMsgId` / `createdAt` / `extras`（工具调用、引用文件等），比 Markdown 保真且可被程序再消费（导出、迁移、切片）。消息读取补 `createdAt`；旧版 `.md` 镜像在下次写入时自动清理
+  - 索引与感知口径：`memory.md` 与 `sessions/*.json` 进 RAG；`pipelines/**` 与 `**/runs/**` 跳过；`query_activity(files)` 额外跳过会话镜像（每条消息都在变，不算「动静」）
+  - 修一个隐藏目录带来的回归：RAG 遍历原本跳过所有点号目录，会让 `/.agent` 里的记忆与对话永不进索引；抽出 `shouldSkipEntry` 对 `.agent` 开例外（其它点号目录仍跳过），并补 `TestShouldSkipEntry` / `TestProcessPayloadPath`
+  - 校验：`TestRenderSessionMarkdown`（标题/摘要/角色映射/空消息跳过）、`TestSessionDataPath`、`TestSessionMarkdownLifecycle`（落盘内容与删除）；`TestWorkbenchLayout` 等路径断言同步到 `/.agent`
+
+- **用户工作区目录规范：过程数据统一收敛到 `/workbench/`**
+  - 布局：`/workbench/jobs/<id>-<slug>/memory.md`、`.../runs/<runId>/output.md`、`/workbench/pipelines/<runId>/steps.json`，`sessions/` 与 `skills/` 预留
+  - 记忆路径改由系统生成（`context_json.memory` 可覆盖），执行前注入 prompt；模板不再写死 `/memory/...`（该目录是用户自己的笔记，已有真实内容，不混入系统数据）
+  - RAG 跳过载荷子树（`pipelines/**`、`**/runs/**`），`memory.md` 照常索引；`query_activity(files)` 同样跳过，避免执行明细淹没真实改动
+  - 新增 `workbench_dir.go`（路径构造 + `isProcessDataPath` / `isProcessPayloadPath`）；旧路径函数删除
+  - 校验：`TestWorkbenchLayout`、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`，并更新受影响的产物路径测试
+
+- **编排运行明细外置（P1 收尾）**：`pipeline_runs.steps` 只留摘要，`output` / `reasoning` / `log` 写文件
+  - 迁移 `000020_pipeline_payload_path` 加 `payload_path`；落库闭包改为「摘要 JSON + `/runs/_pipeline/<runId>/steps.json`（8MB 上限）」
+  - 读侧 `hydratePipelineRun`：详情与 SSE 首帧按 `payload_path` 合并明细回来；文件缺失/损坏时退回摘要，不报错——前端结构不变，无需改动
+  - 收益：列表与轮询不再搬运大字段；单步日志可在文件浏览器里直接看、RAG 可索引
+  - 校验：`TestSlimSteps`（摘要不含 output/reasoning/log、保留 id/status/耗时）、`TestPipelinePayloadRoundtrip`（落盘→合并→删文件后退回摘要）
+
+- **写入能力抽出共用层 `fsWriteUnder`，AI 工具与任务执行共用同一套路径规则**
+  - `pathfs.go` 把 `resolveUserPathSafe` / `ensureUserDir` 拆出以 root 为参数的 `resolvePathUnder` / `ensureDirUnder`（iris 版变成薄壳），新增 `fsx.go` 的 `fsWriteUnder(root, path, content, maxBytes)`：路径归一 → 逐级建目录（每层校验真实路径在根内）→ 写文件，返回 `{Path, Bytes, Overwritten}`
+  - `write_file` 改为调用它，行为不变（256KB 上限、错误文案、`overwritten` 标记、RAG 索引钩子都保持；`gofmt`+全量测试通过即验证）
+  - 任务执行产物落盘：`/runs/<jobID>-<slug>/<runId>/output.md`，上限 512KB；空跑（`SKIP`）与空输出不写；写失败只记日志，不影响任务成败；落盘路径进 `job.run.finish` 审计的 `artifact` 字段
+  - `artifactSlug` 只保留字母数字/中文/`-_`，截断 24 字符，空名退化为 `job-<id>`
+  - 校验：`TestFsWriteUnder`（多级建目录、归一、覆盖标记、上限、非法名、穿越拒绝）、`TestRunArtifactPath`、`TestWriteRunArtifact`（落盘内容、空跑/空输出不写）
+
+- **「回复」把记忆文件挂进对话（第 3 步，闭环）**
+  - `POST /api/inbox/{id}/reply` 新增返回 `memoryPath`：从消息 `link`（`/file#/<编码路径>`）反解，只认这一种形态，其它返回空
+  - 前端回复时把该路径塞进 `workbench:ai-prefill` 的 `files`；`AiChat` 收到后并入 `pendingCtxFiles`（去重），用户直接提问即可让模型读到任务写的那份记忆
+  - 对话侧写回沿用现有 `write_file`（需审批）；任务下一轮 `read_file` 读到的就是改过的内容——**改记忆 = 给 agent 下指令**
+  - 校验：`TestMemoryPathFromLink`（编码/未编码/空/坏转义/非文件落点）、既有 `TestInboxReply` 与 `TestJobInboxLink` 保持通过
+
+- **站内信落点指向记忆文件（第 2 步）**
+  - 任务 `context_json.memory` 存记忆文件路径；有值时站内信 `link` 直接打开该文件（`/file#/<url 编码路径>`），正文末尾补一行「记忆：/memory/xxx.md（本轮结论已写入，点标题可直接打开）」
+  - 无记忆文件的任务仍回 `/jobs?id=N`；空跑（`SKIP`）不投递也不改落点
+  - hash 构造与前端 `getHashPath()` 对齐：`#/` 自带一个前导斜杠，所以编码前先去掉路径首 `/`，`decodeURIComponent` 后正好是绝对路径（否则会变成 `//memory/...`）
+  - 观察型模板预填 `memoryPath=/memory/daily-observe.md`，随表单回落 `context.memory`
+  - 校验：`TestJobMemoryPath`（解析容错）、`TestJobInboxLink`（无记忆回任务详情、有记忆可逆编解码、前导斜杠不重复）
+
+- **任务记忆改为文件承载（`/memory/*.md`），DB 只留控制字段**
+  - 观察型模板改造：cron `0 */2 * * *`、`tools: [read_file, query_activity, write_file]`、`allowWrite: [write_file]`、记忆文件 `/memory/daily-observe.md`；prompt 规定「先读记忆 → 查动静 → 无新结论输出 SKIP 且不写文件 → 有结论则追加记忆并输出 ≤4 行」
+  - 理由：文件已有沙箱/浏览器/RAG/对话引用，「人改文件 = 给 agent 下指令」；`job_state` 只保留 `status`/`iteration`/`meta`（游标、配额），因为调度正确性不能交给模型写文件
+  - 引导卡与模板说明同步（每 2 小时、记忆文件路径、除记忆外不写）
+  - 校验：`TestObserveTemplateDefinition`（三工具在表内、Definition 可过保存校验、未知工具在保存期被拒）；`go test -tags sqlite_fts5 ./...` 与 `pnpm build` 通过
+
+- **`/jobs` 观察任务引导（能力铺路，不替用户决定）**
+  - 列表顶部出现一条引导卡，条件：当前没有任何任务的 Definition 把 `query_activity` 当工具、且未被手动忽略、且没在搜索
+  - 卡片说明「让我每天读一遍最近的动静，只在有结论时发站内信；预算 3 条/天、夜间不打扰」，两个动作：`暂时不用`（写 `localStorage['wb-observer-hint']=1`，之后不再出现）/ `创建观察任务`
+  - 「创建观察任务」跳 `?id=new&tpl=observe`，新建表单直接套用「观察型」模板（不新增页面、不预置任务）；保存后 URL 的 `tpl` 参数被清掉
+  - 模板 prompt 改为管家口吻（同事发消息式：一句结论、不寒暄、不列长清单），仍保留 `SKIP` 契约
+  - 校验：`pnpm build` 通过；检测条件走 `definition.steps[].with.tools` 结构判定，不依赖任务名
+
+- **任务完成时间 + 日历按完成日收窄**（已完成的任务不再铺到原定截止日）
+  - 新增列 `tasks.completed_at`（迁移 `000019_task_completed_at`）：`status` 迁到 `done` 时写一次，已完成任务再保存其它字段**不刷新**，迁出 `done` 清空；存量的已完成任务按 `updated_at` 近似回填
+  - `TaskItem.CompletedAt` 随列表/详情下发（`completedAt`）；`AddTask` 直接建成 done 也会带时间
+  - 前端 `taskSpanEnd(t)`：已完成且有完成时间 → 结束日取 `min(due, 完成日)`；无 `due` → 收到完成日；完成日晚于截止 → 仍按 `due`；缺完成时间/未完成 → 原逻辑不变
+  - 日历的 5 处跨度计算（周甘特取数、轨道打包排序、甘特条宽度、覆盖日期、时间轴裁剪）统一改走该函数
+  - 校验：`TestTaskCompletedAt`（写入 / 重复保存不刷新 / 迁出清空 / 直接建成 done）；`taskSpanEnd` 用 5 组样例验证（含「完成早于截止」「无 due」「完成晚于截止」「缺完成时间」）
+  - 说明：`updated_at` 在改标题、调优先级、拖排序时都会变，所以不能顶替完成时间
+
+- **原型合并页 `frontend/prototype/index.html`**：把 10 份独立原型（桌面深/浅、移动三套、Todo 月视图/看板/日历、编辑弹窗两份）合成一页，顶部导航跳转
+  - 各原型样式按作用域重命名（`.p1` … `.p10`），`:root` 令牌、`body` 复位、`*` 重置都收敛在各自作用域内，互不覆盖
+  - 合并前做了三处等价改写：`position: fixed` → `absolute`（浮层/弹窗不再盖住整页）、`min-height:100vh` → `0`、`id` 加 `pN-` 前缀并同步 `url(#…)` / `href="#…"` / `for="…"`（跨节不会再撞 `uid`、`ringGrad` 这类同名 id）
+  - 原文件全部保留，可单独打开对照；合并页只做展示，不替代源文件
+  - 校验：headless Chrome 逐节渲染（深色桌面、浅色桌面、移动端、编辑弹窗），确认样式不串味、弹层不溢出；`grep` 确认合并页无重复 id
 
 - **桌面端视觉体系落地（第一批：主题层 + 外壳 + 登录 / 首页 / 账号弹窗）**：按 `prototype/desktop-ui.html`（深色）与 `prototype/desktop-ui-light.html`（白天色）两版原型适配真实界面，颜色 / 布局 / 交互与原型对齐，且**跟随系统外观**（`prefers-color-scheme`）
   - 新增 `frontend/src/styles/desktop.css`：`--dw-*` 令牌两套（浅色为默认，`prefers-color-scheme: dark` 覆盖），并把旧组件令牌（`--bg/--text/--border/--accent/--code-bg/...`）在同一作用域重映射，未改写的桌面组件也自动跟随明暗；中性叠色统一 `rgba(var(--dw-w), a)`（浅色 `20,28,54` / 深色 `255,255,255`），避免两份硬编码
@@ -1702,7 +2935,226 @@
 - **AI 对话 token 消耗显示**：请求上游时携带 `stream_options.include_usage`（流式响应末尾携带 usage 分片），后端解析并**聚合 Agent 多轮**消耗后在 [DONE] 前以自定义 SSE 事件 `usage` 推给前端；assistant 气泡底部右对齐小字显示 `prompt 1.2K · completion 800 · 共 2.1K tokens`（>1000 缩写 K）。usage 随消息持久化到会话快照（历史回看保留）；上游网关不支持 include_usage 时分片缺失，不显示（无害降级）。PC 面板与移动端同步
 - **混合检索（FTS5 关键词路 + RRF 融合）**：向量 KNN（语义路）之外增加 FTS5 trigram 全文检索（关键词路），双路召回（各 topK×4）经 Reciprocal Rank Fusion（`score = Σ 1/(60+rank)`）融合取 topK——**专有名词/函数名/错误码的精确匹配不再受向量距离阈值误杀**（阈值只作用于语义路候选，FTS 命中按 bm25 直接入围），两路同时命中的块显著加权；query <3 字符（trigram 无 gram）自然降级纯向量；FTS 失败降级纯向量。迁移 000015 建 `file_chunk_fts`（trigram 分词，中英文通用子串匹配；unicode61 对中文是整段单 token 不可用）+ 存量回填；写删路径事务内同步维护；mattn 驱动需 build tag `sqlite_fts5`（Makefile 全部构建入口统一携带）；ragclean --reset 同步清 FTS
 
+### Fixed
+
+- **`query_activity` 没进工具表，保存观察型任务报 `unknown tool "query_activity"`**：实现时只在 `aiactivity.go` 定义了 `activityTool()`，`aiTools` 里那次插入因锚点后多了空行而**静默失败**（`strings.replace` 未命中却未校验），导致工具从未注册；`aiToolByName` 查不到，`checkToolAllowWrite` 直接判未知工具。补注册 + 加回归测试 `TestQueryActivityRegistered`（断言工具在表里、且观察型 Definition 能过保存校验），避免同类静默失败再次发生
+  - 教训：脚本化改代码后必须断言替换命中，不能只看构建通过——`query_activity` 的单测都是直接调 `execQueryActivity`，绕过了注册表，所以全绿也没发现
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
 ### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **决策记录：观察型任务不预置**（2026-12-08）：明确由用户在 `/jobs` 点「模板 → 观察型」创建，服务端不在启动时幂等建任务。理由：创建即授权；启动预置会在未同意前消耗 token，且删除后会被重建。已写入 `docs/09` §7 判据第 4 条。本轮无代码改动
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **会话正文不再入库：文件成为唯一事实来源（不做兼容）**
+  - 迁移 `000022_drop_session_messages` 删除 `ai_session_messages`；`ai_sessions` 只留 `title`/`file_id`/时间/`summary`/`summary_upto`
+  - 消息读写迁到 `server/aisession_store.go`：`PUT /messages` 在文件上做增量（按 `clientMsgId` 覆盖/追加、`truncateAfter` 截断、锚点不存在回 404），写完再刷 `updated_at`；`GET` 详情从文件读正文
+  - 列表与压缩摘要仍走库（小字段）；活动查询 `chats` 改为「按 `updated_at` 收窄会话 → 读文件里的 user 消息」
+  - `DeleteAISession` 只删元数据，文件由 `removeSessionFile` 删；`CreateAISession` 返回 `(id, fileId)`
+  - 修一个越权写风险：`userRootByOwner` 在属主被删除（`GetUserNames` 返回空名）时不再退化成 `preview/<org>/`，回填时按「跳过」计数
+  - 存量已于本地库执行：`sessions: total=11 written=9 skipped=2 failed=0`（2 个属主已删除）；顺带清掉误写到 `preview/cm/.agent` 的 2 个文件与 1 个孤儿文件
+  - 校验：`TestAISessionCRUD`/`TestAISessionSummaryAndTouch`（元数据与 touch 语义）、`TestApplyMessageUpsert`（追加/覆盖/截断/锚点未命中/不改入参）、`TestHandler_AISessionMessages`（接口层往返与 404）、`TestSessionFileLifecycle`、`TestBackfillSessionFiles`
+
+- **存量会话回填 + 维护开关 `-sync-sessions`**
+  - `./workbench -sync-sessions`：只做回填，不启动 HTTP/调度，打印 `total/written/skipped/failed`；实现为 `server.BackfillSessionFiles`（复用 `syncSessionFile`，幂等，重复执行只覆盖不新增）
+  - 新增 `db.ListAISessionRefs`（跨用户取会话定位信息）与 `syncSessionFile`（返回相对路径，接口与回填共用）
+  - 已在本地库执行：11 个会话 → `/.agent/sessions/<fileId>.json`（43KB–435KB），`fileId` 由迁移 `000021` 回填
+  - 校验：`TestBackfillSessionFiles`（全量写入、文件数与后缀、二次执行幂等）
+
+- **会话文件改用短 ID 命名（不再用标题）**
+  - 迁移 `000021_session_file_id`：`ai_sessions.file_id`（存量用 `randomblob(8)` 回填并建唯一索引）；新会话由 `newSessionFileID()` 生成 12 位小写 base32（字符集去掉 `l/o/0/1`，60 bit 熵）
+  - 文件路径 `/.agent/sessions/<fileId>.json`；标题继续留在 JSON 的 `name` 里，随时可改而不影响文件名；`fileId` 同时下发到接口与文件内容
+  - 早期按标题命名的 `<id>-<slug>.md` / `.json` 在下次写入时清理
+  - 校验：`TestNewSessionFileID`（定长、字符集、千次不重复）、`TestSessionDataPath`（用 fileId、缺失退化为数字 id）、`TestSessionFileLifecycle` 同步更新
+
+- **过程数据根目录改名并隐藏：`/.agent/`（原 `/workbench/`）**
+  - 名字与仓库/产品重名容易混淆，改为点号开头；命中 `server.hidden: [".*"]` 默认不出现在文件树
+  - `/api/tree` 新增 `showHidden=1`；侧栏头部加「眼睛」按钮切换，偏好存 `localStorage['wb-show-hidden']`，切换后整树重载（`treeStore.reset()` 后重读根）
+  - 开关状态可见化：按钮加激活态（`.icon-btn.active`，紫色描边）、`aria-pressed`、title 标注当前状态；切换后 toast 反馈，且当 `/.agent` 尚未生成时提示「还没有内容，跑一次任务或发一条消息后出现」——避免"点了没反应"的误判
+  - 目录结构：`jobs/<id>-<slug>/{memory.md,runs/<runId>/output.md}`、`pipelines/<runId>/steps.json`、`sessions/<id>-<slug>.md`、`skills/`（预留）
+  - **对话写入文件（不再是"预留导出"）**：会话消息保存成功后覆盖写 `/.agent/sessions/<id>-<slug>.json`，压缩后同步更新，删除会话时一并删文件；库仍是唯一事实来源，文件是镜像
+  - **格式为 JSON 而非 Markdown**：`{schema:"workbench.conversation", schemaVersion:1, exportedAt, data:{conversation:{id,name,createdAt,lastMessageAt,summary,summaryUpto,messageCount,messages[]}}}`；`messages[]` 保留 `role` / `content` / `clientMsgId` / `createdAt` / `extras`（工具调用、引用文件等），比 Markdown 保真且可被程序再消费（导出、迁移、切片）。消息读取补 `createdAt`；旧版 `.md` 镜像在下次写入时自动清理
+  - 索引与感知口径：`memory.md` 与 `sessions/*.json` 进 RAG；`pipelines/**` 与 `**/runs/**` 跳过；`query_activity(files)` 额外跳过会话镜像（每条消息都在变，不算「动静」）
+  - 修一个隐藏目录带来的回归：RAG 遍历原本跳过所有点号目录，会让 `/.agent` 里的记忆与对话永不进索引；抽出 `shouldSkipEntry` 对 `.agent` 开例外（其它点号目录仍跳过），并补 `TestShouldSkipEntry` / `TestProcessPayloadPath`
+  - 校验：`TestRenderSessionMarkdown`（标题/摘要/角色映射/空消息跳过）、`TestSessionDataPath`、`TestSessionMarkdownLifecycle`（落盘内容与删除）；`TestWorkbenchLayout` 等路径断言同步到 `/.agent`
+
+- **用户工作区目录规范：过程数据统一收敛到 `/workbench/`**
+  - 布局：`/workbench/jobs/<id>-<slug>/memory.md`、`.../runs/<runId>/output.md`、`/workbench/pipelines/<runId>/steps.json`，`sessions/` 与 `skills/` 预留
+  - 记忆路径改由系统生成（`context_json.memory` 可覆盖），执行前注入 prompt；模板不再写死 `/memory/...`（该目录是用户自己的笔记，已有真实内容，不混入系统数据）
+  - RAG 跳过载荷子树（`pipelines/**`、`**/runs/**`），`memory.md` 照常索引；`query_activity(files)` 同样跳过，避免执行明细淹没真实改动
+  - 新增 `workbench_dir.go`（路径构造 + `isProcessDataPath` / `isProcessPayloadPath`）；旧路径函数删除
+  - 校验：`TestWorkbenchLayout`、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`，并更新受影响的产物路径测试
+
+- **编排运行明细外置（P1 收尾）**：`pipeline_runs.steps` 只留摘要，`output` / `reasoning` / `log` 写文件
+  - 迁移 `000020_pipeline_payload_path` 加 `payload_path`；落库闭包改为「摘要 JSON + `/runs/_pipeline/<runId>/steps.json`（8MB 上限）」
+  - 读侧 `hydratePipelineRun`：详情与 SSE 首帧按 `payload_path` 合并明细回来；文件缺失/损坏时退回摘要，不报错——前端结构不变，无需改动
+  - 收益：列表与轮询不再搬运大字段；单步日志可在文件浏览器里直接看、RAG 可索引
+  - 校验：`TestSlimSteps`（摘要不含 output/reasoning/log、保留 id/status/耗时）、`TestPipelinePayloadRoundtrip`（落盘→合并→删文件后退回摘要）
+
+- **写入能力抽出共用层 `fsWriteUnder`，AI 工具与任务执行共用同一套路径规则**
+  - `pathfs.go` 把 `resolveUserPathSafe` / `ensureUserDir` 拆出以 root 为参数的 `resolvePathUnder` / `ensureDirUnder`（iris 版变成薄壳），新增 `fsx.go` 的 `fsWriteUnder(root, path, content, maxBytes)`：路径归一 → 逐级建目录（每层校验真实路径在根内）→ 写文件，返回 `{Path, Bytes, Overwritten}`
+  - `write_file` 改为调用它，行为不变（256KB 上限、错误文案、`overwritten` 标记、RAG 索引钩子都保持；`gofmt`+全量测试通过即验证）
+  - 任务执行产物落盘：`/runs/<jobID>-<slug>/<runId>/output.md`，上限 512KB；空跑（`SKIP`）与空输出不写；写失败只记日志，不影响任务成败；落盘路径进 `job.run.finish` 审计的 `artifact` 字段
+  - `artifactSlug` 只保留字母数字/中文/`-_`，截断 24 字符，空名退化为 `job-<id>`
+  - 校验：`TestFsWriteUnder`（多级建目录、归一、覆盖标记、上限、非法名、穿越拒绝）、`TestRunArtifactPath`、`TestWriteRunArtifact`（落盘内容、空跑/空输出不写）
+
+- **「回复」把记忆文件挂进对话（第 3 步，闭环）**
+  - `POST /api/inbox/{id}/reply` 新增返回 `memoryPath`：从消息 `link`（`/file#/<编码路径>`）反解，只认这一种形态，其它返回空
+  - 前端回复时把该路径塞进 `workbench:ai-prefill` 的 `files`；`AiChat` 收到后并入 `pendingCtxFiles`（去重），用户直接提问即可让模型读到任务写的那份记忆
+  - 对话侧写回沿用现有 `write_file`（需审批）；任务下一轮 `read_file` 读到的就是改过的内容——**改记忆 = 给 agent 下指令**
+  - 校验：`TestMemoryPathFromLink`（编码/未编码/空/坏转义/非文件落点）、既有 `TestInboxReply` 与 `TestJobInboxLink` 保持通过
+
+- **站内信落点指向记忆文件（第 2 步）**
+  - 任务 `context_json.memory` 存记忆文件路径；有值时站内信 `link` 直接打开该文件（`/file#/<url 编码路径>`），正文末尾补一行「记忆：/memory/xxx.md（本轮结论已写入，点标题可直接打开）」
+  - 无记忆文件的任务仍回 `/jobs?id=N`；空跑（`SKIP`）不投递也不改落点
+  - hash 构造与前端 `getHashPath()` 对齐：`#/` 自带一个前导斜杠，所以编码前先去掉路径首 `/`，`decodeURIComponent` 后正好是绝对路径（否则会变成 `//memory/...`）
+  - 观察型模板预填 `memoryPath=/memory/daily-observe.md`，随表单回落 `context.memory`
+  - 校验：`TestJobMemoryPath`（解析容错）、`TestJobInboxLink`（无记忆回任务详情、有记忆可逆编解码、前导斜杠不重复）
+
+- **任务记忆改为文件承载（`/memory/*.md`），DB 只留控制字段**
+  - 观察型模板改造：cron `0 */2 * * *`、`tools: [read_file, query_activity, write_file]`、`allowWrite: [write_file]`、记忆文件 `/memory/daily-observe.md`；prompt 规定「先读记忆 → 查动静 → 无新结论输出 SKIP 且不写文件 → 有结论则追加记忆并输出 ≤4 行」
+  - 理由：文件已有沙箱/浏览器/RAG/对话引用，「人改文件 = 给 agent 下指令」；`job_state` 只保留 `status`/`iteration`/`meta`（游标、配额），因为调度正确性不能交给模型写文件
+  - 引导卡与模板说明同步（每 2 小时、记忆文件路径、除记忆外不写）
+  - 校验：`TestObserveTemplateDefinition`（三工具在表内、Definition 可过保存校验、未知工具在保存期被拒）；`go test -tags sqlite_fts5 ./...` 与 `pnpm build` 通过
+
+- **`/jobs` 观察任务引导（能力铺路，不替用户决定）**
+  - 列表顶部出现一条引导卡，条件：当前没有任何任务的 Definition 把 `query_activity` 当工具、且未被手动忽略、且没在搜索
+  - 卡片说明「让我每天读一遍最近的动静，只在有结论时发站内信；预算 3 条/天、夜间不打扰」，两个动作：`暂时不用`（写 `localStorage['wb-observer-hint']=1`，之后不再出现）/ `创建观察任务`
+  - 「创建观察任务」跳 `?id=new&tpl=observe`，新建表单直接套用「观察型」模板（不新增页面、不预置任务）；保存后 URL 的 `tpl` 参数被清掉
+  - 模板 prompt 改为管家口吻（同事发消息式：一句结论、不寒暄、不列长清单），仍保留 `SKIP` 契约
+  - 校验：`pnpm build` 通过；检测条件走 `definition.steps[].with.tools` 结构判定，不依赖任务名
+
+- **任务完成时间 + 日历按完成日收窄**（已完成的任务不再铺到原定截止日）
+  - 新增列 `tasks.completed_at`（迁移 `000019_task_completed_at`）：`status` 迁到 `done` 时写一次，已完成任务再保存其它字段**不刷新**，迁出 `done` 清空；存量的已完成任务按 `updated_at` 近似回填
+  - `TaskItem.CompletedAt` 随列表/详情下发（`completedAt`）；`AddTask` 直接建成 done 也会带时间
+  - 前端 `taskSpanEnd(t)`：已完成且有完成时间 → 结束日取 `min(due, 完成日)`；无 `due` → 收到完成日；完成日晚于截止 → 仍按 `due`；缺完成时间/未完成 → 原逻辑不变
+  - 日历的 5 处跨度计算（周甘特取数、轨道打包排序、甘特条宽度、覆盖日期、时间轴裁剪）统一改走该函数
+  - 校验：`TestTaskCompletedAt`（写入 / 重复保存不刷新 / 迁出清空 / 直接建成 done）；`taskSpanEnd` 用 5 组样例验证（含「完成早于截止」「无 due」「完成晚于截止」「缺完成时间」）
+  - 说明：`updated_at` 在改标题、调优先级、拖排序时都会变，所以不能顶替完成时间
+
+- **原型合并页 `frontend/prototype/index.html`**：把 10 份独立原型（桌面深/浅、移动三套、Todo 月视图/看板/日历、编辑弹窗两份）合成一页，顶部导航跳转
+  - 各原型样式按作用域重命名（`.p1` … `.p10`），`:root` 令牌、`body` 复位、`*` 重置都收敛在各自作用域内，互不覆盖
+  - 合并前做了三处等价改写：`position: fixed` → `absolute`（浮层/弹窗不再盖住整页）、`min-height:100vh` → `0`、`id` 加 `pN-` 前缀并同步 `url(#…)` / `href="#…"` / `for="…"`（跨节不会再撞 `uid`、`ringGrad` 这类同名 id）
+  - 原文件全部保留，可单独打开对照；合并页只做展示，不替代源文件
+  - 校验：headless Chrome 逐节渲染（深色桌面、浅色桌面、移动端、编辑弹窗），确认样式不串味、弹层不溢出；`grep` 确认合并页无重复 id
 
 - **RAG 引用卡片（编号引用 + 行级定位跳转）**：AI 回答基于检索片段作答时，底部展示可折叠的"引用来源"列表——每条含编号、文件路径（可点击）、起始行号、命中的原文片段（引用了哪句话直接可见，不依赖模型转述）：
   - **编号引用制**：注入 prompt 的片段按 `[1]…[n]` 编号，要求模型以 `[n]` 标注结论出处（比让模型复述路径稳定）；命中数据经 SSE 自定义事件 `rag_hits` 一次性推给前端，挂在当前回答上
@@ -1718,13 +3170,239 @@
 
 ### Removed
 
+- **清理废弃代码**（重构后留下的零引用实现与一次性脚本）
+  - `db.MarkAIJobRun`：旧版执行历史包装，零调用（`MarkAIJobRunDetail` 才是入口）
+  - `jobs.kind` 列 + `AIJobSpec.Kind`：从未读写的死字段；迁移 `000026_drop_jobs_kind` 用「重建表 + 改名」删除（兼容 SQLite < 3.35），重建时补回 `idx_jobs_owner` 与 `idx_jobs_file_id`
+  - 一次性数据迁移脚本 `scripts/migrate-agent-layout.py`、`migrate-run-artifacts.py`、`normalize-run-json.py`：目标布局已不存在，且都已执行完毕（迁移过程记在本文件与 `docs/03` 里）
+  - 前端零引用导出：`api/scheduleTriggers.ts`（整文件删除）、`listPipelineRuns`、`listAIRuns`、`fetchUserInfo`、`setPassword`、`restoreAuth`、`STORAGE_KEY_SHARE_PWD`、`base64ToText`、`escapeAttr`、`isPopstateNavigating`、`weekdayDateOf`
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿；`pnpm build` 全绿（TS 严格模式会直接报未使用 import，删完顺手清了一个）
+
 - **访问统计（visit_logs）**（迁移 000012 drop 表）：移除 `GET /api/stats` 接口与每请求的 visit_logs INSERT（无谓写放大）；文本访问日志（access log 文件）保留。历史统计数据随表删除，需要时可经 down 迁移恢复表结构重新启用
 - **移除 `docs/archive/` 归档目录**：`rbac-design.md`、`migration-strategy.md` 两份 2026-08-21 历史设计稿与 `email-template-preview.html` 邮件模板预览不再随仓库分发；设计稿结论早已被现行实现取代（mattn + cgo + sqlite-vec、`user_org_feature`、golang-migrate 版本化迁移），历史背景以根 `CHANGELOG.md` 与 `docs/README.md` §4 更新记录为准：
   - `docs/README.md`：删除 A1–A3 编号、目录树与导航表 / 状态表中的归档条目、事实优先级里的 `archive/` 及 §5.6 归档规则；§4 历史行按「不删历史行」保留并加注；D14 关闭，D19 收敛为代码注释里的旧路径引用
   - `docs/03-design.md`：开头的归档设计稿说明改为「已从 `docs/` 移除」，不再指向不存在的文件；根 `README.md` 原本就没有 `archive/` 引用
   - `internal/notify/email_template.go` 注释仍写 `docs/email-template-preview.html`（本就指向重命名前的旧路径），登记为 D19 待修正，本次不改代码；`CHANGELOG.md` 历史条目按「不删历史行」保留
 
+### Fixed
+
+- **`query_activity` 没进工具表，保存观察型任务报 `unknown tool "query_activity"`**：实现时只在 `aiactivity.go` 定义了 `activityTool()`，`aiTools` 里那次插入因锚点后多了空行而**静默失败**（`strings.replace` 未命中却未校验），导致工具从未注册；`aiToolByName` 查不到，`checkToolAllowWrite` 直接判未知工具。补注册 + 加回归测试 `TestQueryActivityRegistered`（断言工具在表里、且观察型 Definition 能过保存校验），避免同类静默失败再次发生
+  - 教训：脚本化改代码后必须断言替换命中，不能只看构建通过——`query_activity` 的单测都是直接调 `execQueryActivity`，绕过了注册表，所以全绿也没发现
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
 ### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **决策记录：观察型任务不预置**（2026-12-08）：明确由用户在 `/jobs` 点「模板 → 观察型」创建，服务端不在启动时幂等建任务。理由：创建即授权；启动预置会在未同意前消耗 token，且删除后会被重建。已写入 `docs/09` §7 判据第 4 条。本轮无代码改动
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **会话正文不再入库：文件成为唯一事实来源（不做兼容）**
+  - 迁移 `000022_drop_session_messages` 删除 `ai_session_messages`；`ai_sessions` 只留 `title`/`file_id`/时间/`summary`/`summary_upto`
+  - 消息读写迁到 `server/aisession_store.go`：`PUT /messages` 在文件上做增量（按 `clientMsgId` 覆盖/追加、`truncateAfter` 截断、锚点不存在回 404），写完再刷 `updated_at`；`GET` 详情从文件读正文
+  - 列表与压缩摘要仍走库（小字段）；活动查询 `chats` 改为「按 `updated_at` 收窄会话 → 读文件里的 user 消息」
+  - `DeleteAISession` 只删元数据，文件由 `removeSessionFile` 删；`CreateAISession` 返回 `(id, fileId)`
+  - 修一个越权写风险：`userRootByOwner` 在属主被删除（`GetUserNames` 返回空名）时不再退化成 `preview/<org>/`，回填时按「跳过」计数
+  - 存量已于本地库执行：`sessions: total=11 written=9 skipped=2 failed=0`（2 个属主已删除）；顺带清掉误写到 `preview/cm/.agent` 的 2 个文件与 1 个孤儿文件
+  - 校验：`TestAISessionCRUD`/`TestAISessionSummaryAndTouch`（元数据与 touch 语义）、`TestApplyMessageUpsert`（追加/覆盖/截断/锚点未命中/不改入参）、`TestHandler_AISessionMessages`（接口层往返与 404）、`TestSessionFileLifecycle`、`TestBackfillSessionFiles`
+
+- **存量会话回填 + 维护开关 `-sync-sessions`**
+  - `./workbench -sync-sessions`：只做回填，不启动 HTTP/调度，打印 `total/written/skipped/failed`；实现为 `server.BackfillSessionFiles`（复用 `syncSessionFile`，幂等，重复执行只覆盖不新增）
+  - 新增 `db.ListAISessionRefs`（跨用户取会话定位信息）与 `syncSessionFile`（返回相对路径，接口与回填共用）
+  - 已在本地库执行：11 个会话 → `/.agent/sessions/<fileId>.json`（43KB–435KB），`fileId` 由迁移 `000021` 回填
+  - 校验：`TestBackfillSessionFiles`（全量写入、文件数与后缀、二次执行幂等）
+
+- **会话文件改用短 ID 命名（不再用标题）**
+  - 迁移 `000021_session_file_id`：`ai_sessions.file_id`（存量用 `randomblob(8)` 回填并建唯一索引）；新会话由 `newSessionFileID()` 生成 12 位小写 base32（字符集去掉 `l/o/0/1`，60 bit 熵）
+  - 文件路径 `/.agent/sessions/<fileId>.json`；标题继续留在 JSON 的 `name` 里，随时可改而不影响文件名；`fileId` 同时下发到接口与文件内容
+  - 早期按标题命名的 `<id>-<slug>.md` / `.json` 在下次写入时清理
+  - 校验：`TestNewSessionFileID`（定长、字符集、千次不重复）、`TestSessionDataPath`（用 fileId、缺失退化为数字 id）、`TestSessionFileLifecycle` 同步更新
+
+- **过程数据根目录改名并隐藏：`/.agent/`（原 `/workbench/`）**
+  - 名字与仓库/产品重名容易混淆，改为点号开头；命中 `server.hidden: [".*"]` 默认不出现在文件树
+  - `/api/tree` 新增 `showHidden=1`；侧栏头部加「眼睛」按钮切换，偏好存 `localStorage['wb-show-hidden']`，切换后整树重载（`treeStore.reset()` 后重读根）
+  - 开关状态可见化：按钮加激活态（`.icon-btn.active`，紫色描边）、`aria-pressed`、title 标注当前状态；切换后 toast 反馈，且当 `/.agent` 尚未生成时提示「还没有内容，跑一次任务或发一条消息后出现」——避免"点了没反应"的误判
+  - 目录结构：`jobs/<id>-<slug>/{memory.md,runs/<runId>/output.md}`、`pipelines/<runId>/steps.json`、`sessions/<id>-<slug>.md`、`skills/`（预留）
+  - **对话写入文件（不再是"预留导出"）**：会话消息保存成功后覆盖写 `/.agent/sessions/<id>-<slug>.json`，压缩后同步更新，删除会话时一并删文件；库仍是唯一事实来源，文件是镜像
+  - **格式为 JSON 而非 Markdown**：`{schema:"workbench.conversation", schemaVersion:1, exportedAt, data:{conversation:{id,name,createdAt,lastMessageAt,summary,summaryUpto,messageCount,messages[]}}}`；`messages[]` 保留 `role` / `content` / `clientMsgId` / `createdAt` / `extras`（工具调用、引用文件等），比 Markdown 保真且可被程序再消费（导出、迁移、切片）。消息读取补 `createdAt`；旧版 `.md` 镜像在下次写入时自动清理
+  - 索引与感知口径：`memory.md` 与 `sessions/*.json` 进 RAG；`pipelines/**` 与 `**/runs/**` 跳过；`query_activity(files)` 额外跳过会话镜像（每条消息都在变，不算「动静」）
+  - 修一个隐藏目录带来的回归：RAG 遍历原本跳过所有点号目录，会让 `/.agent` 里的记忆与对话永不进索引；抽出 `shouldSkipEntry` 对 `.agent` 开例外（其它点号目录仍跳过），并补 `TestShouldSkipEntry` / `TestProcessPayloadPath`
+  - 校验：`TestRenderSessionMarkdown`（标题/摘要/角色映射/空消息跳过）、`TestSessionDataPath`、`TestSessionMarkdownLifecycle`（落盘内容与删除）；`TestWorkbenchLayout` 等路径断言同步到 `/.agent`
+
+- **用户工作区目录规范：过程数据统一收敛到 `/workbench/`**
+  - 布局：`/workbench/jobs/<id>-<slug>/memory.md`、`.../runs/<runId>/output.md`、`/workbench/pipelines/<runId>/steps.json`，`sessions/` 与 `skills/` 预留
+  - 记忆路径改由系统生成（`context_json.memory` 可覆盖），执行前注入 prompt；模板不再写死 `/memory/...`（该目录是用户自己的笔记，已有真实内容，不混入系统数据）
+  - RAG 跳过载荷子树（`pipelines/**`、`**/runs/**`），`memory.md` 照常索引；`query_activity(files)` 同样跳过，避免执行明细淹没真实改动
+  - 新增 `workbench_dir.go`（路径构造 + `isProcessDataPath` / `isProcessPayloadPath`）；旧路径函数删除
+  - 校验：`TestWorkbenchLayout`、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`，并更新受影响的产物路径测试
+
+- **编排运行明细外置（P1 收尾）**：`pipeline_runs.steps` 只留摘要，`output` / `reasoning` / `log` 写文件
+  - 迁移 `000020_pipeline_payload_path` 加 `payload_path`；落库闭包改为「摘要 JSON + `/runs/_pipeline/<runId>/steps.json`（8MB 上限）」
+  - 读侧 `hydratePipelineRun`：详情与 SSE 首帧按 `payload_path` 合并明细回来；文件缺失/损坏时退回摘要，不报错——前端结构不变，无需改动
+  - 收益：列表与轮询不再搬运大字段；单步日志可在文件浏览器里直接看、RAG 可索引
+  - 校验：`TestSlimSteps`（摘要不含 output/reasoning/log、保留 id/status/耗时）、`TestPipelinePayloadRoundtrip`（落盘→合并→删文件后退回摘要）
+
+- **写入能力抽出共用层 `fsWriteUnder`，AI 工具与任务执行共用同一套路径规则**
+  - `pathfs.go` 把 `resolveUserPathSafe` / `ensureUserDir` 拆出以 root 为参数的 `resolvePathUnder` / `ensureDirUnder`（iris 版变成薄壳），新增 `fsx.go` 的 `fsWriteUnder(root, path, content, maxBytes)`：路径归一 → 逐级建目录（每层校验真实路径在根内）→ 写文件，返回 `{Path, Bytes, Overwritten}`
+  - `write_file` 改为调用它，行为不变（256KB 上限、错误文案、`overwritten` 标记、RAG 索引钩子都保持；`gofmt`+全量测试通过即验证）
+  - 任务执行产物落盘：`/runs/<jobID>-<slug>/<runId>/output.md`，上限 512KB；空跑（`SKIP`）与空输出不写；写失败只记日志，不影响任务成败；落盘路径进 `job.run.finish` 审计的 `artifact` 字段
+  - `artifactSlug` 只保留字母数字/中文/`-_`，截断 24 字符，空名退化为 `job-<id>`
+  - 校验：`TestFsWriteUnder`（多级建目录、归一、覆盖标记、上限、非法名、穿越拒绝）、`TestRunArtifactPath`、`TestWriteRunArtifact`（落盘内容、空跑/空输出不写）
+
+- **「回复」把记忆文件挂进对话（第 3 步，闭环）**
+  - `POST /api/inbox/{id}/reply` 新增返回 `memoryPath`：从消息 `link`（`/file#/<编码路径>`）反解，只认这一种形态，其它返回空
+  - 前端回复时把该路径塞进 `workbench:ai-prefill` 的 `files`；`AiChat` 收到后并入 `pendingCtxFiles`（去重），用户直接提问即可让模型读到任务写的那份记忆
+  - 对话侧写回沿用现有 `write_file`（需审批）；任务下一轮 `read_file` 读到的就是改过的内容——**改记忆 = 给 agent 下指令**
+  - 校验：`TestMemoryPathFromLink`（编码/未编码/空/坏转义/非文件落点）、既有 `TestInboxReply` 与 `TestJobInboxLink` 保持通过
+
+- **站内信落点指向记忆文件（第 2 步）**
+  - 任务 `context_json.memory` 存记忆文件路径；有值时站内信 `link` 直接打开该文件（`/file#/<url 编码路径>`），正文末尾补一行「记忆：/memory/xxx.md（本轮结论已写入，点标题可直接打开）」
+  - 无记忆文件的任务仍回 `/jobs?id=N`；空跑（`SKIP`）不投递也不改落点
+  - hash 构造与前端 `getHashPath()` 对齐：`#/` 自带一个前导斜杠，所以编码前先去掉路径首 `/`，`decodeURIComponent` 后正好是绝对路径（否则会变成 `//memory/...`）
+  - 观察型模板预填 `memoryPath=/memory/daily-observe.md`，随表单回落 `context.memory`
+  - 校验：`TestJobMemoryPath`（解析容错）、`TestJobInboxLink`（无记忆回任务详情、有记忆可逆编解码、前导斜杠不重复）
+
+- **任务记忆改为文件承载（`/memory/*.md`），DB 只留控制字段**
+  - 观察型模板改造：cron `0 */2 * * *`、`tools: [read_file, query_activity, write_file]`、`allowWrite: [write_file]`、记忆文件 `/memory/daily-observe.md`；prompt 规定「先读记忆 → 查动静 → 无新结论输出 SKIP 且不写文件 → 有结论则追加记忆并输出 ≤4 行」
+  - 理由：文件已有沙箱/浏览器/RAG/对话引用，「人改文件 = 给 agent 下指令」；`job_state` 只保留 `status`/`iteration`/`meta`（游标、配额），因为调度正确性不能交给模型写文件
+  - 引导卡与模板说明同步（每 2 小时、记忆文件路径、除记忆外不写）
+  - 校验：`TestObserveTemplateDefinition`（三工具在表内、Definition 可过保存校验、未知工具在保存期被拒）；`go test -tags sqlite_fts5 ./...` 与 `pnpm build` 通过
+
+- **`/jobs` 观察任务引导（能力铺路，不替用户决定）**
+  - 列表顶部出现一条引导卡，条件：当前没有任何任务的 Definition 把 `query_activity` 当工具、且未被手动忽略、且没在搜索
+  - 卡片说明「让我每天读一遍最近的动静，只在有结论时发站内信；预算 3 条/天、夜间不打扰」，两个动作：`暂时不用`（写 `localStorage['wb-observer-hint']=1`，之后不再出现）/ `创建观察任务`
+  - 「创建观察任务」跳 `?id=new&tpl=observe`，新建表单直接套用「观察型」模板（不新增页面、不预置任务）；保存后 URL 的 `tpl` 参数被清掉
+  - 模板 prompt 改为管家口吻（同事发消息式：一句结论、不寒暄、不列长清单），仍保留 `SKIP` 契约
+  - 校验：`pnpm build` 通过；检测条件走 `definition.steps[].with.tools` 结构判定，不依赖任务名
+
+- **任务完成时间 + 日历按完成日收窄**（已完成的任务不再铺到原定截止日）
+  - 新增列 `tasks.completed_at`（迁移 `000019_task_completed_at`）：`status` 迁到 `done` 时写一次，已完成任务再保存其它字段**不刷新**，迁出 `done` 清空；存量的已完成任务按 `updated_at` 近似回填
+  - `TaskItem.CompletedAt` 随列表/详情下发（`completedAt`）；`AddTask` 直接建成 done 也会带时间
+  - 前端 `taskSpanEnd(t)`：已完成且有完成时间 → 结束日取 `min(due, 完成日)`；无 `due` → 收到完成日；完成日晚于截止 → 仍按 `due`；缺完成时间/未完成 → 原逻辑不变
+  - 日历的 5 处跨度计算（周甘特取数、轨道打包排序、甘特条宽度、覆盖日期、时间轴裁剪）统一改走该函数
+  - 校验：`TestTaskCompletedAt`（写入 / 重复保存不刷新 / 迁出清空 / 直接建成 done）；`taskSpanEnd` 用 5 组样例验证（含「完成早于截止」「无 due」「完成晚于截止」「缺完成时间」）
+  - 说明：`updated_at` 在改标题、调优先级、拖排序时都会变，所以不能顶替完成时间
+
+- **原型合并页 `frontend/prototype/index.html`**：把 10 份独立原型（桌面深/浅、移动三套、Todo 月视图/看板/日历、编辑弹窗两份）合成一页，顶部导航跳转
+  - 各原型样式按作用域重命名（`.p1` … `.p10`），`:root` 令牌、`body` 复位、`*` 重置都收敛在各自作用域内，互不覆盖
+  - 合并前做了三处等价改写：`position: fixed` → `absolute`（浮层/弹窗不再盖住整页）、`min-height:100vh` → `0`、`id` 加 `pN-` 前缀并同步 `url(#…)` / `href="#…"` / `for="…"`（跨节不会再撞 `uid`、`ringGrad` 这类同名 id）
+  - 原文件全部保留，可单独打开对照；合并页只做展示，不替代源文件
+  - 校验：headless Chrome 逐节渲染（深色桌面、浅色桌面、移动端、编辑弹窗），确认样式不串味、弹层不溢出；`grep` 确认合并页无重复 id
 
 - **任务精确时间提醒**（迁移 000009：tasks 加 `scheduled_time`/`due_time` 列，HH:mm 可选）：编辑弹窗时间范围选择器升级为 `datetimerange`（一个控件选日期 + 时刻；约定时刻 `00:00` = 未指定，归一为空，避免无时间任务触发凌晨提醒风暴）；每分钟扫描 job（`todo_time_reminder`）——`scheduled_time` 到点发"计划开始"提醒、`due_time` 到点且未完成发"即将截止"提醒，经 `task.reminder` 事件 → 邮件投递（含任务状态/优先级/进度）；去重键含时刻（`taskID:kind:HH:mm`），同分钟重跑不重发。PATCH 缺省保留语义扩展至 `scheduledTime`/`dueTime`（omitempty 空值省略，快捷修改不清空时刻）；AI 工具 `create_task`/`update_task` 支持 `dueTime`/`scheduledTime` 参数（HH:mm 校验，空串清除）
 - **AI 定时任务**（迁移 000009/000010/000011；功能栏「定时」入口 `/jobs`，首页功能卡片）：用户自建"到点让 AI 执行 prompt"的任务——
@@ -1735,7 +3413,226 @@
   - **Agent 工具接入**：`list_jobs`（只读）/ `create_job` / `update_job`（先读后合并，公共任务不可改）/ `delete_job`（写类走审批）——对话里一句话即可安排定时任务
   - 典型用法：每天 18:00 AI 总结任务发日报；每周一 09:00 生成周报与本周优先级建议
 
+### Fixed
+
+- **`query_activity` 没进工具表，保存观察型任务报 `unknown tool "query_activity"`**：实现时只在 `aiactivity.go` 定义了 `activityTool()`，`aiTools` 里那次插入因锚点后多了空行而**静默失败**（`strings.replace` 未命中却未校验），导致工具从未注册；`aiToolByName` 查不到，`checkToolAllowWrite` 直接判未知工具。补注册 + 加回归测试 `TestQueryActivityRegistered`（断言工具在表里、且观察型 Definition 能过保存校验），避免同类静默失败再次发生
+  - 教训：脚本化改代码后必须断言替换命中，不能只看构建通过——`query_activity` 的单测都是直接调 `execQueryActivity`，绕过了注册表，所以全绿也没发现
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
 ### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **决策记录：观察型任务不预置**（2026-12-08）：明确由用户在 `/jobs` 点「模板 → 观察型」创建，服务端不在启动时幂等建任务。理由：创建即授权；启动预置会在未同意前消耗 token，且删除后会被重建。已写入 `docs/09` §7 判据第 4 条。本轮无代码改动
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **会话正文不再入库：文件成为唯一事实来源（不做兼容）**
+  - 迁移 `000022_drop_session_messages` 删除 `ai_session_messages`；`ai_sessions` 只留 `title`/`file_id`/时间/`summary`/`summary_upto`
+  - 消息读写迁到 `server/aisession_store.go`：`PUT /messages` 在文件上做增量（按 `clientMsgId` 覆盖/追加、`truncateAfter` 截断、锚点不存在回 404），写完再刷 `updated_at`；`GET` 详情从文件读正文
+  - 列表与压缩摘要仍走库（小字段）；活动查询 `chats` 改为「按 `updated_at` 收窄会话 → 读文件里的 user 消息」
+  - `DeleteAISession` 只删元数据，文件由 `removeSessionFile` 删；`CreateAISession` 返回 `(id, fileId)`
+  - 修一个越权写风险：`userRootByOwner` 在属主被删除（`GetUserNames` 返回空名）时不再退化成 `preview/<org>/`，回填时按「跳过」计数
+  - 存量已于本地库执行：`sessions: total=11 written=9 skipped=2 failed=0`（2 个属主已删除）；顺带清掉误写到 `preview/cm/.agent` 的 2 个文件与 1 个孤儿文件
+  - 校验：`TestAISessionCRUD`/`TestAISessionSummaryAndTouch`（元数据与 touch 语义）、`TestApplyMessageUpsert`（追加/覆盖/截断/锚点未命中/不改入参）、`TestHandler_AISessionMessages`（接口层往返与 404）、`TestSessionFileLifecycle`、`TestBackfillSessionFiles`
+
+- **存量会话回填 + 维护开关 `-sync-sessions`**
+  - `./workbench -sync-sessions`：只做回填，不启动 HTTP/调度，打印 `total/written/skipped/failed`；实现为 `server.BackfillSessionFiles`（复用 `syncSessionFile`，幂等，重复执行只覆盖不新增）
+  - 新增 `db.ListAISessionRefs`（跨用户取会话定位信息）与 `syncSessionFile`（返回相对路径，接口与回填共用）
+  - 已在本地库执行：11 个会话 → `/.agent/sessions/<fileId>.json`（43KB–435KB），`fileId` 由迁移 `000021` 回填
+  - 校验：`TestBackfillSessionFiles`（全量写入、文件数与后缀、二次执行幂等）
+
+- **会话文件改用短 ID 命名（不再用标题）**
+  - 迁移 `000021_session_file_id`：`ai_sessions.file_id`（存量用 `randomblob(8)` 回填并建唯一索引）；新会话由 `newSessionFileID()` 生成 12 位小写 base32（字符集去掉 `l/o/0/1`，60 bit 熵）
+  - 文件路径 `/.agent/sessions/<fileId>.json`；标题继续留在 JSON 的 `name` 里，随时可改而不影响文件名；`fileId` 同时下发到接口与文件内容
+  - 早期按标题命名的 `<id>-<slug>.md` / `.json` 在下次写入时清理
+  - 校验：`TestNewSessionFileID`（定长、字符集、千次不重复）、`TestSessionDataPath`（用 fileId、缺失退化为数字 id）、`TestSessionFileLifecycle` 同步更新
+
+- **过程数据根目录改名并隐藏：`/.agent/`（原 `/workbench/`）**
+  - 名字与仓库/产品重名容易混淆，改为点号开头；命中 `server.hidden: [".*"]` 默认不出现在文件树
+  - `/api/tree` 新增 `showHidden=1`；侧栏头部加「眼睛」按钮切换，偏好存 `localStorage['wb-show-hidden']`，切换后整树重载（`treeStore.reset()` 后重读根）
+  - 开关状态可见化：按钮加激活态（`.icon-btn.active`，紫色描边）、`aria-pressed`、title 标注当前状态；切换后 toast 反馈，且当 `/.agent` 尚未生成时提示「还没有内容，跑一次任务或发一条消息后出现」——避免"点了没反应"的误判
+  - 目录结构：`jobs/<id>-<slug>/{memory.md,runs/<runId>/output.md}`、`pipelines/<runId>/steps.json`、`sessions/<id>-<slug>.md`、`skills/`（预留）
+  - **对话写入文件（不再是"预留导出"）**：会话消息保存成功后覆盖写 `/.agent/sessions/<id>-<slug>.json`，压缩后同步更新，删除会话时一并删文件；库仍是唯一事实来源，文件是镜像
+  - **格式为 JSON 而非 Markdown**：`{schema:"workbench.conversation", schemaVersion:1, exportedAt, data:{conversation:{id,name,createdAt,lastMessageAt,summary,summaryUpto,messageCount,messages[]}}}`；`messages[]` 保留 `role` / `content` / `clientMsgId` / `createdAt` / `extras`（工具调用、引用文件等），比 Markdown 保真且可被程序再消费（导出、迁移、切片）。消息读取补 `createdAt`；旧版 `.md` 镜像在下次写入时自动清理
+  - 索引与感知口径：`memory.md` 与 `sessions/*.json` 进 RAG；`pipelines/**` 与 `**/runs/**` 跳过；`query_activity(files)` 额外跳过会话镜像（每条消息都在变，不算「动静」）
+  - 修一个隐藏目录带来的回归：RAG 遍历原本跳过所有点号目录，会让 `/.agent` 里的记忆与对话永不进索引；抽出 `shouldSkipEntry` 对 `.agent` 开例外（其它点号目录仍跳过），并补 `TestShouldSkipEntry` / `TestProcessPayloadPath`
+  - 校验：`TestRenderSessionMarkdown`（标题/摘要/角色映射/空消息跳过）、`TestSessionDataPath`、`TestSessionMarkdownLifecycle`（落盘内容与删除）；`TestWorkbenchLayout` 等路径断言同步到 `/.agent`
+
+- **用户工作区目录规范：过程数据统一收敛到 `/workbench/`**
+  - 布局：`/workbench/jobs/<id>-<slug>/memory.md`、`.../runs/<runId>/output.md`、`/workbench/pipelines/<runId>/steps.json`，`sessions/` 与 `skills/` 预留
+  - 记忆路径改由系统生成（`context_json.memory` 可覆盖），执行前注入 prompt；模板不再写死 `/memory/...`（该目录是用户自己的笔记，已有真实内容，不混入系统数据）
+  - RAG 跳过载荷子树（`pipelines/**`、`**/runs/**`），`memory.md` 照常索引；`query_activity(files)` 同样跳过，避免执行明细淹没真实改动
+  - 新增 `workbench_dir.go`（路径构造 + `isProcessDataPath` / `isProcessPayloadPath`）；旧路径函数删除
+  - 校验：`TestWorkbenchLayout`、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`，并更新受影响的产物路径测试
+
+- **编排运行明细外置（P1 收尾）**：`pipeline_runs.steps` 只留摘要，`output` / `reasoning` / `log` 写文件
+  - 迁移 `000020_pipeline_payload_path` 加 `payload_path`；落库闭包改为「摘要 JSON + `/runs/_pipeline/<runId>/steps.json`（8MB 上限）」
+  - 读侧 `hydratePipelineRun`：详情与 SSE 首帧按 `payload_path` 合并明细回来；文件缺失/损坏时退回摘要，不报错——前端结构不变，无需改动
+  - 收益：列表与轮询不再搬运大字段；单步日志可在文件浏览器里直接看、RAG 可索引
+  - 校验：`TestSlimSteps`（摘要不含 output/reasoning/log、保留 id/status/耗时）、`TestPipelinePayloadRoundtrip`（落盘→合并→删文件后退回摘要）
+
+- **写入能力抽出共用层 `fsWriteUnder`，AI 工具与任务执行共用同一套路径规则**
+  - `pathfs.go` 把 `resolveUserPathSafe` / `ensureUserDir` 拆出以 root 为参数的 `resolvePathUnder` / `ensureDirUnder`（iris 版变成薄壳），新增 `fsx.go` 的 `fsWriteUnder(root, path, content, maxBytes)`：路径归一 → 逐级建目录（每层校验真实路径在根内）→ 写文件，返回 `{Path, Bytes, Overwritten}`
+  - `write_file` 改为调用它，行为不变（256KB 上限、错误文案、`overwritten` 标记、RAG 索引钩子都保持；`gofmt`+全量测试通过即验证）
+  - 任务执行产物落盘：`/runs/<jobID>-<slug>/<runId>/output.md`，上限 512KB；空跑（`SKIP`）与空输出不写；写失败只记日志，不影响任务成败；落盘路径进 `job.run.finish` 审计的 `artifact` 字段
+  - `artifactSlug` 只保留字母数字/中文/`-_`，截断 24 字符，空名退化为 `job-<id>`
+  - 校验：`TestFsWriteUnder`（多级建目录、归一、覆盖标记、上限、非法名、穿越拒绝）、`TestRunArtifactPath`、`TestWriteRunArtifact`（落盘内容、空跑/空输出不写）
+
+- **「回复」把记忆文件挂进对话（第 3 步，闭环）**
+  - `POST /api/inbox/{id}/reply` 新增返回 `memoryPath`：从消息 `link`（`/file#/<编码路径>`）反解，只认这一种形态，其它返回空
+  - 前端回复时把该路径塞进 `workbench:ai-prefill` 的 `files`；`AiChat` 收到后并入 `pendingCtxFiles`（去重），用户直接提问即可让模型读到任务写的那份记忆
+  - 对话侧写回沿用现有 `write_file`（需审批）；任务下一轮 `read_file` 读到的就是改过的内容——**改记忆 = 给 agent 下指令**
+  - 校验：`TestMemoryPathFromLink`（编码/未编码/空/坏转义/非文件落点）、既有 `TestInboxReply` 与 `TestJobInboxLink` 保持通过
+
+- **站内信落点指向记忆文件（第 2 步）**
+  - 任务 `context_json.memory` 存记忆文件路径；有值时站内信 `link` 直接打开该文件（`/file#/<url 编码路径>`），正文末尾补一行「记忆：/memory/xxx.md（本轮结论已写入，点标题可直接打开）」
+  - 无记忆文件的任务仍回 `/jobs?id=N`；空跑（`SKIP`）不投递也不改落点
+  - hash 构造与前端 `getHashPath()` 对齐：`#/` 自带一个前导斜杠，所以编码前先去掉路径首 `/`，`decodeURIComponent` 后正好是绝对路径（否则会变成 `//memory/...`）
+  - 观察型模板预填 `memoryPath=/memory/daily-observe.md`，随表单回落 `context.memory`
+  - 校验：`TestJobMemoryPath`（解析容错）、`TestJobInboxLink`（无记忆回任务详情、有记忆可逆编解码、前导斜杠不重复）
+
+- **任务记忆改为文件承载（`/memory/*.md`），DB 只留控制字段**
+  - 观察型模板改造：cron `0 */2 * * *`、`tools: [read_file, query_activity, write_file]`、`allowWrite: [write_file]`、记忆文件 `/memory/daily-observe.md`；prompt 规定「先读记忆 → 查动静 → 无新结论输出 SKIP 且不写文件 → 有结论则追加记忆并输出 ≤4 行」
+  - 理由：文件已有沙箱/浏览器/RAG/对话引用，「人改文件 = 给 agent 下指令」；`job_state` 只保留 `status`/`iteration`/`meta`（游标、配额），因为调度正确性不能交给模型写文件
+  - 引导卡与模板说明同步（每 2 小时、记忆文件路径、除记忆外不写）
+  - 校验：`TestObserveTemplateDefinition`（三工具在表内、Definition 可过保存校验、未知工具在保存期被拒）；`go test -tags sqlite_fts5 ./...` 与 `pnpm build` 通过
+
+- **`/jobs` 观察任务引导（能力铺路，不替用户决定）**
+  - 列表顶部出现一条引导卡，条件：当前没有任何任务的 Definition 把 `query_activity` 当工具、且未被手动忽略、且没在搜索
+  - 卡片说明「让我每天读一遍最近的动静，只在有结论时发站内信；预算 3 条/天、夜间不打扰」，两个动作：`暂时不用`（写 `localStorage['wb-observer-hint']=1`，之后不再出现）/ `创建观察任务`
+  - 「创建观察任务」跳 `?id=new&tpl=observe`，新建表单直接套用「观察型」模板（不新增页面、不预置任务）；保存后 URL 的 `tpl` 参数被清掉
+  - 模板 prompt 改为管家口吻（同事发消息式：一句结论、不寒暄、不列长清单），仍保留 `SKIP` 契约
+  - 校验：`pnpm build` 通过；检测条件走 `definition.steps[].with.tools` 结构判定，不依赖任务名
+
+- **任务完成时间 + 日历按完成日收窄**（已完成的任务不再铺到原定截止日）
+  - 新增列 `tasks.completed_at`（迁移 `000019_task_completed_at`）：`status` 迁到 `done` 时写一次，已完成任务再保存其它字段**不刷新**，迁出 `done` 清空；存量的已完成任务按 `updated_at` 近似回填
+  - `TaskItem.CompletedAt` 随列表/详情下发（`completedAt`）；`AddTask` 直接建成 done 也会带时间
+  - 前端 `taskSpanEnd(t)`：已完成且有完成时间 → 结束日取 `min(due, 完成日)`；无 `due` → 收到完成日；完成日晚于截止 → 仍按 `due`；缺完成时间/未完成 → 原逻辑不变
+  - 日历的 5 处跨度计算（周甘特取数、轨道打包排序、甘特条宽度、覆盖日期、时间轴裁剪）统一改走该函数
+  - 校验：`TestTaskCompletedAt`（写入 / 重复保存不刷新 / 迁出清空 / 直接建成 done）；`taskSpanEnd` 用 5 组样例验证（含「完成早于截止」「无 due」「完成晚于截止」「缺完成时间」）
+  - 说明：`updated_at` 在改标题、调优先级、拖排序时都会变，所以不能顶替完成时间
+
+- **原型合并页 `frontend/prototype/index.html`**：把 10 份独立原型（桌面深/浅、移动三套、Todo 月视图/看板/日历、编辑弹窗两份）合成一页，顶部导航跳转
+  - 各原型样式按作用域重命名（`.p1` … `.p10`），`:root` 令牌、`body` 复位、`*` 重置都收敛在各自作用域内，互不覆盖
+  - 合并前做了三处等价改写：`position: fixed` → `absolute`（浮层/弹窗不再盖住整页）、`min-height:100vh` → `0`、`id` 加 `pN-` 前缀并同步 `url(#…)` / `href="#…"` / `for="…"`（跨节不会再撞 `uid`、`ringGrad` 这类同名 id）
+  - 原文件全部保留，可单独打开对照；合并页只做展示，不替代源文件
+  - 校验：headless Chrome 逐节渲染（深色桌面、浅色桌面、移动端、编辑弹窗），确认样式不串味、弹层不溢出；`grep` 确认合并页无重复 id
 
 - **定时调度系统**（`internal/schedule`，`schedule.enabled` 开启，默认关闭）：cron 引擎 + 进程内事件总线（ebus）+ 订阅式通知渠道，三层解耦——定时触发、事件分发、投递通道各自独立，未来 webhook/站内信只需新增订阅者：
   - **手写 cron 引擎**（零依赖）：标准 5 段表达式（分 时 日 月 周），支持 `*`、`*/n` 步进、`a-b` 区间、逗号列表与英文别名（`wed`/`nov`）；预编译为 5 个 bitset，每分钟整点对齐 tick 后 O(1) 匹配；日/周均受限时取 Vixie cron 并集语义；表达式配置错误启动即失败（fail fast）
@@ -1796,20 +3693,297 @@
 - **长会话报错 too many messages (max 30)**：Agent 对话中一条"AI 回复"在 payload 展开为 assistant(tool_calls) + N 条 tool 消息，原 `HISTORY_LIMIT=20`（按显示条数）展开后突破后端 30 条上限。历史截断改为**按"轮"预算**（user + 其回复为原子单位，展开后总条数 ≤28，从尾部往前取）——既不超限，也不把 assistant 与其 tool 消息拆开（OpenAI 语义非法）
 - **TodoView 打开即崩（TypeError: e.showModal is undefined）**：useTodoApp 拆分重构时编辑弹窗 store refs（`showModal`/`isCreating`/`editingTask`/`editingDateRange`/`activeTaskId`）经 ctx 传入各域模块后不再经域模块转发，主 return 导出面遗漏——TodoView 的 `watch(todoApp.showModal.value)` 与模板 `v-if="showModal"` 全部失效；导出面补齐
 
+### Fixed
+
+- **`query_activity` 没进工具表，保存观察型任务报 `unknown tool "query_activity"`**：实现时只在 `aiactivity.go` 定义了 `activityTool()`，`aiTools` 里那次插入因锚点后多了空行而**静默失败**（`strings.replace` 未命中却未校验），导致工具从未注册；`aiToolByName` 查不到，`checkToolAllowWrite` 直接判未知工具。补注册 + 加回归测试 `TestQueryActivityRegistered`（断言工具在表里、且观察型 Definition 能过保存校验），避免同类静默失败再次发生
+  - 教训：脚本化改代码后必须断言替换命中，不能只看构建通过——`query_activity` 的单测都是直接调 `execQueryActivity`，绕过了注册表，所以全绿也没发现
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
 ### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **决策记录：观察型任务不预置**（2026-12-08）：明确由用户在 `/jobs` 点「模板 → 观察型」创建，服务端不在启动时幂等建任务。理由：创建即授权；启动预置会在未同意前消耗 token，且删除后会被重建。已写入 `docs/09` §7 判据第 4 条。本轮无代码改动
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **会话正文不再入库：文件成为唯一事实来源（不做兼容）**
+  - 迁移 `000022_drop_session_messages` 删除 `ai_session_messages`；`ai_sessions` 只留 `title`/`file_id`/时间/`summary`/`summary_upto`
+  - 消息读写迁到 `server/aisession_store.go`：`PUT /messages` 在文件上做增量（按 `clientMsgId` 覆盖/追加、`truncateAfter` 截断、锚点不存在回 404），写完再刷 `updated_at`；`GET` 详情从文件读正文
+  - 列表与压缩摘要仍走库（小字段）；活动查询 `chats` 改为「按 `updated_at` 收窄会话 → 读文件里的 user 消息」
+  - `DeleteAISession` 只删元数据，文件由 `removeSessionFile` 删；`CreateAISession` 返回 `(id, fileId)`
+  - 修一个越权写风险：`userRootByOwner` 在属主被删除（`GetUserNames` 返回空名）时不再退化成 `preview/<org>/`，回填时按「跳过」计数
+  - 存量已于本地库执行：`sessions: total=11 written=9 skipped=2 failed=0`（2 个属主已删除）；顺带清掉误写到 `preview/cm/.agent` 的 2 个文件与 1 个孤儿文件
+  - 校验：`TestAISessionCRUD`/`TestAISessionSummaryAndTouch`（元数据与 touch 语义）、`TestApplyMessageUpsert`（追加/覆盖/截断/锚点未命中/不改入参）、`TestHandler_AISessionMessages`（接口层往返与 404）、`TestSessionFileLifecycle`、`TestBackfillSessionFiles`
+
+- **存量会话回填 + 维护开关 `-sync-sessions`**
+  - `./workbench -sync-sessions`：只做回填，不启动 HTTP/调度，打印 `total/written/skipped/failed`；实现为 `server.BackfillSessionFiles`（复用 `syncSessionFile`，幂等，重复执行只覆盖不新增）
+  - 新增 `db.ListAISessionRefs`（跨用户取会话定位信息）与 `syncSessionFile`（返回相对路径，接口与回填共用）
+  - 已在本地库执行：11 个会话 → `/.agent/sessions/<fileId>.json`（43KB–435KB），`fileId` 由迁移 `000021` 回填
+  - 校验：`TestBackfillSessionFiles`（全量写入、文件数与后缀、二次执行幂等）
+
+- **会话文件改用短 ID 命名（不再用标题）**
+  - 迁移 `000021_session_file_id`：`ai_sessions.file_id`（存量用 `randomblob(8)` 回填并建唯一索引）；新会话由 `newSessionFileID()` 生成 12 位小写 base32（字符集去掉 `l/o/0/1`，60 bit 熵）
+  - 文件路径 `/.agent/sessions/<fileId>.json`；标题继续留在 JSON 的 `name` 里，随时可改而不影响文件名；`fileId` 同时下发到接口与文件内容
+  - 早期按标题命名的 `<id>-<slug>.md` / `.json` 在下次写入时清理
+  - 校验：`TestNewSessionFileID`（定长、字符集、千次不重复）、`TestSessionDataPath`（用 fileId、缺失退化为数字 id）、`TestSessionFileLifecycle` 同步更新
+
+- **过程数据根目录改名并隐藏：`/.agent/`（原 `/workbench/`）**
+  - 名字与仓库/产品重名容易混淆，改为点号开头；命中 `server.hidden: [".*"]` 默认不出现在文件树
+  - `/api/tree` 新增 `showHidden=1`；侧栏头部加「眼睛」按钮切换，偏好存 `localStorage['wb-show-hidden']`，切换后整树重载（`treeStore.reset()` 后重读根）
+  - 开关状态可见化：按钮加激活态（`.icon-btn.active`，紫色描边）、`aria-pressed`、title 标注当前状态；切换后 toast 反馈，且当 `/.agent` 尚未生成时提示「还没有内容，跑一次任务或发一条消息后出现」——避免"点了没反应"的误判
+  - 目录结构：`jobs/<id>-<slug>/{memory.md,runs/<runId>/output.md}`、`pipelines/<runId>/steps.json`、`sessions/<id>-<slug>.md`、`skills/`（预留）
+  - **对话写入文件（不再是"预留导出"）**：会话消息保存成功后覆盖写 `/.agent/sessions/<id>-<slug>.json`，压缩后同步更新，删除会话时一并删文件；库仍是唯一事实来源，文件是镜像
+  - **格式为 JSON 而非 Markdown**：`{schema:"workbench.conversation", schemaVersion:1, exportedAt, data:{conversation:{id,name,createdAt,lastMessageAt,summary,summaryUpto,messageCount,messages[]}}}`；`messages[]` 保留 `role` / `content` / `clientMsgId` / `createdAt` / `extras`（工具调用、引用文件等），比 Markdown 保真且可被程序再消费（导出、迁移、切片）。消息读取补 `createdAt`；旧版 `.md` 镜像在下次写入时自动清理
+  - 索引与感知口径：`memory.md` 与 `sessions/*.json` 进 RAG；`pipelines/**` 与 `**/runs/**` 跳过；`query_activity(files)` 额外跳过会话镜像（每条消息都在变，不算「动静」）
+  - 修一个隐藏目录带来的回归：RAG 遍历原本跳过所有点号目录，会让 `/.agent` 里的记忆与对话永不进索引；抽出 `shouldSkipEntry` 对 `.agent` 开例外（其它点号目录仍跳过），并补 `TestShouldSkipEntry` / `TestProcessPayloadPath`
+  - 校验：`TestRenderSessionMarkdown`（标题/摘要/角色映射/空消息跳过）、`TestSessionDataPath`、`TestSessionMarkdownLifecycle`（落盘内容与删除）；`TestWorkbenchLayout` 等路径断言同步到 `/.agent`
+
+- **用户工作区目录规范：过程数据统一收敛到 `/workbench/`**
+  - 布局：`/workbench/jobs/<id>-<slug>/memory.md`、`.../runs/<runId>/output.md`、`/workbench/pipelines/<runId>/steps.json`，`sessions/` 与 `skills/` 预留
+  - 记忆路径改由系统生成（`context_json.memory` 可覆盖），执行前注入 prompt；模板不再写死 `/memory/...`（该目录是用户自己的笔记，已有真实内容，不混入系统数据）
+  - RAG 跳过载荷子树（`pipelines/**`、`**/runs/**`），`memory.md` 照常索引；`query_activity(files)` 同样跳过，避免执行明细淹没真实改动
+  - 新增 `workbench_dir.go`（路径构造 + `isProcessDataPath` / `isProcessPayloadPath`）；旧路径函数删除
+  - 校验：`TestWorkbenchLayout`、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`，并更新受影响的产物路径测试
+
+- **编排运行明细外置（P1 收尾）**：`pipeline_runs.steps` 只留摘要，`output` / `reasoning` / `log` 写文件
+  - 迁移 `000020_pipeline_payload_path` 加 `payload_path`；落库闭包改为「摘要 JSON + `/runs/_pipeline/<runId>/steps.json`（8MB 上限）」
+  - 读侧 `hydratePipelineRun`：详情与 SSE 首帧按 `payload_path` 合并明细回来；文件缺失/损坏时退回摘要，不报错——前端结构不变，无需改动
+  - 收益：列表与轮询不再搬运大字段；单步日志可在文件浏览器里直接看、RAG 可索引
+  - 校验：`TestSlimSteps`（摘要不含 output/reasoning/log、保留 id/status/耗时）、`TestPipelinePayloadRoundtrip`（落盘→合并→删文件后退回摘要）
+
+- **写入能力抽出共用层 `fsWriteUnder`，AI 工具与任务执行共用同一套路径规则**
+  - `pathfs.go` 把 `resolveUserPathSafe` / `ensureUserDir` 拆出以 root 为参数的 `resolvePathUnder` / `ensureDirUnder`（iris 版变成薄壳），新增 `fsx.go` 的 `fsWriteUnder(root, path, content, maxBytes)`：路径归一 → 逐级建目录（每层校验真实路径在根内）→ 写文件，返回 `{Path, Bytes, Overwritten}`
+  - `write_file` 改为调用它，行为不变（256KB 上限、错误文案、`overwritten` 标记、RAG 索引钩子都保持；`gofmt`+全量测试通过即验证）
+  - 任务执行产物落盘：`/runs/<jobID>-<slug>/<runId>/output.md`，上限 512KB；空跑（`SKIP`）与空输出不写；写失败只记日志，不影响任务成败；落盘路径进 `job.run.finish` 审计的 `artifact` 字段
+  - `artifactSlug` 只保留字母数字/中文/`-_`，截断 24 字符，空名退化为 `job-<id>`
+  - 校验：`TestFsWriteUnder`（多级建目录、归一、覆盖标记、上限、非法名、穿越拒绝）、`TestRunArtifactPath`、`TestWriteRunArtifact`（落盘内容、空跑/空输出不写）
+
+- **「回复」把记忆文件挂进对话（第 3 步，闭环）**
+  - `POST /api/inbox/{id}/reply` 新增返回 `memoryPath`：从消息 `link`（`/file#/<编码路径>`）反解，只认这一种形态，其它返回空
+  - 前端回复时把该路径塞进 `workbench:ai-prefill` 的 `files`；`AiChat` 收到后并入 `pendingCtxFiles`（去重），用户直接提问即可让模型读到任务写的那份记忆
+  - 对话侧写回沿用现有 `write_file`（需审批）；任务下一轮 `read_file` 读到的就是改过的内容——**改记忆 = 给 agent 下指令**
+  - 校验：`TestMemoryPathFromLink`（编码/未编码/空/坏转义/非文件落点）、既有 `TestInboxReply` 与 `TestJobInboxLink` 保持通过
+
+- **站内信落点指向记忆文件（第 2 步）**
+  - 任务 `context_json.memory` 存记忆文件路径；有值时站内信 `link` 直接打开该文件（`/file#/<url 编码路径>`），正文末尾补一行「记忆：/memory/xxx.md（本轮结论已写入，点标题可直接打开）」
+  - 无记忆文件的任务仍回 `/jobs?id=N`；空跑（`SKIP`）不投递也不改落点
+  - hash 构造与前端 `getHashPath()` 对齐：`#/` 自带一个前导斜杠，所以编码前先去掉路径首 `/`，`decodeURIComponent` 后正好是绝对路径（否则会变成 `//memory/...`）
+  - 观察型模板预填 `memoryPath=/memory/daily-observe.md`，随表单回落 `context.memory`
+  - 校验：`TestJobMemoryPath`（解析容错）、`TestJobInboxLink`（无记忆回任务详情、有记忆可逆编解码、前导斜杠不重复）
+
+- **任务记忆改为文件承载（`/memory/*.md`），DB 只留控制字段**
+  - 观察型模板改造：cron `0 */2 * * *`、`tools: [read_file, query_activity, write_file]`、`allowWrite: [write_file]`、记忆文件 `/memory/daily-observe.md`；prompt 规定「先读记忆 → 查动静 → 无新结论输出 SKIP 且不写文件 → 有结论则追加记忆并输出 ≤4 行」
+  - 理由：文件已有沙箱/浏览器/RAG/对话引用，「人改文件 = 给 agent 下指令」；`job_state` 只保留 `status`/`iteration`/`meta`（游标、配额），因为调度正确性不能交给模型写文件
+  - 引导卡与模板说明同步（每 2 小时、记忆文件路径、除记忆外不写）
+  - 校验：`TestObserveTemplateDefinition`（三工具在表内、Definition 可过保存校验、未知工具在保存期被拒）；`go test -tags sqlite_fts5 ./...` 与 `pnpm build` 通过
+
+- **`/jobs` 观察任务引导（能力铺路，不替用户决定）**
+  - 列表顶部出现一条引导卡，条件：当前没有任何任务的 Definition 把 `query_activity` 当工具、且未被手动忽略、且没在搜索
+  - 卡片说明「让我每天读一遍最近的动静，只在有结论时发站内信；预算 3 条/天、夜间不打扰」，两个动作：`暂时不用`（写 `localStorage['wb-observer-hint']=1`，之后不再出现）/ `创建观察任务`
+  - 「创建观察任务」跳 `?id=new&tpl=observe`，新建表单直接套用「观察型」模板（不新增页面、不预置任务）；保存后 URL 的 `tpl` 参数被清掉
+  - 模板 prompt 改为管家口吻（同事发消息式：一句结论、不寒暄、不列长清单），仍保留 `SKIP` 契约
+  - 校验：`pnpm build` 通过；检测条件走 `definition.steps[].with.tools` 结构判定，不依赖任务名
+
+- **任务完成时间 + 日历按完成日收窄**（已完成的任务不再铺到原定截止日）
+  - 新增列 `tasks.completed_at`（迁移 `000019_task_completed_at`）：`status` 迁到 `done` 时写一次，已完成任务再保存其它字段**不刷新**，迁出 `done` 清空；存量的已完成任务按 `updated_at` 近似回填
+  - `TaskItem.CompletedAt` 随列表/详情下发（`completedAt`）；`AddTask` 直接建成 done 也会带时间
+  - 前端 `taskSpanEnd(t)`：已完成且有完成时间 → 结束日取 `min(due, 完成日)`；无 `due` → 收到完成日；完成日晚于截止 → 仍按 `due`；缺完成时间/未完成 → 原逻辑不变
+  - 日历的 5 处跨度计算（周甘特取数、轨道打包排序、甘特条宽度、覆盖日期、时间轴裁剪）统一改走该函数
+  - 校验：`TestTaskCompletedAt`（写入 / 重复保存不刷新 / 迁出清空 / 直接建成 done）；`taskSpanEnd` 用 5 组样例验证（含「完成早于截止」「无 due」「完成晚于截止」「缺完成时间」）
+  - 说明：`updated_at` 在改标题、调优先级、拖排序时都会变，所以不能顶替完成时间
+
+- **原型合并页 `frontend/prototype/index.html`**：把 10 份独立原型（桌面深/浅、移动三套、Todo 月视图/看板/日历、编辑弹窗两份）合成一页，顶部导航跳转
+  - 各原型样式按作用域重命名（`.p1` … `.p10`），`:root` 令牌、`body` 复位、`*` 重置都收敛在各自作用域内，互不覆盖
+  - 合并前做了三处等价改写：`position: fixed` → `absolute`（浮层/弹窗不再盖住整页）、`min-height:100vh` → `0`、`id` 加 `pN-` 前缀并同步 `url(#…)` / `href="#…"` / `for="…"`（跨节不会再撞 `uid`、`ringGrad` 这类同名 id）
+  - 原文件全部保留，可单独打开对照；合并页只做展示，不替代源文件
+  - 校验：headless Chrome 逐节渲染（深色桌面、浅色桌面、移动端、编辑弹窗），确认样式不串味、弹层不溢出；`grep` 确认合并页无重复 id
 
 - **HTML 邮件模板**（简约版，设计稿 `docs/email-template-preview.html`）：三封邮件共用骨架（类型灰字/加粗标题/meta 信息行/正文/细分隔线/底部说明），`multipart/alternative`（HTML 优先 + 纯文本兜底，老客户端自动降级）；`mdToHTML` 极简渲染——markdown `##/-/**`（AI 执行 prompt 强制要求输出标准 markdown）+ 中文序号小标题（"一、二、"）+ `·/•` 列表兜底识别，用户内容经 `html/template` 转义防 XSS；AI 报告标题去掉 `[定时任务]` 前缀（类型标识移至顶部灰字）
 - **Agent 系统提示**：Agent 模式注入 system prompt——平台角色 + 当前日期时间（修复模型无时间感知、任务日期靠猜）+ 写操作礼仪（先说明计划再请求确认、一次一个写操作）+ 创建任务给全时间范围（只说截止则起止相同、涉及钟点给 Time 参数）
 - **任务时间范围参数补全**：`create_task`/`update_task` 新增 `scheduled`（计划开始日期）；创建默认值兜底（due 未给 → 当天、scheduled 未给 → 与 due 相同），AI 创建的任务永远有时间范围
 
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
 ### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
 
 - **AI 对话 UI**：操作按钮布局重做——user 提问 hover 悬浮显示、AI 回答常驻，均在气泡下方流内排列（对齐文字列、避开头像列），轻量线性图标（无边框、hover 主题色）；长会话渲染窗口（打开只渲染最近 5 条，顶部"加载更早"逐批 +10 展开）
 - **AI 对话目录刻度**（PC 面板左缘，消息 >6 条时出现）：条宽随内容长度变化、点击平滑跳转、滚动律动（活跃条拉长变深、相邻按距离衰减，随滚动实时跟随）；摘要卡 `Teleport` 到 body 修复被 toc 容器 overflow 裁剪不显示的问题；滚动监听改模板 `@scroll` 声明式绑定（原 `onMounted` 手动绑定在面板未打开时绑了个空——律动失效的根因）；刻度条垂直居中/左对齐向右伸展/活跃条 28px；hover 期间摘要卡常驻（水平固定于目录列右缘、垂直平滑跟随选中条居中、内容原地更新不闪烁）、出现时淡入、两段式内容（粗体角色标题 + 灰色摘要）
 - **Todo 编辑弹窗时间选择**：`datetimerange` 一体选择（日期 + 时刻），宽度撑满表单列；约定时刻 `00:00` = 未指定（归一为空，避免无时间任务触发凌晨提醒风暴）
 - **AI 定时任务执行**：LLM 调用超时 2 → 5 分钟（推理模型生成日报类长文实测需要数分钟）；执行 prompt 明确输出格式要求（Markdown 分节/列表/粗体，禁用中文序号与 `·` 符号）
 - **移动端**：MHome 新增「AI 定时任务」入口（/jobs 响应式单列可用）；README 更新（Agent 工具 13 个清单、schedule/notify 配置段、8 个新 API 端点、Features）
-
 
 ### Performance
 
@@ -1844,7 +4018,226 @@
 
 ## [1.2.0] - 2026-11-10
 
+### Fixed
+
+- **`query_activity` 没进工具表，保存观察型任务报 `unknown tool "query_activity"`**：实现时只在 `aiactivity.go` 定义了 `activityTool()`，`aiTools` 里那次插入因锚点后多了空行而**静默失败**（`strings.replace` 未命中却未校验），导致工具从未注册；`aiToolByName` 查不到，`checkToolAllowWrite` 直接判未知工具。补注册 + 加回归测试 `TestQueryActivityRegistered`（断言工具在表里、且观察型 Definition 能过保存校验），避免同类静默失败再次发生
+  - 教训：脚本化改代码后必须断言替换命中，不能只看构建通过——`query_activity` 的单测都是直接调 `execQueryActivity`，绕过了注册表，所以全绿也没发现
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
 ### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **决策记录：观察型任务不预置**（2026-12-08）：明确由用户在 `/jobs` 点「模板 → 观察型」创建，服务端不在启动时幂等建任务。理由：创建即授权；启动预置会在未同意前消耗 token，且删除后会被重建。已写入 `docs/09` §7 判据第 4 条。本轮无代码改动
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **会话正文不再入库：文件成为唯一事实来源（不做兼容）**
+  - 迁移 `000022_drop_session_messages` 删除 `ai_session_messages`；`ai_sessions` 只留 `title`/`file_id`/时间/`summary`/`summary_upto`
+  - 消息读写迁到 `server/aisession_store.go`：`PUT /messages` 在文件上做增量（按 `clientMsgId` 覆盖/追加、`truncateAfter` 截断、锚点不存在回 404），写完再刷 `updated_at`；`GET` 详情从文件读正文
+  - 列表与压缩摘要仍走库（小字段）；活动查询 `chats` 改为「按 `updated_at` 收窄会话 → 读文件里的 user 消息」
+  - `DeleteAISession` 只删元数据，文件由 `removeSessionFile` 删；`CreateAISession` 返回 `(id, fileId)`
+  - 修一个越权写风险：`userRootByOwner` 在属主被删除（`GetUserNames` 返回空名）时不再退化成 `preview/<org>/`，回填时按「跳过」计数
+  - 存量已于本地库执行：`sessions: total=11 written=9 skipped=2 failed=0`（2 个属主已删除）；顺带清掉误写到 `preview/cm/.agent` 的 2 个文件与 1 个孤儿文件
+  - 校验：`TestAISessionCRUD`/`TestAISessionSummaryAndTouch`（元数据与 touch 语义）、`TestApplyMessageUpsert`（追加/覆盖/截断/锚点未命中/不改入参）、`TestHandler_AISessionMessages`（接口层往返与 404）、`TestSessionFileLifecycle`、`TestBackfillSessionFiles`
+
+- **存量会话回填 + 维护开关 `-sync-sessions`**
+  - `./workbench -sync-sessions`：只做回填，不启动 HTTP/调度，打印 `total/written/skipped/failed`；实现为 `server.BackfillSessionFiles`（复用 `syncSessionFile`，幂等，重复执行只覆盖不新增）
+  - 新增 `db.ListAISessionRefs`（跨用户取会话定位信息）与 `syncSessionFile`（返回相对路径，接口与回填共用）
+  - 已在本地库执行：11 个会话 → `/.agent/sessions/<fileId>.json`（43KB–435KB），`fileId` 由迁移 `000021` 回填
+  - 校验：`TestBackfillSessionFiles`（全量写入、文件数与后缀、二次执行幂等）
+
+- **会话文件改用短 ID 命名（不再用标题）**
+  - 迁移 `000021_session_file_id`：`ai_sessions.file_id`（存量用 `randomblob(8)` 回填并建唯一索引）；新会话由 `newSessionFileID()` 生成 12 位小写 base32（字符集去掉 `l/o/0/1`，60 bit 熵）
+  - 文件路径 `/.agent/sessions/<fileId>.json`；标题继续留在 JSON 的 `name` 里，随时可改而不影响文件名；`fileId` 同时下发到接口与文件内容
+  - 早期按标题命名的 `<id>-<slug>.md` / `.json` 在下次写入时清理
+  - 校验：`TestNewSessionFileID`（定长、字符集、千次不重复）、`TestSessionDataPath`（用 fileId、缺失退化为数字 id）、`TestSessionFileLifecycle` 同步更新
+
+- **过程数据根目录改名并隐藏：`/.agent/`（原 `/workbench/`）**
+  - 名字与仓库/产品重名容易混淆，改为点号开头；命中 `server.hidden: [".*"]` 默认不出现在文件树
+  - `/api/tree` 新增 `showHidden=1`；侧栏头部加「眼睛」按钮切换，偏好存 `localStorage['wb-show-hidden']`，切换后整树重载（`treeStore.reset()` 后重读根）
+  - 开关状态可见化：按钮加激活态（`.icon-btn.active`，紫色描边）、`aria-pressed`、title 标注当前状态；切换后 toast 反馈，且当 `/.agent` 尚未生成时提示「还没有内容，跑一次任务或发一条消息后出现」——避免"点了没反应"的误判
+  - 目录结构：`jobs/<id>-<slug>/{memory.md,runs/<runId>/output.md}`、`pipelines/<runId>/steps.json`、`sessions/<id>-<slug>.md`、`skills/`（预留）
+  - **对话写入文件（不再是"预留导出"）**：会话消息保存成功后覆盖写 `/.agent/sessions/<id>-<slug>.json`，压缩后同步更新，删除会话时一并删文件；库仍是唯一事实来源，文件是镜像
+  - **格式为 JSON 而非 Markdown**：`{schema:"workbench.conversation", schemaVersion:1, exportedAt, data:{conversation:{id,name,createdAt,lastMessageAt,summary,summaryUpto,messageCount,messages[]}}}`；`messages[]` 保留 `role` / `content` / `clientMsgId` / `createdAt` / `extras`（工具调用、引用文件等），比 Markdown 保真且可被程序再消费（导出、迁移、切片）。消息读取补 `createdAt`；旧版 `.md` 镜像在下次写入时自动清理
+  - 索引与感知口径：`memory.md` 与 `sessions/*.json` 进 RAG；`pipelines/**` 与 `**/runs/**` 跳过；`query_activity(files)` 额外跳过会话镜像（每条消息都在变，不算「动静」）
+  - 修一个隐藏目录带来的回归：RAG 遍历原本跳过所有点号目录，会让 `/.agent` 里的记忆与对话永不进索引；抽出 `shouldSkipEntry` 对 `.agent` 开例外（其它点号目录仍跳过），并补 `TestShouldSkipEntry` / `TestProcessPayloadPath`
+  - 校验：`TestRenderSessionMarkdown`（标题/摘要/角色映射/空消息跳过）、`TestSessionDataPath`、`TestSessionMarkdownLifecycle`（落盘内容与删除）；`TestWorkbenchLayout` 等路径断言同步到 `/.agent`
+
+- **用户工作区目录规范：过程数据统一收敛到 `/workbench/`**
+  - 布局：`/workbench/jobs/<id>-<slug>/memory.md`、`.../runs/<runId>/output.md`、`/workbench/pipelines/<runId>/steps.json`，`sessions/` 与 `skills/` 预留
+  - 记忆路径改由系统生成（`context_json.memory` 可覆盖），执行前注入 prompt；模板不再写死 `/memory/...`（该目录是用户自己的笔记，已有真实内容，不混入系统数据）
+  - RAG 跳过载荷子树（`pipelines/**`、`**/runs/**`），`memory.md` 照常索引；`query_activity(files)` 同样跳过，避免执行明细淹没真实改动
+  - 新增 `workbench_dir.go`（路径构造 + `isProcessDataPath` / `isProcessPayloadPath`）；旧路径函数删除
+  - 校验：`TestWorkbenchLayout`、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`，并更新受影响的产物路径测试
+
+- **编排运行明细外置（P1 收尾）**：`pipeline_runs.steps` 只留摘要，`output` / `reasoning` / `log` 写文件
+  - 迁移 `000020_pipeline_payload_path` 加 `payload_path`；落库闭包改为「摘要 JSON + `/runs/_pipeline/<runId>/steps.json`（8MB 上限）」
+  - 读侧 `hydratePipelineRun`：详情与 SSE 首帧按 `payload_path` 合并明细回来；文件缺失/损坏时退回摘要，不报错——前端结构不变，无需改动
+  - 收益：列表与轮询不再搬运大字段；单步日志可在文件浏览器里直接看、RAG 可索引
+  - 校验：`TestSlimSteps`（摘要不含 output/reasoning/log、保留 id/status/耗时）、`TestPipelinePayloadRoundtrip`（落盘→合并→删文件后退回摘要）
+
+- **写入能力抽出共用层 `fsWriteUnder`，AI 工具与任务执行共用同一套路径规则**
+  - `pathfs.go` 把 `resolveUserPathSafe` / `ensureUserDir` 拆出以 root 为参数的 `resolvePathUnder` / `ensureDirUnder`（iris 版变成薄壳），新增 `fsx.go` 的 `fsWriteUnder(root, path, content, maxBytes)`：路径归一 → 逐级建目录（每层校验真实路径在根内）→ 写文件，返回 `{Path, Bytes, Overwritten}`
+  - `write_file` 改为调用它，行为不变（256KB 上限、错误文案、`overwritten` 标记、RAG 索引钩子都保持；`gofmt`+全量测试通过即验证）
+  - 任务执行产物落盘：`/runs/<jobID>-<slug>/<runId>/output.md`，上限 512KB；空跑（`SKIP`）与空输出不写；写失败只记日志，不影响任务成败；落盘路径进 `job.run.finish` 审计的 `artifact` 字段
+  - `artifactSlug` 只保留字母数字/中文/`-_`，截断 24 字符，空名退化为 `job-<id>`
+  - 校验：`TestFsWriteUnder`（多级建目录、归一、覆盖标记、上限、非法名、穿越拒绝）、`TestRunArtifactPath`、`TestWriteRunArtifact`（落盘内容、空跑/空输出不写）
+
+- **「回复」把记忆文件挂进对话（第 3 步，闭环）**
+  - `POST /api/inbox/{id}/reply` 新增返回 `memoryPath`：从消息 `link`（`/file#/<编码路径>`）反解，只认这一种形态，其它返回空
+  - 前端回复时把该路径塞进 `workbench:ai-prefill` 的 `files`；`AiChat` 收到后并入 `pendingCtxFiles`（去重），用户直接提问即可让模型读到任务写的那份记忆
+  - 对话侧写回沿用现有 `write_file`（需审批）；任务下一轮 `read_file` 读到的就是改过的内容——**改记忆 = 给 agent 下指令**
+  - 校验：`TestMemoryPathFromLink`（编码/未编码/空/坏转义/非文件落点）、既有 `TestInboxReply` 与 `TestJobInboxLink` 保持通过
+
+- **站内信落点指向记忆文件（第 2 步）**
+  - 任务 `context_json.memory` 存记忆文件路径；有值时站内信 `link` 直接打开该文件（`/file#/<url 编码路径>`），正文末尾补一行「记忆：/memory/xxx.md（本轮结论已写入，点标题可直接打开）」
+  - 无记忆文件的任务仍回 `/jobs?id=N`；空跑（`SKIP`）不投递也不改落点
+  - hash 构造与前端 `getHashPath()` 对齐：`#/` 自带一个前导斜杠，所以编码前先去掉路径首 `/`，`decodeURIComponent` 后正好是绝对路径（否则会变成 `//memory/...`）
+  - 观察型模板预填 `memoryPath=/memory/daily-observe.md`，随表单回落 `context.memory`
+  - 校验：`TestJobMemoryPath`（解析容错）、`TestJobInboxLink`（无记忆回任务详情、有记忆可逆编解码、前导斜杠不重复）
+
+- **任务记忆改为文件承载（`/memory/*.md`），DB 只留控制字段**
+  - 观察型模板改造：cron `0 */2 * * *`、`tools: [read_file, query_activity, write_file]`、`allowWrite: [write_file]`、记忆文件 `/memory/daily-observe.md`；prompt 规定「先读记忆 → 查动静 → 无新结论输出 SKIP 且不写文件 → 有结论则追加记忆并输出 ≤4 行」
+  - 理由：文件已有沙箱/浏览器/RAG/对话引用，「人改文件 = 给 agent 下指令」；`job_state` 只保留 `status`/`iteration`/`meta`（游标、配额），因为调度正确性不能交给模型写文件
+  - 引导卡与模板说明同步（每 2 小时、记忆文件路径、除记忆外不写）
+  - 校验：`TestObserveTemplateDefinition`（三工具在表内、Definition 可过保存校验、未知工具在保存期被拒）；`go test -tags sqlite_fts5 ./...` 与 `pnpm build` 通过
+
+- **`/jobs` 观察任务引导（能力铺路，不替用户决定）**
+  - 列表顶部出现一条引导卡，条件：当前没有任何任务的 Definition 把 `query_activity` 当工具、且未被手动忽略、且没在搜索
+  - 卡片说明「让我每天读一遍最近的动静，只在有结论时发站内信；预算 3 条/天、夜间不打扰」，两个动作：`暂时不用`（写 `localStorage['wb-observer-hint']=1`，之后不再出现）/ `创建观察任务`
+  - 「创建观察任务」跳 `?id=new&tpl=observe`，新建表单直接套用「观察型」模板（不新增页面、不预置任务）；保存后 URL 的 `tpl` 参数被清掉
+  - 模板 prompt 改为管家口吻（同事发消息式：一句结论、不寒暄、不列长清单），仍保留 `SKIP` 契约
+  - 校验：`pnpm build` 通过；检测条件走 `definition.steps[].with.tools` 结构判定，不依赖任务名
+
+- **任务完成时间 + 日历按完成日收窄**（已完成的任务不再铺到原定截止日）
+  - 新增列 `tasks.completed_at`（迁移 `000019_task_completed_at`）：`status` 迁到 `done` 时写一次，已完成任务再保存其它字段**不刷新**，迁出 `done` 清空；存量的已完成任务按 `updated_at` 近似回填
+  - `TaskItem.CompletedAt` 随列表/详情下发（`completedAt`）；`AddTask` 直接建成 done 也会带时间
+  - 前端 `taskSpanEnd(t)`：已完成且有完成时间 → 结束日取 `min(due, 完成日)`；无 `due` → 收到完成日；完成日晚于截止 → 仍按 `due`；缺完成时间/未完成 → 原逻辑不变
+  - 日历的 5 处跨度计算（周甘特取数、轨道打包排序、甘特条宽度、覆盖日期、时间轴裁剪）统一改走该函数
+  - 校验：`TestTaskCompletedAt`（写入 / 重复保存不刷新 / 迁出清空 / 直接建成 done）；`taskSpanEnd` 用 5 组样例验证（含「完成早于截止」「无 due」「完成晚于截止」「缺完成时间」）
+  - 说明：`updated_at` 在改标题、调优先级、拖排序时都会变，所以不能顶替完成时间
+
+- **原型合并页 `frontend/prototype/index.html`**：把 10 份独立原型（桌面深/浅、移动三套、Todo 月视图/看板/日历、编辑弹窗两份）合成一页，顶部导航跳转
+  - 各原型样式按作用域重命名（`.p1` … `.p10`），`:root` 令牌、`body` 复位、`*` 重置都收敛在各自作用域内，互不覆盖
+  - 合并前做了三处等价改写：`position: fixed` → `absolute`（浮层/弹窗不再盖住整页）、`min-height:100vh` → `0`、`id` 加 `pN-` 前缀并同步 `url(#…)` / `href="#…"` / `for="…"`（跨节不会再撞 `uid`、`ringGrad` 这类同名 id）
+  - 原文件全部保留，可单独打开对照；合并页只做展示，不替代源文件
+  - 校验：headless Chrome 逐节渲染（深色桌面、浅色桌面、移动端、编辑弹窗），确认样式不串味、弹层不溢出；`grep` 确认合并页无重复 id
 
 - **代码高亮折叠预览**：代码文件 hljs 高亮 + 区块折叠，超大文件降级纯文本；修复二进制文件预览与下载
 - **音视频在线预览**：媒体短时效 ticket 流式播放（分享模式 blob 整文件回退）
@@ -1869,7 +4262,66 @@
 - **关联任务跳转后二次点击无响应**：TodoView 定位 watcher 首次成功即停，KeepAlive 缓存下 setup 不再执行；改为持续监听 `?task=`
 - **路由切换后 Markdown 目录悬浮按钮残留**：IndexView 被 KeepAlive 缓存不卸载，Teleport 到 fab-dock 的按钮残留到其他路由；`onDeactivated` 隐藏、`onActivated` 恢复
 
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
 ### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
 
 - AI 面板输入区改 DeepSeek 风格卡片（textarea 融入、圆形发送钮、引用 chips 在卡片上方）
 - todo 编辑弹窗「关联文件」UI 重做：label 行选择入口 + 文件名 chips + 虚线空态占位，移除手动路径输入
@@ -1892,13 +4344,291 @@
 - **Markdown 预览中 mermaid 渲染失败**（报 `Syntax error in text`）：mermaid 代码块此前会落入 highlight.js 的 `highlightAuto`，被插入 `<span>` 标签；mermaid 的 `run()` 以节点 `innerHTML` 作为源码，这些标签被当成源码文本导致解析失败。现 mermaid 代码块原样输出（仅转义 `&`、`<`、`>`），文件预览与 todo 编辑器预览一致
 - **侧栏折叠按钮位置**：`left` 加 `Math.max(0, ...)` 下限钳制，分享模式下折叠时不再算出 `-6px` 导致按钮左半边被视口左缘裁掉
 
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
 ### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
 
 - todo 编辑器分栏预览开启 mermaid 渲染，与文件预览行为一致；mermaid 渲染加 300ms 防抖，避免边输入边重排图形
 
 ## [1.1.3] - 2026-10-23
 
+### Fixed
+
+- **`query_activity` 没进工具表，保存观察型任务报 `unknown tool "query_activity"`**：实现时只在 `aiactivity.go` 定义了 `activityTool()`，`aiTools` 里那次插入因锚点后多了空行而**静默失败**（`strings.replace` 未命中却未校验），导致工具从未注册；`aiToolByName` 查不到，`checkToolAllowWrite` 直接判未知工具。补注册 + 加回归测试 `TestQueryActivityRegistered`（断言工具在表里、且观察型 Definition 能过保存校验），避免同类静默失败再次发生
+  - 教训：脚本化改代码后必须断言替换命中，不能只看构建通过——`query_activity` 的单测都是直接调 `execQueryActivity`，绕过了注册表，所以全绿也没发现
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
 ### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **决策记录：观察型任务不预置**（2026-12-08）：明确由用户在 `/jobs` 点「模板 → 观察型」创建，服务端不在启动时幂等建任务。理由：创建即授权；启动预置会在未同意前消耗 token，且删除后会被重建。已写入 `docs/09` §7 判据第 4 条。本轮无代码改动
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **会话正文不再入库：文件成为唯一事实来源（不做兼容）**
+  - 迁移 `000022_drop_session_messages` 删除 `ai_session_messages`；`ai_sessions` 只留 `title`/`file_id`/时间/`summary`/`summary_upto`
+  - 消息读写迁到 `server/aisession_store.go`：`PUT /messages` 在文件上做增量（按 `clientMsgId` 覆盖/追加、`truncateAfter` 截断、锚点不存在回 404），写完再刷 `updated_at`；`GET` 详情从文件读正文
+  - 列表与压缩摘要仍走库（小字段）；活动查询 `chats` 改为「按 `updated_at` 收窄会话 → 读文件里的 user 消息」
+  - `DeleteAISession` 只删元数据，文件由 `removeSessionFile` 删；`CreateAISession` 返回 `(id, fileId)`
+  - 修一个越权写风险：`userRootByOwner` 在属主被删除（`GetUserNames` 返回空名）时不再退化成 `preview/<org>/`，回填时按「跳过」计数
+  - 存量已于本地库执行：`sessions: total=11 written=9 skipped=2 failed=0`（2 个属主已删除）；顺带清掉误写到 `preview/cm/.agent` 的 2 个文件与 1 个孤儿文件
+  - 校验：`TestAISessionCRUD`/`TestAISessionSummaryAndTouch`（元数据与 touch 语义）、`TestApplyMessageUpsert`（追加/覆盖/截断/锚点未命中/不改入参）、`TestHandler_AISessionMessages`（接口层往返与 404）、`TestSessionFileLifecycle`、`TestBackfillSessionFiles`
+
+- **存量会话回填 + 维护开关 `-sync-sessions`**
+  - `./workbench -sync-sessions`：只做回填，不启动 HTTP/调度，打印 `total/written/skipped/failed`；实现为 `server.BackfillSessionFiles`（复用 `syncSessionFile`，幂等，重复执行只覆盖不新增）
+  - 新增 `db.ListAISessionRefs`（跨用户取会话定位信息）与 `syncSessionFile`（返回相对路径，接口与回填共用）
+  - 已在本地库执行：11 个会话 → `/.agent/sessions/<fileId>.json`（43KB–435KB），`fileId` 由迁移 `000021` 回填
+  - 校验：`TestBackfillSessionFiles`（全量写入、文件数与后缀、二次执行幂等）
+
+- **会话文件改用短 ID 命名（不再用标题）**
+  - 迁移 `000021_session_file_id`：`ai_sessions.file_id`（存量用 `randomblob(8)` 回填并建唯一索引）；新会话由 `newSessionFileID()` 生成 12 位小写 base32（字符集去掉 `l/o/0/1`，60 bit 熵）
+  - 文件路径 `/.agent/sessions/<fileId>.json`；标题继续留在 JSON 的 `name` 里，随时可改而不影响文件名；`fileId` 同时下发到接口与文件内容
+  - 早期按标题命名的 `<id>-<slug>.md` / `.json` 在下次写入时清理
+  - 校验：`TestNewSessionFileID`（定长、字符集、千次不重复）、`TestSessionDataPath`（用 fileId、缺失退化为数字 id）、`TestSessionFileLifecycle` 同步更新
+
+- **过程数据根目录改名并隐藏：`/.agent/`（原 `/workbench/`）**
+  - 名字与仓库/产品重名容易混淆，改为点号开头；命中 `server.hidden: [".*"]` 默认不出现在文件树
+  - `/api/tree` 新增 `showHidden=1`；侧栏头部加「眼睛」按钮切换，偏好存 `localStorage['wb-show-hidden']`，切换后整树重载（`treeStore.reset()` 后重读根）
+  - 开关状态可见化：按钮加激活态（`.icon-btn.active`，紫色描边）、`aria-pressed`、title 标注当前状态；切换后 toast 反馈，且当 `/.agent` 尚未生成时提示「还没有内容，跑一次任务或发一条消息后出现」——避免"点了没反应"的误判
+  - 目录结构：`jobs/<id>-<slug>/{memory.md,runs/<runId>/output.md}`、`pipelines/<runId>/steps.json`、`sessions/<id>-<slug>.md`、`skills/`（预留）
+  - **对话写入文件（不再是"预留导出"）**：会话消息保存成功后覆盖写 `/.agent/sessions/<id>-<slug>.json`，压缩后同步更新，删除会话时一并删文件；库仍是唯一事实来源，文件是镜像
+  - **格式为 JSON 而非 Markdown**：`{schema:"workbench.conversation", schemaVersion:1, exportedAt, data:{conversation:{id,name,createdAt,lastMessageAt,summary,summaryUpto,messageCount,messages[]}}}`；`messages[]` 保留 `role` / `content` / `clientMsgId` / `createdAt` / `extras`（工具调用、引用文件等），比 Markdown 保真且可被程序再消费（导出、迁移、切片）。消息读取补 `createdAt`；旧版 `.md` 镜像在下次写入时自动清理
+  - 索引与感知口径：`memory.md` 与 `sessions/*.json` 进 RAG；`pipelines/**` 与 `**/runs/**` 跳过；`query_activity(files)` 额外跳过会话镜像（每条消息都在变，不算「动静」）
+  - 修一个隐藏目录带来的回归：RAG 遍历原本跳过所有点号目录，会让 `/.agent` 里的记忆与对话永不进索引；抽出 `shouldSkipEntry` 对 `.agent` 开例外（其它点号目录仍跳过），并补 `TestShouldSkipEntry` / `TestProcessPayloadPath`
+  - 校验：`TestRenderSessionMarkdown`（标题/摘要/角色映射/空消息跳过）、`TestSessionDataPath`、`TestSessionMarkdownLifecycle`（落盘内容与删除）；`TestWorkbenchLayout` 等路径断言同步到 `/.agent`
+
+- **用户工作区目录规范：过程数据统一收敛到 `/workbench/`**
+  - 布局：`/workbench/jobs/<id>-<slug>/memory.md`、`.../runs/<runId>/output.md`、`/workbench/pipelines/<runId>/steps.json`，`sessions/` 与 `skills/` 预留
+  - 记忆路径改由系统生成（`context_json.memory` 可覆盖），执行前注入 prompt；模板不再写死 `/memory/...`（该目录是用户自己的笔记，已有真实内容，不混入系统数据）
+  - RAG 跳过载荷子树（`pipelines/**`、`**/runs/**`），`memory.md` 照常索引；`query_activity(files)` 同样跳过，避免执行明细淹没真实改动
+  - 新增 `workbench_dir.go`（路径构造 + `isProcessDataPath` / `isProcessPayloadPath`）；旧路径函数删除
+  - 校验：`TestWorkbenchLayout`、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`，并更新受影响的产物路径测试
+
+- **编排运行明细外置（P1 收尾）**：`pipeline_runs.steps` 只留摘要，`output` / `reasoning` / `log` 写文件
+  - 迁移 `000020_pipeline_payload_path` 加 `payload_path`；落库闭包改为「摘要 JSON + `/runs/_pipeline/<runId>/steps.json`（8MB 上限）」
+  - 读侧 `hydratePipelineRun`：详情与 SSE 首帧按 `payload_path` 合并明细回来；文件缺失/损坏时退回摘要，不报错——前端结构不变，无需改动
+  - 收益：列表与轮询不再搬运大字段；单步日志可在文件浏览器里直接看、RAG 可索引
+  - 校验：`TestSlimSteps`（摘要不含 output/reasoning/log、保留 id/status/耗时）、`TestPipelinePayloadRoundtrip`（落盘→合并→删文件后退回摘要）
+
+- **写入能力抽出共用层 `fsWriteUnder`，AI 工具与任务执行共用同一套路径规则**
+  - `pathfs.go` 把 `resolveUserPathSafe` / `ensureUserDir` 拆出以 root 为参数的 `resolvePathUnder` / `ensureDirUnder`（iris 版变成薄壳），新增 `fsx.go` 的 `fsWriteUnder(root, path, content, maxBytes)`：路径归一 → 逐级建目录（每层校验真实路径在根内）→ 写文件，返回 `{Path, Bytes, Overwritten}`
+  - `write_file` 改为调用它，行为不变（256KB 上限、错误文案、`overwritten` 标记、RAG 索引钩子都保持；`gofmt`+全量测试通过即验证）
+  - 任务执行产物落盘：`/runs/<jobID>-<slug>/<runId>/output.md`，上限 512KB；空跑（`SKIP`）与空输出不写；写失败只记日志，不影响任务成败；落盘路径进 `job.run.finish` 审计的 `artifact` 字段
+  - `artifactSlug` 只保留字母数字/中文/`-_`，截断 24 字符，空名退化为 `job-<id>`
+  - 校验：`TestFsWriteUnder`（多级建目录、归一、覆盖标记、上限、非法名、穿越拒绝）、`TestRunArtifactPath`、`TestWriteRunArtifact`（落盘内容、空跑/空输出不写）
+
+- **「回复」把记忆文件挂进对话（第 3 步，闭环）**
+  - `POST /api/inbox/{id}/reply` 新增返回 `memoryPath`：从消息 `link`（`/file#/<编码路径>`）反解，只认这一种形态，其它返回空
+  - 前端回复时把该路径塞进 `workbench:ai-prefill` 的 `files`；`AiChat` 收到后并入 `pendingCtxFiles`（去重），用户直接提问即可让模型读到任务写的那份记忆
+  - 对话侧写回沿用现有 `write_file`（需审批）；任务下一轮 `read_file` 读到的就是改过的内容——**改记忆 = 给 agent 下指令**
+  - 校验：`TestMemoryPathFromLink`（编码/未编码/空/坏转义/非文件落点）、既有 `TestInboxReply` 与 `TestJobInboxLink` 保持通过
+
+- **站内信落点指向记忆文件（第 2 步）**
+  - 任务 `context_json.memory` 存记忆文件路径；有值时站内信 `link` 直接打开该文件（`/file#/<url 编码路径>`），正文末尾补一行「记忆：/memory/xxx.md（本轮结论已写入，点标题可直接打开）」
+  - 无记忆文件的任务仍回 `/jobs?id=N`；空跑（`SKIP`）不投递也不改落点
+  - hash 构造与前端 `getHashPath()` 对齐：`#/` 自带一个前导斜杠，所以编码前先去掉路径首 `/`，`decodeURIComponent` 后正好是绝对路径（否则会变成 `//memory/...`）
+  - 观察型模板预填 `memoryPath=/memory/daily-observe.md`，随表单回落 `context.memory`
+  - 校验：`TestJobMemoryPath`（解析容错）、`TestJobInboxLink`（无记忆回任务详情、有记忆可逆编解码、前导斜杠不重复）
+
+- **任务记忆改为文件承载（`/memory/*.md`），DB 只留控制字段**
+  - 观察型模板改造：cron `0 */2 * * *`、`tools: [read_file, query_activity, write_file]`、`allowWrite: [write_file]`、记忆文件 `/memory/daily-observe.md`；prompt 规定「先读记忆 → 查动静 → 无新结论输出 SKIP 且不写文件 → 有结论则追加记忆并输出 ≤4 行」
+  - 理由：文件已有沙箱/浏览器/RAG/对话引用，「人改文件 = 给 agent 下指令」；`job_state` 只保留 `status`/`iteration`/`meta`（游标、配额），因为调度正确性不能交给模型写文件
+  - 引导卡与模板说明同步（每 2 小时、记忆文件路径、除记忆外不写）
+  - 校验：`TestObserveTemplateDefinition`（三工具在表内、Definition 可过保存校验、未知工具在保存期被拒）；`go test -tags sqlite_fts5 ./...` 与 `pnpm build` 通过
+
+- **`/jobs` 观察任务引导（能力铺路，不替用户决定）**
+  - 列表顶部出现一条引导卡，条件：当前没有任何任务的 Definition 把 `query_activity` 当工具、且未被手动忽略、且没在搜索
+  - 卡片说明「让我每天读一遍最近的动静，只在有结论时发站内信；预算 3 条/天、夜间不打扰」，两个动作：`暂时不用`（写 `localStorage['wb-observer-hint']=1`，之后不再出现）/ `创建观察任务`
+  - 「创建观察任务」跳 `?id=new&tpl=observe`，新建表单直接套用「观察型」模板（不新增页面、不预置任务）；保存后 URL 的 `tpl` 参数被清掉
+  - 模板 prompt 改为管家口吻（同事发消息式：一句结论、不寒暄、不列长清单），仍保留 `SKIP` 契约
+  - 校验：`pnpm build` 通过；检测条件走 `definition.steps[].with.tools` 结构判定，不依赖任务名
+
+- **任务完成时间 + 日历按完成日收窄**（已完成的任务不再铺到原定截止日）
+  - 新增列 `tasks.completed_at`（迁移 `000019_task_completed_at`）：`status` 迁到 `done` 时写一次，已完成任务再保存其它字段**不刷新**，迁出 `done` 清空；存量的已完成任务按 `updated_at` 近似回填
+  - `TaskItem.CompletedAt` 随列表/详情下发（`completedAt`）；`AddTask` 直接建成 done 也会带时间
+  - 前端 `taskSpanEnd(t)`：已完成且有完成时间 → 结束日取 `min(due, 完成日)`；无 `due` → 收到完成日；完成日晚于截止 → 仍按 `due`；缺完成时间/未完成 → 原逻辑不变
+  - 日历的 5 处跨度计算（周甘特取数、轨道打包排序、甘特条宽度、覆盖日期、时间轴裁剪）统一改走该函数
+  - 校验：`TestTaskCompletedAt`（写入 / 重复保存不刷新 / 迁出清空 / 直接建成 done）；`taskSpanEnd` 用 5 组样例验证（含「完成早于截止」「无 due」「完成晚于截止」「缺完成时间」）
+  - 说明：`updated_at` 在改标题、调优先级、拖排序时都会变，所以不能顶替完成时间
+
+- **原型合并页 `frontend/prototype/index.html`**：把 10 份独立原型（桌面深/浅、移动三套、Todo 月视图/看板/日历、编辑弹窗两份）合成一页，顶部导航跳转
+  - 各原型样式按作用域重命名（`.p1` … `.p10`），`:root` 令牌、`body` 复位、`*` 重置都收敛在各自作用域内，互不覆盖
+  - 合并前做了三处等价改写：`position: fixed` → `absolute`（浮层/弹窗不再盖住整页）、`min-height:100vh` → `0`、`id` 加 `pN-` 前缀并同步 `url(#…)` / `href="#…"` / `for="…"`（跨节不会再撞 `uid`、`ringGrad` 这类同名 id）
+  - 原文件全部保留，可单独打开对照；合并页只做展示，不替代源文件
+  - 校验：headless Chrome 逐节渲染（深色桌面、浅色桌面、移动端、编辑弹窗），确认样式不串味、弹层不溢出；`grep` 确认合并页无重复 id
 
 - **移动端适配**（≤768px 断点）：侧栏变抽屉（transform 滑入滑出，`collapsed` 类驱动显隐），遮罩点击关闭、抽屉头关闭按钮、打开文件自动收起；隐藏 resizer，移动端默认收起不影响桌面宽度偏好；PromptModal 加 max-width 防小屏溢出
 - **Markdown 预览宽屏展示**：`.markdown-body` 去掉 860px 固定宽度与居中留白，内容铺满预览区（窄屏保留 16px 内边距）
@@ -1908,7 +4638,66 @@
 - **Markdown 标题折叠与目录**：标题可折叠（VSCode 式：折父标题时子标题与内容一并隐藏，不持久化）；文件预览右下角新增悬浮目录按钮，点击展开标题列表、层级缩进、滚动高亮当前标题、点击平滑定位；目标处于折叠区时自动展开。标题 `id` 在 DOM 上补齐（marked 默认不生成），同名标题自动加 `-1`/`-2`
 - **正文内页内锚点统一处理**：`[链接](#标题)` 改为 `preventDefault` + `scrollIntoView`，不再往浏览器历史里塞 hash；目标被折叠时同样自动展开
 
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
 ### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
 
 - **Tab 栏右上角按钮改为 flex 右对齐**：Share/Download 不再用绝对定位硬编码 `right`，tab 区也不再靠 `padding-right: 150px` 预留位置；分享模式下 Share 隐藏时 Download 自动贴右，tab 再多也不会压到按钮下方
 - Markdown 渲染依赖统一走 npm（`marked` 既有，新增 `dompurify`），文件预览不再依赖 CDN 加载 marked/DOMPurify
@@ -1917,6 +4706,13 @@
 - 前端 `tsconfig.json` 开启 `noUnusedLocals`，未使用的 import/变量会被类型检查拦下
 
 ### Removed
+
+- **清理废弃代码**（重构后留下的零引用实现与一次性脚本）
+  - `db.MarkAIJobRun`：旧版执行历史包装，零调用（`MarkAIJobRunDetail` 才是入口）
+  - `jobs.kind` 列 + `AIJobSpec.Kind`：从未读写的死字段；迁移 `000026_drop_jobs_kind` 用「重建表 + 改名」删除（兼容 SQLite < 3.35），重建时补回 `idx_jobs_owner` 与 `idx_jobs_file_id`
+  - 一次性数据迁移脚本 `scripts/migrate-agent-layout.py`、`migrate-run-artifacts.py`、`normalize-run-json.py`：目标布局已不存在，且都已执行完毕（迁移过程记在本文件与 `docs/03` 里）
+  - 前端零引用导出：`api/scheduleTriggers.ts`（整文件删除）、`listPipelineRuns`、`listAIRuns`、`fetchUserInfo`、`setPassword`、`restoreAuth`、`STORAGE_KEY_SHARE_PWD`、`base64ToText`、`escapeAttr`、`isPopstateNavigating`、`weekdayDateOf`
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿；`pnpm build` 全绿（TS 严格模式会直接报未使用 import，删完顺手清了一个）
 
 - 清理多轮迭代残留的死代码：`passwordRequired` 整条 emit 链路（FileViewer 声明但从不 emit、EditorArea 转发、IndexView 空处理）、`useTabs` 中零调用的 `closeTab`/`activateTab`/`closeAndActivatePrev`、`indexStore` 的 `storeTabCount`/`dsGetFile`/`b64`、CSS 中无对应逻辑的 `.tab-share.copied`
 - 合并表格样式的重复定义（`.md-table-scroll` 分散的两块、`thead th` 的重复定义）
@@ -1935,7 +4731,226 @@
 
 ## [1.1.2] - 2026-10-22
 
+### Fixed
+
+- **`query_activity` 没进工具表，保存观察型任务报 `unknown tool "query_activity"`**：实现时只在 `aiactivity.go` 定义了 `activityTool()`，`aiTools` 里那次插入因锚点后多了空行而**静默失败**（`strings.replace` 未命中却未校验），导致工具从未注册；`aiToolByName` 查不到，`checkToolAllowWrite` 直接判未知工具。补注册 + 加回归测试 `TestQueryActivityRegistered`（断言工具在表里、且观察型 Definition 能过保存校验），避免同类静默失败再次发生
+  - 教训：脚本化改代码后必须断言替换命中，不能只看构建通过——`query_activity` 的单测都是直接调 `execQueryActivity`，绕过了注册表，所以全绿也没发现
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
 ### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **决策记录：观察型任务不预置**（2026-12-08）：明确由用户在 `/jobs` 点「模板 → 观察型」创建，服务端不在启动时幂等建任务。理由：创建即授权；启动预置会在未同意前消耗 token，且删除后会被重建。已写入 `docs/09` §7 判据第 4 条。本轮无代码改动
+
+### Fixed
+
+- **`run.json` 的步骤是转义字符串而不是结构化字段**：`jobRunFileRun.Steps` 原为 `string`，回填时直接塞了库里的 `steps_summary`（本身就是 JSON 文本），于是整段明细被二次转义成一个超长字符串，`output` 反而只剩「## 执行步骤」的骨架
+  - 改为 `steps []slimStep`：每步只留 `id`/`uses`/`status`/`durationMs`/`attempt(s)`，`output`/`reasoning`/`log` 不重复进 `run.json`（明细在同目录 `steps.json`）
+  - 执行结束时由 `writeRunArtifact` 用 `slimSteps(res.Steps)` 填充；`stepsSummary` 字段彻底移除
+  - 存量 65 个 `run.json` 用 `scripts/normalize-run-json.py` 规范化：解析旧字符串 → 明细写 `steps.json` → `run.json` 换成骨架数组 → 旧 `output` 若是骨架则提升为该步真实正文（57 个转换、8 个本就无该字段、0 失败）
+  - 校验：`TestRenderJobRunJSONStructure`（steps 是数组、无 `stepsSummary`、明细不重复）、`TestParseJobRunJSONToleratesLegacy`（旧文件仍可读）
+
+### Changed
+
+- **邮箱成为用户唯一键且必填**
+  - 迁移 `000023_users_email_key`：现有邮箱统一小写去空格；空邮箱回填 `<name>@workbench.local`（本地 `admin` 已回填，可在设置里改）；建唯一索引 `idx_users_email`
+  - `db.CheckEmail`：必填 + 格式校验（单个 `@`、域名含点、无空白），`NormalizeEmail` 统一小写；`ErrEmailRequired/ErrEmailInvalid/ErrEmailTaken`
+  - `CreateUser` / `UpdateUserEmailByID` 强制校验并查重（`EmailTaken` 支持排除自己）；清空邮箱现在会被拒绝
+  - 登录改为**只认邮箱**（`POST /api/login {email, password}`，大小写不敏感，不再需要 `orgId`）；`/api/set-password` 同样以邮箱定位账号，首次初始化新增 `email` 与可选 `name`（缺省取邮箱前缀）
+  - `UpsertUser` 保留给种子/测试，内部派生 `<name>@seed.local`；生产初始化走新增的 `UpsertUserWithEmail`
+  - 管理端：创建用户必填邮箱；改邮箱不能清空；冲突分别返回 `email already used`
+  - 前端：登录表单改「邮箱」+ `type=email`；`authApi.login(email, password)`
+  - 校验：`TestHandler_Login` / `TestHandler_LoginWithoutOrg` / `TestHandler_SetPassword_*` / `TestHandler_AdminCreateUser` / `TestHandler_AdminUpdateUser` 同步；删除已不可能出现的「无邮箱跳过邮件」用例
+
+### Added
+
+- **任务邮件抄送：直接在 users 表里选人**
+  - `jobs.notify_json` 增加 `cc: [userID…]`（与 `email` 同结构），不新增关系表——抄送对象就是同组织的真实用户
+  - 保存时校验：去重、排除本人、最多 10 人、必须同组织（`validateJobCC` + `db.CountOrgUsers`）
+  - 投递时 `jobCCUsers` 解析：同组织 + 有邮箱才发；没邮箱的进审计 `cc.skipped`，不阻塞主收件人
+  - 邮件：`schedule.UserNotifyEvent.CC` → `EmailNotifier.send(..., cc)`，逐个 `RCPT TO` + `Cc:` 头（仅定时任务结果邮件带，任务到期/提醒邮件仍只发本人）
+  - 站内信：抄送对象各收一条 `抄送 · <任务名>` 的副本（`source=job_run`，可追溯）
+  - 界面：`/jobs` 表单新增「邮件抄送」选择器（同组织用户，无邮箱的置灰），`PUT` 时随 `notify` 一起提交；用户目录接口 `GET /api/users/directory` 只回 id / 名字 / 是否有邮箱
+  - 校验：`TestValidateJobCC`（同组织/本人/跨组织/超量）、`TestJobCCResolution`（有邮箱解析、无邮箱跳过）、`TestBuildMailCC`（Cc 头有无）、`TestCCInboxSubject`
+
+- **任务定义的「能力别名」：`files` / `web_search` / `sandbox`**
+  - 起因：MCP 工具名随部署变化（`mcp_exa-websearch_web_search_exa`、`mcp_tavily_*`），沙箱开关与否也影响 `run_code` 是否存在；模板里写死具体名字换机器就失效
+  - `Server.expandToolAliases`：`files` → `read_file`/`write_file`/`search_files`/`list_dir`；`sandbox` → `run_code`（沙箱未启用则展开为空）；`web_search` → 所有 `mcp_*` 且名字含 `search` 的工具；其余名字原样保留（未知名仍由校验报 `unknown tool`）
+  - 展开点：`validateAIJobDefinition`（工具白名单与 allowWrite）、`runLLMStep`（注入给模型的工具表）、`defHasWrite`（写副作用判定，别名含写工具时任务不自动重试）、`checkToolAllowWrite`（allowWrite 里的别名同样展开）
+  - 观察型模板改用别名：`tools: [recall, query_activity, remember, files, web_search, sandbox]`、`allowWrite: [files, web_search, sandbox]`、`maxRounds: 8`；prompt 说明「需要外部信息用 web_search 核实、需要计算用 sandbox、结论要留档用 write_file」
+  - 校验：`TestExpandToolAliases`（四类展开、不误带非检索 MCP、沙箱开关影响、去重与未知名保留）、`TestDefinitionWithToolAliases`（别名过校验、`files` 能授权 `write_file`、无 allowWrite 时拒绝）、`TestDefHasWriteWithAliases`（`files` 视为写）
+
+### Changed
+
+- **回退「过程数据文件化」：正文回到数据库，`/.agent` 目录不再使用**
+  - 对话：重建 `ai_session_messages`（迁移 `000023`），从 `/.agent/sessions/*.json` 导回 **158 条消息**；`/api/ai/sessions` 回到「库里读正文、库里写正文」，文件写入与删除逻辑全部移除
+  - 任务执行：`job_runs.output` 恢复写入与读取（4KB 截断），从 64 个 `run.json` 导回正文；不再写 `run.json` / `steps.json` / `job.json`
+  - 编排明细：`pipeline_runs.steps` 恢复完整步骤（从 `steps.json` 导回 1 条，其余 37 条本就是全量），删除 `payload_path` 与读取合并逻辑
+  - 记忆：回到 `job_state`（`update_state` 工具 + 执行前注入），观察型模板改回 `query_activity` + `update_state`，去掉 `read_file` / `write_file` 与 `context.memory`
+  - 站内信落点回到 `/jobs?id=N`，回复不再带记忆文件；RAG 恢复「隐藏目录一律跳过」，去掉 `.agent` 例外与 `/runs/` 载荷判断
+  - 删除的模块：`agentdir.go`、`aisession_files.go`、`aisession_store.go`、`aijob_artifacts.go`、`jobrun_file.go`、`pipeline_payload.go`、`session_sync.go` 及对应测试；`-sync-sessions` / `-sync-job-runs` 开关一并移除
+  - 库结构：`jobs` / `job_runs` / `pipeline_runs` / `ai_sessions` 删掉 `file_id`、`artifact_path`、`payload_path`；`schema_migrations` 回到 23
+  - 磁盘：`preview/cm/.agent`、`preview/cm/yiiewang/.agent` 已删除（共 4.3 MB / 141 个文件），数据先导回库再删
+  - 校验：`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 与 `pnpm build` 全绿；抽查会话 12 个、消息 158 条、任务执行正文 64 条、编排 92 条均在库
+
+- **`.agent` 目录完整重构：按对象组织 + 统一 12 位 file_id**
+  - 结构：`jobs/<jobFileID>/{job.json, memory.md, runs/<runFileID>/{run.json, steps.json}}`、`pipelines/<fileID>.json`（仅独立编排）、`sessions/<fileID>.json`；一次执行的“结果 + 每步明细”进同一目录，不再分居 `jobs/` 与 `pipelines/` 两棵树
+  - id 统一：`jobs` / `job_runs` / `pipeline_runs` 各加 `file_id`（迁移 `000025`，12 位 base32，`file_id <> ''` 的部分唯一索引）；会话 16 位统一成 12 位；主键不变（整数/UUID 仍是内部键，只用于文件名的是 `file_id`）
+  - 域：个人任务 `<org>/<user>/.agent`、公共任务 `<org>/.agent`（取消 `_global`）；任务已删的孤儿执行落 `jobs/_orphan/<runFileID>/`
+  - 新增 `job.json`（定义快照，执行后刷新，标注“以库为准”）与 `.agent/README.md`（首次写入时生成的一次性自述）
+  - 执行结束写 `run.json`；编排过程写 `runs/<runFileID>/steps.json`（任务内）/ `pipelines/<fileID>.json`（独立编排）；读取仍走库里的 `artifact_path` / `payload_path`
+  - 数据搬迁一次性完成：`scripts/migrate-agent-layout.py`、`scripts/migrate-run-artifacts.py`；本地 `moved=55/pruned=4` + `moved=12/skipped=46`，最终 65 个 `run.json`、10 个会话、6 个 `job.json`，`_global` 已删除
+  - 顺带修正公共任务数据：`jobs.org_id = 0`（每日工作总结）改为所属机构，否则产物无处归属
+  - 校验：`TestAgentLayout`（路径与 12 位命名）、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`、`TestJobRunArtifactWriteAndHydrate` / `TestJobRunArtifactGlobalRoot`（机构域读取）；`go build` / `vet` / `go test -tags sqlite_fts5 ./...` 全绿
+
+- **会话正文不再入库：文件成为唯一事实来源（不做兼容）**
+  - 迁移 `000022_drop_session_messages` 删除 `ai_session_messages`；`ai_sessions` 只留 `title`/`file_id`/时间/`summary`/`summary_upto`
+  - 消息读写迁到 `server/aisession_store.go`：`PUT /messages` 在文件上做增量（按 `clientMsgId` 覆盖/追加、`truncateAfter` 截断、锚点不存在回 404），写完再刷 `updated_at`；`GET` 详情从文件读正文
+  - 列表与压缩摘要仍走库（小字段）；活动查询 `chats` 改为「按 `updated_at` 收窄会话 → 读文件里的 user 消息」
+  - `DeleteAISession` 只删元数据，文件由 `removeSessionFile` 删；`CreateAISession` 返回 `(id, fileId)`
+  - 修一个越权写风险：`userRootByOwner` 在属主被删除（`GetUserNames` 返回空名）时不再退化成 `preview/<org>/`，回填时按「跳过」计数
+  - 存量已于本地库执行：`sessions: total=11 written=9 skipped=2 failed=0`（2 个属主已删除）；顺带清掉误写到 `preview/cm/.agent` 的 2 个文件与 1 个孤儿文件
+  - 校验：`TestAISessionCRUD`/`TestAISessionSummaryAndTouch`（元数据与 touch 语义）、`TestApplyMessageUpsert`（追加/覆盖/截断/锚点未命中/不改入参）、`TestHandler_AISessionMessages`（接口层往返与 404）、`TestSessionFileLifecycle`、`TestBackfillSessionFiles`
+
+- **存量会话回填 + 维护开关 `-sync-sessions`**
+  - `./workbench -sync-sessions`：只做回填，不启动 HTTP/调度，打印 `total/written/skipped/failed`；实现为 `server.BackfillSessionFiles`（复用 `syncSessionFile`，幂等，重复执行只覆盖不新增）
+  - 新增 `db.ListAISessionRefs`（跨用户取会话定位信息）与 `syncSessionFile`（返回相对路径，接口与回填共用）
+  - 已在本地库执行：11 个会话 → `/.agent/sessions/<fileId>.json`（43KB–435KB），`fileId` 由迁移 `000021` 回填
+  - 校验：`TestBackfillSessionFiles`（全量写入、文件数与后缀、二次执行幂等）
+
+- **会话文件改用短 ID 命名（不再用标题）**
+  - 迁移 `000021_session_file_id`：`ai_sessions.file_id`（存量用 `randomblob(8)` 回填并建唯一索引）；新会话由 `newSessionFileID()` 生成 12 位小写 base32（字符集去掉 `l/o/0/1`，60 bit 熵）
+  - 文件路径 `/.agent/sessions/<fileId>.json`；标题继续留在 JSON 的 `name` 里，随时可改而不影响文件名；`fileId` 同时下发到接口与文件内容
+  - 早期按标题命名的 `<id>-<slug>.md` / `.json` 在下次写入时清理
+  - 校验：`TestNewSessionFileID`（定长、字符集、千次不重复）、`TestSessionDataPath`（用 fileId、缺失退化为数字 id）、`TestSessionFileLifecycle` 同步更新
+
+- **过程数据根目录改名并隐藏：`/.agent/`（原 `/workbench/`）**
+  - 名字与仓库/产品重名容易混淆，改为点号开头；命中 `server.hidden: [".*"]` 默认不出现在文件树
+  - `/api/tree` 新增 `showHidden=1`；侧栏头部加「眼睛」按钮切换，偏好存 `localStorage['wb-show-hidden']`，切换后整树重载（`treeStore.reset()` 后重读根）
+  - 开关状态可见化：按钮加激活态（`.icon-btn.active`，紫色描边）、`aria-pressed`、title 标注当前状态；切换后 toast 反馈，且当 `/.agent` 尚未生成时提示「还没有内容，跑一次任务或发一条消息后出现」——避免"点了没反应"的误判
+  - 目录结构：`jobs/<id>-<slug>/{memory.md,runs/<runId>/output.md}`、`pipelines/<runId>/steps.json`、`sessions/<id>-<slug>.md`、`skills/`（预留）
+  - **对话写入文件（不再是"预留导出"）**：会话消息保存成功后覆盖写 `/.agent/sessions/<id>-<slug>.json`，压缩后同步更新，删除会话时一并删文件；库仍是唯一事实来源，文件是镜像
+  - **格式为 JSON 而非 Markdown**：`{schema:"workbench.conversation", schemaVersion:1, exportedAt, data:{conversation:{id,name,createdAt,lastMessageAt,summary,summaryUpto,messageCount,messages[]}}}`；`messages[]` 保留 `role` / `content` / `clientMsgId` / `createdAt` / `extras`（工具调用、引用文件等），比 Markdown 保真且可被程序再消费（导出、迁移、切片）。消息读取补 `createdAt`；旧版 `.md` 镜像在下次写入时自动清理
+  - 索引与感知口径：`memory.md` 与 `sessions/*.json` 进 RAG；`pipelines/**` 与 `**/runs/**` 跳过；`query_activity(files)` 额外跳过会话镜像（每条消息都在变，不算「动静」）
+  - 修一个隐藏目录带来的回归：RAG 遍历原本跳过所有点号目录，会让 `/.agent` 里的记忆与对话永不进索引；抽出 `shouldSkipEntry` 对 `.agent` 开例外（其它点号目录仍跳过），并补 `TestShouldSkipEntry` / `TestProcessPayloadPath`
+  - 校验：`TestRenderSessionMarkdown`（标题/摘要/角色映射/空消息跳过）、`TestSessionDataPath`、`TestSessionMarkdownLifecycle`（落盘内容与删除）；`TestWorkbenchLayout` 等路径断言同步到 `/.agent`
+
+- **用户工作区目录规范：过程数据统一收敛到 `/workbench/`**
+  - 布局：`/workbench/jobs/<id>-<slug>/memory.md`、`.../runs/<runId>/output.md`、`/workbench/pipelines/<runId>/steps.json`，`sessions/` 与 `skills/` 预留
+  - 记忆路径改由系统生成（`context_json.memory` 可覆盖），执行前注入 prompt；模板不再写死 `/memory/...`（该目录是用户自己的笔记，已有真实内容，不混入系统数据）
+  - RAG 跳过载荷子树（`pipelines/**`、`**/runs/**`），`memory.md` 照常索引；`query_activity(files)` 同样跳过，避免执行明细淹没真实改动
+  - 新增 `workbench_dir.go`（路径构造 + `isProcessDataPath` / `isProcessPayloadPath`）；旧路径函数删除
+  - 校验：`TestWorkbenchLayout`、`TestIsProcessPayloadPath`、`TestResolveJobMemoryPath`，并更新受影响的产物路径测试
+
+- **编排运行明细外置（P1 收尾）**：`pipeline_runs.steps` 只留摘要，`output` / `reasoning` / `log` 写文件
+  - 迁移 `000020_pipeline_payload_path` 加 `payload_path`；落库闭包改为「摘要 JSON + `/runs/_pipeline/<runId>/steps.json`（8MB 上限）」
+  - 读侧 `hydratePipelineRun`：详情与 SSE 首帧按 `payload_path` 合并明细回来；文件缺失/损坏时退回摘要，不报错——前端结构不变，无需改动
+  - 收益：列表与轮询不再搬运大字段；单步日志可在文件浏览器里直接看、RAG 可索引
+  - 校验：`TestSlimSteps`（摘要不含 output/reasoning/log、保留 id/status/耗时）、`TestPipelinePayloadRoundtrip`（落盘→合并→删文件后退回摘要）
+
+- **写入能力抽出共用层 `fsWriteUnder`，AI 工具与任务执行共用同一套路径规则**
+  - `pathfs.go` 把 `resolveUserPathSafe` / `ensureUserDir` 拆出以 root 为参数的 `resolvePathUnder` / `ensureDirUnder`（iris 版变成薄壳），新增 `fsx.go` 的 `fsWriteUnder(root, path, content, maxBytes)`：路径归一 → 逐级建目录（每层校验真实路径在根内）→ 写文件，返回 `{Path, Bytes, Overwritten}`
+  - `write_file` 改为调用它，行为不变（256KB 上限、错误文案、`overwritten` 标记、RAG 索引钩子都保持；`gofmt`+全量测试通过即验证）
+  - 任务执行产物落盘：`/runs/<jobID>-<slug>/<runId>/output.md`，上限 512KB；空跑（`SKIP`）与空输出不写；写失败只记日志，不影响任务成败；落盘路径进 `job.run.finish` 审计的 `artifact` 字段
+  - `artifactSlug` 只保留字母数字/中文/`-_`，截断 24 字符，空名退化为 `job-<id>`
+  - 校验：`TestFsWriteUnder`（多级建目录、归一、覆盖标记、上限、非法名、穿越拒绝）、`TestRunArtifactPath`、`TestWriteRunArtifact`（落盘内容、空跑/空输出不写）
+
+- **「回复」把记忆文件挂进对话（第 3 步，闭环）**
+  - `POST /api/inbox/{id}/reply` 新增返回 `memoryPath`：从消息 `link`（`/file#/<编码路径>`）反解，只认这一种形态，其它返回空
+  - 前端回复时把该路径塞进 `workbench:ai-prefill` 的 `files`；`AiChat` 收到后并入 `pendingCtxFiles`（去重），用户直接提问即可让模型读到任务写的那份记忆
+  - 对话侧写回沿用现有 `write_file`（需审批）；任务下一轮 `read_file` 读到的就是改过的内容——**改记忆 = 给 agent 下指令**
+  - 校验：`TestMemoryPathFromLink`（编码/未编码/空/坏转义/非文件落点）、既有 `TestInboxReply` 与 `TestJobInboxLink` 保持通过
+
+- **站内信落点指向记忆文件（第 2 步）**
+  - 任务 `context_json.memory` 存记忆文件路径；有值时站内信 `link` 直接打开该文件（`/file#/<url 编码路径>`），正文末尾补一行「记忆：/memory/xxx.md（本轮结论已写入，点标题可直接打开）」
+  - 无记忆文件的任务仍回 `/jobs?id=N`；空跑（`SKIP`）不投递也不改落点
+  - hash 构造与前端 `getHashPath()` 对齐：`#/` 自带一个前导斜杠，所以编码前先去掉路径首 `/`，`decodeURIComponent` 后正好是绝对路径（否则会变成 `//memory/...`）
+  - 观察型模板预填 `memoryPath=/memory/daily-observe.md`，随表单回落 `context.memory`
+  - 校验：`TestJobMemoryPath`（解析容错）、`TestJobInboxLink`（无记忆回任务详情、有记忆可逆编解码、前导斜杠不重复）
+
+- **任务记忆改为文件承载（`/memory/*.md`），DB 只留控制字段**
+  - 观察型模板改造：cron `0 */2 * * *`、`tools: [read_file, query_activity, write_file]`、`allowWrite: [write_file]`、记忆文件 `/memory/daily-observe.md`；prompt 规定「先读记忆 → 查动静 → 无新结论输出 SKIP 且不写文件 → 有结论则追加记忆并输出 ≤4 行」
+  - 理由：文件已有沙箱/浏览器/RAG/对话引用，「人改文件 = 给 agent 下指令」；`job_state` 只保留 `status`/`iteration`/`meta`（游标、配额），因为调度正确性不能交给模型写文件
+  - 引导卡与模板说明同步（每 2 小时、记忆文件路径、除记忆外不写）
+  - 校验：`TestObserveTemplateDefinition`（三工具在表内、Definition 可过保存校验、未知工具在保存期被拒）；`go test -tags sqlite_fts5 ./...` 与 `pnpm build` 通过
+
+- **`/jobs` 观察任务引导（能力铺路，不替用户决定）**
+  - 列表顶部出现一条引导卡，条件：当前没有任何任务的 Definition 把 `query_activity` 当工具、且未被手动忽略、且没在搜索
+  - 卡片说明「让我每天读一遍最近的动静，只在有结论时发站内信；预算 3 条/天、夜间不打扰」，两个动作：`暂时不用`（写 `localStorage['wb-observer-hint']=1`，之后不再出现）/ `创建观察任务`
+  - 「创建观察任务」跳 `?id=new&tpl=observe`，新建表单直接套用「观察型」模板（不新增页面、不预置任务）；保存后 URL 的 `tpl` 参数被清掉
+  - 模板 prompt 改为管家口吻（同事发消息式：一句结论、不寒暄、不列长清单），仍保留 `SKIP` 契约
+  - 校验：`pnpm build` 通过；检测条件走 `definition.steps[].with.tools` 结构判定，不依赖任务名
+
+- **任务完成时间 + 日历按完成日收窄**（已完成的任务不再铺到原定截止日）
+  - 新增列 `tasks.completed_at`（迁移 `000019_task_completed_at`）：`status` 迁到 `done` 时写一次，已完成任务再保存其它字段**不刷新**，迁出 `done` 清空；存量的已完成任务按 `updated_at` 近似回填
+  - `TaskItem.CompletedAt` 随列表/详情下发（`completedAt`）；`AddTask` 直接建成 done 也会带时间
+  - 前端 `taskSpanEnd(t)`：已完成且有完成时间 → 结束日取 `min(due, 完成日)`；无 `due` → 收到完成日；完成日晚于截止 → 仍按 `due`；缺完成时间/未完成 → 原逻辑不变
+  - 日历的 5 处跨度计算（周甘特取数、轨道打包排序、甘特条宽度、覆盖日期、时间轴裁剪）统一改走该函数
+  - 校验：`TestTaskCompletedAt`（写入 / 重复保存不刷新 / 迁出清空 / 直接建成 done）；`taskSpanEnd` 用 5 组样例验证（含「完成早于截止」「无 due」「完成晚于截止」「缺完成时间」）
+  - 说明：`updated_at` 在改标题、调优先级、拖排序时都会变，所以不能顶替完成时间
+
+- **原型合并页 `frontend/prototype/index.html`**：把 10 份独立原型（桌面深/浅、移动三套、Todo 月视图/看板/日历、编辑弹窗两份）合成一页，顶部导航跳转
+  - 各原型样式按作用域重命名（`.p1` … `.p10`），`:root` 令牌、`body` 复位、`*` 重置都收敛在各自作用域内，互不覆盖
+  - 合并前做了三处等价改写：`position: fixed` → `absolute`（浮层/弹窗不再盖住整页）、`min-height:100vh` → `0`、`id` 加 `pN-` 前缀并同步 `url(#…)` / `href="#…"` / `for="…"`（跨节不会再撞 `uid`、`ringGrad` 这类同名 id）
+  - 原文件全部保留，可单独打开对照；合并页只做展示，不替代源文件
+  - 校验：headless Chrome 逐节渲染（深色桌面、浅色桌面、移动端、编辑弹窗），确认样式不串味、弹层不溢出；`grep` 确认合并页无重复 id
 
 - **文件上传**（`POST /api/upload`）：multipart 多文件上传，沙箱限定在当前用户根目录（`{org}/{user}/`）内；同名文件跳过不覆盖（`O_EXCL` 防并发竞态）；单请求 512MB / 100 文件上限；命中 hidden 过滤规则的文件单独提示。前端侧栏新增 Upload 按钮（目标目录 = 当前选中目录，选中文件取父目录，未选中传根）
 - **文件管理操作**：新建目录（`POST /api/mkdir`）、删除（`DELETE /api/file`，目录递归，拒绝删除用户根）、重命名（`POST /api/rename`）、移动（`POST /api/move`，环检测防止目录移进自身）。前端新增文件树右键菜单（新建文件夹 / 分享 / 重命名 / 移动 / 删除），移动采用"标记 → 移动到此处"剪贴模式；操作后自动刷新目录树并联动迁移/关闭受影响的 tab

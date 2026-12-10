@@ -80,7 +80,8 @@ func (s *Server) execPipelineTool(ctx context.Context, name string, args map[str
 	if tool == nil {
 		return nil, fmt.Errorf("unknown tool %q", name)
 	}
-	if tool.NeedApproval && !containsString(def.AllowWrite, name) {
+	// allowWrite 里可能是能力别名（files / web_search / sandbox），先展开再比对
+	if tool.NeedApproval && !s.allowWriteAllows(def.AllowWrite, name) {
 		return nil, fmt.Errorf("write tool %q must be listed in allowWrite", name)
 	}
 	argsJSON, _ := json.Marshal(args)
@@ -122,6 +123,8 @@ func (s *Server) execPipelineLLM(stepID string, ctx context.Context, args map[st
 	if err != nil {
 		return nil, err
 	}
+	// 能力别名展开（files / web_search / sandbox）：模型看到的与白名单校验用的同一份
+	names = s.expandToolAliases(names)
 	// 轮次与自省都由底座参数驱动：llm 步只负责透传，能力本身两边共用
 	maxRounds := argInt(args, "maxRounds")
 	rctx.Logf(stepID, "prompt %d 字%s", len([]rune(prompt)), formatToolNames(names))

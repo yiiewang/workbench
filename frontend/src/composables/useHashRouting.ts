@@ -1,8 +1,4 @@
 // Hash routing utilities — called directly by useIndexApp / ExplorerSidebar
-import { ref } from 'vue'
-
-export const isPopstateNavigating = ref(false)
-
 /** 解析 URL hash 为文件路径 */
 export function getHashPath(): string {
   const h = window.location.hash

@@ -191,7 +191,7 @@ flowchart LR
 flowchart TD
   subgraph LOGIN["登录：POST /api/login"]
     direction TB
-    L1["{userId, password, orgId?}"] --> L2["登录失败限流（rate_limits）"]
+    L1["{email, password}"] --> L2["登录失败限流（rate_limits）"]
     L2 --> L3["FindUserByName / FindUserByGlobalName"]
     L3 --> L4["VerifyPassword<br/>bcrypt；失败时兼容旧 SHA-256 无盐 hex"]
     L4 --> L5["ResolveUserOrgIdentity"]
@@ -348,6 +348,10 @@ flowchart TD
 
 结果投递策略（`docs/08`）：任务执行结束默认只写 `inbox_messages`(source=`job_run`) + `audit_logs`（`job.run.start` / `job.run.finish`），不发布 `user.notify`；邮件必须显式——任务 `notify_json.email=true`，或 Definition 里含 `tool/send_email` 步骤（该步自行发布 `user.notify`）。`send_email` 收件人默认本人邮箱，其他地址需在 `allow_write` 列出 `email:<地址>`（`execPipelineTool` 把 allowWrite 放进工具上下文，`emailRecipientAllowed` 校验）。
 
+**事件触发与预算**：`job_events` 每分钟一轮，扫 `jobs.context_json.subscribe`（`job.failed` 按 `job_runs.id` 游标、`task.overdue` 按日期游标，游标存 `job_state.meta.cursor`），命中后调同一个 `runAIJobOnce(trigger="event")`——与 cron 共用执行路径、审计与投递。`runAIJobOnce` 入口先过 `jobPolicySkip`：`manual` 直接放行；`cron`/`event` 需过 `job_state.status`（done/paused 跳过）、`policy.quiet`（支持跨天）与 `policy.quota.perDay`（按 `job_runs` 当天计数）。
+
+**空跑**：执行成功但输出首行为 `SKIP` / `NOOP` / `无需打扰`（≤12 字）时，不写站内信、不发邮件，`job_runs` 与审计照记并标 `noop: true`。
+
 `KnownTopics`：`task.due`、`task.reminder`、`user.notify`（仅 `user.notify` 允许 AI 发布）。全局公共任务（`user_id IS NULL`）的 job 规则用 `org_id=0 / user_id=0` 标记，`triggerJob` 内按 `ListUsersWithEmail` 展开为每用户独立执行与投递；规则行的 `last_run_at` 记录本次触发。`cron_triggers_runner` 不走事件总线：只按 `target_type` 调装配层 `TriggerHandler`，未注册类型或非法 cron 记 `error: ...` 状态并跳过，不影响其他规则。
 
 **全平台审计**：`auditHTTPMiddleware` 在全局中间件链里（压缩/访问日志/安全头之后、路由之前），鉴权后记录所有 `POST/PUT/PATCH/DELETE`；GET 只记 `export` 类，审计自身的查询、站内信已读、`/api/ai/chat`、`/api/ai/approval` 不重复记。分类由路径首段映射，`detail` 只放路由模板/方法/状态/耗时/JSON 顶层字段名，IP 只存网段；AI 侧 `handleAIChat` 记 `ai.chat`、`aiRunState.flush` 终态记 `ai.run.finish`、`execAITool` 记 `tool.<name>`、`handleAIApproval` 记 `ai.approval`。保留 180 天：启动清理一次 + 每日 04:30（`schedule.NewAuditRetentionJob`）。
@@ -383,7 +387,7 @@ flowchart TD
 
 图中两处细节：`RunContext.Interpolate` 在每个步骤的 goroutine **启动之前**替换 `{{ steps.<id>.output }}`；`withToolContext` 之所以要反查 `userName` / `orgName`，是因为真实请求由 auth 中间件写入这两个 name，而 `userRoot` 拼用户目录依赖它们（定时任务没有中间件，缺了会拼出空根目录）。前端 DAG 动效与运行控制台（呼吸环 / 流动连线 / 「第 N/M 次」/ `startedAt` 本地走秒 / 日志按到达顺序合并、可过滤可复制）都由同一个 SSE 订阅驱动。
 
-**领域解耦**：编排 Definition 内联在 `jobs.target_json` 里（`000027` 删除独立模板表与版本表）；`jobs` 只存执行定义（`target_type` / `target_json` / `allow_write` / context / notify，000023 删掉 4 个调度列），cron / 启停 / 最近状态由 `target_type='job'` 的 `schedule_triggers` 规则提供。`db` 层不解析 Definition。`schedule.NewTriggersJob` 只按 `target_type` 分发，`supportedTriggerTargets` 白名单只登记 `job`，目标是否存在与归谁所有由 `server/schedule_triggers.go` 的 `validateTriggerTarget` 在装配层校验（创建后目标绑定不可变）；删除任务经 `DeleteCronTriggersForTarget` 清理孤儿规则。`jobs` / `pipeline_runs` / `schedule_triggers` 都按 `org_id + user_id` 隔离，跨身份读任务返回 `40401`。
+**领域解耦**：编排 Definition 内联在 `jobs.target_json` 里（`000027` 删除独立模板表与版本表）；`jobs` 只存执行定义（`target_type` / `target_json` / `allow_write` / context / notify），cron / 启停 / 最近状态由 `target_type='job'` 的 `schedule_triggers` 规则提供。`db` 层不解析 Definition。`schedule.NewTriggersJob` 只按 `target_type` 分发，`supportedTriggerTargets` 白名单只登记 `job`，目标是否存在与归谁所有由 `server/schedule_triggers.go` 的 `validateTriggerTarget` 在装配层校验（创建后目标绑定不可变）；删除任务经 `DeleteCronTriggersForTarget` 清理孤儿规则。`jobs` / `pipeline_runs` / `schedule_triggers` 都按 `org_id + user_id` 隔离，跨身份读任务返回 `40401`。
 
 安全模型：`allowWrite` 必须显式列出写类工具与非 GET 的 api 步骤，否则该步失败；`api/<path>` 限定站内 `/api/*`，不能外访。定时执行无人审批，创建 / 更新时即做 Definition 级预检，并拒绝 `tool/run_pipeline`、任务自修改工具、`api/ai/chat`、非 GET `api/jobs`、`api/pipeline/*`。`ai` 类型下 `allowWrite` 还是模型唯一可见的工具白名单（填写即预授权，写类工具无需重复填写），归一化后写进 `llm` 步 `with.tools`，由非流式 Agent 循环消费；创建时拒绝未知工具名与 `api/<path>` 条目，执行时再拦截白名单外的工具名。`internal/pipeline` 不依赖 HTTP/iris/db，`Executor` 由 server 注入，可独立单测。
 
@@ -397,7 +401,35 @@ flowchart TD
 
 `internal/db/migrations/` 用 golang-migrate，`//go:embed migrations/*.sql` 内嵌，每版本一对 `.up.sql` / `.down.sql`。`db.migrate()` 用 `sqlite3.Config{NoTxWrap:true}`（PRAGMA 在事务内无效）；存量库无 `schema_migrations` 但有 `users` 时 `Force(baselineVersion)` 跳过 baseline。禁止手写 `BEGIN`/`COMMIT`；仅 baseline 允许 `IF NOT EXISTS`。
 
-**现行文件（squash 后）**：`000001_core` ~ `000006_jobs` 六组按域合并的 baseline（`baselineVersion = 6`），其后为 8 个增量迁移：`000007_session_summary`（长会话压缩：`ai_sessions.summary` / `summary_upto`）、`000008_task_tags`（任务标签）、`000009_task_reminders`（精确提醒）、`000010_inbox_audit`（站内信 + 审计）、`000011_task_repeat`（重复规则）、`000012_audit_scope`（审计分类 / 网段）、`000013_audit_target_label`（审计目标可读名快照）、`000014_task_parent`（重复实例链 `tasks.parent_task_id`）。下方表格是 squash **前**的历史版本链，仅作决策追溯，不代表当前文件清单。
+**现行文件（squash 后）**：`000001_core` ~ `000006_jobs` 六组按域合并的 baseline（`baselineVersion = 6`），其后为 21 个增量迁移：
+
+| 版本 | 主题 | 关键变更 |
+|---|---|---|
+| `000007` | 长会话压缩 | `ai_sessions.summary` / `summary_upto` |
+| `000008` | 任务标签 | `tasks.tags` |
+| `000009` | 精确提醒 | `tasks.scheduled_time` / `due_time` |
+| `000010` | 站内信 + 审计 | `inbox_messages`、`audit_logs` |
+| `000011` | 重复规则 | `tasks.repeat_rule` |
+| `000012` | 审计范围 | `audit_logs.category` / `ip` |
+| `000013` | 审计目标名 | `audit_logs.target_label` |
+| `000014` | 重复实例链 | `tasks.parent_task_id` |
+| `000015` | 研究对象（**已废弃**） | 建 `research_topics` |
+| `000016` | 任务状态 + 接话位 | 建 `job_state`；`inbox_messages.replied_at` |
+| `000017` | 回收研究对象 | `research_topics` 回填进 `job_state` 后删表 |
+| `000018` | 日报补邮件 | 预置任务 6 的定义追加 `tool/send_email` |
+| `000019` | 任务完成时间 | `tasks.completed_at` |
+| `000020` | 会话正文回库 | 重建 `ai_session_messages`（曾有一次「过程数据文件化」实验，已回退） |
+| `000021` | 长期记忆 | `memories`（org/user 维度、`content_hash` 去重、pinned/hits） |
+| `000022` | 状态去内容 | `job_state` 删 `goal` / `state` / `best`（内容归记忆） |
+| `000023` | 邮箱唯一键 | `users.email` 规范化为小写、空值回填占位、建唯一索引 |
+| `000024` | 任务抄送 | `tasks.cc`（同组织 user id 数组，到期/提醒邮件带 Cc） |
+| `000025` | 用户昵称 | `users.nickname` |
+| `000026` | 联系人昵称 | 邮箱联系人昵称归一为 `@` 前内容 |
+| `000027` | 邮件记录 | 建 `mail_logs`（收件人/抄送/正文/投递状态，见 `08` §5） |
+
+> `000015` 与 `000017` 是一对：前者建表、后者删表，历史上存在过「研究对象」这一功能模块，现已回收（见 `09-agent-capability-design.md` §9）。新建库会完整走完两条迁移，净效果是无此表。
+
+下方表格是 squash **前**的历史版本链，仅作决策追溯，不代表当前文件清单。
 
 | 版本 | 主题 | 版本 | 主题 |
 |---|---|---|---|
@@ -420,22 +452,26 @@ flowchart TD
 
 000020 是 SQLite 无 `DROP COLUMN` 时的标准重建写法；其 `.down.sql` 建回 `pipeline_templates_legacy`，按 `target_type='pipeline_template'` 从 `schedule_triggers` 取最近一条反向回填调度列。`000018`–`000026` 的历史脚本保留不动以维持新建库迁移链，`000027` 在运行时删表；其 `.down.sql` 只重建空表，模板数据不可恢复。
 
-### 6.2 现行表清单（25 项，含虚拟表与框架表）
+### 6.2 现行表清单（按域分组，含虚拟表与框架表）
 
 | 组 | 表 | 关键列 / 约束 |
 |---|---|---|
 | 组织权限 | `orgs`、`roles`、`users`、`user_orgs`、`user_org_feature`、`app_secrets`、`rate_limits` | `users` 含 `is_platform_admin`/`revision`/`email`；`user_org_feature` 唯一 `(user_id,org_id,feature_code)` |
-| 业务 | `tasks`、`shares`、`notify_log` | `tasks.PK(id,user_id,org_id)` + `files`/`scheduled_time`/`due_time`/`tags`/`reminders`/`repeat_rule`/`parent_task_id`（000008/000009/000011/000014）；`notify_log` 唯一 `(topic,dedup_key,notify_date)` |
-| AI 会话调度 | `ai_sessions`、`ai_session_messages`、`jobs`、`job_runs` | `ai_session_messages` 行级存消息（`(session_id, client_msg_id)` 唯一，`extras JSON` 存展示态字段，`role`/`content` 独立列）；`ai_sessions.summary`/`summary_upto` 为长会话压缩摘要与其覆盖的最后一条 clientMsgId；`jobs` 只存执行定义（`target_type`/`target_json`/`allow_write`/context/notify/`retry`，无调度列）；`job_runs` 含 `target_type`/`pipeline_run_id`/`steps_summary`/`err_msg`/`duration_ms`/`finished_at` |
+| 业务 | `tasks`、`shares`、`notify_log` | `tasks.PK(id,user_id,org_id)` + `files`/`scheduled_time`/`due_time`/`tags`/`reminders`/`repeat_rule`/`parent_task_id`（000008/000009/000011/000014）+ `completed_at`（000019：`status` 迁到 done 时写、迁出清空、重复保存不刷新；日历据它把已完成任务收窄到完成当天）；`notify_log` 唯一 `(topic,dedup_key,notify_date)` |
+| 任务投递 | `jobs.notify_json` | `{email: bool, cc: [userID…]}`：`email` 显式开启才发邮件；`cc` 直接引用 `users.id`（同组织、非本人、≤10），发送时解析邮箱并抄送，同时给每人写一条站内信副本 |
+| 长期记忆 | `memories` | `org_id + user_id` 维度，`kind`（fact/preference/decision/todo）、`content`（一句话）、`tags`、`source`（chat/job/manual/auto）、`pinned`、`hits`、`content_hash` 唯一；对话与任务读写同一张表，没有「任务记忆 / 会话记忆」之分；对话结束后由后台抽取 pass 写 `source=auto` 的条目 |
+| AI 会话调度 | `ai_sessions`、`ai_session_messages`、`jobs`、`job_runs` | `ai_session_messages` 一行一条消息（`(session_id, client_msg_id)` 唯一，`extras` 存展示态字段）；`ai_sessions.summary`/`summary_upto` 为长会话压缩摘要与水位；`jobs` 只存执行定义（`target_type`/`target_json`/`allow_write`/context/notify/`retry`）；`job_runs` 存每次执行的状态、耗时、错误、`pipeline_run_id` 与 `output`（4KB 截断）、`steps_summary` |
 | **后台运行** | `ai_runs` | `id TEXT PK`、org/user、`qa_id`/`session_id`、`status running/done/failed`、`events JSON`、`result`、`err_msg`、时间戳；索引 `(org_id,user_id,started_at DESC)` |
-| **编排运行** | `pipeline_runs` | `id TEXT PK`、org/user、`name`、`definition JSON`、`status`、`steps JSON`、`err_msg`、时间戳；同款 owner 索引；Definition 由任务 `target_json` 内联提供 |
+| **编排运行** | `pipeline_runs` | `id TEXT PK`、org/user、`name`、`definition JSON`、`status`、`steps JSON`（完整步骤）、`err_msg`、时间戳；同款 owner 索引；Definition 由任务 `target_json` 内联提供 |
 | **通用触发规则** | `schedule_triggers` | `id`、org/user、`target_type`（当前仅 `job`）、`target_id`、`cron_expr`、`enabled`、`last_run_at`/`last_status`、`lease_until`、时间戳；索引含 owner、enabled 与 `(target_type,target_id)` |
-| **站内信** | `inbox_messages` | `id`、org/user、`source`（`job_run`/`notify_user`/`system`）、`source_id`、`subject`、`body`(Markdown)、`link`、`read_at`、`created_at`；索引 `(user_id,id DESC)` 与 `(user_id,read_at)`；写入后按用户裁剪到最近 200 条 |
+| **站内信** | `inbox_messages` | `id`、org/user、`source`（`job_run`/`notify_user`/`system`/`observation`）、`source_id`、`subject`、`body`(Markdown)、`link`、`read_at`、`replied_at`（000016：用户从这条消息进了对话的时刻，供 agent 判断「哪条被接话」）、`created_at`；索引 `(user_id,id DESC)` 与 `(user_id,read_at)`；写入后按用户裁剪到最近 200 条 |
+| **任务状态** | `job_state` | 与 `jobs` 1:1（`job_id` 为主键，`ON DELETE CASCADE`）：`iteration` / `status`（active/paused/done）/ `meta`（JSON，系统用：事件游标与打扰预算）/ `last_run_at` / `updated_at`。**只放调度控制，不放内容**——进展与结论一律进 `memories`（000022 删掉 `goal`/`state`/`best`）。执行前由 runner 注入「第几轮 + 状态」，模型用 `update_state` 只改 status；`status=done/paused` 后 cron 与事件不再推进（手动仍可跑） |
+| **邮件记录** | `mail_logs` | 每封真实投递一行（000027）：`ts`/org/user、`source`（`task.due`/`task.reminder`/`job.run`/`tool.send_email`/`tool.notify_user`）、`to_addr`、`cc_addrs`(JSON)、`subject`、`body`（纯文本≤64KB，rune 边界截断）、`status`（`queued`/`sent`/`failed`）、`error`、`sent_at`、`related_type`/`related_id`/`related_label`（task/job 快照）；索引 `(org_id,ts)`、`(user_id,ts)`；与审计同窗口保留 180 天；由 `notify.EmailNotifier.deliver()` 写入并回写投递结果 |
 | **审计** | `audit_logs` | 只追加：`ts`、org/user、`category`（auth/user/file/task/share/ai/job/system）、`action`（`job.run.*` / `tool.<name>` / `ai.approval` / `http.<m> <route>`）、`target_type`/`target_id`/`target_label`（000013：目标当时的可读名快照，job 名 / 任务标题 / 会话标题 / 用户名，≤80 字，不回填历史）、`trigger`（http/ai/cron/manual）、`status`、`duration_ms`、`channels`、`ip`（脱敏网段）、`detail` JSON（≤4KB，不含请求体原文）；索引 `(target_type,target_id,id DESC)`、`(org_id,user_id,id DESC)`、`(org_id,category,id DESC)`；列表查询 `LEFT JOIN users` 带出 `user_name`；保留 180 天 |
 | RAG | `file_index_state`、`file_chunks`、`rag_meta`、`file_chunk_fts`、`file_chunk_vec` | `file_chunks.chunk_index=-1` 为摘要卡；FTS5 `tokenize=trigram`，`rowid = file_chunks.id`；vec0 的 `owner = "orgID:userID"` 为分区键，**运行时由 `EnsureVecIndex` 创建，不在迁移脚本中** |
 | 框架 | `schema_migrations` | golang-migrate 维护 |
 
-已删除的历史表：`visit_logs`（000012）、`org_features`（000004 被 `user_org_feature` 取代）、`pipeline_templates` 与 `pipeline_template_versions`（000027，编排模板概念移除）。
+已删除的历史表：`visit_logs`（000012）、`org_features`（000004 被 `user_org_feature` 取代）、`pipeline_templates` 与 `pipeline_template_versions`（历史迁移，编排模板概念移除；squash 后编号已回收，当前文件清单无此迁移）、`research_topics`（000017，研究对象概念回收，内容先回填进 `job_state`）。
 
 ### 6.3 关系与约束要点
 
@@ -454,13 +490,18 @@ erDiagram
   USERS ||--o{ INBOX_MESSAGES : "拥有"
   ORGS ||--o{ AUDIT_LOGS : "产生"
   JOBS ||--o{ JOB_RUNS : "运行历史"
+  JOBS ||--o| JOB_STATE : "1:1 跨轮状态"
   JOBS ||--o{ SCHEDULE_TRIGGERS : "target_type = job，逻辑关联无外键"
 ```
 
 - 外键 `PRAGMA foreign_keys=on`，WAL + `busy_timeout=5000` + `SetMaxOpenConns(1)` 串行写。
 - 存储层整数 id / 磁盘路径 `orgName/userName` 双轨，改名需同步迁移目录。
 - `users.revision` 是所有任务写入的单调版本号；`tasks.files` 为 JSON 数组，空关联归一 `nil` + `omitempty`。
-- **重复任务实例链**：`tasks.repeat_rule` 存规则（`{freq, interval, byDay:[{weekday,ordinal}], until, count, leadDays}`，`until` 即 endDate，`leadDays` 为提前天数、锚点 = 提醒日 + 提前量）；`parent_task_id` 为空表示一次性任务或系列首条，非空表示自动生成的实例。完成（`status` 非 done → done）或 `POST /api/tasks/{id}/skip` 时，在 `UpdateTask` / `SkipTask` 的同一事务内生成下一条真实任务：`status=todo`，`scheduled/due` 按规则推进（保留 scheduled→due 跨度），`scheduledTime/dueTime/reminders/tags/files` 继承，`parent_task_id` 指向系列首条；`until` / `count`（含首条，按系列现有行数判定）到点即停。`monthly + byDay` 支持「每月第 N 个星期 X / 最后一个」，实例相对锚点的日差会被保留（如「非农日提前一周」= 第一个周五 - 7 天），`ordinal=5` 遇短月跳过该周期、按日期推进遇短月夹到月末。日历仍按规则展开虚拟实例做预览，前端按 `parent_task_id` 去重：同系列同日期以真实实例为准。
+- **任务完成时间**：`tasks.completed_at` 由 `UpdateTask` 在做状态跃迁时维护（非 done → done 记一次、迁出 done 清空、已完成保存其它字段不刷新），`AddTask` 直接建成 done 也写入。日历渲染以 `min(due, completed_at)` 作为结束日（无 `due` 时取 `completed_at`），前端集中在 `taskSpanEnd()` 一个函数里。**不要用 `updated_at` 顶替完成时间**——改标题、调优先级、拖排序都会刷新它。
+- **用户工作区写入只有一套规则**：`write_file`（模型）与任务产物落盘都走 `fsWriteUnder`（`internal/server/fsx.go`），路径归一、逐级建目录、符号链接穿越校验共用一份实现；差异只在调用方——工具层加审批与工具结果形状，runner 直接写并记审计。任务产物落 `/runs/<jobID>-<slug>/<runId>/output.md`（512KB 上限，空跑不写），与记忆文件同在用户工作区，因此 `read_file` 与 RAG 都能直接用。
+- **任务定义的工具可用能力别名**：`files` / `web_search` / `sandbox` 在校验与执行时展开成具体工具名（`expandToolAliases`），因此任务定义不依赖「这台机器上 MCP 服务叫什么」；`allowWrite` 里的别名同样展开，`defHasWrite` 也据此判断是否需要禁用自动重试。
+- **job_state 只存控制位**：`meta`（事件游标、打扰预算）是系统字段，模型不可写；模型只能通过 `update_state` 改 `status`。内容型进展走 `memories`，不存在「任务记忆」这第二个记忆体系。
+- **重复任务实例链**：`tasks.repeat_rule` 存规则（`{freq, interval, byDay:[{weekday,ordinal}], until, count, leadDays}`，`until` 即 endDate，`leadDays` 为最小提前天数、锚点 = 提醒日 + 提前量；多档提前量只存最小档，其余档换算成 `tasks.reminders` 的分钟偏移，如「提前 7/3/1 天」= `leadDays:1` + `reminders:[0,2880,8640]`）；`parent_task_id` 为空表示一次性任务或系列首条，非空表示自动生成的实例。完成（`status` 非 done → done）或 `POST /api/tasks/{id}/skip` 时，在 `UpdateTask` / `SkipTask` 的同一事务内生成下一条真实任务：`status=todo`，`scheduled/due` 按规则推进（保留 scheduled→due 跨度），`scheduledTime/dueTime/reminders/tags/files` 继承，`parent_task_id` 指向系列首条；`until` / `count`（含首条，按系列现有行数判定）到点即停。`monthly + byDay` 支持「每月第 N 个星期 X / 最后一个」，实例相对锚点的日差会被保留（如「非农日提前一周」= 第一个周五 - 7 天），`ordinal=5` 遇短月跳过该周期、按日期推进遇短月夹到月末。日历仍按规则展开虚拟实例做预览，前端按 `parent_task_id` 去重：同系列同日期以真实实例为准。
 - `notify_log` 去重在 **Publish 之前**用 `INSERT OR IGNORE` + `RowsAffected` 原子判定，SMTP 失败不重投；`user.notify` 不去重。
 - `ai_runs` / `pipeline_runs` / `jobs` / `schedule_triggers` 均按 org+user 隔离；列表不含大字段（events / steps / definition 由详情接口返回）；任务详情跨身份访问返回 `40401`。
 
@@ -579,7 +620,7 @@ erDiagram
 |---|---|---|
 | REST 接口 | `server/server.go` 的 `App()` + 单独 handler；载荷放 `response.go`；错误码放 `codes.go` | 需 auth 就挂 `AuthMiddleware`；SSE/Range 接口要加入压缩与日志跳过前缀 |
 | 数据表 | `internal/db/migrations/NNNNNN_name.up.sql` + `.down.sql` | 每版本一对；禁止 `BEGIN/COMMIT`；不用 `IF NOT EXISTS` 掩盖增量 |
-| 内置 AI 工具 | `aitools.go` 的 `aiTools` 表 + `execAITool`；写类设 `NeedApproval` | 路径走 `resolveUserPathSafe`；结果 32KB；当前 18 个工具（+ 运行时合成的 `run_pipeline` / `run_job` 与 MCP 工具），更新后同步 `02-functional-guide.md` §8.3 |
+| 内置 AI 工具 | `aitools.go` 的 `aiTools` 表 + `execAITool`；写类设 `NeedApproval` | 路径走 `resolveUserPathSafe`；结果 32KB；当前 20 个工具（含 `run_pipeline` / `run_job`，外加 `mcp_<server>_<tool>` 外部工具），更新后同步 `02-functional-guide.md` §8.3 |
 | 外部工具 | `ai.mcp.servers` 配置（无需改代码） | stateless HTTP；`mcp_<server>_<tool>` 命名空间；一律审批 |
 | 编排能力类别 | `internal/pipeline` 的 `parseUses` + `server/pipeline.go` 的 `Executor` 分派 | 本包保持零外部依赖；新类别需补 `allowWrite` 判定 |
 | 通用触发目标类型 | `server/schedule_triggers.go` 的 `supportedTriggerTargets` + `Server.New` 注册 `TriggerHandler` + `validateTriggerTarget` | `schedule` 包只认 `target_type/target_id`；目标归属在装配层校验 |

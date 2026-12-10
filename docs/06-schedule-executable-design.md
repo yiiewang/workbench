@@ -11,6 +11,8 @@
 
 > **现行状态补充（审计与站内信）**：调度器现有 4 个任务——`todo_due_scan`（`*/5`）、`todo_time_reminder`（每分钟）、`cron_triggers_runner`（每分钟，唯一触发器扫描器）、`audit_retention`（每天 04:30 清理 180 天前的审计）。后两者之外新增的是日级维护任务，不参与触发分发；「全仓只有一个每分钟扫描器」的结论仍然成立。审计 `audit_logs` 已扩到全平台写请求与 AI（`http.*` / `tool.*` / `ai.chat` / `ai.run.finish` / `ai.approval`），站内信 `inbox_messages` 为任务结果的默认投递渠道，设计与口径见 `08-aijob-notify-audit-design.md`。
 
+> **现行状态补充（事件触发，`000019` 之后）**：调度器现有 5 个任务——`todo_due_scan`、`todo_time_reminder`、`cron_triggers_runner`、`job_events`（每分钟）、`audit_retention`。`job_events` 不做 cron 匹配，只扫 `jobs.context_json.subscribe`（`job.failed` / `task.overdue`，游标存 `job_state.meta.cursor`），命中后调同一个 `runAIJobOnce(trigger="event")`；因此「全仓只有一个 cron 规则扫描器」的结论仍成立，但**每分钟任务不再只有 4 个**，且触发器来源从「只有 cron」变成「cron + 事件」。cron 与事件都要过 `runAIJobOnce` 入口的打扰预算与 `job_state.status` 门禁，只有手动执行豁免。
+
 ## 1. 结论与范围
 
 两条结论：

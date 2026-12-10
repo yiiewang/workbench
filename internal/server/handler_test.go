@@ -43,6 +43,11 @@ func setupTestServerWith(t *testing.T, mutate func(*config.Config)) (*httptest.E
 	staticDir := t.TempDir()
 	cfg := config.DefaultConfig()
 	cfg.Server.StaticDir = staticDir
+	// 对话结束后会异步跑记忆抽取，给上游多打一次请求；
+	// HTTP 用例的调用计数都按"只有对话本身"断言，这里默认关掉，
+	// 需要验证抽取链路的用例自己打开（见 aimemory_extract_test.go）。
+	off := false
+	cfg.AI.Chat.MemoryExtract = &off
 	if mutate != nil {
 		mutate(cfg)
 	}
@@ -68,7 +73,7 @@ func createUser(t *testing.T, d *db.DB, secret []byte, orgName, userName, passwo
 	if err != nil {
 		t.Fatal(err)
 	}
-	userID, err := d.UpsertUser(context.Background(), orgID, userName, hash, db.RoleIDUser)
+	userID, err := d.UpsertUserWithEmail(context.Background(), orgID, userName, userName+"@example.com", hash, db.RoleIDUser)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +133,7 @@ func TestHandler_Login(t *testing.T) {
 
 	// 正确密码 → 200 + token
 	obj := e.POST("/api/login").WithJSON(map[string]string{
-		"orgId": "org1", "userId": "alice", "password": "pass123",
+		"account": "alice@example.com", "password": "pass123",
 	}).Expect().Status(http.StatusOK).JSON().Object()
 	obj.Value("code").Equal(0)
 	obj.Value("data").Object().Value("token").String().NotEqual("")
@@ -136,13 +141,13 @@ func TestHandler_Login(t *testing.T) {
 
 	// 错误密码 → 401
 	e.POST("/api/login").WithJSON(map[string]string{
-		"orgId": "org1", "userId": "alice", "password": "wrong",
+		"account": "alice@example.com", "password": "wrong",
 	}).Expect().Status(http.StatusUnauthorized).
 		JSON().Object().Value("code").Equal(CodeInvalidPassword)
 
 	// 缺字段 → 400
 	e.POST("/api/login").WithJSON(map[string]string{
-		"orgId": "org1", "userId": "alice",
+		"account": "alice@example.com",
 	}).Expect().Status(http.StatusBadRequest)
 
 	// token 可用
@@ -154,16 +159,16 @@ func TestHandler_LoginWithoutOrg(t *testing.T) {
 	e, d, secret, _ := setupTestServer(t)
 	_ = createUser(t, d, secret, "org1", "alice", "pass123")
 
-	// orgId 留空：按全局唯一 name 登录
+	// 只凭邮箱登录，不需要组织
 	obj := e.POST("/api/login").WithJSON(map[string]string{
-		"userId": "alice", "password": "pass123",
+		"account": "alice@example.com", "password": "pass123",
 	}).Expect().Status(http.StatusOK).JSON().Object()
 	obj.Value("code").Equal(0)
 	obj.Value("data").Object().Value("user").Object().Value("orgName").Equal("org1")
 
 	// 错误密码 → 401
 	e.POST("/api/login").WithJSON(map[string]string{
-		"userId": "alice", "password": "wrong",
+		"account": "alice@example.com", "password": "wrong",
 	}).Expect().Status(http.StatusUnauthorized)
 }
 
@@ -173,7 +178,7 @@ func TestHandler_LoginUserWithoutPassword(t *testing.T) {
 	_, _ = d.UpsertUser(context.Background(), orgID, "bob", "", db.RoleIDUser)
 
 	e.POST("/api/login").WithJSON(map[string]string{
-		"orgId": "org1", "userId": "bob", "password": "anything",
+		"account": "bob@seed.local", "password": "anything",
 	}).Expect().Status(http.StatusForbidden).
 		JSON().Object().Value("code").Equal(CodePasswordNotSet)
 }
@@ -183,7 +188,7 @@ func TestHandler_SetPassword_FirstInit(t *testing.T) {
 
 	// 系统无任何用户时允许首次设置，且首个用户自动成为 admin
 	obj := e.POST("/api/set-password").WithJSON(map[string]string{
-		"orgId": "org1", "userId": "admin", "newPassword": "secret123",
+		"orgId": "org1", "name": "admin", "email": "admin@org1.test", "newPassword": "secret123",
 	}).Expect().Status(http.StatusOK).JSON().Object()
 	obj.Value("code").Equal(0)
 	obj.Value("data").Object().Value("token").NotNull()
@@ -191,7 +196,7 @@ func TestHandler_SetPassword_FirstInit(t *testing.T) {
 
 	// 系统已有用户后禁止开放注册
 	e.POST("/api/set-password").WithJSON(map[string]string{
-		"orgId": "org1", "userId": "stranger", "newPassword": "secret123",
+		"orgId": "org1", "email": "stranger@org1.test", "newPassword": "secret123",
 	}).Expect().Status(http.StatusForbidden).
 		JSON().Object().Value("code").Equal(CodeUserNotFound)
 }
@@ -204,7 +209,7 @@ func TestHandler_SetPassword_ActivateEmptyPassword(t *testing.T) {
 
 	// 空密码用户自助激活：应放行（修复原 HasAnyUser 恒真死代码）
 	obj := e.POST("/api/set-password").WithJSON(map[string]string{
-		"orgId": "org1", "userId": "bob", "newPassword": "newpass1",
+		"email": "bob@seed.local", "newPassword": "newpass1",
 	}).Expect().Status(http.StatusOK).JSON().Object()
 	obj.Value("code").Equal(0)
 	// 激活不改变角色（仍为普通 user）
@@ -219,24 +224,24 @@ func TestHandler_SetPassword_SetupToken(t *testing.T) {
 
 	// 缺失 setupToken → 403
 	e.POST("/api/set-password").WithJSON(map[string]string{
-		"orgId": "org1", "userId": "attacker", "newPassword": "evil123",
+		"orgId": "org1", "email": "attacker@org1.test", "newPassword": "evil123",
 	}).Expect().Status(http.StatusForbidden)
 
 	// 错误 setupToken → 403
 	e.POST("/api/set-password").WithJSON(map[string]string{
-		"orgId": "org1", "userId": "attacker", "newPassword": "evil123", "setupToken": "wrong",
+		"orgId": "org1", "email": "attacker@org1.test", "newPassword": "evil123", "setupToken": "wrong",
 	}).Expect().Status(http.StatusForbidden)
 
 	// 正确 setupToken → 200，且首个用户成为 admin
 	obj := e.POST("/api/set-password").WithJSON(map[string]string{
-		"orgId": "org1", "userId": "founder", "newPassword": "good123", "setupToken": "bootstrap-secret-1",
+		"orgId": "org1", "name": "founder", "email": "founder@org1.test", "newPassword": "good123", "setupToken": "bootstrap-secret-1",
 	}).Expect().Status(http.StatusOK).JSON().Object()
 	obj.Value("code").Equal(0)
 	obj.Value("data").Object().Value("user").Object().Value("role").Equal("admin")
 
 	// 初始化完成后：即使再带正确 token，也不能注册新用户（表非空路径不再校验 token）
 	e.POST("/api/set-password").WithJSON(map[string]string{
-		"orgId": "org1", "userId": "stranger", "newPassword": "evil123", "setupToken": "bootstrap-secret-1",
+		"orgId": "org1", "email": "stranger2@org1.test", "newPassword": "evil123", "setupToken": "bootstrap-secret-1",
 	}).Expect().Status(http.StatusForbidden)
 }
 
@@ -508,7 +513,8 @@ func TestHandler_AdminCreateUser(t *testing.T) {
 
 	obj := e.POST("/api/admin/users").WithHeader("Authorization", authHeader(adminTok)).
 		WithJSON(map[string]any{
-			"org": "org2", "name": "bob", "password": "pw123", "roleId": 2, "mobile": "13800138000",
+			"org": "org2", "name": "bob", "password": "pw123", "roleId": 2,
+			"mobile": "13800138000", "email": "bob@org2.test",
 		}).Expect().Status(http.StatusOK).JSON().Object()
 	obj.Value("code").Equal(0)
 	obj.Value("data").Object().Value("role").Equal("user")
@@ -517,7 +523,7 @@ func TestHandler_AdminCreateUser(t *testing.T) {
 	// 同名冲突 → 400
 	e.POST("/api/admin/users").WithHeader("Authorization", authHeader(adminTok)).
 		WithJSON(map[string]any{
-			"org": "org2", "name": "bob", "password": "pw123", "roleId": 2,
+			"org": "org2", "name": "bob", "password": "pw123", "roleId": 2, "email": "bob2@org2.test",
 		}).Expect().Status(http.StatusBadRequest).
 		JSON().Object().Value("code").Equal(CodeUserNameExists)
 }
@@ -537,9 +543,9 @@ func TestHandler_AdminUpdateUser(t *testing.T) {
 	obj.Value("data").Object().Value("name").Equal("bobby")
 	obj.Value("data").Object().Value("role").Equal("admin")
 
-	// 新密码可登录
+	// 新密码可登录（邮箱是唯一键，改名不影响登录）
 	e.POST("/api/login").WithJSON(map[string]string{
-		"orgId": "org2", "userId": "bobby", "password": "newp",
+		"account": "bob@seed.local", "password": "newp",
 	}).Expect().Status(http.StatusOK)
 }
 

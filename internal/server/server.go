@@ -45,6 +45,8 @@ type Server struct {
 	rag *rag.Service
 	// mcpTools 启动时从 ai.mcp.servers 拉取的外部工具表（与内置 aiTools 同构）
 	mcpTools []aiTool
+	// codeSandbox run_code 沙箱可用性（启动探测一次；不可用则工具不注册）
+	codeSandbox codeSandboxState
 	// pipelineLive 编排运行态（内存）：运行中进度只在这里，终态才归档到
 	// pipeline_runs（见 pipeline_live.go）
 	pipelineLive pipelineLiveHub
@@ -87,6 +89,9 @@ func New(database *db.DB, cfg *config.Config, tokenSecret []byte, logFile string
 		return nil, err
 	}
 
+	// run_code 沙箱：配置开启时探测 docker 与镜像，不可用只 warn（工具不注册）
+	srv.initCodeSandbox()
+
 	// 定时调度 + 事件总线：订阅者（EmailNotifier 等）注册到总线，
 	// schedule.enabled 时启动 cron 引擎（表达式配置错误 fail fast）
 	bus := schedule.NewEventBus()
@@ -120,6 +125,19 @@ func New(database *db.DB, cfg *config.Config, tokenSecret []byte, logFile string
 			return nil, fmt.Errorf("init cron triggers job: %w", tjerr)
 		}
 		sched.AddJob(triggersJob)
+		// 事件触发：每分钟看一次「有谁订阅的事件发生了」，命中就走与 cron 相同的执行路径。
+		// 不加表、不加配置：订阅写 job.context_json.subscribe，游标写 job_state.meta。
+		if evSpec, everr := schedule.ParseCron("* * * * *"); everr == nil {
+			sched.AddJob(&schedule.Job{
+				Name: "job_events",
+				Spec: evSpec,
+				Run: func(jctx context.Context, _ time.Time, _ *schedule.EventBus) {
+					srv.dispatchJobEvents(jctx)
+				},
+			})
+		} else {
+			slog.Warn("init event dispatcher failed", "err", everr)
+		}
 		// 审计保留：每天 04:30 清理 auditRetentionDays 天前的记录
 		if arJob, aerr := schedule.NewAuditRetentionJob(database, auditRetentionDays); aerr == nil {
 			sched.AddJob(arJob)
@@ -188,10 +206,19 @@ func (s *Server) handleOrgMembers(ctx iris.Context) {
 func (s *Server) handleMe(ctx iris.Context) {
 	userID := currentUserID(ctx)
 	orgID := currentOrgID(ctx)
+	// 展示名：昵称优先，空则回退登录名（登录名仍是唯一键与目录层路径来源）
+	name, nick := currentUserName(ctx), ""
+	if u, err := s.db.GetUserByID(ctx.Request().Context(), userID); err == nil && u != nil {
+		if n := strings.TrimSpace(u.Nickname); n != "" {
+			nick = n
+			name = n
+		}
+	}
 	writeOK(ctx, meData{
 		UserID:   userID,
 		OrgID:    orgID,
-		UserName: currentUserName(ctx),
+		UserName: name,
+		Nickname: nick,
 		OrgName:  currentOrgName(ctx),
 		Role:     currentRole(ctx),
 		Exp:      time.Now().Unix() + int64(s.expiryDays())*secondsPerDay,
@@ -205,18 +232,17 @@ func (s *Server) handleMe(ctx iris.Context) {
 func (s *Server) handleLogin(ctx iris.Context) {
 	rctx := ctx.Request().Context()
 	var req struct {
-		OrgID    string `json:"orgId"`
-		UserID   string `json:"userId"`
+		// Account 邮箱 / 手机号 / 用户名，三者都是唯一键
+		Account  string `json:"account"`
 		Password string `json:"password"`
 	}
 	if err := readJSON(ctx, &req); err != nil {
 		writeFail(ctx, iris.StatusBadRequest, CodeInvalidJSON)
 		return
 	}
-	req.OrgID = strings.TrimSpace(req.OrgID)
-	req.UserID = strings.TrimSpace(req.UserID)
-	if req.UserID == "" || req.Password == "" {
-		writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "userId and password are required")
+	req.Account = strings.TrimSpace(req.Account)
+	if req.Account == "" || req.Password == "" {
+		writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "account and password are required")
 		return
 	}
 
@@ -227,18 +253,10 @@ func (s *Server) handleLogin(ctx iris.Context) {
 		return
 	}
 
-	// 用户名全局唯一：orgId 可选。填了则按 org+name 校验，留空则按 name 全局匹配。
-	var orgID, userID int64
-	var pwdHash string
-	var exists bool
-	var err error
-	if req.OrgID != "" {
-		orgID, userID, pwdHash, _, exists, err = s.db.FindUserByName(rctx, req.OrgID, req.UserID)
-	} else {
-		orgID, _, userID, pwdHash, _, exists, err = s.db.FindUserByGlobalName(rctx, req.UserID)
-	}
+	// 三种唯一键任一即可登录：邮箱 / 手机号 / 用户名
+	orgID, _, userID, pwdHash, _, exists, err := s.db.FindUserByIdentity(rctx, req.Account)
 	if err != nil {
-		serverError(ctx, "find user failed", err, "org", req.OrgID, "user", req.UserID)
+		serverError(ctx, "find user failed", err, "account", req.Account)
 		return
 	}
 	if !exists || pwdHash == "" {
@@ -264,11 +282,15 @@ func (s *Server) handleLogin(ctx iris.Context) {
 		}
 	}
 
+	displayName := req.Account
+	if u, uerr := s.db.GetUserByID(rctx, userID); uerr == nil && u != nil {
+		displayName = displayNameOf(u)
+	}
 	token := GenerateToken(userID, s.tokenSecret, s.expiryDays())
 	writeOK(ctx, loginData{Token: token, User: userBrief{
 		UserID:   userID,
 		OrgID:    resolvedOrgID,
-		UserName: req.UserID,
+		UserName: displayName,
 		OrgName:  resOrgName,
 		Role:     externalRole(orgRole, platformAdmin),
 	}})
@@ -281,102 +303,122 @@ func (s *Server) handleLogin(ctx iris.Context) {
 func (s *Server) handleSetPassword(ctx iris.Context) {
 	rctx := ctx.Request().Context()
 	var req struct {
+		// Email 用户唯一键：登录、改密、首次初始化都认它
+		Email       string `json:"email"`
+		Name        string `json:"name"`
 		OrgID       string `json:"orgId"`
-		UserID      string `json:"userId"`
 		OldPassword string `json:"oldPassword"`
 		NewPassword string `json:"newPassword"`
-		// SetupToken 首次初始化引导码：仅当系统无任何用户时校验（见下方 !exists 分支），
-		// 与环境变量/config 的 auth.admin_setup_token 匹配方可创建首个超管账号。
+		// SetupToken 首次初始化引导码：仅当系统无任何用户时校验
 		SetupToken string `json:"setupToken"`
 	}
 	if err := readJSON(ctx, &req); err != nil {
 		writeFail(ctx, iris.StatusBadRequest, CodeInvalidJSON)
 		return
 	}
-	req.OrgID = strings.TrimSpace(req.OrgID)
-	req.UserID = strings.TrimSpace(req.UserID)
-	if req.OrgID == "" || req.UserID == "" || req.NewPassword == "" {
-		writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "orgId, userId and newPassword are required")
+	email, eerr := db.CheckEmail(req.Email)
+	if eerr != nil {
+		writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "valid email is required")
+		return
+	}
+	if req.NewPassword == "" {
+		writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "newPassword is required")
 		return
 	}
 
-	orgID, err := s.db.EnsureOrg(rctx, req.OrgID)
-	if err != nil {
-		serverError(ctx, "ensure org failed", err, "org", req.OrgID)
+	// 已存在的账号：改密 / 首次激活
+	if orgID, _, userID, pwdHash, _, exists, err := s.db.FindUserByEmail(rctx, email); err != nil {
+		serverError(ctx, "find user failed", err, "email", email)
 		return
-	}
-
-	_, userID, pwdHash, _, exists, err := s.db.FindUserByName(rctx, req.OrgID, req.UserID)
-	if err != nil {
-		serverError(ctx, "find user failed", err, "org", req.OrgID, "user", req.UserID)
-		return
-	}
-
-	switch {
-	case !exists:
-		// 不存在用户：仅当系统无任何用户时允许创建（首次初始化），首个用户自动成为 admin
-		hasUsers, err := s.db.HasAnyUser(rctx)
-		if err != nil {
-			serverError(ctx, "check has any user failed", err)
-			return
-		}
-		if hasUsers {
-			writeFailMsg(ctx, iris.StatusForbidden, CodeUserNotFound, "User does not exist. Contact admin to create account.")
-			return
-		}
-		// 首次初始化引导码：已配置 admin_setup_token 时，首个注册必须携带匹配值，
-		// 消除"部署到注册之间"的抢占窗口。常量时间比较防时序侧信道。
-		if want := s.cfg.Auth.AdminSetupToken; want != "" {
-			if subtle.ConstantTimeCompare([]byte(req.SetupToken), []byte(want)) != 1 {
-				slog.Warn("first init rejected: invalid setup token",
-					"user", req.UserID, "org", req.OrgID, "ip", ctx.RemoteAddr())
-				writeFailMsg(ctx, iris.StatusForbidden, CodeInvalidParam, "Invalid setup token")
+	} else if exists {
+		switch {
+		case pwdHash != "":
+			if req.OldPassword == "" {
+				writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "oldPassword is required to change password")
 				return
 			}
-			slog.Info("first init authorized via setup token", "user", req.UserID, "org", req.OrgID)
+			if !VerifyPassword(pwdHash, req.OldPassword) {
+				writeFail(ctx, iris.StatusUnauthorized, CodeInvalidOldPassword)
+				return
+			}
+		default:
+			// 密码为空：首次激活，直接设置
 		}
-	case pwdHash != "":
-		// 已存在且有密码：改密需验证旧密码
-		if req.OldPassword == "" {
-			writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "oldPassword is required to change password")
+		newHash, err := HashPassword(req.NewPassword)
+		if err != nil {
+			serverError(ctx, "hash password failed", err)
 			return
 		}
-		if !VerifyPassword(pwdHash, req.OldPassword) {
-			writeFail(ctx, iris.StatusUnauthorized, CodeInvalidOldPassword)
+		if err := s.db.SetUserPassword(rctx, orgID, userID, newHash); err != nil {
+			serverError(ctx, "set password failed", err, "email", email)
 			return
 		}
-	default:
-		// 已存在但密码为空：首次激活，直接设置（修复原 HasAnyUser 恒真导致的死代码）
+		s.respondLogin(ctx, rctx, orgID, userID)
+		return
 	}
 
+	// 不存在：仅当系统无任何用户时允许创建首个管理员
+	hasUsers, err := s.db.HasAnyUser(rctx)
+	if err != nil {
+		serverError(ctx, "check has any user failed", err)
+		return
+	}
+	if hasUsers {
+		writeFailMsg(ctx, iris.StatusForbidden, CodeUserNotFound, "User does not exist. Contact admin to create account.")
+		return
+	}
+	if want := s.cfg.Auth.AdminSetupToken; want != "" {
+		if subtle.ConstantTimeCompare([]byte(req.SetupToken), []byte(want)) != 1 {
+			slog.Warn("first init rejected: invalid setup token", "email", email, "ip", ctx.RemoteAddr())
+			writeFailMsg(ctx, iris.StatusForbidden, CodeInvalidParam, "Invalid setup token")
+			return
+		}
+	}
+	orgName := strings.TrimSpace(req.OrgID)
+	if orgName == "" {
+		writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "orgId is required for first setup")
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = strings.SplitN(email, "@", 2)[0]
+	}
+	orgID, err := s.db.EnsureOrg(rctx, orgName)
+	if err != nil {
+		serverError(ctx, "ensure org failed", err, "org", orgName)
+		return
+	}
 	newHash, err := HashPassword(req.NewPassword)
 	if err != nil {
 		serverError(ctx, "hash password failed", err)
 		return
 	}
-
-	if !exists {
-		// 首用户 → admin（UpsertUser 会设置 is_platform_admin 标志与组织关系）
-		userID, err = s.db.UpsertUser(rctx, orgID, req.UserID, newHash, db.RoleIDAdmin)
-	} else {
-		// 改密/激活：按 org+id 更新密码，不改角色
-		err = s.db.SetUserPassword(rctx, orgID, userID, newHash)
-	}
+	userID, err := s.db.UpsertUserWithEmail(rctx, orgID, name, email, newHash, db.RoleIDAdmin)
 	if err != nil {
-		serverError(ctx, "set password failed", err, "org", req.OrgID, "user", req.UserID)
+		serverError(ctx, "create first user failed", err, "email", email)
 		return
 	}
+	s.respondLogin(ctx, rctx, orgID, userID)
+}
 
-	// 解析组织上下文（orgID 已在上面 EnsureOrg/FindUserByName 确定）
-	resolvedOrgID, resOrgName, _, orgRole, platformAdmin, err := s.db.ResolveUserOrgIdentity(rctx, userID, orgID)
+// respondLogin 设置密码成功后直接下发登录态（与 /login 相同的返回体）
+func (s *Server) respondLogin(ctx iris.Context, rctx context.Context, orgID, userID int64) {
+	resolvedOrgID, resOrgName, userName, orgRole, platformAdmin, err := s.db.ResolveUserOrgIdentity(rctx, userID, orgID)
 	if err != nil || resolvedOrgID == 0 {
-		serverError(ctx, "resolve user org failed", err)
-		return
+		resolvedOrgID, resOrgName, userName, orgRole, platformAdmin, err = s.db.ResolveUserOrgIdentity(rctx, userID, 0)
+		if err != nil || resolvedOrgID == 0 {
+			serverError(ctx, "resolve user org failed", err)
+			return
+		}
 	}
-
 	token := GenerateToken(userID, s.tokenSecret, s.expiryDays())
 	writeOK(ctx, loginData{Token: token, User: userBrief{
-		UserID: userID, OrgID: resolvedOrgID, UserName: req.UserID, OrgName: resOrgName, Role: externalRole(orgRole, platformAdmin)}})
+		UserID:   userID,
+		OrgID:    resolvedOrgID,
+		UserName: userName,
+		OrgName:  resOrgName,
+		Role:     externalRole(orgRole, platformAdmin),
+	}})
 }
 
 // ============================================================
@@ -580,9 +622,10 @@ func (s *Server) patchTask(ctx iris.Context) {
 	hasDTime := probe.Task["dueTime"] != nil
 	hasTags := probe.Task["tags"] != nil
 	hasReminders := probe.Task["reminders"] != nil
+	hasCC := probe.Task["cc"] != nil
 	hasRepeat := probe.Task["repeat"] != nil
 	hasParent := probe.Task["parentTaskId"] != nil
-	if !hasContent || !hasSTime || !hasDTime || !hasTags || !hasReminders || !hasRepeat || !hasParent {
+	if !hasContent || !hasSTime || !hasDTime || !hasTags || !hasReminders || !hasCC || !hasRepeat || !hasParent {
 		if cur, exists, err := s.db.GetTaskByID(rctx, orgID, userID, taskID); err == nil && exists {
 			if !hasContent {
 				req.Task.Content = cur.Content
@@ -599,6 +642,9 @@ func (s *Server) patchTask(ctx iris.Context) {
 			if !hasReminders {
 				req.Task.Reminders = cur.Reminders
 			}
+			if !hasCC {
+				req.Task.CC = cur.CC
+			}
 			if !hasRepeat {
 				req.Task.Repeat = cur.Repeat
 			}
@@ -606,6 +652,13 @@ func (s *Server) patchTask(ctx iris.Context) {
 				req.Task.ParentTaskID = cur.ParentTaskID
 			}
 		}
+	}
+
+	// 抄送归一化（去重/剔除本人）后校验（上限/同组织），非法直接 400
+	req.Task.CC = normalizeCCIDs(req.Task.CC, userID)
+	if err := s.validateTaskCC(rctx, orgID, userID, req.Task.CC); err != nil {
+		writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, err.Error())
+		return
 	}
 
 	rev, err := s.db.UpdateTask(rctx, orgID, userID, req.Task)
@@ -669,6 +722,13 @@ func (s *Server) postTask(ctx iris.Context) {
 	}
 	if cur, err := s.db.GetRevision(rctx, userID); err == nil && *req.BaseRevision != cur {
 		s.writeTaskConflict(ctx, orgID, userID, taskID, cur)
+		return
+	}
+
+	// 抄送归一化（去重/剔除本人）后校验（上限/同组织），非法直接 400
+	req.Task.CC = normalizeCCIDs(req.Task.CC, userID)
+	if err := s.validateTaskCC(rctx, orgID, userID, req.Task.CC); err != nil {
+		writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, err.Error())
 		return
 	}
 

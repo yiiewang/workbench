@@ -61,6 +61,9 @@ ai:
     default: llm-gateway
     tools: true
     thinking: true
+    # 每轮对话结束后后台跑一次记忆抽取（自动写入/改写/删除长期记忆）。
+    # 每次多一次模型调用，预算紧张时置 false 关掉。
+    memory_extract: ${AI_MEMORY_EXTRACT:-true}
     gateways:
       - id: llm-gateway
         name: "${AI_GATEWAY_NAME:-chat-model}"
@@ -100,6 +103,18 @@ ai:
         url: "${MCP_TAVILY_URL:-https://mcp.tavily.com/mcp/}"
         headers:
           Authorization: "Bearer ${TVLY_API_KEY}"  # 整个 url / header 都走 ${VAR}，凭据不落仓库
+  # run_code 沙箱（docker）：模型提交的 Python/Node 脚本在一次性容器里跑。
+  # 关闭时工具不注册（模型看不到这个能力）；开启前先构建镜像：make sandbox-image。
+  # 隔离：--network none（network: true 才联网）、根文件系统只读、cap-drop ALL、
+  # 内存/CPU/pids 上限；只挂载用户文件根目录（容器内 /work），产物直接进文件浏览器。
+  code:
+    enabled: ${AI_CODE_ENABLED:-false}
+    image: "${AI_CODE_IMAGE:-cloaks/workbench-sandbox:latest}"
+    network: ${AI_CODE_NETWORK:-false}
+    timeout_seconds: ${AI_CODE_TIMEOUT:-60}   # 单次超时；执行侧硬上限 600
+    memory_mb: 512
+    cpus: 1
+    max_output_bytes: 8192                    # stdout+stderr 合计；执行侧硬上限 12288
 
 # 定时调度（cron 引擎 + 进程内事件总线，internal/schedule）
 schedule:

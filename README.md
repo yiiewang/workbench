@@ -5,6 +5,8 @@ Personal dev platform — file browser, markdown viewer, todo board, and API too
 ## Screenshots
 
 > 截图取自仓库内的静态原型（`frontend/prototype/desktop-ui-light.html`、`mobile-ui-light.html`，示例数据），用于展示版式与信息密度；运行时界面由同一套组件渲染。
+>
+> 全部原型已合并成一页：`frontend/prototype/index.html`（10 套并排成节、顶部可跳转，样式按作用域隔离，不影响原始单文件）。
 
 **Desktop**
 
@@ -133,6 +135,14 @@ ai:                            # AI config: chat & embedding are independent sub
     #   url: https://mcp.example.com/mcp
     #   headers:                # values support ${ENV_VAR} expansion, so tokens stay out of the repo
     #     Authorization: "Bearer ${MCP_DEMO_TOKEN}"
+  code:                       # run_code sandbox (docker); disabled → the tool is not registered at all
+    enabled: false            # build the image first: make sandbox-image
+    image: cloaks/workbench-sandbox:latest
+    network: false            # false → --network none
+    timeout_seconds: 60       # per call; hard cap 600
+    memory_mb: 512            # also used as --memory-swap (no swap headroom)
+    cpus: 1.0
+    max_output_bytes: 8192    # stdout+stderr combined; hard cap 12288
 
 schedule:                      # cron scheduler + in-process event bus (internal/schedule)
   enabled: false               # config-only (no env override); enables all scheduler jobs
@@ -177,14 +187,19 @@ Put local values in `.env` at the project root (git-ignored) and source it befor
 set -a; source .env; set +a
 ```
 
-Common variables used by the shipped `config.yaml`: `PORT`, `STATIC_DIR`, `DB_PATH`, `LOG_DIR`, `ALLOW_SYMLINK`, `ADMIN_SETUP_TOKEN`, `WORKBENCH_SITE_URL`, `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`, `AI_EMBEDDING_*`, `SMTP_HOST`, `EMAIL_USER`, `EMAIL_PASS`, `MCP_EXA_URL`, `EXA_API_KEY`, `TVLY_API_KEY`. All placeholders carry defaults, so the repo config runs without exporting anything.
+Common variables used by the shipped `config.yaml`: `PORT`, `STATIC_DIR`, `DB_PATH`, `LOG_DIR`, `ALLOW_SYMLINK`, `ADMIN_SETUP_TOKEN`, `WORKBENCH_SITE_URL`, `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`, `AI_EMBEDDING_*`, `AI_CODE_ENABLED`, `AI_CODE_IMAGE`, `AI_CODE_NETWORK`, `AI_CODE_TIMEOUT`, `SMTP_HOST`, `EMAIL_USER`, `EMAIL_PASS`, `MCP_EXA_URL`, `EXA_API_KEY`, `TVLY_API_KEY`. All placeholders carry defaults, so the repo config runs without exporting anything.
 
 ## Features
 
 - **File Browser** — Directory tree, tabbed editor, syntax highlighting for code/markdown/JSON
 - **Markdown Viewer** — Rendered markdown with Mermaid diagrams, cross-file link navigation, anchor scrolling
 - **JSON Viewer** — Collapsible tree view, raw text toggle, copy raw to clipboard
-- **AI Chat & Agent** — OpenAI-compatible streaming chat with 18 built-in tools (file ops / search / task management / event publishing / scheduled jobs / pipelines / indexing); Human-in-the-loop approval for write operations; `@` file references; reasoning display; optional deep thinking (draft → revise rounds, drafts shown in the collapsed process block); session history persisted in SQLite
+- **AI Chat & Agent** — OpenAI-compatible streaming chat with 18 built-in tools (file ops / search / task management / event publishing / scheduled jobs / pipelines / indexing) plus a conditionally registered `run_code` sandbox; Human-in-the-loop approval for write operations; `@` file references; reasoning display; optional deep thinking (draft → revise rounds, drafts shown in the collapsed process block); session history persisted in SQLite
+- **Code Sandbox (`run_code`)** — lets the agent run real enumeration / search / numeric verification instead of guessing: a Python or Node script runs in a one-shot docker container (`--network none`, read-only rootfs, `--cap-drop ALL`, memory/CPU/pids caps) with only the caller's file root mounted at `/work`, so artifacts land straight in the file browser. Registered only when `ai.code.enabled` is on **and** docker + the image are present (`make sandbox-image`); each run needs approval, and scheduled jobs must list it in `allowWrite`
+- **Event triggers** — a job can subscribe to `job.failed` / `task.overdue` via `context_json.subscribe`; a per-minute dispatcher wakes it through the same `runAIJobOnce` path (so quiet hours and daily quota still apply), with cursors kept in `job_state.meta.cursor` (failures deduped by `job_runs.id`, overdue once per day)
+- **Inbox “reply”** — each inbox message has a `回复` action: it stamps `replied_at` (and `read_at`), opens the AI panel and prefills a quote line like `关于你 12-07 10:12 的那条消息（…）：` — nothing is sent until you type. The agent can see `replied_at` through `query_activity(scope=inbox)`
+- **Job templates** — the new-job form has `模板`: `空白` / `观察型`. The observation preset fills a read-only pipeline (only `query_activity`), quota 3/day, quiet 23:00–08:00; when the model has nothing to say it outputs `SKIP` and the run is recorded but **not delivered**
+- **Quiet hours & daily quota per job** — `{"policy":{"quota":{"perDay":3},"quiet":["23:00","08:00"]}}` in the job's `context_json`; the runner skips the whole cron round when the budget is spent (no run row, no inbox, no tokens). Manual "run now" bypasses it. Editable in the job form (每天上限 / 静默时段)
 - **Scheduled Tasks & Notifications** — Hand-written cron engine + in-process event bus; one scanner over `schedule_triggers`; a job can run an AI prompt, a tool, an in-site API call, or a pipeline at a cron time (static `allowWrite` pre-authorization; per-run history with target type and pipeline run id). For AI-prompt jobs, `allowWrite` doubles as the tool whitelist: the model can autonomously call only the listed tools (agent rounds configurable via `with.maxRounds` (default 5, max 20); listing = pre-approval), while an empty list keeps the original single text generation; scheduled-job results are re-formatted by AI into a letter-style email with a fixed Workbench shell and a sanitized HTML body (falls back to the card template when AI is unavailable); precise task-time reminders (start/due HH:mm); email delivery via SMTP 587 STARTTLS
 - **Declarative Pipelines** — JSON `Definition` with DAG `needs`, `when`, `retry` and tool/api/llm steps, inlined in a scheduled job's `target` (AI can generate complex flows directly); run on cron or immediately; DAG view, node inspector and run overlay under `/jobs` with SSE live per-layer progress streaming
 - **Todo ↔ File Linking** — Tasks can link files (tree picker in todo editor); the file viewer shows linked tasks with jump-to-task and link-existing-task actions
@@ -197,7 +212,7 @@ Common variables used by the shipped `config.yaml`: `PORT`, `STATIC_DIR`, `DB_PA
 - **Todo Board** — User/org task management with conflict detection, optimistic-lock revision sync, multi-device support
 - **SQLite Storage** — All data in a single portable `workbench.db` file (WAL mode)
 
-### AI Agent Tools (18)
+### AI Agent Tools (20)
 
 When `ai.chat.tools` is enabled, the chat agent can call these tools (write operations require in-chat approval):
 
@@ -205,6 +220,9 @@ When `ai.chat.tools` is enabled, the chat agent can call these tools (write oper
 |---|---|
 | Files | `list_dir` · `read_file` · `write_file` |
 | Search | `search_files` |
+| Memory | `update_state` (job-scoped only: writes `state` / `best` / `status`) |
+| Sense | `query_activity` (read-only aggregate: files / tasks / jobs / chats / inbox / audit) |
+| Sandbox | `run_code` (only when `ai.code.enabled` and docker + `cloaks/workbench-sandbox` image are present) |
 | Tasks | `list_tasks` · `create_task` · `update_task` |
 | Scheduled jobs | `list_jobs` (summary; pass `jobId` for the full definition) · `create_job` · `update_job` · `delete_job` · `run_job` |
 | Pipelines | `run_pipeline` |
@@ -324,6 +342,7 @@ client ──HTTPS──> nginx (443, TLS) ──HTTP──> workbench (127.0.0.
 - **Path Traversal Protection** — `safeJoin` blocks `../` attacks (literal and URL-encoded)
 - **Symlink Guard** — Default `allow_symlink: false` resolves symlinks and verifies real path stays within `static_dir`
 - **CORS for Sandboxed iframe** — Preview iframe uses `sandbox` without `allow-same-origin`; API responses include `Access-Control-Allow-Origin: null` to allow script execution without token leakage
+- **Code Sandbox** — `run_code` never runs on the host: scripts go into a one-shot container with no network (`ai.code.network: false` → `--network none`), a read-only root filesystem, `--cap-drop ALL`, `no-new-privileges`, memory/CPU/pids limits, and only the caller's file root bind-mounted at `/work`. The container runs as the workbench process's uid:gid, so artifacts are not orphaned as root — **run workbench as an unprivileged user** to get that benefit (as root, root-in-container maps to root on the mount). No shell is exposed: the whitelist is `python3` / `node` only, fed a script file. Timeouts kill the container, not just the CLI
 - **Token Auth** — Bearer token (HMAC-SHA256), not stored in cookies; write operations require valid token
 - **Short Token Lifetime** — `token_expiry_days: 7` by default; leaked tokens self-expire quickly and cannot be revoked individually (re-issue requires rotating the signing secret)
 - **Admin Init Guard** — First registration requires a one-time `ADMIN_SETUP_TOKEN` when configured (constant-time compare), closing the deployment-to-registration race window
@@ -344,7 +363,9 @@ workbench/
 │   ├── index.html / todo.html  # Vite 多入口
 │   └── vite.config.ts          # manualChunks 拆 vendor + highlight.js 按需
 ├── preview/                    # Default serve directory (用户文件)
+│   └── <org>/<user>/           # 用户工作区（文件浏览 + 分享）
 ├── scripts/package.sh          # Cross-platform packaging (used by `make package`)
+├── scripts/sandbox/Dockerfile   # run_code sandbox image (python3 + node + numpy)
 ├── config.yaml                 # Configuration file
 ├── data/                       # Runtime data (gitignored)
 ├── Makefile                    # build / frontend / all / check

@@ -84,6 +84,33 @@ type AIConfig struct {
 	Chat      ChatConfig      `yaml:"chat"`
 	Embedding EmbeddingConfig `yaml:"embedding"`
 	MCP       MCPConfig       `yaml:"mcp"`
+	Code      CodeConfig      `yaml:"code"`
+}
+
+// CodeConfig run_code 工具配置：模型提交的脚本在 docker 容器里执行
+// （无网络、只读根文件系统、只挂载用户根目录）。
+// 关闭（默认）时该工具不注册——模型看不到这个能力，不是运行时报错。
+type CodeConfig struct {
+	// Enabled 开启沙箱执行。Env: AI_CODE_ENABLED=true
+	Enabled bool `yaml:"enabled"`
+	// Image 沙箱镜像（python3 + node 合一，见 scripts/sandbox/Dockerfile）
+	Image string `yaml:"image"`
+	// Network 允许容器联网；默认 false（--network none）
+	Network bool `yaml:"network"`
+	// TimeoutSeconds 单次执行超时，缺省 60；执行侧硬上限 600
+	TimeoutSeconds int `yaml:"timeout_seconds"`
+	// MemoryMB 内存上限（含 swap），缺省 512
+	MemoryMB int `yaml:"memory_mb"`
+	// CPUs CPU 核数上限，缺省 1
+	CPUs float64 `yaml:"cpus"`
+	// MaxOutputBytes stdout+stderr 合计上限，缺省 8KB；执行侧硬上限 12KB
+	// （与 read_file 同理：工具结果总上限 16KB，留出 JSON 包装余量）
+	MaxOutputBytes int `yaml:"max_output_bytes"`
+}
+
+// Ready 配置层面是否可用（开关 + 镜像名）；docker 与镜像的可用性由启动探测决定
+func (c CodeConfig) Ready() bool {
+	return c.Enabled && c.Image != ""
 }
 
 // MCPConfig 外部 MCP 服务（仅 HTTP 型无状态服务）。启动时拉取 tools/list
@@ -127,6 +154,14 @@ type ChatConfig struct {
 	// Thinking 开启模型思考模式（chat_template_kwargs.thinking=true）。
 	// 上游不支持时会被忽略。Env: AI_THINKING=true
 	Thinking bool `yaml:"thinking"`
+	// MemoryExtract 每轮对话结束后后台跑一次记忆抽取（自动写入/改写/删除记忆）。
+	// nil = 开启；显式 false 关闭（每轮多一次模型调用，按预算取舍）。Env: AI_MEMORY_EXTRACT=false
+	MemoryExtract *bool `yaml:"memory_extract,omitempty"`
+}
+
+// MemoryExtractEnabled 记忆自动抽取是否开启（未配置视为开启）
+func (c ChatConfig) MemoryExtractEnabled() bool {
+	return c.MemoryExtract == nil || *c.MemoryExtract
 }
 
 // Enabled 任一网关可用即视为开启
@@ -248,6 +283,13 @@ func DefaultConfig() *Config {
 				Dim:         1024,
 				MaxDistance: 0.9,
 			},
+			Code: CodeConfig{
+				Image:          "cloaks/workbench-sandbox:latest",
+				TimeoutSeconds: 60,
+				MemoryMB:       512,
+				CPUs:           1,
+				MaxOutputBytes: 8 * 1024,
+			},
 		},
 		Schedule: ScheduleConfig{
 			Timezone:    "Asia/Shanghai",
@@ -329,6 +371,9 @@ func mergeConfig(dst, src *Config) {
 	if src.AI.Chat.Thinking {
 		dst.AI.Chat.Thinking = true
 	}
+	if src.AI.Chat.MemoryExtract != nil {
+		dst.AI.Chat.MemoryExtract = src.AI.Chat.MemoryExtract
+	}
 	if src.AI.MCP.Servers != nil {
 		dst.AI.MCP.Servers = src.AI.MCP.Servers
 	}
@@ -352,6 +397,27 @@ func mergeConfig(dst, src *Config) {
 	}
 	if src.AI.Embedding.DigestModel != "" {
 		dst.AI.Embedding.DigestModel = src.AI.Embedding.DigestModel
+	}
+	if src.AI.Code.Enabled {
+		dst.AI.Code.Enabled = true
+	}
+	if src.AI.Code.Image != "" {
+		dst.AI.Code.Image = src.AI.Code.Image
+	}
+	if src.AI.Code.Network {
+		dst.AI.Code.Network = true
+	}
+	if src.AI.Code.TimeoutSeconds != 0 {
+		dst.AI.Code.TimeoutSeconds = src.AI.Code.TimeoutSeconds
+	}
+	if src.AI.Code.MemoryMB != 0 {
+		dst.AI.Code.MemoryMB = src.AI.Code.MemoryMB
+	}
+	if src.AI.Code.CPUs != 0 {
+		dst.AI.Code.CPUs = src.AI.Code.CPUs
+	}
+	if src.AI.Code.MaxOutputBytes != 0 {
+		dst.AI.Code.MaxOutputBytes = src.AI.Code.MaxOutputBytes
 	}
 	if src.Schedule.Enabled {
 		dst.Schedule.Enabled = true

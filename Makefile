@@ -107,6 +107,16 @@ package:
 	./scripts/package.sh $(OUT_DIR) $(BINARY) $(VERSION)
 
 # ============================================================
+# run_code 沙箱镜像（ai.code.enabled 时由 run_code 工具拉起）
+# ============================================================
+SANDBOX_IMAGE ?= cloaks/workbench-sandbox:latest
+
+.PHONY: sandbox-image
+sandbox-image:
+	docker build -t $(SANDBOX_IMAGE) -f scripts/sandbox/Dockerfile scripts/sandbox
+	@echo "sandbox image built -> $(SANDBOX_IMAGE)"
+
+# ============================================================
 # 清理
 # ============================================================
 .PHONY: clean
@@ -138,5 +148,6 @@ help:
 	@echo "  package      仅打包已有二进制"
 	@echo ""
 	@echo "Other:"
+	@echo "  sandbox-image  构建 run_code 沙箱镜像（$(SANDBOX_IMAGE)）"
 	@echo "  clean        删除 build/ 目录"
 	@echo "  help         显示此帮助"

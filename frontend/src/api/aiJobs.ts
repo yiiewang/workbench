@@ -1,6 +1,32 @@
 // 定时任务 API（/api/jobs）：任务定义 + 触发规则（cron/enabled 由后端映射）。
 import { apiCall } from '../lib/common'
 
+/** 抄送选人用的用户目录（同组织、排除自己） */
+export interface UserOption {
+  id: number
+  name: string
+  /** 显示昵称（空 = 未设置，展示回退 name） */
+  nickname?: string
+  hasEmail: boolean
+  /** 邮箱地址（选人弹窗搜索与展示用） */
+  email?: string
+  /** 未激活的邮箱联系人（只能被抄送，不能登录） */
+  disabled?: boolean
+}
+
+export async function getUserDirectory(): Promise<{ users: UserOption[] }> {
+  return apiCall('/api/users/directory')
+}
+
+// 录入邮箱联系人（平台里没有的邮箱也能直接被抄送；落库为禁用账户，管理员可启用）
+// nickname 可选：添加时一起录入的显示名，如 274305882@qq.com(Tony~郭) 里的 Tony~郭
+export async function createUserContact(email: string, nickname?: string): Promise<UserOption> {
+  return apiCall('/api/users/contacts', {
+    method: 'POST',
+    json: { email, nickname: nickname || '' },
+  })
+}
+
 export type AIJobTargetType = 'ai' | 'tool' | 'interface' | 'pipeline'
 
 /** 执行对象：ai 用 prompt，tool/interface/pipeline 用各自字段 */
@@ -28,8 +54,10 @@ export interface AIJob {
   target?: AIJobTarget
   allowWrite?: string[]
   retry?: number
-  /** 投递配置：默认投站内信；email=true 才同时发邮件（docs/08） */
-  notify?: { email?: boolean }
+  /** 投递配置：email 开关 + 抄送用户 id */
+  notify?: { email?: boolean; cc?: number[] }
+  /** context_json：渲染 prompt 的变量 + policy（打扰预算） */
+  context?: Record<string, unknown>
   lastRunAt?: string
   lastStatus?: string
   createdAt?: string

@@ -9,13 +9,14 @@ import {
   listAIJobs, createAIJob, updateAIJob, deleteAIJob, runAIJob, listAIJobRuns,
   type AIJob, type AIJobRun,
 } from '../api/aiJobs'
+import CcTokenInput from '../components/ui/CcTokenInput.vue'
 import {
   runPipeline, getPipelineRun, streamPipelineRun,
   type PipelineStepResult, type PipelineGraphStep,
 } from '../api/pipelines'
 import { showToast, errMsg, prettyJson, formatElapsed, formatDuration, copyToClipboard } from '../lib/common'
 import { cronNextLabel } from '../lib/cronNext'
-import { useAIJobForm, emptyAIJobForm, CRON_PRESETS } from '../composables/useAIJobForm'
+import { JOB_TEMPLATES, useAIJobForm, emptyAIJobForm, CRON_PRESETS } from '../composables/useAIJobForm'
 import { useJobRuns } from '../composables/useJobRuns'
 import { useNow } from '../composables/useNow'
 import PageTopbar from '../components/shell/PageTopbar.vue'
@@ -181,6 +182,23 @@ const selected = computed<number | 'new' | null>(() => {
 
 const selectedJob = computed(() => (typeof selected.value === 'number' ? jobs.value.find(j => j.id === selected.value) : undefined))
 
+// 观察任务（管家）引导：没有任何任务把 query_activity 作为工具时，铺一条创建入口
+const observerHintDismissed = ref(localStorage.getItem('wb-observer-hint') === '1')
+function jobUsesActivityTool(j: any): boolean {
+  const steps = j?.target?.definition?.steps
+  if (!Array.isArray(steps)) return false
+  return steps.some((st: any) => Array.isArray(st?.with?.tools) && st.with.tools.includes('query_activity'))
+}
+const hasObserverJob = computed(() => jobs.value.some(jobUsesActivityTool))
+const showObserverHint = computed(() => !observerHintDismissed.value && !hasObserverJob.value && !jobQuery.value.trim())
+function dismissObserverHint() {
+  observerHintDismissed.value = true
+  localStorage.setItem('wb-observer-hint', '1')
+}
+function createObserverJob() {
+  router.push({ query: { id: 'new', tpl: 'observe' } })
+}
+
 // 列表 LIVE 订阅的触发点：选中行变化或进出详情
 watch([hoverJobId, selected], () => maybeFollowListRun())
 
@@ -191,7 +209,7 @@ watch(hoverJobId, (id) => {
   }
 })
 
-const { form, fillForm, validateForm, buildBody } = useAIJobForm()
+const { form, fillForm, validateForm, buildBody, applyTemplate, toggleSubscribe } = useAIJobForm()
 const { runs, runsLoading, runsOpen, loadRuns, runStepList, toggleRun, resetRuns } = useJobRuns()
 // 结果投递卡里的静态预授权 chips（原型 tagchip）；无授权时显示 no-write
 const writeChips = computed(() => form.value.allowWrite.split(',').map(x => x.trim()).filter(Boolean))
@@ -203,6 +221,7 @@ const visibleRuns = computed(() => (runsAll.value ? runs.value : runs.value.slic
 
 // 投递策略（docs/08）：站内信默认投；邮件只有任务显式开启或在流程里写了 tool/send_email 才发
 const emailNotifyOn = computed(() => selectedJob.value?.notify?.email === true)
+// 抄送：Outlook 式内联 token 选人（组件内自己拉目录 / 录入外部邮箱），表单只存 id 数组
 const hasSendEmailStep = computed(() => {
   try {
     const def = JSON.parse(form.value.definition)
@@ -214,11 +233,13 @@ const hasSendEmailStep = computed(() => {
 async function toggleEmailNotify() {
   if (typeof selected.value !== 'number') return
   const next = !emailNotifyOn.value
+  form.value.emailOn = next
   try {
-    await updateAIJob(selected.value, { ...buildBody(), notify: { email: next } })
+    await updateAIJob(selected.value, buildBody())
     showToast(next ? '已开启邮件投递' : '已关闭邮件投递')
     await loadJobs()
   } catch (e: any) {
+    form.value.emailOn = !next
     showToast('设置失败：' + (errMsg(e, '')))
   }
 }
@@ -542,6 +563,8 @@ watch(selected, async (sel) => {
   clearRun()
   if (sel === 'new') {
     form.value = emptyAIJobForm()
+    // 引导入口带 tpl=observe：直接套观察型模板，用户不用再点一次
+    if (route.query.tpl === 'observe') applyTemplate('observe')
     return
   }
   if (typeof sel === 'number') {
@@ -700,6 +723,20 @@ const headSubtitle = computed(() => {
       </div>
       <button class="btn btn-primary" @click="router.push({ query: { id: 'new' } })">＋ 新建任务</button>
     </PageTopbar>
+    <div v-if="showObserverHint" class="observer-hint">
+      <span class="oh-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3a6 6 0 0 0-6 6v4l-1.5 3h15L18 13V9a6 6 0 0 0-6-6Z"/><path d="M9.5 19a2.5 2.5 0 0 0 5 0"/>
+        </svg>
+      </span>
+      <div class="oh-text">
+        <b>还没有观察任务</b>
+        <span>让我每 2 小时看一遍最近的动静（任务、文件、审计、提问）；需要时自己联网查、跑脚本核、读你的文件，结论记进长期记忆（和对话共享）；只在有结论时发一条站内信，预算 3 条/天、夜间不打扰。</span>
+      </div>
+      <button class="btn" @click="dismissObserverHint">暂时不用</button>
+      <button class="btn btn-primary" @click="createObserverJob">创建观察任务</button>
+    </div>
+
     <div class="jobs-layout">
       <!-- 左栏：任务列表 -->
       <div class="aj-list-card">
@@ -847,6 +884,16 @@ const headSubtitle = computed(() => {
           <span v-if="selectedJob?.isGlobal" class="aijobs-global-tag">公共 · 系统内置</span>
         </div>
         <div class="aijob-form">
+          <!-- 模板：只在新建时给预设，点一下把名称/cron/Definition/打扰预算一起填好 -->
+          <div v-if="selected === 'new'" class="form-row">
+            <label>模板</label>
+            <div class="cron-presets" style="margin-top:0">
+              <button v-for="t in JOB_TEMPLATES" :key="t.key" type="button"
+                class="preset-btn" :title="t.desc" @click="applyTemplate(t.key)">{{ t.label }}</button>
+            </div>
+            <p class="form-hint">观察型：每 2 小时读一次动静（query_activity），可用网页检索（web_search）、代码沙箱（sandbox）、文件读写（files）核实；结论用 remember 记进长期记忆（与对话共享），值得说才发站内信，否则 SKIP。预算 3 条/天、静默 23:00–08:00。</p>
+          </div>
+
           <div class="form-row">
             <label>任务名称</label>
             <input v-model="form.name" class="form-input" placeholder="如：每日工作总结" maxlength="100"
@@ -877,6 +924,47 @@ const headSubtitle = computed(() => {
               <label>失败重试（0–3）</label>
               <input v-model.number="form.retry" type="number" min="0" max="3" class="form-input" />
               <p class="form-hint">仅无写操作时生效。</p>
+            </div>
+          </div>
+
+          <!-- 事件订阅：命中后与 cron 走同一条执行路径，仍受打扰预算约束 -->
+          <div class="form-row">
+            <label>事件订阅（可选）</label>
+            <div class="cron-presets" style="margin-top:0">
+              <button type="button" class="preset-btn" :class="{ active: form.subscribe.includes('job.failed') }"
+                @click="toggleSubscribe('job.failed')">任务执行失败</button>
+              <button type="button" class="preset-btn" :class="{ active: form.subscribe.includes('task.overdue') }"
+                @click="toggleSubscribe('task.overdue')">任务逾期</button>
+            </div>
+            <p class="form-hint">命中后与 cron 走同一条执行路径；逾期每天只唤醒一次，仍受打扰预算与静默时段约束。</p>
+          </div>
+
+          <!-- 邮件抄送：内联 token + 输入即下拉（Outlook 式），可录入外部邮箱联系人 -->
+          <div class="form-row">
+            <label>邮件抄送（可选，最多 10 人）</label>
+            <CcTokenInput v-model="form.ccUserIds" :max="10" />
+            <p class="form-hint">输入姓名 / 昵称 / 邮箱筛选，回车选中；目录里没有的邮箱可直接添加为「未激活」联系人（仅抄送，管理员可启用）。抄送人同时会收到一条站内信，只有开启邮件投递时才发邮件。</p>
+          </div>
+
+          <!-- 打扰预算：由 runner 强制，cron 触发时命中就整轮跳过（手动执行不受限） -->
+          <div class="form-row form-row-cols">
+            <div class="form-col">
+              <label>静默时段</label>
+              <div style="display:flex;align-items:center;gap:6px">
+                <input v-model="form.quietStart" :disabled="!form.quietOn" class="form-input mono" style="width:76px" placeholder="23:00" />
+                <span style="color:var(--text-muted)">–</span>
+                <input v-model="form.quietEnd" :disabled="!form.quietOn" class="form-input mono" style="width:76px" placeholder="08:00" />
+                <label class="switch-meta" style="cursor:pointer;display:flex;align-items:center;gap:5px;margin:0">
+                  <input v-model="form.quietOn" type="checkbox" />
+                  <span style="font-size:11px;color:var(--text-dim)">启用</span>
+                </label>
+              </div>
+              <p class="form-hint">支持跨天（如 23:00–08:00）。</p>
+            </div>
+            <div class="form-col form-col-narrow">
+              <label>每天最多执行次数</label>
+              <input v-model.number="form.quotaPerDay" type="number" min="0" max="24" class="form-input" />
+              <p class="form-hint">0 = 不限；到上限后当天剩余的 cron 直接跳过。</p>
             </div>
           </div>
           <div class="switch-row">
@@ -1053,6 +1141,32 @@ const headSubtitle = computed(() => {
 </template>
 
 <style scoped>
+/* 抄送选人：复用 cron 预设按钮的视觉，多一个「无邮箱」禁用态 */
+.cc-picker { display: flex; flex-wrap: wrap; gap: 6px; }
+.cc-picker .preset-btn.disabled { opacity: .45; cursor: not-allowed; text-decoration: line-through; }
+/* 观察任务引导卡：只在「一个观察任务都没有」时出现，可忽略一次 */
+.observer-hint {
+  display: flex; align-items: center; gap: 12px;
+  /* 与 .jobs-layout 的左右留白对齐；下方留白由 jobs-layout 的 padding-top 提供 */
+  margin: 14px var(--dw-page-x) 0; padding: 12px 14px;
+  border: 1px solid rgba(124, 92, 255, .22);
+  border-radius: 12px;
+  background: linear-gradient(120deg, rgba(124, 92, 255, .08), rgba(34, 211, 238, .06));
+}
+.observer-hint .oh-icon {
+  width: 30px; height: 30px; flex: none; border-radius: 9px;
+  display: grid; place-items: center;
+  background: rgba(124, 92, 255, .14); color: var(--dw-accent-text);
+}
+.observer-hint .oh-icon svg { width: 16px; height: 16px; }
+.observer-hint .oh-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.observer-hint .oh-text b { font-size: 12px; color: var(--dw-text); }
+.observer-hint .oh-text span { font-size: 11px; line-height: 1.6; color: var(--dw-mute); }
+@media (max-width: 900px) {
+  .observer-hint { flex-wrap: wrap; margin: 10px 12px 0; }
+  .observer-hint .oh-text { flex-basis: 100%; }
+}
+
 /* 主区域骨架（padding / flex 列）由 styles/desktop.css 的 .d-shell .aijobs-page 统一提供 */
 /* 子项禁止收缩：flex 列默认 shrink=1 会把卡片压扁并裁掉内容，
    超出高度应由外层滚动，而不是压缩单个区块 */

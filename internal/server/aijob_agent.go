@@ -120,7 +120,7 @@ func stripToolMarkers(text string) string {
 // 每轮的首字/耗时/工具调用都写进步骤日志（stepID），慢任务能看出卡在哪一轮。
 // 空正文视为失败——否则 runPipeline 记 ok，邮件只剩步骤列表（实测 job 9）。
 func (s *Server) aiChatAgent(stepID string, ctx context.Context, prompt string, names []string, def pipeline.Definition, rctx *pipeline.RunContext, maxRounds int) (string, string, error) {
-	tools := s.scheduledAgentTools(names)
+	tools := s.scheduledAgentTools(names, rctx)
 	if len(tools) == 0 {
 		return "", "", fmt.Errorf("no usable tools in whitelist")
 	}
@@ -219,7 +219,7 @@ func (s *Server) aiChatAgent(stepID string, ctx context.Context, prompt string, 
 }
 
 // scheduledAgentTools 按白名单顺序取工具定义；模型看不到清单以外的能力。
-func (s *Server) scheduledAgentTools(names []string) []aiTool {
+func (s *Server) scheduledAgentTools(names []string, rctx *pipeline.RunContext) []aiTool {
 	all := s.allTools()
 	out := make([]aiTool, 0, len(names))
 	for _, name := range names {
@@ -229,6 +229,10 @@ func (s *Server) scheduledAgentTools(names []string) []aiTool {
 				break
 			}
 		}
+	}
+	// 任务作用域才有「本任务」，对话里没有：工具本身不进对话的工具表
+	if rctx != nil && rctx.JobID > 0 {
+		out = append(out, updateStateTool())
 	}
 	return out
 }

@@ -44,6 +44,10 @@ func (s *Server) saveAIJob(ctx context.Context, orgID, userID int64, body *aiJob
 	if msg := validateAIJobBody(body); msg != "" {
 		return 0, aiJobBadRequest(msg)
 	}
+	// 抄送对象必须是本组织成员（不做独立关系表，直接从 users 里选）
+	if err := s.validateJobCC(ctx, orgID, userID, body.Notify); err != nil {
+		return 0, aiJobBadRequest(err.Error())
+	}
 
 	if jobID > 0 {
 		cur, err := s.db.GetAIJob(ctx, orgID, userID, jobID)

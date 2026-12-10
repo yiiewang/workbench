@@ -178,8 +178,10 @@ func parseUses(uses string) (kind, name string, ok bool) {
 
 // RunContext 一次运行的上下文：身份 + 已完成步骤的输出 + llm 步思考过程
 type RunContext struct {
-	OrgID   int64
-	UserID  int64
+	OrgID  int64
+	UserID int64
+	// JobID 当前执行所属的定时任务（0 = 非任务触发，如手动编排/对话）
+	JobID   int64
 	Outputs map[string]any
 
 	mu         sync.Mutex

@@ -60,10 +60,6 @@ export async function runPipeline(definition: unknown): Promise<{ runId: string;
   })
 }
 
-export async function listPipelineRuns(limit = 20): Promise<{ runs: PipelineRun[] }> {
-  return apiCall(`/api/pipeline/runs?limit=${limit}`)
-}
-
 export async function getPipelineRun(id: string): Promise<PipelineRun> {
   return apiCall(`/api/pipeline/runs/${id}`)
 }

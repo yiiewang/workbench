@@ -481,8 +481,10 @@ func (s *Server) validateAIJobDefinition(def pipeline.Definition) error {
 			if err != nil {
 				return err
 			}
+			// 能力别名展开：files / web_search / sandbox → 具体工具名
+			names = s.expandToolAliases(names)
 			stepDef := def
-			stepDef.AllowWrite = mergeAllowWrite(def.AllowWrite, names)
+			stepDef.AllowWrite = s.expandToolAliases(mergeAllowWrite(def.AllowWrite, names))
 			for _, name := range names {
 				if strings.HasPrefix(name, "api/") {
 					return fmt.Errorf("api entry %q is not a tool name for llm steps", name)
@@ -503,11 +505,12 @@ func (s *Server) validateAIJobDefinition(def pipeline.Definition) error {
 
 // checkToolAllowWrite 写类工具必须在 allowWrite 中；创建时与执行期共用。
 func (s *Server) checkToolAllowWrite(name string, def pipeline.Definition) error {
+	name = strings.TrimSpace(name)
 	tool := s.aiToolByName(name)
 	if tool == nil {
 		return fmt.Errorf("unknown tool %q", name)
 	}
-	if tool.NeedApproval && !containsString(def.AllowWrite, name) {
+	if tool.NeedApproval && !s.allowWriteAllows(def.AllowWrite, name) {
 		return fmt.Errorf("write tool %q must be listed in allowWrite", name)
 	}
 	return nil

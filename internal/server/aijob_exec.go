@@ -86,6 +86,7 @@ func (s *Server) execAIJob(ctx context.Context, job db.AIJobWithOwner, trigger s
 	slog.Info("scheduled job authorized",
 		"job", job.ID, "name", job.Name, "user", job.UserID, "target", job.TargetType,
 		"steps", stepUses(def.Steps), "allowWrite", def.AllowWrite, "mcpSteps", mcpStepUses(def.Steps))
+	ctx = withJobScope(ctx, job.ID)
 	results, runErr := s.runPipeline(ctx, job.OrgID, job.UserID, runID, def)
 	res = aiJobRunResult{
 		Output:        summarizeAIJobResults(results, runErr),
@@ -100,7 +101,7 @@ func (s *Server) execAIJob(ctx context.Context, job db.AIJobWithOwner, trigger s
 // defHasWrite 判断本次执行是否可能带写副作用：job 级预授权里的写类工具 /
 // 非 GET 接口，以及 llm 步白名单里的写类工具。仅无写操作时允许 job 级重试。
 func (s *Server) defHasWrite(def pipeline.Definition) bool {
-	names := append([]string(nil), def.AllowWrite...)
+	names := s.expandToolAliases(def.AllowWrite)
 	for _, step := range def.Steps {
 		kind, _, ok := pipeline.ParseUses(step.Uses)
 		if !ok || kind != "llm" {

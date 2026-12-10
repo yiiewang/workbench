@@ -32,6 +32,7 @@ func TestAISystemPromptProtocol(t *testing.T) {
 		"[n]",
 		"read_file 只用于两种情况",
 		"一次只安排一个写操作",
+		"非必要不要把已完成任务拉进上下文",
 	} {
 		if !strings.Contains(p, want) {
 			t.Fatalf("system prompt missing %q:\n%s", want, p)

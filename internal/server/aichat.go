@@ -204,6 +204,9 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 		}
 		w.Flush()
 		runStatus = "done"
+		// 记忆自动整理：本轮结束后后台跑一次抽取，不阻塞响应
+		s.asyncExtractMemories(runCtx, orgID, userID, gw, req.SessionId,
+			lastUserContent(req.Messages), run.content.String())
 		return
 	}
 }
@@ -289,6 +292,10 @@ func (s *Server) prepareAIChat(ctx iris.Context, runCtx context.Context, req *ai
 	// 此前任务日期全靠猜）+ 写操作前置说明要求（先解释计划再请求确认）
 	if prep.toolsOn {
 		prep.msgs = append([]aiMessage{{Role: "system", Content: aiSystemPrompt(time.Now())}}, prep.msgs...)
+	}
+	// 长期记忆：pinned + 与这句话相关的若干条（与任务执行共用同一张表）
+	if mem := s.memoryPreamble(runCtx, currentOrgID(ctx), currentUserID(ctx), ragQueryFrom(req.Messages)); mem != "" {
+		prep.msgs = append(prep.msgs, aiMessage{Role: "system", Content: mem})
 	}
 	// RAG 前置检索：用最新一条 user 消息在其个人文件中做语义检索。
 	// 完整片段只在首轮注入；后续轮换成摘要（编号与行号不变），因为每轮请求
@@ -582,5 +589,8 @@ func (s *Server) streamAIChatRefine(ctx iris.Context, w aiStreamWriter, run *aiR
 		return opened, err
 	}
 	w.Flush()
+	// 记忆自动整理：正文只含最终稿（草稿走 refine_delta），与正常路径同一套抽取
+	s.asyncExtractMemories(upCtx, run.orgID, run.userID, gw, req.SessionId,
+		lastUserContent(req.Messages), run.content.String())
 	return opened, nil
 }

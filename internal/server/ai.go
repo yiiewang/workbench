@@ -614,6 +614,8 @@ func aiSystemPrompt(now time.Time) string {
 		"4. read_file 只用于两种情况：① 检索命中了具体文件，但片段上下文不足以回答，需要读取该文件补充；② 用户明确指定文件路径并要求查看完整内容。用户消息中已附的文件内容无需再检索或读取。\n" +
 		"5. 执行写操作（创建/修改任务、写文件、发通知、安排定时任务）前，先用一两句话说明计划与关键参数，一次只安排一个写操作，等确认后再进行下一个。\n" +
 		"6. 回答只给结论与依据，不复述已排除的方案，不编造。\n" +
+		"7. 查询 Todo 任务时默认只看未完成（status=open）；只有用户明确要求回顾、统计、核对已完成任务时才传 status=done/all，非必要不要把已完成任务拉进上下文。\n" +
+		"8. 长期记忆由 remember / recall / forget 维护，跨会话跨任务共享：用户说\"记住\"、表达偏好或做出决定时调用 remember；不确定以前记过什么先用 recall；不要凭记忆编造未记过的内容。\n" +
 		"创建 Todo 任务时，用户没说截止时间就按「计划开始 + 1 小时」取默认值（开始也没说则从当前时刻起算），并在回复里点明这是默认。\n"
 }
 
@@ -932,6 +934,16 @@ func (s *Server) handleAIJobGet(ctx iris.Context) {
 		return
 	}
 	writeOK(ctx, job.AIJob)
+}
+
+// handleUserDirectory GET /api/users/directory：同组织其他用户，供抄送选人
+func (s *Server) handleUserDirectory(ctx iris.Context) {
+	items, err := s.db.ListOrgUserOptions(ctx.Request().Context(), currentOrgID(ctx), currentUserID(ctx))
+	if err != nil {
+		serverError(ctx, "list user directory failed", err)
+		return
+	}
+	writeOK(ctx, map[string]any{"users": items})
 }
 
 func (s *Server) handleAIJobCreate(ctx iris.Context) {

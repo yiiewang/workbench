@@ -171,6 +171,33 @@ export function isRepeatTask(task: { repeat?: RepeatRule | null } | null | undef
   return !!(task?.repeat && task.repeat.freq)
 }
 
+/**
+ * 跨天任务（due 晚于 scheduled）的 repeat 是「持续期内重复提醒」，不是系列：
+ * 任务本身已覆盖这几天，完成/跳过都不生成下一条实例。
+ */
+export function isSpanRepeat(
+  task: { repeat?: RepeatRule | null; scheduled?: string; due?: string } | null | undefined,
+): boolean {
+  return isRepeatTask(task) && !!task!.scheduled && !!task!.due && task!.due > task!.scheduled
+}
+
+/**
+ * 跨天重复任务写入前归一：repeat 只保留频率（提醒时刻取自计划开始），
+ * 系列专属的 until/count/byDay/leadDays 与「提前量」reminders 一律清掉，
+ * 避免隐藏字段继续生效（跨度本身已经决定了结束时间与提醒节奏）。
+ */
+export function normalizeSpanRepeatTask(task: {
+  repeat?: RepeatRule | null
+  scheduled?: string
+  due?: string
+  reminders?: number[]
+}): void {
+  if (!isSpanRepeat(task)) return
+  const r = task.repeat!
+  task.repeat = { freq: r.freq, interval: r.interval }
+  task.reminders = []
+}
+
 function weekdayLabel(n?: number): string {
   return REPEAT_WEEKDAY_OPTIONS.find(o => o.value === n)?.label || ''
 }
@@ -198,11 +225,18 @@ export function repeatMark(task: { repeat?: RepeatRule | null; parentTaskId?: st
   return isRepeatTask(task) || task?.parentTaskId ? '↻ ' : ''
 }
 
-/** 提前量压过周期间隔时返回提前天数（0 = 不冲突）：行内警告与保存前校验共用同一判定 */
-export function leadOverlapDays(rule: RepeatRule | null | undefined, scheduled = ''): number {
+/** 提前量压过周期间隔时返回最大提前天数（0 = 不冲突）：行内警告与保存前校验共用同一判定。
+ *  多选档位时看最大档（最早的提醒），不是只看最小档 leadDays。 */
+export function leadOverlapDays(
+  rule: RepeatRule | null | undefined,
+  scheduled = '',
+  reminders: number[] = [],
+): number {
   if (!rule) return 0
   const lead = effectiveLeadDays(rule, scheduled)
-  return lead > 0 && lead >= periodDays(rule) ? lead : 0
+  const extra = reminders.length ? Math.max(...reminders) / 1440 : 0
+  const max = lead + extra
+  return max > 0 && max >= periodDays(rule) ? Math.ceil(max) : 0
 }
 
 /**
@@ -240,11 +274,15 @@ export function formatRepeatSummary(
     default:
       return ''
   }
-  // 提前量可多选：天档由 leadDays 表达，其余档看在 reminders 里的偏移
+  // 提前量可多选：天档由 leadDays 表达，其余档看在 reminders 里的偏移；
+  // reminders 里最小档为 0，对应「提前 leadDays 天」（leadDays = 0 时才是「准时」）。
   const lead = rule.leadDays || 0
   const extras: string[] = []
   for (const off of opts.reminders || []) {
-    if (!off) continue
+    if (off === 0) {
+      if (lead > 0) extras.push(`提前 ${lead} 天`)
+      continue
+    }
     extras.push(off % 1440 === 0 ? `提前 ${lead + off / 1440} 天` : `提前 ${off} 分钟`)
   }
   if (extras.length) parts.push(extras.join(' + '))
@@ -309,17 +347,6 @@ export function weekdayOfDate(date: string): number {
 }
 
 /** 同周（周一开头）内目标星期的日期，用于「发生于 周X」反推计划开始日 */
-export function weekdayDateOf(date: string, weekday: number): string {
-  const d = parseDate(date)
-  if (!d) return date
-  const mondayOffset = (d.getDay() + 6) % 7
-  const monday = new Date(d)
-  monday.setDate(d.getDate() - mondayOffset)
-  const target = new Date(monday)
-  target.setDate(monday.getDate() + ((weekday % 7 + 6) % 7))
-  return fmt(target)
-}
-
 /** 日期的「日」（1-31）；非法日期返回 0 */
 export function dayOfMonthOf(date: string): number {
   const d = parseDate(date)

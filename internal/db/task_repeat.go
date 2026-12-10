@@ -71,6 +71,55 @@ func nextRepeatDate(base string, rule *RepeatRule) (string, bool) {
 	return next.Format(taskDateLayout), true
 }
 
+// repeatHitsDate 判断「跨度内重复提醒」在某天是否该提醒。
+// 只用于跨天任务（due 晚于 scheduled）：任务本身覆盖这几天，repeat 仅决定提醒节奏，
+// 因此按同一套 freq/interval 判断「今天是否落在提醒节拍上」，而不是生成新实例。
+func repeatHitsDate(base string, rule *RepeatRule, date string) bool {
+	r := normalizeRepeatRule(rule)
+	b, err := time.Parse(taskDateLayout, base)
+	if r == nil || err != nil {
+		return false
+	}
+	d, err := time.Parse(taskDateLayout, date)
+	if err != nil || d.Before(b) {
+		return false
+	}
+	days := int(d.Sub(b) / day)
+	switch r.Freq {
+	case "daily":
+		return days%r.Interval == 0
+	case "weekdays":
+		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+			return false
+		}
+		return workdaysBetween(b, d)%r.Interval == 0
+	case "weekly":
+		return days%(7*r.Interval) == 0
+	case "monthly":
+		months := (d.Year()-b.Year())*12 + int(d.Month()) - int(b.Month())
+		if months%r.Interval != 0 {
+			return false
+		}
+		// 31 号遇短月夹到月末（与 nextRepeatDate 的推进口径一致）
+		lastDay := time.Date(d.Year(), d.Month()+1, 0, 0, 0, 0, 0, d.Location()).Day()
+		return d.Day() == b.Day() || (b.Day() > lastDay && d.Day() == lastDay)
+	case "yearly":
+		return (d.Year()-b.Year())%r.Interval == 0 && d.Month() == b.Month() && d.Day() == b.Day()
+	}
+	return false
+}
+
+// workdaysBetween 统计 (a, b] 内的工作日数（不含 a、含 b），与「每 N 个工作日」的步进口径一致。
+func workdaysBetween(a, b time.Time) int {
+	n := 0
+	for t := a.AddDate(0, 0, 1); !t.After(b); t = t.AddDate(0, 0, 1) {
+		if t.Weekday() != time.Saturday && t.Weekday() != time.Sunday {
+			n++
+		}
+	}
+	return n
+}
+
 // nextMonthlyByDay 按「每月第 N 个星期 X」推进，并保留当前实例相对锚点的日偏移。
 // 例：锚点 = 每月第一个周五，当前实例 scheduled = 锚点 - 7 天；
 // 下一条 = 下月锚点 - 7 天。偏移量取「最近锚点」反推，因此提前/延后提醒都能表达。
@@ -178,6 +227,11 @@ func generateNextRepeatInstance(ctx context.Context, tx *sql.Tx, orgID, userID i
 	if rule == nil || task.Scheduled == "" {
 		return "", nil
 	}
+	// 跨天任务（due 晚于 scheduled）的 repeat 是「跨度内重复提醒」，不是系列：
+	// 任务本身已经覆盖这几天，完成/跳过都不该再生成下一条实例。
+	if task.Due != "" && task.Due > task.Scheduled {
+		return "", nil
+	}
 
 	nextDate, ok := nextRepeatDate(task.Scheduled, rule)
 	if !ok {
@@ -217,12 +271,12 @@ func generateNextRepeatInstance(ctx context.Context, tx *sql.Tx, orgID, userID i
 	newID := newRepeatTaskID()
 	repeat := *rule
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO tasks (id, user_id, org_id, title, content, status, priority, scheduled, due, scheduled_time, due_time, progress, assignee, postponed_count, auto_postponed, sort_order, files, tags, reminders, repeat_rule, parent_task_id)
-		 VALUES (?, ?, ?, ?, ?, 'todo', ?, ?, ?, ?, ?, 0, ?, 0, 0, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO tasks (id, user_id, org_id, title, content, status, priority, scheduled, due, scheduled_time, due_time, progress, assignee, postponed_count, auto_postponed, sort_order, files, tags, reminders, cc, repeat_rule, parent_task_id)
+		 VALUES (?, ?, ?, ?, ?, 'todo', ?, ?, ?, ?, ?, 0, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?)`,
 		newID, userID, orgID, task.Title, task.Content, task.Priority,
 		nextDate, nextDue, task.ScheduledTime, task.DueTime,
 		string(task.Assignee), task.SortOrder,
-		encodeTaskFiles(task.Files), encodeTaskTags(task.Tags), encodeTaskReminders(task.Reminders),
+		encodeTaskFiles(task.Files), encodeTaskTags(task.Tags), encodeTaskReminders(task.Reminders), encodeTaskCC(task.CC),
 		encodeTaskRepeat(&repeat), root,
 	); err != nil {
 		return "", err
@@ -248,12 +302,12 @@ func (d *DB) SkipTask(ctx context.Context, orgID, userID int64, taskID string) (
 
 	var t TaskItem
 	var autoP int
-	var filesJSON, tagsJSON, remindersJSON, repeatJSON string
+	var filesJSON, tagsJSON, remindersJSON, repeatJSON, ccJSON string
 	err = tx.QueryRowContext(ctx,
-		`SELECT id, title, content, status, priority, scheduled, due, scheduled_time, due_time, progress, assignee, postponed_count, auto_postponed, sort_order, files, tags, reminders, repeat_rule, parent_task_id
+		`SELECT id, title, content, status, priority, scheduled, due, scheduled_time, due_time, progress, assignee, postponed_count, auto_postponed, sort_order, files, tags, reminders, repeat_rule, parent_task_id, cc
 		 FROM tasks WHERE org_id=? AND user_id=? AND id=?`,
 		orgID, userID, taskID).
-		Scan(&t.ID, &t.Title, &t.Content, &t.Status, &t.Priority, &t.Scheduled, &t.Due, &t.ScheduledTime, &t.DueTime, &t.Progress, &t.Assignee, &t.PostponedCount, &autoP, &t.SortOrder, &filesJSON, &tagsJSON, &remindersJSON, &repeatJSON, &t.ParentTaskID)
+		Scan(&t.ID, &t.Title, &t.Content, &t.Status, &t.Priority, &t.Scheduled, &t.Due, &t.ScheduledTime, &t.DueTime, &t.Progress, &t.Assignee, &t.PostponedCount, &autoP, &t.SortOrder, &filesJSON, &tagsJSON, &remindersJSON, &repeatJSON, &t.ParentTaskID, &ccJSON)
 	if err == sql.ErrNoRows {
 		return "", 0, ErrTaskNotFound
 	}
@@ -264,6 +318,7 @@ func (d *DB) SkipTask(ctx context.Context, orgID, userID int64, taskID string) (
 	t.Files = decodeTaskFiles(filesJSON)
 	t.Tags = decodeTaskTags(tagsJSON)
 	t.Reminders = decodeTaskReminders(remindersJSON)
+	t.CC = decodeTaskCC(ccJSON)
 	t.Repeat = decodeTaskRepeat(repeatJSON)
 	if t.Repeat == nil && t.ParentTaskID == "" {
 		return "", 0, ErrNotRepeatable

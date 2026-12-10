@@ -29,7 +29,7 @@ func (d *DB) ScanTimeReminders(ctx context.Context, today, hhmm string) ([]TimeR
 	rows, err := d.conn.QueryContext(ctx, `
 		SELECT t.id, t.title, t.content, t.status, t.priority, t.scheduled, t.due,
 		       t.scheduled_time, t.due_time, t.progress, t.assignee, t.postponed_count,
-		       t.auto_postponed, t.sort_order, t.files, t.user_id, t.org_id
+		       t.auto_postponed, t.sort_order, t.files, t.cc, t.user_id, t.org_id
 		FROM tasks t
 		JOIN users u ON u.id = t.user_id
 		WHERE t.status != 'done'
@@ -48,15 +48,16 @@ func (d *DB) ScanTimeReminders(ctx context.Context, today, hhmm string) ([]TimeR
 	for rows.Next() {
 		var r TimeReminderRow
 		var autoP int
-		var filesJSON string
+		var filesJSON, ccJSON string
 		if err := rows.Scan(&r.Task.ID, &r.Task.Title, &r.Task.Content, &r.Task.Status, &r.Task.Priority,
 			&r.Task.Scheduled, &r.Task.Due, &r.Task.ScheduledTime, &r.Task.DueTime, &r.Task.Progress,
 			&r.Task.Assignee, &r.Task.PostponedCount, &autoP, &r.Task.SortOrder, &filesJSON,
-			&r.UserID, &r.OrgID); err != nil {
+			&ccJSON, &r.UserID, &r.OrgID); err != nil {
 			return nil, err
 		}
 		r.Task.AutoPostponed = autoP == 1
 		r.Task.Files = decodeTaskFiles(filesJSON)
+		r.Task.CC = decodeTaskCC(ccJSON)
 		switch {
 		case r.Task.Scheduled == today && r.Task.ScheduledTime == hhmm:
 			r.Kind = "start"
@@ -66,6 +67,60 @@ func (d *DB) ScanTimeReminders(ctx context.Context, today, hhmm string) ([]TimeR
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// ScanSpanRepeatReminders 跨天任务的「跨度内重复提醒」：任务本身覆盖整天，
+// repeat 只决定提醒节奏——hence 只回 scheduled < due、当天在跨度内且 repeat 命中的行。
+func (d *DB) ScanSpanRepeatReminders(ctx context.Context, today, hhmm string) ([]TimeReminderRow, error) {
+	rows, err := d.conn.QueryContext(ctx, `
+		SELECT t.id, t.title, t.content, t.status, t.priority, t.scheduled, t.due,
+		       t.scheduled_time, t.due_time, t.progress, t.assignee, t.postponed_count,
+		       t.auto_postponed, t.sort_order, t.files, t.repeat_rule, t.cc, t.user_id, t.org_id
+		FROM tasks t
+		JOIN users u ON u.id = t.user_id
+		WHERE t.status != 'done'
+		  AND COALESCE(t.repeat_rule, '') NOT IN ('', '{}')
+		  AND t.scheduled_time = ?
+		  AND t.scheduled <> '' AND t.due <> ''
+		  AND t.scheduled < t.due
+		  AND t.scheduled <= ? AND t.due >= ?
+	`, hhmm, today, today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []TimeReminderRow
+	for rows.Next() {
+		var r TimeReminderRow
+		var autoP int
+		var filesJSON, repeatJSON, ccJSON string
+		if err := rows.Scan(&r.Task.ID, &r.Task.Title, &r.Task.Content, &r.Task.Status, &r.Task.Priority,
+			&r.Task.Scheduled, &r.Task.Due, &r.Task.ScheduledTime, &r.Task.DueTime, &r.Task.Progress,
+			&r.Task.Assignee, &r.Task.PostponedCount, &autoP, &r.Task.SortOrder, &filesJSON,
+			&repeatJSON, &ccJSON, &r.UserID, &r.OrgID); err != nil {
+			return nil, err
+		}
+		rule := decodeTaskRepeat(repeatJSON)
+		if rule == nil || !repeatHitsDate(r.Task.Scheduled, rule, today) {
+			continue
+		}
+		r.Task.AutoPostponed = autoP == 1
+		r.Task.Files = decodeTaskFiles(filesJSON)
+		r.Task.CC = decodeTaskCC(ccJSON)
+		r.Task.Repeat = rule
+		r.Kind = "repeat"
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// CountJobRunsSince 统计任务在 since（含）之后跑了多少次——「打扰预算」按天计。
+func (d *DB) CountJobRunsSince(ctx context.Context, jobID int64, since string) (int, error) {
+	var n int
+	err := d.conn.QueryRowContext(ctx,
+		`SELECT count(*) FROM job_runs WHERE job_id = ? AND ran_at >= ?`, jobID, since).Scan(&n)
+	return n, err
 }
 
 // ============================================================
@@ -112,7 +167,7 @@ func (d *DB) ScanCustomReminders(ctx context.Context, now time.Time) ([]CustomRe
 	rows, err := d.conn.QueryContext(ctx, `
 		SELECT t.id, t.title, t.content, t.status, t.priority, t.scheduled, t.due,
 		       t.scheduled_time, t.due_time, t.progress, t.assignee, t.postponed_count,
-		       t.auto_postponed, t.sort_order, t.files, t.tags, t.reminders, t.user_id, t.org_id
+		       t.auto_postponed, t.sort_order, t.files, t.tags, t.reminders, t.cc, t.user_id, t.org_id
 		FROM tasks t
 		JOIN users u ON u.id = t.user_id
 		WHERE t.status != 'done'
@@ -132,17 +187,18 @@ func (d *DB) ScanCustomReminders(ctx context.Context, now time.Time) ([]CustomRe
 	for rows.Next() {
 		var r CustomReminderRow
 		var autoP int
-		var filesJSON, tagsJSON, remindersJSON string
+		var filesJSON, tagsJSON, remindersJSON, ccJSON string
 		if err := rows.Scan(&r.Task.ID, &r.Task.Title, &r.Task.Content, &r.Task.Status, &r.Task.Priority,
 			&r.Task.Scheduled, &r.Task.Due, &r.Task.ScheduledTime, &r.Task.DueTime, &r.Task.Progress,
 			&r.Task.Assignee, &r.Task.PostponedCount, &autoP, &r.Task.SortOrder,
-			&filesJSON, &tagsJSON, &remindersJSON, &r.UserID, &r.OrgID); err != nil {
+			&filesJSON, &tagsJSON, &remindersJSON, &ccJSON, &r.UserID, &r.OrgID); err != nil {
 			return nil, err
 		}
 		r.Task.AutoPostponed = autoP == 1
 		r.Task.Files = decodeTaskFiles(filesJSON)
 		r.Task.Tags = decodeTaskTags(tagsJSON)
 		r.Task.Reminders = decodeTaskReminders(remindersJSON)
+		r.Task.CC = decodeTaskCC(ccJSON)
 
 		base, ok := reminderBase(r.Task, now.Location())
 		if !ok {

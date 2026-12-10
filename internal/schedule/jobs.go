@@ -32,11 +32,17 @@ const TopicUserNotify = "user.notify"
 type UserNotifyEvent struct {
 	UserID   int64
 	OrgID    int64
-	Subject  string // 通知主题（邮件标题）
-	Body     string // 通知正文，可能是 Markdown / 纯文本 / JSON / HTML 等任意格式
-	To       string // 收件邮箱；空则投递到 UserID 本人邮箱（send_email 覆盖收件人时非空）
-	UserName string // 信件式模板的问候名；空则降级为「你好！」
-	JobName  string // 非空表示定时任务结果邮件，正文交给 AI 排版器整理
+	Subject  string   // 通知主题（邮件标题）
+	Body     string   // 通知正文，可能是 Markdown / 纯文本 / JSON / HTML 等任意格式
+	To       string   // 收件邮箱；空则投递到 UserID 本人邮箱（send_email 覆盖收件人时非空）
+	CC       []string // 抄送地址（定时任务 notify_json.cc 解析而来；其它通知为空）
+	UserName string   // 信件式模板的问候名；空则降级为「你好！」
+	JobName  string   // 非空表示定时任务结果邮件，正文交给 AI 排版器整理
+	// Source 邮件来源（mail_logs.source）：job.run / tool.send_email / tool.notify_user；
+	// 空 = 老生产者，notify 侧按 JobName 推断。
+	Source string
+	// JobID 定时任务 id（Source=job.run 时用于关联跳转）
+	JobID int64
 }
 
 // TopicTaskReminder 任务精确时间提醒事件主题（每分钟扫描 scheduled_time/due_time）
@@ -65,6 +71,8 @@ type TaskReminderEvent struct {
 // TimeReminderQuerier 时间提醒 job 依赖的数据访问子集
 type TimeReminderQuerier interface {
 	ScanTimeReminders(ctx context.Context, today, hhmm string) ([]db.TimeReminderRow, error)
+	// ScanSpanRepeatReminders 跨天任务的「跨度内重复提醒」：任务本身覆盖整天，repeat 只管提醒节奏
+	ScanSpanRepeatReminders(ctx context.Context, today, hhmm string) ([]db.TimeReminderRow, error)
 	ScanCustomReminders(ctx context.Context, now time.Time) ([]db.CustomReminderRow, error)
 	MarkNotified(ctx context.Context, topic, dedupKey, notifyDate string) (bool, error)
 }
@@ -121,7 +129,44 @@ func runTimeReminderScan(ctx context.Context, fireAt time.Time, q TimeReminderQu
 	if len(rows) > 0 {
 		slog.Info("time reminder scan published", "hits", len(rows), "at", hhmm)
 	}
+	runSpanRepeatReminderScan(ctx, local, q, bus)
 	runCustomReminderScan(ctx, local, q, bus)
+}
+
+// runSpanRepeatReminderScan 跨天任务的「跨度内重复提醒」：任务从 scheduled 覆盖到 due，
+// repeat 只决定提醒节奏（默认每天），在 scheduled_time 命中的那天发一封。
+// 去重键与其它提醒共用「任务:分钟」，与「准时」撞在同一分钟时只发一封。
+func runSpanRepeatReminderScan(ctx context.Context, local time.Time, q TimeReminderQuerier, bus *EventBus) {
+	hhmm := local.Format("15:04")
+	today := local.Format("2006-01-02")
+	rows, err := q.ScanSpanRepeatReminders(ctx, today, hhmm)
+	if err != nil {
+		slog.Error("span repeat reminder scan failed", "err", err)
+		return
+	}
+	for _, r := range rows {
+		ok, err := q.MarkNotified(ctx, TopicTaskReminder, string(r.Task.ID)+":"+hhmm, today)
+		if err != nil {
+			slog.Error("span repeat reminder mark failed", "task", r.Task.ID, "err", err)
+			continue
+		}
+		if !ok {
+			continue
+		}
+		bus.Publish(ctx, Event{
+			Topic: TopicTaskReminder,
+			Payload: TaskReminderEvent{
+				UserID: r.UserID,
+				OrgID:  r.OrgID,
+				Task:   r.Task,
+				Kind:   "repeat",
+				At:     hhmm,
+			},
+		})
+	}
+	if len(rows) > 0 {
+		slog.Info("span repeat reminder scan published", "hits", len(rows), "at", hhmm)
+	}
 }
 
 // runCustomReminderScan 多重提醒扫描：reminders 里每个偏移分钟数到点各发一次。
@@ -169,7 +214,7 @@ var KnownTopics = []struct {
 	Desc  string
 }{
 	{TopicTaskDue, "任务到期提醒（TodoDueScan 定时扫描发布，含任务/截止日/逾期天数）"},
-	{TopicTaskReminder, "任务精确时间提醒（每分钟扫描 scheduled_time/due_time，开始/截止时刻到点）"},
+	{TopicTaskReminder, "任务精确时间提醒（每分钟扫描 scheduled_time/due_time 的开始/截止时刻；跨天任务按 repeat 节拍在持续期内每天提醒）"},
 	{TopicUserNotify, "用户自定义通知（AI notify_user / send_email 工具、定时任务结果发布，邮件投递给用户本人；所有该主题邮件共用信件式模板，定时任务结果由 AI 排版正文）"},
 }
 

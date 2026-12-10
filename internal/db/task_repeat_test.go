@@ -371,3 +371,116 @@ func TestDeleteTaskScoped(t *testing.T) {
 		}
 	})
 }
+
+// 跨天任务 + repeat = 「跨度内重复提醒」：任务本身覆盖这几天，完成时不再生成下一条实例
+func TestTasks_RepeatSpanTaskNoInstance(t *testing.T) {
+	t.Parallel()
+	d := newTestDB(t)
+	orgID, _ := d.EnsureOrg(ctx(), "org-rep-span")
+	userID, _ := d.UpsertUser(ctx(), orgID, "dave", "h", RoleIDUser)
+
+	if _, err := d.AddTask(ctx(), orgID, userID, TaskItem{
+		ID: "sp1", Title: "UT 低分项排查", Status: "todo",
+		Scheduled: "2026-12-07", Due: "2026-12-11", ScheduledTime: "10:00",
+		Repeat: &RepeatRule{Freq: "daily"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	task, _, _ := d.GetTaskByID(ctx(), orgID, userID, "sp1")
+	task.Status = "done"
+	if _, err := d.UpdateTask(ctx(), orgID, userID, task); err != nil {
+		t.Fatal(err)
+	}
+	if tasks, _ := d.GetTasks(ctx(), orgID, userID); len(tasks) != 1 {
+		t.Fatalf("tasks = %d, want 1（跨天重复任务不生成实例）", len(tasks))
+	}
+
+	// 跳过本次：跨天任务没有下一条，等价于删除当前条
+	if _, err := d.AddTask(ctx(), orgID, userID, TaskItem{
+		ID: "sp2", Title: "UT 低分项排查", Status: "todo",
+		Scheduled: "2026-12-07", Due: "2026-12-11", ScheduledTime: "10:00",
+		Repeat: &RepeatRule{Freq: "daily"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	nextID, _, err := d.SkipTask(ctx(), orgID, userID, "sp2")
+	if err != nil || nextID != "" {
+		t.Fatalf("skip span task: next=%q err=%v, want 空", nextID, err)
+	}
+}
+
+// 跨度内重复提醒的节拍：每天 / 工作日 / 每周 / 每月（短月夹月末）/ 每年
+func TestRepeatHitsDate(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		base string
+		rule *RepeatRule
+		date string
+		want bool
+	}{
+		{"daily 第 3 天", "2026-12-07", &RepeatRule{Freq: "daily"}, "2026-12-09", true},
+		{"daily 隔天第 2 天不命中", "2026-12-07", &RepeatRule{Freq: "daily", Interval: 2}, "2026-12-08", false},
+		{"daily 隔天第 3 天命中", "2026-12-07", &RepeatRule{Freq: "daily", Interval: 2}, "2026-12-09", true},
+		{"weekdays 跳过周六", "2026-12-07", &RepeatRule{Freq: "weekdays"}, "2026-12-12", false},
+		{"weekdays 周一命中", "2026-12-07", &RepeatRule{Freq: "weekdays"}, "2026-12-11", true},
+		{"weekly 同星期命中", "2026-12-07", &RepeatRule{Freq: "weekly"}, "2026-12-14", true},
+		{"weekly 跨天内其它天不命中", "2026-12-07", &RepeatRule{Freq: "weekly"}, "2026-12-09", false},
+		{"monthly 31 号夹到 2 月末", "2026-01-31", &RepeatRule{Freq: "monthly"}, "2026-02-28", true},
+		{"yearly 同日命中", "2026-12-07", &RepeatRule{Freq: "yearly"}, "2027-12-07", true},
+		{"早于基准日不命中", "2026-12-07", &RepeatRule{Freq: "daily"}, "2026-12-06", false},
+	}
+	for _, c := range cases {
+		if got := repeatHitsDate(c.base, c.rule, c.date); got != c.want {
+			t.Fatalf("%s: repeatHitsDate(%s) = %v, want %v", c.name, c.date, got, c.want)
+		}
+	}
+}
+
+// 跨度内重复提醒扫描：持续期内每天命中 10:00，到期后不再命中；单日任务与已完成任务不参与
+func TestScanSpanRepeatReminders(t *testing.T) {
+	t.Parallel()
+	d := newTestDB(t)
+	orgID, _ := d.EnsureOrg(ctx(), "org-rep-span-scan")
+	userID, _ := d.UpsertUser(ctx(), orgID, "dave", "h", RoleIDUser)
+
+	rows := []TaskItem{
+		{ID: "a1", Title: "5 天", Status: "todo", Scheduled: "2026-12-07", Due: "2026-12-11",
+			ScheduledTime: "10:00", Repeat: &RepeatRule{Freq: "daily"}},
+		{ID: "a2", Title: "单日重复", Status: "todo", Scheduled: "2026-12-09", Due: "2026-12-09",
+			ScheduledTime: "10:00", Repeat: &RepeatRule{Freq: "daily"}},
+		{ID: "a3", Title: "已完成", Status: "done", Scheduled: "2026-12-07", Due: "2026-12-11",
+			ScheduledTime: "10:00", Repeat: &RepeatRule{Freq: "daily"}},
+	}
+	for _, row := range rows {
+		if _, err := d.AddTask(ctx(), orgID, userID, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	hits := func(today, hhmm string) []string {
+		t.Helper()
+		got, err := d.ScanSpanRepeatReminders(ctx(), today, hhmm)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([]string, 0, len(got))
+		for _, r := range got {
+			if r.Kind != "repeat" {
+				t.Fatalf("kind = %q, want repeat", r.Kind)
+			}
+			out = append(out, string(r.Task.ID))
+		}
+		return out
+	}
+
+	if got := hits("2026-12-09", "10:00"); len(got) != 1 || got[0] != "a1" {
+		t.Fatalf("跨度内第 3 天命中 = %v, want [a1]", got)
+	}
+	if got := hits("2026-12-09", "10:01"); len(got) != 0 {
+		t.Fatalf("非提醒时刻命中 = %v, want 空", got)
+	}
+	if got := hits("2026-12-12", "10:00"); len(got) != 0 {
+		t.Fatalf("到期后命中 = %v, want 空", got)
+	}
+}

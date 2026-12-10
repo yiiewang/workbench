@@ -1,11 +1,28 @@
 // Todo 日历/甘特域：周导航、日期格任务、甘特轨道打包、日历拖放。
 // 从 useTodoApp 抽出并类型化；共享状态经 context 注入。
 import { ref, computed, type Ref } from 'vue'
-import { getWeekStart, getWeekNumber, formatDate, newTaskId, dayOffset } from '../../lib/todoUtils'
+import { getWeekStart, getWeekNumber, formatDate, newTaskId } from '../../lib/todoUtils'
 import { isTaskVisible } from '../../lib/todoTags'
 import { expandRepeatDates, isRepeatTask, occurrenceEnd, seriesId, shiftDate } from '../../lib/repeat'
 
 /** 日历视图：日 / 周甘特 / 月 / 列表（原型 10a / 10 / 10b / 10c） */
+/**
+ * 任务在日历上的实际结束日。
+ * 已完成的任务收窄到「完成当天」——哪怕原定截止在 5 天后，也不该继续铺到那天。
+ * 完成时间缺失（老数据/未完成）时退回 due || scheduled。
+ */
+export function taskSpanEnd(t: any): string {
+  const start = t.scheduled || ''
+  const fallback = t.due || start
+  if (t.status !== 'done' || !t.completedAt) return fallback
+  const doneDay = String(t.completedAt).slice(0, 10)
+  if (doneDay.length !== 10) return fallback
+  // 有截止：取 due 与完成日的较早者；无截止：直接收到完成日
+  const end = t.due ? (t.due < doneDay ? t.due : doneDay) : doneDay
+  // 数据异常（完成日早于开始日）时不要把跨度拉成负的
+  return start && end < start ? start : end
+}
+
 export type TodoCalView = 'day' | 'week' | 'month' | 'list'
 
 /** 周视图日期表头（周一开头） */
@@ -88,9 +105,10 @@ export function createTodoCalendar(ctx: TodoCalendarContext) {
     for (const t of ctx.tasks.value) {
       if (!isTaskVisible(t, ctx.hiddenTags.value)) continue
       if (!t.scheduled) continue
-      const end = t.due || t.scheduled
-      if (isRepeatTask(t) && !t.parentTaskId) {
-        const span = Math.max(0, dayOffset(t.scheduled, end))
+      const end = taskSpanEnd(t)
+      // 跨天任务的 repeat 是「跨度内重复提醒」，不产生新实例：按普通跨天任务画一条即可
+      if (isRepeatTask(t) && !t.parentTaskId && end === t.scheduled) {
+        const span = 0
         const real = realInstanceDates.value.get(seriesId(t))
         // 跨天实例可能开始于上周：从 ws 前推 span 天起算，避免漏掉延续到本周的那一段
         const from = span ? shiftDate(wsStr, -span) : wsStr
@@ -126,12 +144,12 @@ export function createTodoCalendar(ctx: TodoCalendarContext) {
       const aStart = a.scheduled || ''
       const bStart = b.scheduled || ''
       if (aStart !== bStart) return aStart.localeCompare(bStart)
-      return (a.due || a.scheduled || '').localeCompare(b.due || b.scheduled || '')
+      return taskSpanEnd(a).localeCompare(taskSpanEnd(b))
     })
     const tracks: { tasks: any[]; lastEnd: string }[] = []
     for (const task of sorted) {
       const taskStart = task.scheduled || ''
-      const taskEnd = task.due || task.scheduled || ''
+      const taskEnd = taskSpanEnd(task)
       let placed = false
       for (const track of tracks) {
         if (track.lastEnd < taskStart) {
@@ -155,7 +173,7 @@ export function createTodoCalendar(ctx: TodoCalendarContext) {
       if (!isTaskVisible(t, ctx.hiddenTags.value)) return false
       if (t.status === 'done') return false
       if (!t.scheduled) return false
-      const end = t.due || t.scheduled
+      const end = taskSpanEnd(t)
       return dateStr >= t.scheduled && dateStr <= end
     })
   }
@@ -166,7 +184,9 @@ export function createTodoCalendar(ctx: TodoCalendarContext) {
     const we = new Date(ws)
     we.setDate(we.getDate() + 6)
     const start = new Date(task.scheduled + 'T00:00:00')
-    const end = task.due ? new Date(task.due + 'T00:00:00') : start
+    // 已完成的条只画到完成当天：结束日统一走 taskSpanEnd
+    const spanEnd = taskSpanEnd(task) || task.scheduled
+    const end = new Date(spanEnd + 'T00:00:00')
     const visStart = start < ws ? ws : start
     const visEnd = end > we ? we : end
     const startDay = Math.round((visStart.getTime() - ws.getTime()) / 86400000)
@@ -250,16 +270,14 @@ export function createTodoCalendar(ctx: TodoCalendarContext) {
     for (const t of ctx.tasks.value) {
       if (!isTaskVisible(t, ctx.hiddenTags.value)) continue
       if (!t.scheduled) continue
-      const end = t.due || t.scheduled
-      if (isRepeatTask(t) && !t.parentTaskId) {
-        const span = Math.max(0, dayOffset(t.scheduled, end))
+      const end = taskSpanEnd(t)
+      // 跨天任务的 repeat 只表示「跨度内重复提醒」，不展开实例：走下面按跨度覆盖的通用分支
+      if (isRepeatTask(t) && !t.parentTaskId && end === t.scheduled) {
         const real = realInstanceDates.value.get(seriesId(t))
-        // 跨天实例：从 dateStr 前推 span 天开始找，才能覆盖「开始于更早日期、跨到今天」的实例
-        for (const occ of expandRepeatDates(t, span ? shiftDate(dateStr, -span) : dateStr, dateStr)) {
+        for (const occ of expandRepeatDates(t, dateStr, dateStr)) {
           if (real?.has(occ)) continue
-          const occEnd = occurrenceEnd(occ, span)
-          if (dateStr >= occ && dateStr <= occEnd) {
-            out.push({ ...t, scheduled: occ, due: occEnd, occDate: occ, isOccurrence: occ !== t.scheduled })
+          if (dateStr === occ) {
+            out.push({ ...t, scheduled: occ, due: occ, occDate: occ, isOccurrence: occ !== t.scheduled })
           }
         }
         continue
@@ -395,7 +413,8 @@ export function createTodoCalendar(ctx: TodoCalendarContext) {
       const items: any[] = []
       for (const t of ctx.tasks.value) {
         if (!isTaskVisible(t, ctx.hiddenTags.value)) continue
-        if (isRepeatTask(t) && !t.parentTaskId) {
+        // 跨天任务的 repeat 只表示「跨度内重复提醒」，按普通多日任务归到计划开始那天
+        if (isRepeatTask(t) && !t.parentTaskId && (!t.due || t.due === t.scheduled)) {
           const real = realInstanceDates.value.get(seriesId(t))
           if (t.scheduled && expandRepeatDates(t, dateStr, dateStr).length && !real?.has(dateStr)) {
             items.push({ ...t, isOccurrence: dateStr !== t.scheduled })
@@ -475,7 +494,7 @@ export function createTodoCalendar(ctx: TodoCalendarContext) {
       seen.add(String(t.id))
       const e = timeToMinutes(t.dueTime)
       if (s == null && e == null) continue
-      const endDate = t.due || t.scheduled
+      const endDate = taskSpanEnd(t)
       const clippedTop = t.scheduled < dayStr
       const clippedBottom = endDate > dayStr
       let startMin = s ?? Math.max((e ?? 60) - 60, 0)

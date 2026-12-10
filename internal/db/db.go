@@ -90,6 +90,9 @@ type TaskItem struct {
 	// Reminders 多重提醒：相对计划开始时刻提前的分钟数（0 = 准时），如 [0,15,1440]。
 	// 与 scheduled_time/due_time 的到点提醒并存，属额外提醒。
 	Reminders []int `json:"reminders,omitempty"`
+	// CC 邮件抄送：同组织用户 id 数组（任务到期/提醒邮件带 Cc）。
+	// 与 job notify_json.cc 同一套语义；omitempty + 读出归一为 nil。
+	CC []int64 `json:"cc,omitempty"`
 	// Repeat 重复规则：非空即「重复任务」。日历仍按规则展开未来虚拟实例（预览），
 	// 完成/跳过当前实例时由服务端生成下一条真实任务（ParentTaskID 指向系列首条）。
 	Repeat *RepeatRule `json:"repeat,omitempty"`
@@ -97,6 +100,10 @@ type TaskItem struct {
 	ParentTaskID string `json:"parentTaskId,omitempty"`
 	// CreatedAt 创建时间（YYYY-MM-DD HH:MM:SS，库默认值）；只读，前端展示用
 	CreatedAt string `json:"createdAt,omitempty"`
+	// CompletedAt 完成时间：status 迁到 done 时写入，迁出时清空。
+	// 日历用它收窄渲染区间（已完成只画到完成当天），不要拿 updated_at 顶替——
+	// 改标题/调优先级/拖排序都会刷新 updated_at。
+	CompletedAt string `json:"completedAt,omitempty"`
 }
 
 // RepeatRule 重复规则（RFC 5545 RRULE 子集）。Freq 取值：daily | weekdays | weekly | monthly | yearly；
@@ -111,6 +118,7 @@ type RepeatRule struct {
 	// LeadDays 提前天数（0 = 准时）。锚点 = scheduled + LeadDays：
 	// 如「每月第一个周五提前 7 天」= byDay 第一个周五 + LeadDays 7，实例 scheduled 落在锚点前 7 天。
 	// 仅影响创建/编辑时的推算，实例生成仍按 scheduled 整体平移（提前量恒定）。
+	// 多档提前量只存最小档，其余档换算成 TaskItem.Reminders 的分钟偏移。
 	LeadDays int `json:"leadDays,omitempty"`
 }
 

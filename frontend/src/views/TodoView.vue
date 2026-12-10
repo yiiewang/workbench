@@ -10,6 +10,7 @@ import FilePickerModal from '../components/modal/FilePickerModal.vue'
 import TaskConflictCard from '../components/todo/TaskConflictCard.vue'
 import PageTopbar from '../components/shell/PageTopbar.vue'
 import ModalShell from '../components/ui/ModalShell.vue'
+import CcTokenInput from '../components/ui/CcTokenInput.vue'
 import { collectTags, tagOfTask, tagsOfTask } from '../lib/todoTags'
 import { formatDate } from '../lib/todoUtils'
 import {
@@ -33,7 +34,7 @@ function progressLabel(p) {
 }
 
 export default {
-  components: { MarkdownEditor, FilePickerModal, TaskConflictCard, PageTopbar, ModalShell },
+  components: { MarkdownEditor, FilePickerModal, TaskConflictCard, PageTopbar, ModalShell, CcTokenInput },
   setup() {
     const todoApp = setupTodoApp()
     const route = useRoute()
@@ -118,6 +119,8 @@ export default {
     // ---- 编辑弹窗（原型 .task-dialog）----
     const statusTextMap = { todo: '待办', progress: '进行中', done: '已完成' }
     function statusText(s) { return statusTextMap[s] || '待办' }
+    /** 弹窗头部状态徽章配色与列表/看板对齐：待办中性、进行中青、已完成绿（此前一律写死 cool，已完成也是青色） */
+    function statusPill(s) { return s === 'done' ? 'ok' : s === 'progress' ? 'cool' : '' }
     const dlgSub = computed(() => {
       const count = (todoApp.editingTask.value.files || []).length
       const parts = [todoApp.isCreating.value ? '新建任务 · 自动保存草稿' : 'Markdown 描述 · 自动保存草稿']
@@ -289,9 +292,19 @@ export default {
       todoApp.editingTask.value.reminders = cur.sort((a, b) => a - b)
     }
 
+    // ---- 邮件抄送：Outlook 式内联 token 选人（组件内自己拉目录 / 录入外部邮箱），任务上只存 id 数组 ----
+
     // ---- 重复规则（参考腾讯会议）：每 N 单位 / 发生于 / 结束于 ----
     // 后端语义不变：weekly 的星期由「计划开始」决定，monthly 的「日期」同样取开始日的日。
     /** 重复：不重复 / 自定义（自定义后展开频率、发生于、结束于） */
+    /** 任务跨度天数：due 晚于 scheduled 即跨天任务，此时 repeat 只表示「持续期内重复提醒」 */
+    const repeatSpanDays = computed(() => {
+      const t = todoApp.editingTask.value
+      if (!t?.scheduled || !t?.due) return 0
+      return Math.max(0, todoApp.dayOffset(t.scheduled, t.due))
+    })
+    const repeatSpan = computed(() => repeatSpanDays.value > 0)
+
     const repeatCustom = computed({
       get: () => (todoApp.editingTask.value.repeat ? 'custom' : ''),
       set: (v) => {
@@ -301,10 +314,12 @@ export default {
         }
         if (!todoApp.editingTask.value.repeat) {
           const t = todoApp.editingTask.value
-          // 周期性任务不再填写开始/截止：默认 09:00，截止 = 开始 + 1 小时
           if (!t.scheduledTime) t.scheduledTime = '09:00'
-          todoApp.editingTask.value.repeat = { freq: 'weekly', interval: 1 }
-          if (t.scheduled) {
+          // 跨天任务默认每天提醒（持续期内），单日任务沿用「每周」（系列）
+          todoApp.editingTask.value.repeat = { freq: repeatSpan.value ? 'daily' : 'weekly', interval: 1 }
+          // 已经填了跨度（due 晚于 scheduled）就保留：跨天任务的 repeat 只表示「持续期内重复提醒」；
+          // 单日任务才把截止收到「开始 + 1 小时」
+          if (t.scheduled && !repeatSpan.value) {
             const end = addMinutes(t.scheduled, t.scheduledTime, 60)
             t.due = end.date
             t.dueTime = end.time
@@ -483,7 +498,8 @@ export default {
       set: (v) => {
         const t = todoApp.editingTask.value
         t.scheduledTime = v || ''
-        if (t.scheduled) {
+        // 跨天任务：时刻就是提醒时刻，改它不能把截止收回来
+        if (t.scheduled && !repeatSpan.value) {
           if (v) {
             const end = addMinutes(t.scheduled, v, 60)
             t.due = end.date
@@ -578,7 +594,7 @@ export default {
     /** 提前量是否压过周期间隔（行内警告色；保存校验用同一个判定） */
     const repeatLeadOverlap = computed(() => {
       const t = todoApp.editingTask.value
-      return leadOverlapDays(t.repeat, t.scheduled || '') > 0
+      return leadOverlapDays(t.repeat, t.scheduled || '', t.reminders || []) > 0
     })
 
     /** 预览：锚点 + 首个提醒（新建按规则从今天算，编辑用现有实例） */
@@ -721,14 +737,15 @@ export default {
     return {
       ...todoApp, progressOptions, progressLabel, CAL_WEEKDAYS,
       viewTitle, crumbText, ringOffset, priorityPill, dueText, assigneeInitial,
-      createInQuadrant, createInStatus, statusText, dlgSub, onDatePart,
+      createInQuadrant, createInStatus, statusText, statusPill, dlgSub, onDatePart,
       calTodayLabel, calPrev, calNext, calToday, dayScrollRef,
       taskTag, tagsOfTask, tagDraft, tagOptions,
       doneExpanded, boardColumnTasks, boardMetaRight,
       noteExpanded, noteContent, toggleNote,
       REMINDER_PRESETS, toggleReminder,
+
       // skipEditingTask 由上方 ...todoApp 展开，勿在此裸引用（setup 作用域内不存在）
-      repeatCustom, repeatFreq, repeatInterval, REPEAT_UNIT_OPTIONS,
+      repeatCustom, repeatFreq, repeatInterval, REPEAT_UNIT_OPTIONS, repeatSpan, repeatSpanDays,
       WEEKDAY_PICKS, scheduledWeekday, setRepeatWeekdayDate, setRepeatMonthDay,
       monthlyMode, repeatMonthDay, repeatMonthDays, MONTH_DAY_CELLS,
       REPEAT_ORDINAL_OPTIONS, REPEAT_WEEKDAY_OPTIONS, repeatOrdinal, repeatWeekday,
@@ -1134,8 +1151,12 @@ export default {
                         <div class="sub">{{ dlgSub }}</div>
                     </div>
                     <span class="spacer"></span>
-                    <span v-if="!isCreating" class="pill cool">{{ statusText(editingTask.status) }}</span>
-                    <button class="tdlg-close" title="关闭" @click="closeModal">×</button>
+                    <span v-if="!isCreating" class="pill" :class="statusPill(editingTask.status)">{{ statusText(editingTask.status) }}</span>
+                    <button class="tdlg-close" title="关闭" @click="closeModal">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                            <path d="M6 6l12 12M18 6L6 18" />
+                        </svg>
+                    </button>
                 </template>
 
                 <!-- 左：表单栏；右：Markdown 编辑区 -->
@@ -1216,7 +1237,8 @@ export default {
                                     </label>
                                     <span class="fld-hint-inline">只选日期，不设具体时刻</span>
                                 </div>
-                                <div class="fld-row" v-if="!repeatCustom">
+                                <!-- 跨天任务（选了重复但已有跨度）也需要能看见/修改起止，故一并保留 -->
+                                <div class="fld-row" v-if="!repeatCustom || repeatSpan">
                                     <div class="form-field">
                                         <label>计划开始 <span class="required">*</span></label>
                                         <el-date-picker :model-value="editingDateRange[0] || ''"
@@ -1258,7 +1280,7 @@ export default {
                                     <div class="fld-hint" v-if="repeatFreq === 'daily'">从首个提醒起，每 {{ repeatInterval }} 天一条。</div>
                                     <div class="fld-hint warn" v-if="repeatFreq === 'weekdays'">周六/周日不提醒；周五之后直接跳到下周一。</div>
                                 </div>
-                                <div class="form-field" v-if="repeatFreq === 'weekly'">
+                                <div class="form-field" v-if="repeatFreq === 'weekly' && !repeatSpan">
                                     <label>发生于</label>
                                     <div class="td-weekday-picks">
                                         <button v-for="opt in WEEKDAY_PICKS" :key="opt.value" type="button"
@@ -1267,7 +1289,7 @@ export default {
                                     </div>
                                     <div class="fld-hint">点选后按今天起最近的该星期重算首个提醒（不会落到过去）。</div>
                                 </div>
-                                <div class="form-field" v-if="repeatFreq === 'monthly'">
+                                <div class="form-field" v-if="repeatFreq === 'monthly' && !repeatSpan">
                                     <label>发生于</label>
                                     <div class="td-repeat-row">
                                         <select v-model="monthlyMode" class="td-repeat-mode">
@@ -1295,7 +1317,7 @@ export default {
                                         锚点：{{ repeatAnchorLabel }}（{{ repeatPreview ? repeatPreview.anchor : '—' }}）· 保留当前实例相对锚点的提前/延后量
                                     </div>
                                 </div>
-                                <div class="form-field">
+                                <div class="form-field" v-if="!repeatSpan">
                                     <label>结束于</label>
                                     <div class="td-repeat-row">
                                         <select v-model="repeatEndMode" class="td-repeat-mode">
@@ -1316,7 +1338,7 @@ export default {
                                         系列会一直生成，不随本条截止日（{{ editingTask.due || '—' }}）结束；要结束请选「某天」或「次数」。
                                     </div>
                                 </div>
-                                <div class="form-field">
+                                <div class="form-field" v-if="!repeatSpan">
                                     <label>提醒时间</label>
                                     <input type="time" v-model="repeatTime" class="td-repeat-time">
                                     <!-- 多选：可同时选「准时 + 提前 1 天」这类组合，再次点击取消 -->
@@ -1337,7 +1359,17 @@ export default {
                                         提前 {{ repeatLead }} 天与周期间隔重叠，保存前请缩短提前量或拉长周期。
                                     </div>
                                 </div>
-                                <div class="fld-hint">完成或「跳过本次」后自动生成下一条实例（独立任务）。</div>
+                                <!-- 跨天任务：repeat 只决定提醒节奏，提醒时刻取「计划开始」的时刻 -->
+                                <template v-else>
+                                    <div class="fld-hint">
+                                        任务持续 {{ repeatSpanDays }} 天（{{ editingTask.scheduled }} → {{ editingTask.due }}）：
+                                        期内按上面的频率在 {{ editingTask.scheduledTime || '—' }} 提醒，时刻取自「计划开始」，不会生成新任务。
+                                    </div>
+                                    <div class="fld-hint warn" v-if="!editingTask.scheduledTime">
+                                        持续期提醒需要具体时刻，请把「计划开始」改成带 HH:mm 的时间。
+                                    </div>
+                                </template>
+                                <div class="fld-hint" v-if="!repeatSpan">完成或「跳过本次」后自动生成下一条实例（独立任务）。</div>
                             </template>
                             </section>
                             <!-- 多重提醒：相对计划开始时刻提前 N 分钟，可与到点提醒并存；周期性任务由「提前」承担 -->
@@ -1350,6 +1382,13 @@ export default {
                                         @click="toggleReminder(opt.minutes)">{{ opt.label }}</button>
                                 </div>
                                 <div class="fld-hint">相对计划开始时刻，无计划日期用截止时刻（无时刻按 09:00）。勾选后不再收系统默认的开始/截止/到期提醒。</div>
+                            </div>
+                            <!-- 邮件抄送：内联 token + 输入即下拉（Outlook 式），可录入外部邮箱联系人 -->
+                            <div class="form-field">
+                                <label>邮件抄送</label>
+                                <CcTokenInput :model-value="editingTask.cc || []" :max="10"
+                                    @update:model-value="editingTask.cc = $event" />
+                                <div class="fld-hint">输入姓名 / 昵称 / 邮箱筛选，回车选中；目录里没有的邮箱可直接添加为「未激活」联系人（仅抄送，管理员可启用）。最多 10 人。</div>
                             </div>
                             <!-- 关联文件（todo ↔ file 联动）：文件树选择 + chips -->
                             <div class="form-field">
@@ -1394,8 +1433,9 @@ export default {
                     </div>
 
                 <template #actions>
-                    <!-- 删除范围：仅本条 / 本条及以后 / 整个系列（周期任务才显示） -->
-                    <select v-if="!isCreating && (editingTask.repeat || editingTask.parentTaskId)"
+                    <!-- 删除范围：仅本条 / 本条及以后 / 整个系列（单日周期任务才显示；
+                         跨天重复任务没有实例，范围无意义，「跳过本次」同理） -->
+                    <select v-if="!isCreating && !repeatSpan && (editingTask.repeat || editingTask.parentTaskId)"
                         v-model="deleteScope" class="td-del-scope" title="删除范围">
                         <option value="one">仅删本条</option>
                         <option value="after">本条及以后</option>
@@ -1403,7 +1443,7 @@ export default {
                     </select>
                     <button v-if="!isCreating" class="btn btn-danger"
                         @click="deleteTask(editingTask.id, deleteScope)">{{ deleteButtonText }}</button>
-                    <button v-if="!isCreating && (editingTask.repeat || editingTask.parentTaskId)"
+                    <button v-if="!isCreating && !repeatSpan && (editingTask.repeat || editingTask.parentTaskId)"
                         class="btn btn-secondary" title="跳过本次，直接生成下一条实例"
                         @click="skipEditingTask">跳过本次</button>
                     <span class="spacer" style="flex: 1"></span>

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"strconv"
+	"time"
 )
 
 // encodeTaskFiles 序列化任务关联文件列表为 JSON 数组字符串（SQLite TEXT 列）。
@@ -54,6 +55,30 @@ func decodeTaskTags(s string) []string {
 		return nil
 	}
 	return tags
+}
+
+// encodeTaskCC 序列化抄送用户 id 数组（空 = '[]'）。
+func encodeTaskCC(cc []int64) string {
+	if len(cc) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(cc)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
+// decodeTaskCC 反序列化抄送用户 id；空/非法/空数组一律返回 nil（omitempty 不下发）。
+func decodeTaskCC(s string) []int64 {
+	if s == "" || s == "[]" || s == "null" {
+		return nil
+	}
+	var cc []int64
+	if err := json.Unmarshal([]byte(s), &cc); err != nil || len(cc) == 0 {
+		return nil
+	}
+	return cc
 }
 
 // encodeTaskReminders 序列化多重提醒偏移分钟数组（空 = '[]'）。
@@ -194,9 +219,17 @@ func (d *DB) UpdateTask(ctx context.Context, orgID, userID int64, task TaskItem)
 	if err != nil && err != sql.ErrNoRows {
 		return 0, err
 	}
+	// 完成时间按状态跃迁维护：非 done → done 记一次；迁出 done 清空；其余保持原值
+	completedAtSQL := "completed_at"
+	switch {
+	case task.Status == "done" && prevStatus != "done":
+		completedAtSQL = "datetime('now','localtime')"
+	case task.Status != "done":
+		completedAtSQL = "''"
+	}
 	_, err = tx.ExecContext(ctx,
-		`UPDATE tasks SET title=?, content=?, status=?, priority=?, scheduled=?, due=?, scheduled_time=?, due_time=?, progress=?, assignee=?, postponed_count=?, auto_postponed=?, sort_order=?, files=?, tags=?, reminders=?, repeat_rule=?, parent_task_id=? WHERE org_id=? AND user_id=? AND id=?`,
-		task.Title, task.Content, task.Status, task.Priority, task.Scheduled, task.Due, task.ScheduledTime, task.DueTime, task.Progress, string(task.Assignee), task.PostponedCount, autoP, task.SortOrder, encodeTaskFiles(task.Files), encodeTaskTags(task.Tags), encodeTaskReminders(task.Reminders), encodeTaskRepeat(task.Repeat), task.ParentTaskID, orgID, userID, string(task.ID))
+		`UPDATE tasks SET title=?, content=?, status=?, priority=?, scheduled=?, due=?, scheduled_time=?, due_time=?, progress=?, assignee=?, postponed_count=?, auto_postponed=?, sort_order=?, files=?, tags=?, reminders=?, cc=?, repeat_rule=?, parent_task_id=?, completed_at=`+completedAtSQL+` WHERE org_id=? AND user_id=? AND id=?`,
+		task.Title, task.Content, task.Status, task.Priority, task.Scheduled, task.Due, task.ScheduledTime, task.DueTime, task.Progress, string(task.Assignee), task.PostponedCount, autoP, task.SortOrder, encodeTaskFiles(task.Files), encodeTaskTags(task.Tags), encodeTaskReminders(task.Reminders), encodeTaskCC(task.CC), encodeTaskRepeat(task.Repeat), task.ParentTaskID, orgID, userID, string(task.ID))
 	if err != nil {
 		return 0, err
 	}
@@ -218,6 +251,14 @@ func (d *DB) UpdateTask(ctx context.Context, orgID, userID int64, task TaskItem)
 }
 
 // AddTask 新增单条任务（POST /api/tasks/{id}）。
+// completedAtFor 新建任务时的 completed_at 值：直接完成的任务记当前时刻，其余留空
+func completedAtFor(status string) string {
+	if status == "done" {
+		return time.Now().Format("2006-01-02 15:04:05")
+	}
+	return ""
+}
+
 func (d *DB) AddTask(ctx context.Context, orgID, userID int64, task TaskItem) (int64, error) {
 	tx, err := d.conn.BeginTx(ctx, nil)
 	if err != nil {
@@ -230,8 +271,8 @@ func (d *DB) AddTask(ctx context.Context, orgID, userID int64, task TaskItem) (i
 		autoP = 1
 	}
 	_, err = tx.ExecContext(ctx,
-		`INSERT INTO tasks (id, user_id, org_id, title, content, status, priority, scheduled, due, scheduled_time, due_time, progress, assignee, postponed_count, auto_postponed, sort_order, files, tags, reminders, repeat_rule, parent_task_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		string(task.ID), userID, orgID, task.Title, task.Content, task.Status, task.Priority, task.Scheduled, task.Due, task.ScheduledTime, task.DueTime, task.Progress, string(task.Assignee), task.PostponedCount, autoP, task.SortOrder, encodeTaskFiles(task.Files), encodeTaskTags(task.Tags), encodeTaskReminders(task.Reminders), encodeTaskRepeat(task.Repeat), task.ParentTaskID)
+		`INSERT INTO tasks (id, user_id, org_id, title, content, status, priority, scheduled, due, scheduled_time, due_time, progress, assignee, postponed_count, auto_postponed, sort_order, files, tags, reminders, cc, repeat_rule, parent_task_id, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		string(task.ID), userID, orgID, task.Title, task.Content, task.Status, task.Priority, task.Scheduled, task.Due, task.ScheduledTime, task.DueTime, task.Progress, string(task.Assignee), task.PostponedCount, autoP, task.SortOrder, encodeTaskFiles(task.Files), encodeTaskTags(task.Tags), encodeTaskReminders(task.Reminders), encodeTaskCC(task.CC), encodeTaskRepeat(task.Repeat), task.ParentTaskID, completedAtFor(task.Status))
 	if err != nil {
 		return 0, err
 	}
@@ -271,7 +312,7 @@ func (d *DB) DeleteTask(ctx context.Context, orgID, userID int64, taskID string)
 // GetTasks 获取用户任务
 func (d *DB) GetTasks(ctx context.Context, orgID, userID int64) ([]TaskItem, error) {
 	rows, err := d.conn.QueryContext(ctx,
-		`SELECT id, title, content, status, priority, scheduled, due, scheduled_time, due_time, progress, assignee, postponed_count, auto_postponed, sort_order, files, tags, reminders, repeat_rule, parent_task_id, created_at FROM tasks WHERE org_id = ? AND user_id = ? ORDER BY sort_order`,
+		`SELECT id, title, content, status, priority, scheduled, due, scheduled_time, due_time, progress, assignee, postponed_count, auto_postponed, sort_order, files, tags, reminders, repeat_rule, parent_task_id, created_at, completed_at, cc FROM tasks WHERE org_id = ? AND user_id = ? ORDER BY sort_order`,
 		orgID, userID)
 	if err != nil {
 		return nil, err
@@ -282,16 +323,18 @@ func (d *DB) GetTasks(ctx context.Context, orgID, userID int64) ([]TaskItem, err
 	for rows.Next() {
 		var t TaskItem
 		var autoP int
-		var filesJSON, tagsJSON, remindersJSON, repeatJSON, createdAt string
-		if err := rows.Scan(&t.ID, &t.Title, &t.Content, &t.Status, &t.Priority, &t.Scheduled, &t.Due, &t.ScheduledTime, &t.DueTime, &t.Progress, &t.Assignee, &t.PostponedCount, &autoP, &t.SortOrder, &filesJSON, &tagsJSON, &remindersJSON, &repeatJSON, &t.ParentTaskID, &createdAt); err != nil {
+		var filesJSON, tagsJSON, remindersJSON, repeatJSON, createdAt, completedAt, ccJSON string
+		if err := rows.Scan(&t.ID, &t.Title, &t.Content, &t.Status, &t.Priority, &t.Scheduled, &t.Due, &t.ScheduledTime, &t.DueTime, &t.Progress, &t.Assignee, &t.PostponedCount, &autoP, &t.SortOrder, &filesJSON, &tagsJSON, &remindersJSON, &repeatJSON, &t.ParentTaskID, &createdAt, &completedAt, &ccJSON); err != nil {
 			return nil, err
 		}
 		t.AutoPostponed = autoP == 1
 		t.Files = decodeTaskFiles(filesJSON)
 		t.Tags = decodeTaskTags(tagsJSON)
 		t.Reminders = decodeTaskReminders(remindersJSON)
+		t.CC = decodeTaskCC(ccJSON)
 		t.Repeat = decodeTaskRepeat(repeatJSON)
 		t.CreatedAt = createdAt
+		t.CompletedAt = completedAt
 		tasks = append(tasks, t)
 	}
 	return tasks, nil
@@ -304,7 +347,7 @@ func (d *DB) GetTasks(ctx context.Context, orgID, userID int64) ([]TaskItem, err
 func (d *DB) ScanDueTasks(ctx context.Context, today string) ([]DueTaskRow, error) {
 	rows, err := d.conn.QueryContext(ctx, `
 		SELECT t.id, t.title, t.content, t.status, t.priority, t.scheduled, t.due, t.due_time, t.reminders,
-		       t.progress, t.user_id, t.org_id
+		       t.progress, t.user_id, t.org_id, t.cc
 		FROM tasks t
 		JOIN users u ON u.id = t.user_id
 		WHERE t.due != '' AND t.due <= ? AND t.status != 'done'
@@ -318,13 +361,14 @@ func (d *DB) ScanDueTasks(ctx context.Context, today string) ([]DueTaskRow, erro
 	var out []DueTaskRow
 	for rows.Next() {
 		var r DueTaskRow
-		var remindersJSON string
+		var remindersJSON, ccJSON string
 		if err := rows.Scan(&r.Task.ID, &r.Task.Title, &r.Task.Content, &r.Task.Status, &r.Task.Priority,
 			&r.Task.Scheduled, &r.Task.Due, &r.Task.DueTime, &remindersJSON,
-			&r.Task.Progress, &r.UserID, &r.OrgID); err != nil {
+			&r.Task.Progress, &r.UserID, &r.OrgID, &ccJSON); err != nil {
 			return nil, err
 		}
 		r.Task.Reminders = decodeTaskReminders(remindersJSON)
+		r.Task.CC = decodeTaskCC(ccJSON)
 		out = append(out, r)
 	}
 	return out, nil
@@ -343,11 +387,11 @@ type DueTaskRow struct {
 func (d *DB) GetTaskByID(ctx context.Context, orgID, userID int64, taskID string) (TaskItem, bool, error) {
 	var t TaskItem
 	var autoP int
-	var filesJSON, tagsJSON, remindersJSON, repeatJSON, createdAt string
+	var filesJSON, tagsJSON, remindersJSON, repeatJSON, createdAt, completedAt, ccJSON string
 	err := d.conn.QueryRowContext(ctx,
-		`SELECT id, title, content, status, priority, scheduled, due, scheduled_time, due_time, progress, assignee, postponed_count, auto_postponed, sort_order, files, tags, reminders, repeat_rule, parent_task_id, created_at FROM tasks WHERE org_id = ? AND user_id = ? AND id = ?`,
+		`SELECT id, title, content, status, priority, scheduled, due, scheduled_time, due_time, progress, assignee, postponed_count, auto_postponed, sort_order, files, tags, reminders, repeat_rule, parent_task_id, created_at, completed_at, cc FROM tasks WHERE org_id = ? AND user_id = ? AND id = ?`,
 		orgID, userID, taskID).
-		Scan(&t.ID, &t.Title, &t.Content, &t.Status, &t.Priority, &t.Scheduled, &t.Due, &t.ScheduledTime, &t.DueTime, &t.Progress, &t.Assignee, &t.PostponedCount, &autoP, &t.SortOrder, &filesJSON, &tagsJSON, &remindersJSON, &repeatJSON, &t.ParentTaskID, &createdAt)
+		Scan(&t.ID, &t.Title, &t.Content, &t.Status, &t.Priority, &t.Scheduled, &t.Due, &t.ScheduledTime, &t.DueTime, &t.Progress, &t.Assignee, &t.PostponedCount, &autoP, &t.SortOrder, &filesJSON, &tagsJSON, &remindersJSON, &repeatJSON, &t.ParentTaskID, &createdAt, &completedAt, &ccJSON)
 	if err == sql.ErrNoRows {
 		return TaskItem{}, false, nil
 	}
@@ -358,8 +402,10 @@ func (d *DB) GetTaskByID(ctx context.Context, orgID, userID int64, taskID string
 	t.Files = decodeTaskFiles(filesJSON)
 	t.Tags = decodeTaskTags(tagsJSON)
 	t.Reminders = decodeTaskReminders(remindersJSON)
+	t.CC = decodeTaskCC(ccJSON)
 	t.Repeat = decodeTaskRepeat(repeatJSON)
 	t.CreatedAt = createdAt
+	t.CompletedAt = completedAt
 	return t, true, nil
 }
 
@@ -383,7 +429,7 @@ func (d *DB) GetTasksJSONByOwner(ctx context.Context, orgID, userID int64) (map[
 
 	rows, err := d.conn.QueryContext(ctx, `
 		SELECT ?, u.id, u.revision,
-		       t.id, t.title, t.content, t.status, t.priority, t.scheduled, t.due, t.scheduled_time, t.due_time, t.progress, t.assignee, t.postponed_count, t.auto_postponed, t.sort_order, t.files, t.tags, t.reminders, t.repeat_rule, t.parent_task_id, t.created_at
+		       t.id, t.title, t.content, t.status, t.priority, t.scheduled, t.due, t.scheduled_time, t.due_time, t.progress, t.assignee, t.postponed_count, t.auto_postponed, t.sort_order, t.files, t.tags, t.reminders, t.repeat_rule, t.parent_task_id, t.created_at, t.cc
 		FROM users u
 		LEFT JOIN tasks t ON t.org_id = ? AND t.user_id = u.id
 		WHERE u.id = ?
@@ -403,9 +449,9 @@ func (d *DB) GetTasksJSONByOwner(ctx context.Context, orgID, userID int64) (map[
 	for rows.Next() {
 		var oID, uID int64
 		var revision int64
-		var taskID, taskTitle, taskContent, taskStatus, taskPriority, taskScheduled, taskDue, taskScheduledTime, taskDueTime, taskAssignee, taskFiles, taskTags, taskReminders, taskRepeat, taskParent, taskCreatedAt sql.NullString
+		var taskID, taskTitle, taskContent, taskStatus, taskPriority, taskScheduled, taskDue, taskScheduledTime, taskDueTime, taskAssignee, taskFiles, taskTags, taskReminders, taskRepeat, taskParent, taskCreatedAt, taskCC sql.NullString
 		var taskProgress, taskPostponed, taskAutoPostponed, sortOrder sql.NullInt64
-		if err := rows.Scan(&oID, &uID, &revision, &taskID, &taskTitle, &taskContent, &taskStatus, &taskPriority, &taskScheduled, &taskDue, &taskScheduledTime, &taskDueTime, &taskProgress, &taskAssignee, &taskPostponed, &taskAutoPostponed, &sortOrder, &taskFiles, &taskTags, &taskReminders, &taskRepeat, &taskParent, &taskCreatedAt); err != nil {
+		if err := rows.Scan(&oID, &uID, &revision, &taskID, &taskTitle, &taskContent, &taskStatus, &taskPriority, &taskScheduled, &taskDue, &taskScheduledTime, &taskDueTime, &taskProgress, &taskAssignee, &taskPostponed, &taskAutoPostponed, &sortOrder, &taskFiles, &taskTags, &taskReminders, &taskRepeat, &taskParent, &taskCreatedAt, &taskCC); err != nil {
 			return nil, err
 		}
 		orgKey := strconv.FormatInt(oID, 10)
@@ -438,6 +484,7 @@ func (d *DB) GetTasksJSONByOwner(ctx context.Context, orgID, userID int64) (map[
 				Files:          decodeTaskFiles(taskFiles.String),
 				Tags:           decodeTaskTags(taskTags.String),
 				Reminders:      decodeTaskReminders(taskReminders.String),
+				CC:             decodeTaskCC(taskCC.String),
 				Repeat:         decodeTaskRepeat(taskRepeat.String),
 				ParentTaskID:   taskParent.String,
 				CreatedAt:      taskCreatedAt.String,

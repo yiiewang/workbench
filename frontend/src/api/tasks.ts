@@ -18,6 +18,8 @@ export interface Task {
   priority: string
   scheduled: string
   due: string
+  /** 邮件抄送：同组织用户 id（任务到期/提醒邮件带上） */
+  cc?: number[]
   /** 计划开始时刻（HH:mm，空 = 无精确时间提醒） */
   scheduledTime?: string
   /** 截止时刻（HH:mm，空 = 无精确时间提醒） */
@@ -47,13 +49,15 @@ export interface Task {
     count?: number
     /** monthly 下指定第 N 个星期 X（RFC 5545 BYDAY） */
     byDay?: { weekday: number; ordinal?: number }[]
-    /** 提前天数（0 = 准时）；锚点 = scheduled + leadDays，如非农「提前 7 天」 */
+    /** 最小提前天数（0 = 准时）；锚点 = scheduled + leadDays。多档提前时其余档落在 task.reminders */
     leadDays?: number
   }
   /** 自动生成实例指向的系列首条任务 id（空 = 一次性任务 / 系列首条） */
   parentTaskId?: string
   /** 创建时间（库默认值，只读） */
   createdAt?: string
+  /** 完成时间（status 迁到 done 时写入，迁出清空）；日历据此收窄渲染区间 */
+  completedAt?: string
 }
 
 // 全量同步：获取所有任务（GET /api/tasks）— 仅返回当前登录用户自己的任务

@@ -7,7 +7,9 @@ import { baseName, extFromPath } from '../../lib/common'
 import { openTabFn } from '../../stores/indexStore'
 import { getTaskDetail } from '../../api/tasks'
 import { confirmAction } from '../../lib/confirm'
-import { REPEAT_FREQ_UNIT_CN, leadOverlapDays, normalizeRepeatTask } from '../../lib/repeat'
+import {
+  REPEAT_FREQ_UNIT_CN, isSpanRepeat, leadOverlapDays, normalizeRepeatTask, normalizeSpanRepeatTask,
+} from '../../lib/repeat'
 
 export interface TodoEditorContext {
   tasks: Ref<any[]>
@@ -29,7 +31,7 @@ export interface TodoEditorContext {
 /** 编辑保存时的同步字段集（冲突对比卡按此全量展示） */
 const EDIT_FIELDS = ['title', 'content', 'status', 'priority', 'scheduled', 'due',
   'scheduledTime', 'dueTime', 'progress', 'assignee', 'postponedCount', 'autoPostponed',
-  'sortOrder', 'files', 'tags', 'reminders', 'repeat']
+  'sortOrder', 'files', 'tags', 'reminders', 'cc', 'repeat']
 
 /** Date → HH:mm（本地时区）；00:00 归一为空串，与 onEditingDateRangeChange 的约定一致 */
 function timeOfDay(d: Date): string {
@@ -210,10 +212,14 @@ export function createTodoEditor(ctx: TodoEditorContext) {
   function validateRepeat(t: Record<string, any>): string {
     const rule = t.repeat
     if (!rule) return ''
+    // 跨天任务：repeat 只管「持续期内重复提醒」，提醒时刻来自计划开始，次数/结束日期/提前量都不适用
+    if (isSpanRepeat(t)) {
+      return t.scheduledTime ? '' : '跨天任务的重复提醒需要具体时刻，请把「计划开始」改成带 HH:mm 的时间'
+    }
     if (!t.scheduledTime) return '周期任务必须有提醒时间（默认 09:00）'
     if (rule.count === 1) return '次数为 1 等于不重复，请改为「不重复」或把次数调到 2 以上'
     if (rule.until && t.scheduled && rule.until < t.scheduled) return '结束日期不能早于首个提醒，请调整'
-    const over = leadOverlapDays(rule, t.scheduled || '')
+    const over = leadOverlapDays(rule, t.scheduled || '', t.reminders || [])
     if (over) {
       const unit = REPEAT_FREQ_UNIT_CN[rule.freq] || '周期'
       return `提前 ${over} 天与「每 ${rule.interval || 1} ${unit}」的周期重叠，请缩短提前量或拉长周期`
@@ -235,8 +241,9 @@ export function createTodoEditor(ctx: TodoEditorContext) {
       ctx.showToast('请先填写用户信息', 'error')
       return
     }
-    // 周期性任务：开始/截止在表单里隐藏，由规则推出首个实例（今天起第一个匹配日期 + 时刻）
-    normalizeRepeatTask(ctx.editingTask.value)
+    // 单日周期任务：开始/截止由规则推出首个实例；跨天任务保留用户填的跨度，只留频率
+    if (isSpanRepeat(ctx.editingTask.value)) normalizeSpanRepeatTask(ctx.editingTask.value)
+    else normalizeRepeatTask(ctx.editingTask.value)
     const err = validateEditing()
     if (err) { ctx.showToast(err, 'error'); return }
     const task = {
@@ -254,6 +261,8 @@ export function createTodoEditor(ctx: TodoEditorContext) {
       dueTime: ctx.editingTask.value.dueTime || '',
       tags: ctx.editingTask.value.tags || [],
       reminders: ctx.editingTask.value.reminders || [],
+      // 抄送必须随创建一起下发，否则新建任务会丢失选中的抄送人
+      cc: ctx.editingTask.value.cc || [],
       repeat: ctx.editingTask.value.repeat || null,
       createdAt: formatDate(new Date()),
       confirmedDate: null,
@@ -277,6 +286,8 @@ export function createTodoEditor(ctx: TodoEditorContext) {
     }
     const err = validateEditing()
     if (err) { ctx.showToast(err, 'error'); return }
+    // 跨天重复任务：清掉隐藏的系列字段（until/count/byDay/提前量），只留频率
+    normalizeSpanRepeatTask(ctx.editingTask.value)
     const updatedTask = { ...ctx.editingTask.value }
     if (updatedTask.status === 'done') {
       updatedTask.confirmedDate = formatDate(new Date())
@@ -310,6 +321,7 @@ export function createTodoEditor(ctx: TodoEditorContext) {
     }
     const err = validateEditing()
     if (err) { ctx.showToast(err, 'error'); return }
+    normalizeSpanRepeatTask(ctx.editingTask.value)
     const updatedTask = { ...ctx.editingTask.value }
     if (updatedTask.status === 'done') {
       updatedTask.confirmedDate = formatDate(new Date())

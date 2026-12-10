@@ -303,7 +303,7 @@ func (d *DB) GetTasks(ctx context.Context, orgID, userID int64) ([]TaskItem, err
 // due_time / reminders 一并带出，由调用方判断「当天到期」是否该由本通道兜底。
 func (d *DB) ScanDueTasks(ctx context.Context, today string) ([]DueTaskRow, error) {
 	rows, err := d.conn.QueryContext(ctx, `
-		SELECT t.id, t.title, t.status, t.priority, t.scheduled, t.due, t.due_time, t.reminders,
+		SELECT t.id, t.title, t.content, t.status, t.priority, t.scheduled, t.due, t.due_time, t.reminders,
 		       t.progress, t.user_id, t.org_id
 		FROM tasks t
 		JOIN users u ON u.id = t.user_id
@@ -319,7 +319,7 @@ func (d *DB) ScanDueTasks(ctx context.Context, today string) ([]DueTaskRow, erro
 	for rows.Next() {
 		var r DueTaskRow
 		var remindersJSON string
-		if err := rows.Scan(&r.Task.ID, &r.Task.Title, &r.Task.Status, &r.Task.Priority,
+		if err := rows.Scan(&r.Task.ID, &r.Task.Title, &r.Task.Content, &r.Task.Status, &r.Task.Priority,
 			&r.Task.Scheduled, &r.Task.Due, &r.Task.DueTime, &remindersJSON,
 			&r.Task.Progress, &r.UserID, &r.OrgID); err != nil {
 			return nil, err

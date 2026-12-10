@@ -82,6 +82,11 @@ func (s *Server) userRootByOwner(ctx context.Context, orgID, userID int64) strin
 	if err != nil {
 		return ""
 	}
+	// 属主已被删除时 GetUserNames 会返回空名；此时绝不能退回 org 目录，
+	// 否则文件会落到 preview/<org>/ 这个跨用户共享的位置。
+	if orgName == "" || userName == "" {
+		return ""
+	}
 	return filepath.Join(s.serDirAbs, orgName, userName)
 }
 
@@ -147,6 +152,11 @@ func (s *Server) resolveUserPathSafe(ctx iris.Context, relPath string) (string, 
 	if root == "" {
 		return "", "", false
 	}
+	return s.resolvePathUnder(root, relPath)
+}
+
+// resolvePathUnder 同 resolveUserPathSafe，但基准根由调用方给（任务执行等无 HTTP 上下文场景）
+func (s *Server) resolvePathUnder(root, relPath string) (string, string, bool) {
 	fsPath, cleanRel, ok := safeJoin(root, relPath)
 	if !ok {
 		return "", "", false
@@ -174,6 +184,14 @@ func (s *Server) resolveUserPathSafe(ctx iris.Context, relPath string) (string, 
 // 已存在的条目必须是目录（AllowSymlink 关闭时不允许穿链接）。
 func (s *Server) ensureUserDir(ctx iris.Context, relDir string) (string, string, bool) {
 	root := s.userRoot(ctx)
+	if root == "" {
+		return "", "", false
+	}
+	return s.ensureDirUnder(root, relDir)
+}
+
+// ensureDirUnder 逐级创建目录，基准根由调用方给；规则与 ensureUserDir 完全一致。
+func (s *Server) ensureDirUnder(root, relDir string) (string, string, bool) {
 	if root == "" {
 		return "", "", false
 	}
@@ -223,7 +241,7 @@ func (s *Server) ensureUserDir(ctx iris.Context, relDir string) (string, string,
 	if cleanRel == "" {
 		cleanRel = "/"
 	}
-	return s.resolveUserPathSafe(ctx, cleanRel)
+	return s.resolvePathUnder(root, cleanRel)
 }
 
 // isDirSafe 符号链接条目是否指向目录（断链或指向文件返回 false）。

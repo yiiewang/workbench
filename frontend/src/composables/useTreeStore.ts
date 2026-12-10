@@ -141,6 +141,12 @@ export function useTreeStore() {
     activePath.value = targetPath
   }
 
+  /** 切换可见性后清空缓存：路径集合不变，但每个目录的子项都变了 */
+  function reset() {
+    dirCache.clear()
+    expanded.clear()
+  }
+
   return {
     dirCache,
     expanded,
@@ -154,6 +160,7 @@ export function useTreeStore() {
     refreshDir,
     pruneCache,
     expandTo,
+    reset,
   }
 }
 

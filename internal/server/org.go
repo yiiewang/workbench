@@ -4,6 +4,7 @@ package server
 import (
 	"log/slog"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/kataras/iris/v12"
 	"github.com/yiiewang/workbench/internal/db"
@@ -52,6 +53,7 @@ func (s *Server) handleUserInfo(ctx iris.Context) {
 		User: userinfoUser{
 			UserID:          profile.ID,
 			UserName:        profile.Name,
+			Nickname:        profile.Nickname,
 			Mobile:          profile.Mobile,
 			Email:           profile.Email,
 			IsPlatformAdmin: profile.IsPlatformAdmin,
@@ -88,6 +90,33 @@ func (s *Server) handleProfileEmail(ctx iris.Context) {
 	}
 	slog.Info("profile email updated", "user", currentUserID(ctx))
 	writeOK(ctx, map[string]any{"status": "ok", "email": email})
+}
+
+// ============================================================
+// POST /api/profile/nickname — 修改自己的显示昵称
+// ============================================================
+
+// handleProfileNickname 用户自助修改显示昵称，空串 = 清除（展示回退登录名）。
+// 登录名（users.name）不变：它仍是唯一键与目录层路径来源。
+func (s *Server) handleProfileNickname(ctx iris.Context) {
+	var req struct {
+		Nickname string `json:"nickname"`
+	}
+	if err := readJSON(ctx, &req); err != nil {
+		writeFail(ctx, iris.StatusBadRequest, CodeInvalidJSON)
+		return
+	}
+	nick := strings.TrimSpace(req.Nickname)
+	if utf8.RuneCountInString(nick) > 24 {
+		writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "nickname too long (max 24)")
+		return
+	}
+	if err := s.db.SetUserNickname(ctx.Request().Context(), currentUserID(ctx), nick); err != nil {
+		serverError(ctx, "update nickname failed", err)
+		return
+	}
+	slog.Info("profile nickname updated", "user", currentUserID(ctx))
+	writeOK(ctx, map[string]any{"status": "ok", "nickname": nick})
 }
 
 // ============================================================
@@ -169,6 +198,7 @@ func (s *Server) handleOrgFeatures(ctx iris.Context) {
 type userinfoUser struct {
 	UserID          int64  `json:"userId"`
 	UserName        string `json:"userName"`
+	Nickname        string `json:"nickname"`
 	Mobile          string `json:"mobile"`
 	Email           string `json:"email"`
 	IsPlatformAdmin bool   `json:"isPlatformAdmin"`

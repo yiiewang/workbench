@@ -44,8 +44,9 @@ func (s *Server) registerUserAPIRoutes(api iris.Party, auth iris.Handler) {
 	api.Get("/me", auth, s.handleMe)
 	api.Get("/userinfo", auth, s.handleUserInfo)
 	api.Post("/org/switch", auth, s.handleOrgSwitch)
-	// 用户自助修改通知邮箱（任务到期提醒投递目标）
+	// 用户自助修改通知邮箱（任务到期提醒投递目标）与显示昵称
 	api.Post("/profile/email", auth, s.handleProfileEmail)
+	api.Post("/profile/nickname", auth, s.handleProfileNickname)
 	api.Get("/org/features", auth, s.handleOrgFeatures)
 	api.Get("/map", auth, s.handleMap)
 	api.Get("/tree", auth, s.handleTree)
@@ -114,6 +115,11 @@ func (s *Server) registerAIAPIRoutes(api iris.Party, auth iris.Handler) {
 	api.Post("/schedule/triggers", auth, s.handleScheduleTriggerCreate)
 	api.Put("/schedule/triggers/{id}", auth, s.handleScheduleTriggerUpdate)
 	api.Delete("/schedule/triggers/{id}", auth, s.handleScheduleTriggerDelete)
+	// 同组织用户目录（抄送选人用；只回 id / 名字 / 是否有邮箱）
+	api.Get("/users/directory", auth, s.handleUserDirectory)
+	// 邮箱联系人：平台里没有的邮箱也能直接被抄送（落库为禁用账户，管理员可启用）
+	api.Post("/users/contacts", auth, s.handleUserContactCreate)
+
 	// AI 定时任务 CRUD（用户自建"到点让 AI 执行 prompt"）
 	api.Get("/jobs", auth, s.handleAIJobsList)
 	api.Post("/jobs", auth, s.handleAIJobCreate)
@@ -126,9 +132,14 @@ func (s *Server) registerAIAPIRoutes(api iris.Party, auth iris.Handler) {
 	// 站内信 + 审计（定时任务结果默认投递站内信，邮件改为显式动作；见 docs/08）
 	api.Get("/inbox", auth, s.handleInboxList)
 	api.Post("/inbox/read-all", auth, s.handleInboxReadAll)
+	api.Post("/inbox/{id}/reply", auth, s.handleInboxReply)
 	api.Post("/inbox/{id}/read", auth, s.handleInboxRead)
 	api.Get("/audit", auth, s.handleAuditList)
 	api.Get("/audit/export", auth, s.handleAuditExport)
+	// 邮件记录：所有真实投递各一行（mail_logs），隔离规则同审计
+	api.Get("/mail", auth, s.handleMailList)
+	api.Get("/mail/export", auth, s.handleMailExport)
+	api.Get("/mail/{id}", auth, s.handleMailGet)
 	// AI 会话历史 CRUD（回到历史会话继续沟通）
 	api.Get("/ai/sessions", auth, s.handleAISessionsList)
 	api.Post("/ai/sessions", auth, s.handleAISessionCreate)
@@ -150,6 +161,8 @@ func (s *Server) registerAdminRoutes(api iris.Party, auth iris.Handler) {
 	admin.Get("/users/{id}/dashboard", s.handleAdminUserDashboard)
 	admin.Get("/users/{id}/features", s.handleAdminListUserFeatures)
 	admin.Patch("/users/{id}/features/{code}", s.handleAdminUpdateUserFeature)
+	// 启用禁用账户（邮箱联系人）：补密码 + 组织关系翻 active
+	admin.Post("/users/{id}/activate", s.handleAdminActivateUser)
 }
 
 // registerCORSPreflight 注册 CORS 预检（sandboxed iframe null origin）

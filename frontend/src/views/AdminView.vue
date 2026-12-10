@@ -99,11 +99,14 @@ const saving = ref(false)
 const deleting = ref(false)
 
 // 新建表单
-const createForm = ref({ org: '', name: '', password: '', roleId: 2, mobile: '', email: '' })
+const createForm = ref({ org: '', name: '', nickname: '', password: '', roleId: 2, mobile: '', email: '' })
 // 编辑表单
-const editForm = ref({ name: '', mobile: '', email: '', roleId: 2 })
+const editForm = ref({ name: '', nickname: '', mobile: '', email: '', roleId: 2 })
 // 重置密码表单
 const pwdForm = ref('')
+// 启用禁用账户（邮箱联系人）：必须设密码；姓名可选（默认保留邮箱前缀）
+const activateVisible = ref(false)
+const activateForm = ref({ name: '', password: '' })
 
 // 可选角色：org_admin 不能授予 admin 角色（id=1）
 const selectableRoles = computed(() =>
@@ -144,6 +147,7 @@ watch(createVisible, (v) => {
   createForm.value = {
     org: isAdmin.value ? '' : (currentUser.value?.orgName || ''),
     name: '',
+    nickname: '',
     password: '',
     roleId: 2,
     mobile: '',
@@ -168,6 +172,7 @@ async function submitCreate() {
     const created = await adminApi.createUser({
       org: createForm.value.org.trim(),
       name: createForm.value.name.trim(),
+      nickname: createForm.value.nickname.trim(),
       password: createForm.value.password,
       roleId: createForm.value.roleId,
       mobile: createForm.value.mobile.trim(),
@@ -188,7 +193,7 @@ async function submitCreate() {
 function openEdit() {
   const u = selectedUser.value
   if (!u) return
-  editForm.value = { name: u.name, mobile: u.mobile || '', email: (u as any).email || '', roleId: u.roleId }
+  editForm.value = { name: u.name, nickname: (u as any).nickname || '', mobile: u.mobile || '', email: (u as any).email || '', roleId: u.roleId }
   editVisible.value = true
 }
 
@@ -203,6 +208,7 @@ async function submitEdit() {
   try {
     await adminApi.updateUser(u.id, {
       name: editForm.value.name.trim(),
+      nickname: editForm.value.nickname.trim(),
       mobile: editForm.value.mobile.trim(),
       email: editForm.value.email.trim(),
       roleId: editForm.value.roleId,
@@ -212,6 +218,37 @@ async function submitEdit() {
     await loadAdminData()
   } catch (err: any) {
     showToast('Update failed: ' + errMsg(err))
+  } finally {
+    saving.value = false
+  }
+}
+
+// ============ 启用禁用账户（邮箱联系人） ============
+function openActivate() {
+  const u = selectedUser.value
+  if (!u) return
+  activateForm.value = { name: u.name, password: '' }
+  activateVisible.value = true
+}
+
+async function submitActivate() {
+  const u = selectedUser.value
+  if (!u) return
+  if (!activateForm.value.password) {
+    showToast('启用需要设置密码')
+    return
+  }
+  saving.value = true
+  try {
+    await adminApi.activateUser(u.id, {
+      password: activateForm.value.password,
+      name: activateForm.value.name.trim() || undefined,
+    })
+    showToast('用户已启用')
+    activateVisible.value = false
+    await loadAdminData()
+  } catch (err: any) {
+    showToast('启用失败：' + errMsg(err))
   } finally {
     saving.value = false
   }
@@ -294,16 +331,18 @@ async function onDelete() {
           <div class="av">{{ selectedUser.name.charAt(0).toUpperCase() }}</div>
           <div class="ub-meta">
             <div class="ub-name">
-              {{ selectedUser.name }}
+              {{ selectedUser.nickname || selectedUser.name }}
               <span v-if="selectedUser.id === currentUser?.userId" class="you-tag">you</span>
             </div>
             <div class="ub-org">{{ selectedUser.orgName }}<template v-if="selectedUser.email"> · {{ selectedUser.email }}</template></div>
             <div class="ub-tags">
-              <span class="role-tag" :class="selectedUser.role">{{ selectedUser.role }}</span>
+              <span v-if="selectedUser.disabled" class="role-tag">未激活</span>
+              <span v-else class="role-tag" :class="selectedUser.role">{{ selectedUser.role }}</span>
             </div>
           </div>
           <span class="spacer"></span>
           <div class="ub-actions">
+            <button v-if="selectedUser.disabled" class="btn btn-primary" @click="openActivate">启用</button>
             <button class="btn" @click="openEdit">编辑</button>
             <button class="btn" @click="openPwd">重置密码</button>
             <button class="btn btn-danger" :disabled="deleting" @click="onDelete">删除</button>
@@ -330,6 +369,7 @@ async function onDelete() {
         </div>
 
         <div class="detail-card">
+          <div v-if="selectedUser.nickname" class="field-row"><span class="field-label">登录名</span><span class="field-value">{{ selectedUser.name }}</span></div>
           <div class="field-row"><span class="field-label">User ID</span><span class="field-value">{{ selectedUser.id }}</span></div>
           <div class="field-row"><span class="field-label">Org ID</span><span class="field-value">{{ selectedUser.orgId }}</span></div>
           <div class="field-row"><span class="field-label">Mobile</span><span class="field-value">{{ selectedUser.mobile || '—' }}</span></div>
@@ -394,74 +434,98 @@ async function onDelete() {
     </div>
 
     <!-- 新建用户弹窗 -->
-    <ModalShell v-if="createVisible" title="New User" width="400px" @close="closeCreate()">
+    <ModalShell v-if="createVisible" title="新建用户" width="400px" @close="closeCreate()">
           <div class="form-row">
-            <label class="form-label">Org</label>
-            <input v-model="createForm.org" class="form-input" :readonly="!isAdmin" placeholder="org name" />
+            <label class="form-label">组织</label>
+            <input v-model="createForm.org" class="form-input" :readonly="!isAdmin" placeholder="组织名" />
           </div>
           <div class="form-row">
-            <label class="form-label">Name</label>
-            <input v-model="createForm.name" class="form-input" placeholder="user name" />
+            <label class="form-label">姓名</label>
+            <input v-model="createForm.name" class="form-input" placeholder="登录名（全局唯一）" />
           </div>
           <div class="form-row">
-            <label class="form-label">Password</label>
+            <label class="form-label">昵称</label>
+            <input v-model="createForm.nickname" class="form-input" placeholder="可选，显示用，留空则显示姓名" maxlength="24" />
+          </div>
+          <div class="form-row">
+            <label class="form-label">初始密码</label>
             <input v-model="createForm.password" type="password" class="form-input" />
           </div>
           <div class="form-row">
-            <label class="form-label">Role</label>
+            <label class="form-label">角色</label>
             <select v-model="createForm.roleId" class="form-input">
               <option v-for="r in selectableRoles" :key="r.id" :value="r.id">{{ r.name }}</option>
             </select>
           </div>
           <div class="form-row">
-            <label class="form-label">Mobile</label>
-            <input v-model="createForm.mobile" class="form-input" placeholder="optional" />
+            <label class="form-label">手机号</label>
+            <input v-model="createForm.mobile" class="form-input" placeholder="可选" />
           </div>
           <div class="form-row">
-            <label class="form-label">Email</label>
-            <input v-model="createForm.email" class="form-input" placeholder="optional，接收任务提醒" />
+            <label class="form-label">通知邮箱</label>
+            <input v-model="createForm.email" class="form-input" placeholder="接收任务提醒" />
           </div>
       <template #actions>
-        <button class="btn" @click="closeCreate()">Cancel</button>
-        <button class="btn btn-primary" :disabled="saving" @click="submitCreate">Create</button>
+        <button class="btn" @click="closeCreate()">取消</button>
+        <button class="btn btn-primary" :disabled="saving" @click="submitCreate">创建用户</button>
+      </template>
+    </ModalShell>
+
+    <!-- 启用禁用账户（邮箱联系人）：补密码后转为正常账户 -->
+    <ModalShell v-if="activateVisible" :title="`启用用户：${selectedUser?.nickname || selectedUser?.name || ''}`" width="400px" @close="activateVisible = false">
+          <div class="form-row">
+            <label class="form-label">姓名</label>
+            <input v-model="activateForm.name" class="form-input" placeholder="登录名（默认沿用邮箱前缀）" />
+          </div>
+          <div class="form-row">
+            <label class="form-label">初始密码</label>
+            <input v-model="activateForm.password" type="password" class="form-input" placeholder="必填，启用后可登录" />
+          </div>
+      <template #actions>
+        <button class="btn" @click="activateVisible = false">取消</button>
+        <button class="btn btn-primary" :disabled="saving" @click="submitActivate">启用</button>
       </template>
     </ModalShell>
 
     <!-- 编辑用户弹窗 -->
-    <ModalShell v-if="editVisible" :title="`Edit: ${selectedUser?.name || ''}`" width="400px" @close="editVisible = false">
+    <ModalShell v-if="editVisible" :title="`编辑用户：${selectedUser?.nickname || selectedUser?.name || ''}`" width="400px" @close="editVisible = false">
           <div class="form-row">
-            <label class="form-label">Name</label>
-            <input v-model="editForm.name" class="form-input" />
+            <label class="form-label">姓名</label>
+            <input v-model="editForm.name" class="form-input" placeholder="登录名（全局唯一）" />
           </div>
           <div class="form-row">
-            <label class="form-label">Mobile</label>
-            <input v-model="editForm.mobile" class="form-input" placeholder="optional" />
+            <label class="form-label">昵称</label>
+            <input v-model="editForm.nickname" class="form-input" placeholder="可选，留空则显示姓名" maxlength="24" />
           </div>
           <div class="form-row">
-            <label class="form-label">Email</label>
-            <input v-model="editForm.email" class="form-input" placeholder="optional，接收任务提醒" />
+            <label class="form-label">手机号</label>
+            <input v-model="editForm.mobile" class="form-input" placeholder="可选" />
           </div>
           <div class="form-row">
-            <label class="form-label">Role</label>
+            <label class="form-label">通知邮箱</label>
+            <input v-model="editForm.email" class="form-input" placeholder="接收任务提醒" />
+          </div>
+          <div class="form-row">
+            <label class="form-label">角色</label>
             <select v-model="editForm.roleId" class="form-input">
               <option v-for="r in selectableRoles" :key="r.id" :value="r.id">{{ r.name }}</option>
             </select>
           </div>
       <template #actions>
-        <button class="btn" @click="editVisible = false">Cancel</button>
-        <button class="btn btn-primary" :disabled="saving" @click="submitEdit">Save</button>
+        <button class="btn" @click="editVisible = false">取消</button>
+        <button class="btn btn-primary" :disabled="saving" @click="submitEdit">保存</button>
       </template>
     </ModalShell>
 
     <!-- 重置密码弹窗 -->
     <ModalShell v-if="pwdVisible" :title="`Reset Password — ${selectedUser?.name || ''}`" width="400px" @close="pwdVisible = false">
           <div class="form-row">
-            <label class="form-label">New Pwd</label>
+            <label class="form-label">新密码</label>
             <input v-model="pwdForm" type="password" class="form-input" />
           </div>
       <template #actions>
-        <button class="btn" @click="pwdVisible = false">Cancel</button>
-        <button class="btn btn-primary" :disabled="saving" @click="submitPwd">Reset</button>
+        <button class="btn" @click="pwdVisible = false">取消</button>
+        <button class="btn btn-primary" :disabled="saving" @click="submitPwd">重置</button>
       </template>
     </ModalShell>
   </div>

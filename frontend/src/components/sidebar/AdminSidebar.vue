@@ -54,11 +54,12 @@ function avatarClass(u: { id: number; role: string }) {
         :class="{ active: selectedId === u.id }"
         @click="selectUser(u.id)"
       >
-        <span class="user-avatar sm" :class="avatarClass(u)">{{ u.name.charAt(0).toUpperCase() }}</span>
+        <span class="user-avatar sm" :class="avatarClass(u)">{{ (u.nickname || u.name).charAt(0).toUpperCase() }}</span>
         <div class="user-info">
           <div class="user-main">
-            <span class="user-name">{{ u.name }}</span>
-            <span class="role-tag" :class="u.role">{{ u.role }}</span>
+            <span class="user-name">{{ u.nickname || u.name }}</span>
+            <span v-if="u.disabled" class="role-tag">未激活</span>
+            <span v-else class="role-tag" :class="u.role">{{ u.role }}</span>
             <span v-if="u.id === currentUser?.userId" class="you-tag">you</span>
           </div>
           <div class="user-sub">{{ u.orgName }}</div>

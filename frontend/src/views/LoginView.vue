@@ -10,7 +10,7 @@ const appVersion = pkg.version
 
 const router = useRouter()
 const route = useRoute()
-const userId = ref('')
+const account = ref('')
 const password = ref('')
 const showPwd = ref(false)
 const error = ref('')
@@ -24,11 +24,11 @@ onMounted(() => {
 
 async function doLogin() {
   error.value = ''
-  if (!userId.value.trim()) { error.value = '请填写 User ID'; return }
+  if (!account.value.trim()) { error.value = '请填写邮箱 / 手机号 / 用户名'; return }
   if (!password.value.trim()) { error.value = '请填写密码'; return }
   loading.value = true
   try {
-    const data = await authApi.login(userId.value.trim(), password.value)
+    const data = await authApi.login(account.value.trim(), password.value)
     setAuth(data.token, {
       userId: data.user.userId,
       orgId: data.user.orgId,
@@ -110,15 +110,15 @@ async function doLogin() {
 
             <form @submit.prevent="doLogin">
               <div class="field">
-                <label for="userId">User ID</label>
+                <label for="account">邮箱 / 手机号 / 用户名</label>
                 <div class="input" :class="{ focus: true }">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
                   <input
-                    v-model="userId"
-                    id="userId"
+                    v-model="account"
+                    id="account"
                     type="text"
                     autocomplete="username"
-                    placeholder="输入账号"
+                    placeholder="邮箱、手机号或用户名"
                     autofocus
                   />
                 </div>

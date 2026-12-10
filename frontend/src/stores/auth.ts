@@ -34,6 +34,8 @@ export interface AuthUser {
   userId: number
   orgId: number
   userName: string
+  /** 显示昵称（空 = 未设置，userName 已按「昵称 || 登录名」回退） */
+  nickname?: string
   orgName: string
   role: string
   /** 通知邮箱（任务到期提醒投递目标，userinfo 刷新后携带） */
@@ -75,15 +77,6 @@ export function hasFeature(code: string): boolean {
 // ============================================================
 // Actions
 // ============================================================
-
-/**
- * 从 localStorage 恢复 token + user 到响应式 state。
- * 用于应用启动时或需要强制同步的场景。
- */
-export function restoreAuth(): void {
-  authToken.value = getAuthToken() || ''
-  currentUser.value = restoreUser() as AuthUser | null
-}
 
 /**
  * 登录成功后设置认证状态。
@@ -172,7 +165,10 @@ function applyUserInfo(token: string, data: any): void {
   const user: AuthUser = {
     userId: data.user.userId,
     orgId: orgId,
-    userName: data.user.userName,
+    // 展示名：昵称优先，空则回退登录名（登录名仍是唯一键与目录层路径来源）
+    userName: (data.user.nickname || '').trim() || data.user.userName,
+    nickname: (data.user.nickname || '').trim() || undefined,
+    email: data.user.email || undefined,
     orgName: org ? org.orgName : '',
     role: data.role || 'user',
     isPlatformAdmin: !!data.user.isPlatformAdmin,

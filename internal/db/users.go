@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"strings"
 )
 
 // 对外角色编码常量（roles 表预置数据 + 前端下拉/权限判断使用）。
@@ -14,10 +16,52 @@ const (
 	RoleIDOrgAdmin = 3 // 组织管理员
 )
 
+// 邮箱是用户的唯一键，也是必填项：空值、格式错误、重复都要在写入前拦住。
+var (
+	ErrEmailRequired = errors.New("email is required")
+	ErrEmailInvalid  = errors.New("email is invalid")
+	ErrEmailTaken    = errors.New("email already exists")
+)
+
+// NormalizeEmail 统一小写并去空白：唯一键比较必须大小写不敏感
+func NormalizeEmail(s string) string {
+	return strings.ToLower(strings.TrimSpace(s))
+}
+
+// ValidEmail 只做「够用」的格式校验：有且仅有一个 @、两边非空、域名含点、无空白
+func ValidEmail(email string) bool {
+	if email == "" || strings.ContainsAny(email, " \t\r\n") {
+		return false
+	}
+	at := strings.LastIndex(email, "@")
+	if at <= 0 || at == len(email)-1 {
+		return false
+	}
+	domain := email[at+1:]
+	if !strings.Contains(domain, ".") || strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") {
+		return false
+	}
+	return !strings.Contains(email[:at], "@")
+}
+
+// CheckEmail 校验必填 + 格式，返回规范化后的邮箱
+func CheckEmail(raw string) (string, error) {
+	email := NormalizeEmail(raw)
+	if email == "" {
+		return "", ErrEmailRequired
+	}
+	if !ValidEmail(email) {
+		return "", ErrEmailInvalid
+	}
+	return email, nil
+}
+
 // Member 组织成员
 type Member struct {
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
+	// Nickname 显示昵称，空 = 回退 Name（登录名仍是唯一键）
+	Nickname string `json:"nickname,omitempty"`
 }
 
 // Role 角色
@@ -31,15 +75,19 @@ type Role struct {
 // OrgID/Role/RoleID 为用户「主组织」（第一个 active user_orgs）的对外语义，
 // 从 is_platform_admin + user_orgs.role 推导。
 type UserInfo struct {
-	ID        int64  `json:"id"`
-	OrgID     int64  `json:"orgId"`
-	OrgName   string `json:"orgName"`
-	Name      string `json:"name"`
+	ID      int64  `json:"id"`
+	OrgID   int64  `json:"orgId"`
+	OrgName string `json:"orgName"`
+	Name    string `json:"name"`
+	// Nickname 显示昵称，空 = 回退 Name（登录名仍是唯一键与目录层路径来源）
+	Nickname  string `json:"nickname,omitempty"`
 	Mobile    string `json:"mobile"`
 	Email     string `json:"email"`
 	RoleID    int64  `json:"roleId"`
 	Role      string `json:"role"`
 	CreatedAt string `json:"createdAt"`
+	// Disabled 账户未激活（邮箱联系人：只能被抄送，不能登录；管理员可启用）
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 // roleIDFromInternal 内部角色状态 → 对外角色编码（1=admin / 2=user / 3=org_admin）
@@ -103,10 +151,15 @@ func (d *DB) UpsertUser(ctx context.Context, orgID int64, name, passwordHash str
 	if roleID == RoleIDAdmin {
 		isAdmin = 1
 	}
-	const q = `INSERT INTO users (name, password_hash, is_platform_admin, updated_at)
-		VALUES (?, ?, ?, datetime('now'))
-		ON CONFLICT(name) DO UPDATE SET password_hash=excluded.password_hash, updated_at=datetime('now')`
-	if _, err := d.conn.ExecContext(ctx, q, name, passwordHash, isAdmin); err != nil {
+	// 种子/测试用：邮箱必填，这里派生一个稳定值；已有真实邮箱不会被覆盖
+	seedEmail := NormalizeEmail(name) + "@seed.local"
+	const q = `INSERT INTO users (name, email, password_hash, is_platform_admin, updated_at)
+		VALUES (?, ?, ?, ?, datetime('now'))
+		ON CONFLICT(name) DO UPDATE SET
+		  password_hash=excluded.password_hash,
+		  email = CASE WHEN trim(users.email) = '' THEN excluded.email ELSE users.email END,
+		  updated_at=datetime('now')`
+	if _, err := d.conn.ExecContext(ctx, q, name, seedEmail, passwordHash, isAdmin); err != nil {
 		return 0, err
 	}
 	userID, err := d.FindUserIDByName(ctx, name)
@@ -118,6 +171,30 @@ func (d *DB) UpsertUser(ctx context.Context, orgID int64, name, passwordHash str
 		return 0, err
 	}
 	return userID, nil
+}
+
+// UpsertUserWithEmail 首次初始化用：带真实邮箱创建或更新用户（邮箱是唯一键）
+func (d *DB) UpsertUserWithEmail(ctx context.Context, orgID int64, name, email, passwordHash string, roleID int64) (int64, error) {
+	norm, err := CheckEmail(email)
+	if err != nil {
+		return 0, err
+	}
+	if taken, terr := d.EmailTaken(ctx, norm, 0); terr != nil {
+		return 0, terr
+	} else if taken {
+		return 0, ErrEmailTaken
+	}
+	return d.CreateUser(ctx, orgID, name, "", norm, passwordHash, roleID)
+}
+
+// FindUserIDByEmail 按邮箱查用户 id（大小写不敏感），不存在返回 0
+func (d *DB) FindUserIDByEmail(ctx context.Context, email string) (int64, error) {
+	var id int64
+	err := d.conn.QueryRowContext(ctx, `SELECT id FROM users WHERE lower(email) = ?`, NormalizeEmail(email)).Scan(&id)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	return id, err
 }
 
 // FindUserID 按 name 查用户整数 id（name 全局唯一，orgID 参数仅为兼容旧调用方保留），不存在返回 0。
@@ -179,6 +256,73 @@ func (d *DB) FindUserByGlobalName(ctx context.Context, userName string) (orgID i
 	return orgID, orgName, userID, passwordHash, roleNameFromInternal(isAdmin == 1, orgRole), true, nil
 }
 
+// FindUserByEmail 按邮箱查登录凭据（大小写不敏感），返回用户默认组织（第一个 active）
+func (d *DB) FindUserByEmail(ctx context.Context, email string) (orgID int64, orgName string, userID int64, passwordHash, role string, exists bool, err error) {
+	return d.findUserByColumn(ctx, "lower(u.email) = ?", NormalizeEmail(email))
+}
+
+// FindUserByIdentity 按「邮箱 / 手机号 / 用户名」任一唯一键查登录凭据。
+// 判定顺序：含 @ 视为邮箱；否则先当手机号，查不到再当用户名——
+// 这样纯数字的用户名也能登录，而邮箱永远只按邮箱匹配。
+func (d *DB) FindUserByIdentity(ctx context.Context, identity string) (orgID int64, orgName string, userID int64, passwordHash, role string, exists bool, err error) {
+	identity = strings.TrimSpace(identity)
+	if identity == "" {
+		return 0, "", 0, "", "", false, nil
+	}
+	if strings.Contains(identity, "@") {
+		return d.FindUserByEmail(ctx, identity)
+	}
+	// 手机号 → 用户名
+	if orgID, orgName, userID, passwordHash, role, exists, err = d.findUserByColumn(ctx, "u.mobile = ?", NormalizeMobile(identity)); err != nil || exists {
+		return orgID, orgName, userID, passwordHash, role, exists, err
+	}
+	return d.findUserByColumn(ctx, "LOWER(u.name) = ?", strings.ToLower(identity))
+}
+
+// NormalizeMobile 去空格与常见分隔符（+86 / - / 空格），登录时两种写法都能命中
+func NormalizeMobile(s string) string {
+	s = strings.TrimSpace(s)
+	replacer := strings.NewReplacer(" ", "", "-", "", "+86", "", "(", "", ")", "")
+	return replacer.Replace(s)
+}
+
+// findUserByColumn 按给定条件查登录凭据；cond 只接受本文件内的常量，不接受外部输入
+func (d *DB) findUserByColumn(ctx context.Context, cond string, arg string) (orgID int64, orgName string, userID int64, passwordHash, role string, exists bool, err error) {
+	q := `
+		SELECT uo.org_id, o.name, u.id, COALESCE(u.password_hash,''), u.is_platform_admin, uo.role
+		FROM users u
+		JOIN user_orgs uo ON uo.user_id = u.id AND uo.status = 'active'
+		JOIN orgs o ON o.id = uo.org_id
+		WHERE ` + cond + `
+		ORDER BY uo.id LIMIT 1`
+	var isAdmin int
+	var orgRole string
+	err = d.conn.QueryRowContext(ctx, q, arg).
+		Scan(&orgID, &orgName, &userID, &passwordHash, &isAdmin, &orgRole)
+	if err == sql.ErrNoRows {
+		return 0, "", 0, "", "", false, nil
+	}
+	if err != nil {
+		return 0, "", 0, "", "", false, err
+	}
+	return orgID, orgName, userID, passwordHash, roleNameFromInternal(isAdmin == 1, orgRole), true, nil
+}
+
+// EmailTaken 邮箱是否已被别人占用（excludeUserID 用于「改自己的邮箱」）
+func (d *DB) EmailTaken(ctx context.Context, email string, excludeUserID int64) (bool, error) {
+	var id int64
+	err := d.conn.QueryRowContext(ctx,
+		`SELECT id FROM users WHERE lower(email) = ? AND id <> ?`,
+		NormalizeEmail(email), excludeUserID).Scan(&id)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return id != 0, nil
+}
+
 // HasAnyUser 判断系统是否已存在任意用户（用于 set-password 首次初始化判断）
 func (d *DB) HasAnyUser(ctx context.Context) (bool, error) {
 	var count int
@@ -189,7 +333,7 @@ func (d *DB) HasAnyUser(ctx context.Context) (bool, error) {
 // GetOrgMembers 获取组织成员列表（含 id 与 name），成员关系从 user_orgs 推导
 func (d *DB) GetOrgMembers(ctx context.Context, orgID int64) ([]Member, error) {
 	rows, err := d.conn.QueryContext(ctx, `
-		SELECT u.id, u.name FROM users u
+		SELECT u.id, u.name, COALESCE(u.nickname, '') FROM users u
 		JOIN user_orgs uo ON uo.user_id = u.id AND uo.org_id = ? AND uo.status = 'active'
 		ORDER BY u.id`, orgID)
 	if err != nil {
@@ -200,7 +344,7 @@ func (d *DB) GetOrgMembers(ctx context.Context, orgID int64) ([]Member, error) {
 	var members []Member
 	for rows.Next() {
 		var m Member
-		if err := rows.Scan(&m.ID, &m.Name); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &m.Nickname); err != nil {
 			return nil, err
 		}
 		members = append(members, m)
@@ -264,17 +408,17 @@ func (d *DB) ListUsers(ctx context.Context, orgID int64) ([]UserInfo, error) {
 	var err error
 	if orgID > 0 {
 		rows, err = d.conn.QueryContext(ctx, `
-			SELECT u.id, uo.org_id, o.name, u.name, COALESCE(u.mobile, ''), COALESCE(u.email, ''), u.is_platform_admin, uo.role, COALESCE(u.created_at, '')
+			SELECT u.id, uo.org_id, o.name, u.name, COALESCE(u.nickname, ''), COALESCE(u.mobile, ''), COALESCE(u.email, ''), u.is_platform_admin, uo.role, COALESCE(uo.status, 'active'), COALESCE(u.created_at, '')
 			FROM users u
-			JOIN user_orgs uo ON uo.user_id = u.id AND uo.org_id = ? AND uo.status = 'active'
+			JOIN user_orgs uo ON uo.user_id = u.id AND uo.org_id = ? AND uo.status IN ('active', 'disabled')
 			JOIN orgs o ON o.id = uo.org_id
 			ORDER BY u.id`, orgID)
 	} else {
 		rows, err = d.conn.QueryContext(ctx, `
-			SELECT u.id, uo.org_id, o.name, u.name, COALESCE(u.mobile, ''), COALESCE(u.email, ''), u.is_platform_admin, uo.role, COALESCE(u.created_at, '')
+			SELECT u.id, uo.org_id, o.name, u.name, COALESCE(u.nickname, ''), COALESCE(u.mobile, ''), COALESCE(u.email, ''), u.is_platform_admin, uo.role, COALESCE(uo.status, 'active'), COALESCE(u.created_at, '')
 			FROM users u
 			LEFT JOIN user_orgs uo ON uo.id = (
-				SELECT uo2.id FROM user_orgs uo2 WHERE uo2.user_id = u.id AND uo2.status = 'active' ORDER BY uo2.id LIMIT 1
+				SELECT uo2.id FROM user_orgs uo2 WHERE uo2.user_id = u.id AND uo2.status IN ('active', 'disabled') ORDER BY (uo2.status = 'active') DESC, uo2.id LIMIT 1
 			)
 			LEFT JOIN orgs o ON o.id = uo.org_id
 			ORDER BY u.id`)
@@ -288,12 +432,13 @@ func (d *DB) ListUsers(ctx context.Context, orgID int64) ([]UserInfo, error) {
 	for rows.Next() {
 		var u UserInfo
 		var isAdmin int
-		var orgRole string
-		if err := rows.Scan(&u.ID, &u.OrgID, &u.OrgName, &u.Name, &u.Mobile, &u.Email, &isAdmin, &orgRole, &u.CreatedAt); err != nil {
+		var orgRole, orgStatus string
+		if err := rows.Scan(&u.ID, &u.OrgID, &u.OrgName, &u.Name, &u.Nickname, &u.Mobile, &u.Email, &isAdmin, &orgRole, &orgStatus, &u.CreatedAt); err != nil {
 			return nil, err
 		}
 		u.RoleID = roleIDFromInternal(isAdmin == 1, orgRole)
 		u.Role = roleNameFromInternal(isAdmin == 1, orgRole)
+		u.Disabled = orgStatus != "" && orgStatus != "active"
 		users = append(users, u)
 	}
 	return users, nil
@@ -302,17 +447,17 @@ func (d *DB) ListUsers(ctx context.Context, orgID int64) ([]UserInfo, error) {
 // GetUserByID 按全局用户 id 查完整信息（取主组织，即第一个 active user_orgs），不存在返回 nil。
 func (d *DB) GetUserByID(ctx context.Context, userID int64) (*UserInfo, error) {
 	const q = `
-		SELECT u.id, uo.org_id, o.name, u.name, COALESCE(u.mobile, ''), COALESCE(u.email, ''), u.is_platform_admin, uo.role, COALESCE(u.created_at, '')
+		SELECT u.id, uo.org_id, o.name, u.name, COALESCE(u.nickname, ''), COALESCE(u.mobile, ''), COALESCE(u.email, ''), u.is_platform_admin, uo.role, COALESCE(uo.status, 'active'), COALESCE(u.created_at, '')
 		FROM users u
 		LEFT JOIN user_orgs uo ON uo.id = (
-			SELECT uo2.id FROM user_orgs uo2 WHERE uo2.user_id = u.id AND uo2.status = 'active' ORDER BY uo2.id LIMIT 1
+			SELECT uo2.id FROM user_orgs uo2 WHERE uo2.user_id = u.id AND uo2.status IN ('active', 'disabled') ORDER BY (uo2.status = 'active') DESC, uo2.id LIMIT 1
 		)
 		LEFT JOIN orgs o ON o.id = uo.org_id
 		WHERE u.id = ?`
 	var u UserInfo
 	var isAdmin int
-	var orgRole string
-	err := d.conn.QueryRowContext(ctx, q, userID).Scan(&u.ID, &u.OrgID, &u.OrgName, &u.Name, &u.Mobile, &u.Email, &isAdmin, &orgRole, &u.CreatedAt)
+	var orgRole, orgStatus string
+	err := d.conn.QueryRowContext(ctx, q, userID).Scan(&u.ID, &u.OrgID, &u.OrgName, &u.Name, &u.Nickname, &u.Mobile, &u.Email, &isAdmin, &orgRole, &orgStatus, &u.CreatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -321,6 +466,7 @@ func (d *DB) GetUserByID(ctx context.Context, userID int64) (*UserInfo, error) {
 	}
 	u.RoleID = roleIDFromInternal(isAdmin == 1, orgRole)
 	u.Role = roleNameFromInternal(isAdmin == 1, orgRole)
+	u.Disabled = orgStatus != "" && orgStatus != "active"
 	return &u, nil
 }
 
@@ -328,6 +474,7 @@ func (d *DB) GetUserByID(ctx context.Context, userID int64) (*UserInfo, error) {
 type UserProfile struct {
 	ID              int64  `json:"id"`
 	Name            string `json:"name"`
+	Nickname        string `json:"nickname"`
 	Mobile          string `json:"mobile"`
 	Email           string `json:"email"`
 	IsPlatformAdmin bool   `json:"isPlatformAdmin"`
@@ -335,10 +482,10 @@ type UserProfile struct {
 
 // GetUserProfile 按全局用户 id 查基本信息（含平台超管标志），不存在返回 nil
 func (d *DB) GetUserProfile(ctx context.Context, userID int64) (*UserProfile, error) {
-	const q = `SELECT id, name, COALESCE(mobile, ''), COALESCE(email, ''), COALESCE(is_platform_admin, 0) FROM users WHERE id = ?`
+	const q = `SELECT id, name, COALESCE(nickname, ''), COALESCE(mobile, ''), COALESCE(email, ''), COALESCE(is_platform_admin, 0) FROM users WHERE id = ?`
 	var p UserProfile
 	var isAdmin int
-	err := d.conn.QueryRowContext(ctx, q, userID).Scan(&p.ID, &p.Name, &p.Mobile, &p.Email, &isAdmin)
+	err := d.conn.QueryRowContext(ctx, q, userID).Scan(&p.ID, &p.Name, &p.Nickname, &p.Mobile, &p.Email, &isAdmin)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -352,6 +499,16 @@ func (d *DB) GetUserProfile(ctx context.Context, userID int64) (*UserProfile, er
 // CreateUser 新建用户（admin 专用），用户名全局唯一冲突时返回唯一约束错误。
 // roleID 决定 is_platform_admin 标志与组织角色。
 func (d *DB) CreateUser(ctx context.Context, orgID int64, name, mobile, email, passwordHash string, roleID int64) (int64, error) {
+	mobile = NormalizeMobile(mobile)
+	email, err := CheckEmail(email)
+	if err != nil {
+		return 0, err
+	}
+	if taken, terr := d.EmailTaken(ctx, email, 0); terr != nil {
+		return 0, terr
+	} else if taken {
+		return 0, ErrEmailTaken
+	}
 	var mobileVal any
 	if mobile == "" {
 		mobileVal = nil
@@ -409,6 +566,7 @@ func (d *DB) UpdateUserNameByID(ctx context.Context, userID int64, name string) 
 
 // UpdateUserMobileByID 修改用户手机号（admin 专用），空串清空为 NULL 以避开唯一约束
 func (d *DB) UpdateUserMobileByID(ctx context.Context, userID int64, mobile string) error {
+	mobile = NormalizeMobile(mobile)
 	var mobileVal any
 	if mobile == "" {
 		mobileVal = nil
@@ -416,6 +574,15 @@ func (d *DB) UpdateUserMobileByID(ctx context.Context, userID int64, mobile stri
 		mobileVal = mobile
 	}
 	_, err := d.conn.ExecContext(ctx, `UPDATE users SET mobile = ?, updated_at = datetime('now') WHERE id = ?`, mobileVal, userID)
+	return err
+}
+
+// SetUserNickname 设置显示昵称（空串 = 清除，展示回退登录名）。
+// 登录名 name 不变：它仍是唯一键与目录层路径来源。
+func (d *DB) SetUserNickname(ctx context.Context, userID int64, nickname string) error {
+	_, err := d.conn.ExecContext(ctx,
+		`UPDATE users SET nickname = ?, updated_at = datetime('now') WHERE id = ?`,
+		strings.TrimSpace(nickname), userID)
 	return err
 }
 

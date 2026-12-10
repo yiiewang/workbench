@@ -1,8 +1,10 @@
 package server
 
 import (
+	"errors"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/kataras/iris/v12"
 	"github.com/yiiewang/workbench/internal/db"
@@ -93,6 +95,7 @@ func (s *Server) handleAdminCreateUser(ctx iris.Context) {
 	var req struct {
 		Org      string `json:"org"`
 		Name     string `json:"name"`
+		Nickname string `json:"nickname"`
 		Password string `json:"password"`
 		RoleID   int64  `json:"roleId"`
 		Mobile   string `json:"mobile"`
@@ -108,6 +111,12 @@ func (s *Server) handleAdminCreateUser(ctx iris.Context) {
 	req.Email = strings.TrimSpace(req.Email)
 	if req.Org == "" || req.Name == "" || req.Password == "" {
 		writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "org, name and password are required")
+		return
+	}
+	// 邮箱是用户唯一键，也是必填项
+	email, eerr := db.CheckEmail(req.Email)
+	if eerr != nil {
+		writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "valid email is required")
 		return
 	}
 	// 校验 roleId 在白名单内：user/org_admin 任何人都能创建；admin 仅超级 admin 可创建
@@ -144,14 +153,30 @@ func (s *Server) handleAdminCreateUser(ctx iris.Context) {
 		serverError(ctx, "hash password failed", err)
 		return
 	}
-	userID, err := s.db.CreateUser(rctx, orgID, req.Name, req.Mobile, req.Email, hash, req.RoleID)
+	userID, err := s.db.CreateUser(rctx, orgID, req.Name, req.Mobile, email, hash, req.RoleID)
 	if err != nil {
+		if errors.Is(err, db.ErrEmailTaken) {
+			writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "email already used")
+			return
+		}
 		if isUniqueViolation(err) {
 			writeFail(ctx, iris.StatusBadRequest, CodeUserNameExists)
 			return
 		}
 		serverError(ctx, "create user failed", err, "org", req.Org, "user", req.Name)
 		return
+	}
+
+	// 昵称可空（显示回退登录名），长度与自助修改同口径
+	if nick := strings.TrimSpace(req.Nickname); nick != "" {
+		if utf8.RuneCountInString(nick) > 24 {
+			writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "nickname too long (max 24)")
+			return
+		}
+		if err := s.db.SetUserNickname(rctx, userID, nick); err != nil {
+			serverError(ctx, "set nickname failed", err, "user", userID)
+			return
+		}
 	}
 
 	user, err := s.db.GetUserByID(rctx, userID)
@@ -187,6 +212,7 @@ func (s *Server) handleAdminUpdateUser(ctx iris.Context) {
 
 	var req struct {
 		Name     *string `json:"name"`
+		Nickname *string `json:"nickname"`
 		Mobile   *string `json:"mobile"`
 		Email    *string `json:"email"`
 		Password *string `json:"password"`
@@ -258,6 +284,19 @@ func (s *Server) handleAdminUpdateUser(ctx iris.Context) {
 		}
 	}
 
+	// 改昵称：空串清空（显示回退登录名）；登录名 name 不受影响
+	if req.Nickname != nil {
+		nick := strings.TrimSpace(*req.Nickname)
+		if utf8.RuneCountInString(nick) > 24 {
+			writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "nickname too long (max 24)")
+			return
+		}
+		if err := s.db.SetUserNickname(rctx, userID, nick); err != nil {
+			serverError(ctx, "update nickname failed", err, "user", userID)
+			return
+		}
+	}
+
 	// 改手机号：空串清空
 	if req.Mobile != nil {
 		mobile := strings.TrimSpace(*req.Mobile)
@@ -271,14 +310,18 @@ func (s *Server) handleAdminUpdateUser(ctx iris.Context) {
 		}
 	}
 
-	// 改邮箱：空串清空（不再接收通知）
+	// 改邮箱：必填，不能清空（唯一键）；格式与重复由 db 层把关
 	if req.Email != nil {
-		email := strings.TrimSpace(*req.Email)
-		if email != "" && !validEmail(email) {
-			writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "invalid email")
+		email, eerr := db.CheckEmail(*req.Email)
+		if eerr != nil {
+			writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "valid email is required")
 			return
 		}
 		if err := s.db.UpdateUserEmailByID(rctx, userID, email); err != nil {
+			if errors.Is(err, db.ErrEmailTaken) {
+				writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "email already used")
+				return
+			}
 			serverError(ctx, "update user email failed", err, "user", userID)
 			return
 		}

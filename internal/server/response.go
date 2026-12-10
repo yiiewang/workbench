@@ -3,6 +3,7 @@ package server
 
 import (
 	"log/slog"
+	"strings"
 
 	"github.com/kataras/iris/v12"
 	"github.com/yiiewang/workbench/internal/db"
@@ -68,9 +69,22 @@ type meData struct {
 	UserID   int64  `json:"userId"`
 	OrgID    int64  `json:"orgId"`
 	UserName string `json:"userName"`
+	// Nickname 原始昵称（空 = 未设置，UserName 已按「昵称 || 登录名」回退）
+	Nickname string `json:"nickname,omitempty"`
 	OrgName  string `json:"orgName"`
 	Role     string `json:"role"`
 	Exp      int64  `json:"exp"`
+}
+
+// displayNameOf 对外展示名：昵称优先，空则回退登录名（登录名仍是唯一键与目录层路径来源）
+func displayNameOf(u *db.UserInfo) string {
+	if u == nil {
+		return ""
+	}
+	if n := strings.TrimSpace(u.Nickname); n != "" {
+		return n
+	}
+	return u.Name
 }
 
 // usersData GET /api/admin/users 载荷

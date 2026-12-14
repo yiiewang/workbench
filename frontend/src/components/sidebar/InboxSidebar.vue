@@ -1,0 +1,56 @@
+<script setup lang="ts">
+// 消息与记录侧栏：收件箱页签给「读/归档」的语义说明与计数；审计 / 邮件页签复用审计侧栏。
+// 筛选在页面工具条里（与审计、邮件记录同一套布局），侧栏只做解释。
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
+import { useInboxList } from '../../composables/useInboxList'
+import AuditSidebar from './AuditSidebar.vue'
+
+const route = useRoute()
+const { counts } = useInboxList()
+
+const onInboxTab = computed(() => {
+  const t = route.query.tab
+  return t !== 'logs' && t !== 'mail'
+})
+</script>
+
+<template>
+  <div class="inbox-sidebar">
+    <template v-if="onInboxTab">
+      <div class="inb-nums">
+        <div class="n"><b>{{ counts.total - counts.archived }}</b><span>收件箱</span></div>
+        <div class="n"><b>{{ counts.unread }}</b><span>未读</span></div>
+        <div class="n"><b>{{ counts.failed }}</b><span>失败</span></div>
+        <div class="n"><b>{{ counts.archived }}</b><span>已归档</span></div>
+      </div>
+
+      <div class="inb-section">收件箱</div>
+      <ul class="inb-list">
+        <li>点行即已读，归档才是「处理完」</li>
+        <li>已读不会消失，可随时回看</li>
+        <li>任务类消息可就地重跑</li>
+        <li>正文与运行证据在右侧抽屉里</li>
+        <li>未归档留 200 条，归档留 2000 条</li>
+      </ul>
+    </template>
+
+    <AuditSidebar v-else />
+  </div>
+</template>
+
+<style scoped>
+.inbox-sidebar { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.inb-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.inb-nums .n {
+  display: flex; flex-direction: column; gap: 2px; padding: 8px 10px;
+  border-radius: 10px; background: var(--hover, #f4f5f7); border: 1px solid var(--border);
+}
+.inb-nums b { font-size: 15px; font-weight: 650; color: var(--text); font-family: var(--mono, monospace); }
+.inb-nums span { font-size: 9.5px; color: var(--text-dim); }
+.inb-section {
+  margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--border);
+  font-size: 9px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-dim);
+}
+.inb-list { margin: 0; padding-left: 16px; font-size: 10.5px; line-height: 1.9; color: var(--text-dim); }
+</style>

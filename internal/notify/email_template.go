@@ -23,20 +23,29 @@ type emailContent struct {
 	Title       string        // 加粗大标题
 	Meta        template.HTML // 标题下灰色信息行（代码构造的安全富文本，可含 b 标签）
 	BodyHTML    template.HTML
-	ActionURL   template.URL // 正文下方跳转按钮地址（空 = 不渲染按钮）
-	ActionLabel string       // 按钮文案，如 "查看任务"
-	Footer      string       // 底部小灰字（触发说明 + 时间）
+	AdviceHTML  template.HTML // AI 建议（markdown 转换后的安全片段；空 = 不渲染区块）
+	ActionURL   template.URL  // 正文下方跳转按钮地址（空 = 不渲染按钮）
+	ActionLabel string        // 按钮文案，如 "查看任务"
+	Footer      string        // 底部小灰字（触发说明 + 时间）
 }
 
 // emailTmpl 骨架模板（简约版：类型行/标题/meta/正文/分隔线/底部）
 var emailTmpl = template.Must(template.New("email").Parse(`<!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
-<body style="margin:0;padding:48px 16px;background:#f4f5f7;font-family:-apple-system,'PingFang SC','Microsoft YaHei','Helvetica Neue',Arial,sans-serif;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:880px;margin:0 auto;background:#ffffff;border-radius:10px;padding:32px 36px;">
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><style>
+/* 窄屏收边：桌面保持 48px 外边距 + 36px 内边距的卡片观感，手机上把留白压到最小，
+   正文尽量铺满。客户端不支持 <style> 时退回原内联值，与改动前一致。 */
+@media only screen and (max-width:600px){
+  .card-body{padding:20px 8px !important}
+  .card-box{padding:22px 18px !important}
+}
+</style></head>
+<body class="card-body" style="margin:0;padding:48px 16px;background:#f4f5f7;font-family:-apple-system,'PingFang SC','Microsoft YaHei','Helvetica Neue',Arial,sans-serif;">
+<table role="presentation" width="100%" class="card-box" cellpadding="0" cellspacing="0" style="max-width:880px;margin:0 auto;background:#ffffff;border-radius:10px;padding:32px 36px;">
 <tr><td style="font-size:11px;color:#9aa1ab;letter-spacing:.8px;padding-bottom:20px;">{{.Kind}}</td></tr>
 <tr><td style="font-size:18px;font-weight:600;color:#1a1f27;line-height:1.5;padding-bottom:8px;">{{.Title}}</td></tr>
 {{if .Meta}}<tr><td style="font-size:13px;color:#6b7280;line-height:1.7;padding-bottom:20px;">{{.Meta}}</td></tr>{{end}}
 <tr><td style="font-size:14px;color:#374151;line-height:1.8;padding-bottom:20px;">{{.BodyHTML}}</td></tr>
+{{if .AdviceHTML}}<tr><td style="padding-bottom:20px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8f9fa;border-left:3px solid #2563eb;border-radius:0 6px 6px 0;"><tr><td style="padding:12px 16px;"><div style="font-size:11px;color:#6b7280;letter-spacing:.6px;padding-bottom:6px;">AI 建议 · 仅供参考</div><div style="font-size:13px;color:#374151;line-height:1.8;">{{.AdviceHTML}}</div></td></tr></table></td></tr>{{end}}
 {{if .ActionURL}}<tr><td style="padding-bottom:24px;"><table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="#2563eb" style="border-radius:6px;"><a href="{{.ActionURL}}" style="display:inline-block;padding:10px 18px;color:#ffffff;font-size:13px;font-weight:600;text-decoration:none;">{{.ActionLabel}} →</a></td></tr></table></td></tr>{{end}}
 <tr><td><div style="height:1px;background:#f0f1f3;margin:0 0 14px;"></div>
 <div style="font-size:11px;color:#b0b6bf;line-height:1.7;">{{.Footer}}</div></td></tr>

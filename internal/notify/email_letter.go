@@ -19,6 +19,7 @@ type emailLetterContent struct {
 	JobName     string
 	Year        int
 	BodyHTML    template.HTML
+	AdviceHTML  template.HTML // AI 建议（markdown 转换后的安全片段；空 = 不渲染区块）
 	ActionURL   template.URL
 	ActionLabel string // 页脚链接文字；空则用「管理定时任务」
 	Footer      string // 页脚免责说明；空则用定时任务默认文案
@@ -27,18 +28,28 @@ type emailLetterContent struct {
 // letterEmailTmpl 信件式骨架：品牌标识 → 问候 → AI 正文片段 → 落款 → 页脚。
 // 与卡片式模板同样使用 table 布局 + 内联样式，不依赖外部 CSS。
 var letterEmailTmpl = template.Must(template.New("letter").Parse(`<!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
-<body style="margin:0;padding:28px 12px 56px;background:#ffffff;font-family:-apple-system,'PingFang SC','Microsoft YaHei','Helvetica Neue',Arial,sans-serif;">
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><style>
+/* 窄屏取消 80% 宽度限制：桌面仍是 80%（观感不变），手机上铺满可用宽度并收窄留白。
+   客户端不支持 <style> 时退回 80%，与改动前一致，不会更差。 */
+@media only screen and (max-width:600px){
+  .letter-body{padding:16px 8px 32px !important}
+  .letter-wrap{padding:0 !important}
+  .letter-card{width:100% !important;padding:26px 18px 22px !important}
+  .letter-foot{padding-top:32px !important}
+}
+</style></head>
+<body class="letter-body" style="margin:0;padding:28px 12px 56px;background:#ffffff;font-family:-apple-system,'PingFang SC','Microsoft YaHei','Helvetica Neue',Arial,sans-serif;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;">
-<tr><td align="center" style="padding:0 12px;">
-<table role="presentation" width="80%" cellpadding="0" cellspacing="0" style="max-width:880px;margin:0 auto;background:#ffffff;padding:44px 48px 36px;">
+<tr><td align="center" class="letter-wrap" style="padding:0 12px;">
+<table role="presentation" width="80%" class="letter-card" cellpadding="0" cellspacing="0" style="max-width:880px;margin:0 auto;background:#ffffff;padding:44px 48px 36px;">
 <tr><td align="center" style="padding-bottom:34px;">
 <div style="font-size:15px;font-weight:600;color:#1a1f27;letter-spacing:1px;"><span style="display:inline-block;width:16px;height:16px;margin-right:8px;vertical-align:-2px;background:#2563eb;border-radius:4px;"></span>Workbench</div>
 </td></tr>
 <tr><td style="font-size:15px;color:#374151;line-height:1.9;padding-bottom:22px;">{{if .UserName}}{{.UserName}}，你好！{{else}}你好！{{end}}</td></tr>
 <tr><td style="font-size:14px;color:#374151;line-height:1.95;">{{.BodyHTML}}</td></tr>
+{{if .AdviceHTML}}<tr><td style="padding-top:22px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8f9fa;border-left:3px solid #2563eb;border-radius:0 6px 6px 0;"><tr><td style="padding:12px 16px;"><div style="font-size:11px;color:#6b7280;letter-spacing:.6px;padding-bottom:6px;">AI 建议 · 仅供参考</div><div style="font-size:13px;color:#374151;line-height:1.8;">{{.AdviceHTML}}</div></td></tr></table></td></tr>{{end}}
 <tr><td style="font-size:14px;color:#374151;line-height:1.9;padding-top:30px;">谢谢！<br>Workbench 团队</td></tr>
-<tr><td align="center" style="padding-top:48px;">
+<tr><td align="center" class="letter-foot" style="padding-top:48px;">
 <div style="height:1px;background:#f0f1f3;margin:0 0 22px;"></div>
 <div style="font-size:20px;font-weight:600;color:#9aa1ab;letter-spacing:1px;padding-bottom:10px;">Workbench</div>
 <div style="font-size:11px;color:#b0b6bf;line-height:1.9;">© {{.Year}} Workbench{{if .ActionURL}}<br><a href="{{.ActionURL}}" style="color:#9aa1ab;text-decoration:underline;">{{if .ActionLabel}}{{.ActionLabel}}{{else}}管理定时任务{{end}}</a>{{end}}</div>

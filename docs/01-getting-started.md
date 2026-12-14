@@ -68,7 +68,7 @@ curl -s -X POST http://localhost:8001/api/set-password \
 
 ## 6. SPA 路由注册（部署必做）
 
-前端用 `createWebHistory()`，**所有 SPA 路径必须在 `config.yaml` 的 `routes` 注册为 `__spa__`**：`/login`、`/file`、`/todo`、`/jobs`、`/audit`、`/shares`、`/admin`、`/m`、`/m/files`、`/m/file`、`/m/ai`、`/m/todo`、`/m/profile` 等。未注册时浏览器直接刷新该 URL 会被静态兜底当作资源请求，返回 401。新增前端页面时同步加键，否则同样问题。`/jobs` 与 `/audit` 仅桌面提供，窄视口下路由守卫回 `/m`；编排流程已并入 `/jobs`，无独立 `/pipelines` 路由。
+前端用 `createWebHistory()`，**所有 SPA 路径必须在 `config.yaml` 的 `routes` 注册为 `__spa__`**：`/login`、`/file`、`/todo`、`/jobs`、`/inbox`、`/runs/*`、`/audit`、`/shares`、`/admin`、`/m`、`/m/files`、`/m/file`、`/m/ai`、`/m/todo`、`/m/inbox`、`/m/profile` 等。未注册时浏览器直接刷新该 URL 会被静态兜底当作资源请求，返回 401。新增前端页面时同步加键，否则同样问题。带参数的页面用**前缀键**（键名以 `/*` 结尾，如 `/runs/*` 命中 `/runs/<id>`；裸 `/runs` 不命中，保持 404）。`/jobs`、`/inbox`、`/runs/*` 与 `/audit` 仅桌面提供，窄视口下路由守卫回 `/m`（`/inbox` 在移动端有独立页面 `/m/inbox`）；`/audit` 已并入 `/inbox` 的页签，保留该键只为让旧链接能在 SPA 内重定向到 `/inbox?tab=logs`。编排流程已并入 `/jobs`，无独立 `/pipelines` 路由。
 
 ## 7. 公网部署
 

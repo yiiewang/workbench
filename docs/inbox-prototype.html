@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>收件箱 · 列表与详情抽屉原型</title>
+<!--
+  静态原型（不参与构建、不被页面引用）。
+  布局口径：与同页的「审计日志 / 邮件记录」完全同构 —— 工具条 + 表格 + 右侧抽屉。
+  勾选框可叠加间距标注。
+-->
+<style>
+  :root {
+    --bg: #ffffff;
+    --hover: #f5f6fa;
+    --text: #101528;
+    --dim: rgba(16, 21, 40, .68);
+    --mute: rgba(16, 21, 40, .46);
+    --line: rgba(16, 24, 45, .11);
+    --line-soft: rgba(16, 24, 45, .07);
+    --accent: #7c5cff;
+    --ok: #1a7f37;
+    --err: #b3245c;
+    --code: #f7f8fa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px 28px 60px; background: #eef1f8; color: var(--text);
+    font: 13px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+
+  .proto-head { max-width: 1240px; margin: 0 auto 18px; }
+  .proto-head h1 { margin: 0 0 6px; font-size: 19px; }
+  .proto-head p { margin: 0 0 10px; color: var(--mute); font-size: 12px; max-width: 820px; }
+  .proto-head label { font-size: 12px; color: var(--dim); cursor: pointer; user-select: none; }
+
+  .block { max-width: 1240px; margin: 0 auto 22px; }
+  .block > h2 { margin: 0 0 4px; font-size: 14px; font-weight: 650; display: flex; align-items: baseline; gap: 8px; }
+  .block > h2 small { font-size: 11px; font-weight: 400; color: var(--mute); }
+  .block > .lead { margin: 0 0 10px; font-size: 11.5px; color: var(--mute); }
+
+  /* 模拟窗口 */
+  .mock { background: var(--bg); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: 0 10px 30px rgba(16, 24, 45, .06); position: relative; }
+  .mock-tabs { display: flex; align-items: center; gap: 4px; padding: 0 18px; border-bottom: 1px solid var(--line); font-size: 11.5px; color: var(--mute); }
+  .mock-tabs span { height: 34px; display: inline-flex; align-items: center; padding: 0 14px; margin-bottom: -1px; border-bottom: 2px solid transparent; }
+  .mock-tabs span.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+  .mock-tabs em { margin-left: auto; font-style: normal; font-size: 10px; color: var(--mute); }
+
+  .body-area { padding: 14px 18px 18px; }
+
+  /* 工具条：与审计 / 邮件记录同一行形状 */
+  .filters { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; font-size: 11px; color: var(--mute); }
+  .filters .input {
+    height: 30px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--dim); font-size: 11px;
+  }
+  .filters .spacer { flex: 1; }
+  .filters .count { font-size: 10px; color: var(--mute); }
+
+  /* 表格卡片 */
+  .card { border: 1px solid var(--line); border-radius: 18px; background: var(--bg); overflow: hidden; }
+  table { width: 100%; border-collapse: collapse; font-size: 11px; table-layout: fixed; }
+  th {
+    text-align: left; font-weight: 600; padding: 9px 12px; color: var(--mute);
+    background: var(--bg); border-bottom: 1px solid var(--line);
+  }
+  td { padding: 8px 12px; border-bottom: 1px solid var(--line-soft); color: var(--text); }
+  tr:last-child td { border-bottom: none; }
+  tbody tr:hover td { background: rgba(16, 24, 45, .03); }
+  .c-state { width: 62px; } .c-subject { width: 240px; } .c-src { width: 62px; } .c-time { width: 132px; }
+
+  .st { display: inline-block; padding: 1px 7px; border-radius: 8px; border: 1px solid var(--line); font-size: 9.5px; color: var(--mute); }
+  .st.ok { color: var(--ok); border-color: rgba(26, 127, 55, .3); }
+  .st.err { color: var(--err); border-color: rgba(255, 77, 157, .35); }
+  .cat { display: inline-block; padding: 1px 7px; border-radius: 8px; font-size: 9.5px; border: 1px solid rgba(16, 24, 45, .14); color: var(--dim); }
+  .subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  tr.unread .subject { font-weight: 650; }
+  .dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: 2px; }
+  .sum { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .time { font-family: ui-monospace, monospace; font-size: 10px; color: var(--dim); }
+
+  /* 抽屉（贴右，覆盖在内容上） */
+  .drawer-wrap { position: absolute; inset: 0; background: rgba(12, 14, 22, .18); display: flex; justify-content: flex-end; }
+  .drawer {
+    width: 470px; max-width: 60%; height: 100%; background: var(--bg);
+    border-left: 1px solid var(--line); box-shadow: -12px 0 32px rgba(15, 20, 40, .14);
+    display: flex; flex-direction: column;
+  }
+  .drawer-head { display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px 12px; border-bottom: 1px solid var(--line-soft); }
+  .drawer-title { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 650; line-height: 1.5; }
+  .drawer-close { width: 26px; height: 26px; border: none; border-radius: 8px; background: none; color: var(--mute); font-size: 17px; cursor: pointer; }
+  .drawer-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 18px; }
+  .drawer-acts { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line-soft); }
+  .btn { font: inherit; font-size: 11.5px; padding: 6px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--dim); cursor: pointer; }
+  .btn:hover { border-color: rgba(124, 92, 255, .4); color: var(--text); }
+
+  /* 抽屉内容 */
+  .meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 10.5px; color: var(--mute); padding-bottom: 12px; border-bottom: 1px solid var(--line-soft); }
+  .evi { margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: var(--code); border: 1px solid var(--line); }
+  .evi-head { display: flex; align-items: center; gap: 8px; font: 10.5px/1.6 ui-monospace, monospace; color: var(--mute); }
+  .evi-head .st { margin-left: auto; }
+  .steps { margin: 8px 0 0; padding: 0; list-style: none; }
+  .steps li { display: grid; grid-template-columns: 78px 46px minmax(0, 1fr); gap: 10px; padding: 5px 0; font-size: 11px; color: var(--dim); }
+  .steps li + li { border-top: 1px dashed var(--line-soft); }
+  .steps code { font-family: ui-monospace, monospace; color: var(--text); }
+  .steps .ok { color: var(--ok); }
+  .body { margin-top: 16px; font-size: 12.5px; line-height: 1.85; color: var(--dim); }
+  .body h3 { margin: 0 0 8px; font-size: 14px; font-weight: 650; color: var(--text); }
+  .body ul { margin: 6px 0 10px; padding-left: 20px; }
+  .body p { margin: 0 0 8px; }
+  .body a { color: var(--accent); word-break: break-all; }
+
+  /* 标注 */
+  .anno { display: none; }
+  body.show-anno .anno { display: block; }
+  .anno-bar {
+    position: relative; height: 18px; margin: 2px 0;
+    border-left: 1px dashed var(--err); border-right: 1px dashed var(--err);
+  }
+  .anno-bar::after {
+    content: attr(data-n); position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    padding: 0 5px; background: #fff; color: var(--err); font-size: 10px; white-space: nowrap;
+  }
+
+  table.spec { width: 100%; border-collapse: collapse; background: var(--bg); font-size: 12px; }
+  table.spec th, table.spec td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+  table.spec th { color: var(--mute); font-weight: 600; font-size: 11px; background: var(--code); }
+  table.spec code { font-family: ui-monospace, monospace; font-size: 11px; background: var(--code); padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body class="show-anno">
+
+<header class="proto-head">
+  <h1>收件箱 · 列表与详情抽屉原型</h1>
+  <p>
+    与同页的「审计日志 / 邮件记录」完全同构：<b>工具条（筛选 + 计数）→ 表格 → 点行右侧抽屉</b>。
+    列表只回答「哪一条、什么结果、什么时间」，正文与运行证据放抽屉，关掉抽屉消息仍在。
+  </p>
+  <label><input type="checkbox" id="anno-toggle" checked> 显示间距标注</label>
+</header>
+
+<section class="block">
+  <h2>整页 <small>三页签共用一套骨架</small></h2>
+  <p class="lead">页签栏 → 内容 14px；工具条 → 表格 14px；表格行高 34px；抽屉默认 560px，可拖左边缘调整。</p>
+
+  <div class="mock">
+    <div class="mock-tabs"><span class="on">收件箱</span><span>审计日志</span><span>邮件记录</span><em>站内信 · 审计 · 邮件是同一件事的三个面</em></div>
+    <div class="body-area">
+      <div class="anno-bar anno" data-n="14px ← 页签栏到工具条"></div>
+      <div class="filters">
+        <select class="input"><option>全部</option><option>未读</option><option>失败</option><option>已归档</option></select>
+        <span style="color:var(--mute)">点行看正文与运行证据，关掉抽屉消息仍在</span>
+        <span class="spacer"></span>
+        <span class="count">1 未读 · 53 条</span>
+      </div>
+      <div class="anno-bar anno" data-n="14px ← 工具条到表格"></div>
+      <div class="card">
+        <table>
+          <thead>
+            <tr><th class="c-state">状态</th><th class="c-subject">标题</th><th>摘要</th><th class="c-src">来源</th><th class="c-time">时间</th></tr>
+          </thead>
+          <tbody>
+            <tr class="unread">
+              <td><span class="st ok">成功</span></td>
+              <td class="subject" title="A股收盘总结（每交易日 15:30）"><span class="dot"></span>A股收盘总结（每交易日 15:30）</td>
+              <td class="sum">沪指站上 3652，量能 1.67 万亿，创业板领涨 1.52%</td>
+              <td><span class="cat">任务</span></td>
+              <td class="time">2026-12-10 16:07:36</td>
+            </tr>
+            <tr>
+              <td><span class="st err">失败</span></td>
+              <td class="subject">每日观察</td>
+              <td class="sum">第 2/3 步 analyze 超时（模型 90s 未返回）</td>
+              <td><span class="cat">任务</span></td>
+              <td class="time">2026-12-10 14:00:12</td>
+            </tr>
+            <tr>
+              <td><span class="st">—</span></td>
+              <td class="subject">每日索引重建结果</td>
+              <td class="sum">索引重建完成：462 个文件，423 个已索引，422 个跳过</td>
+              <td><span class="cat">提醒</span></td>
+              <td class="time">2026-12-10 00:00:04</td>
+            </tr>
+            <tr>
+              <td><span class="st ok">成功</span></td>
+              <td class="subject">A股收盘总结（每交易日 15:30）</td>
+              <td class="sum">执行步骤 · run 93s · send 1ms（历史消息，无结论摘要）</td>
+              <td><span class="cat">任务</span></td>
+              <td class="time">2026-12-10 15:31:02</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- 抽屉 -->
+    <div class="drawer-wrap">
+      <aside class="drawer">
+        <div class="drawer-head">
+          <div class="drawer-title">A股收盘总结（每交易日 15:30）</div>
+          <button class="drawer-close">×</button>
+        </div>
+        <div class="drawer-body">
+          <div class="meta"><span class="st ok">成功</span><span class="cat">任务</span><span>2026-12-10 16:07:36</span></div>
+          <div class="anno-bar anno" data-n="14px ← 元信息到证据块"></div>
+          <div class="evi">
+            <div class="evi-head"><span>运行证据 · #303ab404</span><span class="st ok">已完成</span></div>
+            <ul class="steps">
+              <li><code>run</code><span class="ok">成功</span><span>模型输出 3781 字</span></li>
+              <li><code>send</code><span class="ok">成功</span><span>已发送至 cloaks@qq.com</span></li>
+            </ul>
+          </div>
+          <div class="anno-bar anno" data-n="16px ← 证据块到正文"></div>
+          <div class="body">
+            <h3>执行步骤</h3>
+            <ul>
+              <li>run（llm）：ok，耗时 88258ms</li>
+              <li>send（tool/send_email）：ok，耗时 1ms</li>
+            </ul>
+            <p>详细结果：<a href="#">https://clooks.cn/runs/303ab404</a></p>
+          </div>
+        </div>
+        <div class="drawer-acts">
+          <button class="btn">回复</button><button class="btn">重跑</button><button class="btn">查看运行 ↗</button><button class="btn">归档</button>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<section class="block">
+  <h2>列与摘要口径</h2>
+  <table class="spec">
+    <thead><tr><th style="width:110px">列</th><th style="width:34%">取值</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>状态</td><td><code>status</code> → 成功 / 失败；空值显示 —</td><td>历史消息没有 <code>status</code> 时退回标题「失败 · 」前缀判断</td></tr>
+      <tr><td>标题</td><td>任务名 / 提醒标题</td><td>未读加粗并在前面加一个 5px 圆点（不额外占一列）</td></tr>
+      <tr><td>摘要</td><td><code>summary</code>，单行省略</td><td>成功取结论段；失败写 <code>第 k/N 步 &lt;step&gt; 失败：&lt;原因&gt;</code>；工具类写计数；提醒取首行；无摘要时退回正文单行</td></tr>
+      <tr><td>来源</td><td>任务 / 提醒 / 系统</td><td>对应 <code>source</code>：<code>job_run</code> / <code>notify_user</code> / 其它</td></tr>
+      <tr><td>时间</td><td><code>createdAt</code></td><td>等宽字体，全量时间戳（与审计、邮件记录一致，不再省年份）</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<script>
+  const box = document.getElementById('anno-toggle')
+  box.addEventListener('change', () => document.body.classList.toggle('show-anno', box.checked))
+</script>
+</body>
+</html>

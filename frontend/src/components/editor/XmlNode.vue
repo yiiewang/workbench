@@ -90,11 +90,11 @@ const attrEntries = computed(() => Object.entries(tagNode.value?.attrs || {}))
 .xml-line { line-height: 1.5; }
 .xml-toggle { display: inline-block; width: 14px; cursor: pointer; color: var(--text-dim, #666); user-select: none; text-align: center; }
 .xml-toggle-placeholder { display: inline-block; width: 14px; color: var(--text-dim, #999); text-align: center; }
-.xml-tag { color: #2c5fa3; font-weight: 500; }
+.xml-tag { color: var(--dw-hl-key); font-weight: 500; }
 .xml-attr { display: inline; }
-.xml-attr-name { color: #c0392b; }
+.xml-attr-name { color: var(--dw-hl-fn); }
 .xml-attr-eq { color: var(--text-dim, #666); }
-.xml-attr-value { color: #27ae60; }
+.xml-attr-value { color: var(--dw-hl-str); }
 .xml-text { color: var(--text, #333); margin: 0 4px; }
 .xml-text-line { color: var(--text, #333); }
 .xml-collapsed { color: var(--text-dim, #999); margin: 0 4px; }

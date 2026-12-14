@@ -4,30 +4,114 @@ package server
 // 站内信按用户读写；审计只读、按组织隔离（非组织管理员只能看自己的记录）。
 
 import (
+	"context"
 	"encoding/csv"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/kataras/iris/v12"
+	"github.com/yiiewang/workbench/internal/db"
 )
 
-// handleInboxList GET /api/inbox?limit=&before=
+// handleInboxList GET /api/inbox?limit=&before=&f=
 // before 为上一页最后一条的 id（倒序翻页令牌），缺省取最新一页。
+// f 为筛选口径：缺省/空 = 未归档的全部；unread / failed / archived 单档。
 func (s *Server) handleInboxList(ctx iris.Context) {
 	uid := currentUserID(ctx)
 	before, _ := ctx.URLParamInt64("before")
-	msgs, err := s.db.ListInboxMessages(ctx.Request().Context(), uid, queryLimit(ctx), before)
+	filter := ctx.URLParam("f")
+	switch filter {
+	case db.InboxFilterUnread, db.InboxFilterFailed, db.InboxFilterArchived:
+	default:
+		filter = db.InboxFilterAll
+	}
+	msgs, err := s.db.ListInboxMessages(ctx.Request().Context(), uid, queryLimit(ctx), before, filter)
 	if err != nil {
 		serverError(ctx, "list inbox failed", err)
 		return
 	}
-	unread, err := s.db.CountUnreadInbox(ctx.Request().Context(), uid)
+	stats, err := s.db.CountInboxStats(ctx.Request().Context(), uid)
 	if err != nil {
-		serverError(ctx, "count unread inbox failed", err)
+		serverError(ctx, "count inbox failed", err)
 		return
 	}
-	writeOK(ctx, map[string]any{"messages": msgs, "unread": unread})
+	writeOK(ctx, map[string]any{"messages": msgs, "unread": stats.Unread, "counts": stats})
+}
+
+// handleInboxArchive POST /api/inbox/{id}/archive
+// 语义：这条我处理完了，从默认列表收起（幂等，同时补已读）。
+func (s *Server) handleInboxArchive(ctx iris.Context) {
+	id, ok := pathID(ctx)
+	if !ok {
+		return
+	}
+	if err := s.db.ArchiveInboxMessage(ctx.Request().Context(), currentUserID(ctx), id); err != nil {
+		serverError(ctx, "archive inbox failed", err)
+		return
+	}
+	writeOK(ctx, map[string]any{"ok": true})
+}
+
+// handleInboxUnarchive POST /api/inbox/{id}/unarchive
+// 反悔入口：归档过的消息放回收件箱，已读状态保持。
+func (s *Server) handleInboxUnarchive(ctx iris.Context) {
+	id, ok := pathID(ctx)
+	if !ok {
+		return
+	}
+	if err := s.db.UnarchiveInboxMessage(ctx.Request().Context(), currentUserID(ctx), id); err != nil {
+		serverError(ctx, "unarchive inbox failed", err)
+		return
+	}
+	writeOK(ctx, map[string]any{"ok": true})
+}
+
+// handleInboxRerun POST /api/inbox/{id}/rerun
+// 就地重跑：消息里只存了 job_runs.id（source_id），先反查 job，再按「手动执行」跑一次。
+// 新执行照常写自己的站内信与审计，旧消息保持原样——历史是记录，不是状态。
+func (s *Server) handleInboxRerun(ctx iris.Context) {
+	id, ok := pathID(ctx)
+	if !ok {
+		return
+	}
+	c := ctx.Request().Context()
+	msg, found, err := s.db.GetInboxMessage(c, currentUserID(ctx), id)
+	if err != nil {
+		serverError(ctx, "get inbox failed", err)
+		return
+	}
+	if !found {
+		writeFailMsg(ctx, iris.StatusNotFound, CodeNotFound, "站内信不存在")
+		return
+	}
+	if msg.Source != "job_run" || strings.TrimSpace(msg.SourceID) == "" {
+		writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "这条消息没有可重跑的任务")
+		return
+	}
+	runRowID, err := strconv.ParseInt(strings.TrimSpace(msg.SourceID), 10, 64)
+	if err != nil || runRowID <= 0 {
+		writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "执行记录 id 非法")
+		return
+	}
+	jobID, hit, err := s.db.GetAIJobRunJobID(c, runRowID)
+	if err != nil {
+		serverError(ctx, "find job of run failed", err)
+		return
+	}
+	if !hit {
+		writeFailMsg(ctx, iris.StatusNotFound, CodeNotFound, "执行记录已不存在")
+		return
+	}
+	orgID, userID := currentOrgID(ctx), currentUserID(ctx)
+	// 与 POST /api/jobs/{id}/run 同一条路径：后台跑，RunJobNow 自带归属校验
+	go func() {
+		if err := s.RunJobNow(context.Background(), orgID, userID, jobID); err != nil {
+			slog.Warn("rerun from inbox failed", "job", jobID, "err", err)
+		}
+	}()
+	writeOK(ctx, map[string]any{"ok": true, "jobId": jobID})
 }
 
 // handleInboxRead POST /api/inbox/{id}/read

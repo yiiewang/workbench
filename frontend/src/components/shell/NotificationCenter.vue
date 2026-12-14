@@ -1,20 +1,25 @@
 <script setup lang="ts">
-// 全局站内信通知层：任何页面（/file /todo /admin …）右上角常驻弹出。
-// 数据与轮询来自单例 composable；折叠=最新一条 + 堆叠边缘，展开=逐条处理。
-import { onMounted, onUnmounted } from 'vue'
+// 全局站内信「通知面」：任何页面右上角的一条提示，不承担回顾与处置。
+// 收件箱在 /inbox（列表 + 详情 + 归档），这里只做三件事：
+// 告诉你来了新的、让你一键过去、让你暂时别再看到这一条。
+import { computed, onMounted, onUnmounted } from 'vue'
 import { useInboxCenter } from '../../composables/useInboxCenter'
 
 const {
   msgs, expanded, arriveId, unread,
-  start, stop, open, reply, clear, readAll, cardClick,
+  start, stop, goInbox, dismiss,
   isFail, srcName, bodyText, timeText,
 } = useInboxCenter()
+
+const latest = computed(() => msgs.value[0])
+/** 展开态最多列 5 条：再多就属于收件箱的活 */
+const preview = computed(() => msgs.value.slice(0, 5))
 
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') expanded.value = false
 }
 
-/** 点通知层以外的任意位置 → 收起（不清除） */
+/** 点提示层以外的任意位置 → 收起（不清除） */
 function onDocClick(e: MouseEvent) {
   if (!expanded.value) return
   const t = e.target as HTMLElement | null
@@ -37,36 +42,49 @@ onUnmounted(() => {
 <template>
   <div v-if="msgs.length" class="ntf-global">
     <div class="ntf-stack" :class="{ expanded }">
-      <div class="ntf-edge e2" :class="{ hide: expanded || msgs.length < 3 }"></div>
-      <div class="ntf-edge e1" :class="{ hide: expanded || msgs.length < 2 }"></div>
+      <!-- 折叠态：只有最新一条，点它去收件箱定位 -->
       <div
-        v-for="(m, i) in msgs" :key="m.id"
-        class="ntf-card" :class="{ extra: i > 0, arrive: m.id === arriveId }"
-        @click="cardClick(m)"
+        v-if="latest" class="ntf-card" :class="{ arrive: latest.id === arriveId }"
+        @click="goInbox(latest)"
       >
         <div class="ntf-icon">W</div>
         <div class="ntf-main">
           <div class="ntf-row1">
-            <span class="ntf-title">{{ m.subject }}</span>
-            <span class="ntf-src" :class="isFail(m) ? 'fail' : (m.source === 'notify_user' ? 'notify' : 'job')">
-              {{ isFail(m) ? '失败' : srcName(m) }}
+            <span class="ntf-title">{{ latest.subject }}</span>
+            <span class="ntf-src" :class="isFail(latest) ? 'fail' : (latest.source === 'notify_user' ? 'notify' : 'job')">
+              {{ isFail(latest) ? '失败' : srcName(latest) }}
             </span>
-            <span class="ntf-time">{{ timeText(m) }}</span>
+            <span class="ntf-time">{{ timeText(latest) }}</span>
           </div>
-          <div class="ntf-body">{{ bodyText(m) }}</div>
-          <div class="ntf-acts">
-            <button @click.stop="open(m)">打开</button>
-            <button class="read" @click.stop="reply(m)">回复</button>
-            <button @click.stop="clear(m)">清除</button>
-          </div>
+          <div class="ntf-body">{{ bodyText(latest) }}</div>
         </div>
-        <button class="ntf-x" title="清除" @click.stop="clear(m)">×</button>
+        <button class="ntf-x" title="不再提示" @click.stop="dismiss(latest)">×</button>
       </div>
+
+      <!-- 展开态：最近几条一行一条，点哪条就去收件箱看哪条 -->
+      <template v-else>
+        <div
+          v-for="m in preview" :key="m.id"
+          class="ntf-card ntf-row" :class="{ arrive: m.id === arriveId }"
+          @click="goInbox(m)"
+        >
+          <span class="ntf-dot" :class="{ fail: isFail(m) }"></span>
+          <div class="ntf-main">
+            <div class="ntf-row1">
+              <span class="ntf-title">{{ m.subject }}</span>
+              <span class="ntf-time">{{ timeText(m) }}</span>
+            </div>
+            <div class="ntf-body">{{ bodyText(m) }}</div>
+          </div>
+          <button class="ntf-x" title="不再提示" @click.stop="dismiss(m)">×</button>
+        </div>
+      </template>
+
       <button v-if="msgs.length > 1 && !expanded" class="ntf-more" @click="expanded = true">
-        还有 {{ msgs.length - 1 }} 条通知
+        还有 {{ msgs.length - 1 }} 条未读
       </button>
       <div v-if="expanded" class="ntf-foot">
-        <button @click="readAll">全部已读</button>
+        <button @click="goInbox()">打开收件箱</button>
         <button @click="expanded = false">收起</button>
         <span class="cnt">{{ unread }} 未读</span>
       </div>
@@ -88,7 +106,6 @@ onUnmounted(() => {
 .ntf-global {
   --ntf-card-bg: rgba(255, 255, 255, .92);
   --ntf-card-bg-hover: rgba(255, 255, 255, .99);
-  --ntf-edge-bg: rgba(250, 251, 255, .94);
   --ntf-line: rgba(16, 24, 45, .10);
   --ntf-shadow: 0 14px 36px rgba(15, 20, 40, .16);
   --ntf-title: #101528;
@@ -108,14 +125,11 @@ onUnmounted(() => {
   --ntf-x-bg-hover: rgba(16, 24, 45, .18);
   --ntf-pill-bg: rgba(255, 255, 255, .92);
   --ntf-pill-fg: rgba(16, 21, 40, .66);
-  --ntf-act-bg: rgba(16, 24, 45, .04);
-  --ntf-act-line: rgba(16, 24, 45, .12);
 }
 @media (prefers-color-scheme: dark) {
   .ntf-global {
     --ntf-card-bg: rgba(28, 30, 44, .9);
     --ntf-card-bg-hover: rgba(34, 37, 54, .96);
-    --ntf-edge-bg: rgba(31, 34, 50, .94);
     --ntf-line: rgba(255, 255, 255, .12);
     --ntf-shadow: 0 14px 36px rgba(0, 0, 0, .5);
     --ntf-title: #f2f4fa;
@@ -135,23 +149,10 @@ onUnmounted(() => {
     --ntf-x-bg-hover: rgba(255, 255, 255, .26);
     --ntf-pill-bg: rgba(20, 22, 34, .9);
     --ntf-pill-fg: rgba(230, 233, 242, .7);
-    --ntf-act-bg: rgba(255, 255, 255, .05);
-    --ntf-act-line: rgba(255, 255, 255, .12);
   }
 }
 
-/* 折叠态：底层露出的旧卡片边缘 */
-.ntf-edge {
-  position: absolute; left: 0; right: 0; border-radius: 18px;
-  background: var(--ntf-edge-bg); border: 1px solid var(--ntf-line);
-  box-shadow: 0 6px 18px rgba(15, 20, 40, .10);
-  transition: all .28s ease;
-}
-.ntf-edge.e1 { top: calc(100% - 22px); height: 36px; transform: scale(.965); }
-.ntf-edge.e2 { top: calc(100% - 12px); height: 20px; transform: scale(.93); opacity: .75; }
-.ntf-edge.hide { opacity: 0; pointer-events: none; }
-
-/* 单张通知卡片 */
+/* 提示条本体 */
 .ntf-card {
   position: relative; width: 100%; display: flex; gap: 10px; padding: 11px 12px;
   border-radius: 18px; border: 1px solid var(--ntf-line);
@@ -164,8 +165,6 @@ onUnmounted(() => {
 }
 .ntf-card:hover { background: var(--ntf-card-bg-hover); }
 .ntf-card + .ntf-card { margin-top: 8px; }
-/* 折叠态：只全显最新一条，其余交给堆叠边缘与计数 */
-.ntf-stack:not(.expanded) .ntf-card.extra { display: none; }
 @keyframes ntfIn { from { transform: translateX(130%); opacity: 0; } to { transform: none; opacity: 1; } }
 .ntf-card.arrive { animation: ntfIn .45s cubic-bezier(.22, .9, .36, 1.05); }
 
@@ -199,20 +198,17 @@ onUnmounted(() => {
 .ntf-card:hover .ntf-x { opacity: 1; }
 .ntf-x:hover { background: var(--ntf-x-bg-hover); }
 
-/* 展开态：卡片下方逐条处理动作 */
-.ntf-acts { display: none; gap: 6px; margin-top: 8px; }
-.ntf-stack.expanded .ntf-acts { display: flex; }
-.ntf-acts button {
-  border: 1px solid var(--ntf-act-line); background: var(--ntf-act-bg);
-  color: var(--ntf-body); font-size: 10px; padding: 3px 10px; border-radius: 8px; cursor: pointer;
+/* 展开态每一行：小圆点代替图标，密度更高 */
+.ntf-row { align-items: flex-start; padding: 9px 12px 9px 10px; }
+.ntf-dot {
+  flex: none; width: 7px; height: 7px; margin-top: 6px; border-radius: 50%;
+  background: var(--ntf-chip-job-fg);
 }
-.ntf-acts button:hover { border-color: rgba(124, 92, 255, .55); background: rgba(124, 92, 255, .16); color: #fff; }
-.ntf-acts button.read { color: var(--ntf-chip-notify-fg); }
-.ntf-acts button.read:hover { border-color: rgba(34, 211, 238, .5); background: rgba(34, 211, 238, .12); }
+.ntf-dot.fail { background: var(--ntf-chip-fail-fg); }
 
-/* 折叠态「还有 N 条」pill：放在堆叠边缘下方，避免压字 */
+/* 折叠态「还有 N 条」pill */
 .ntf-more {
-  position: absolute; left: 50%; transform: translateX(-50%); bottom: -46px; z-index: 5;
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: -34px; z-index: 5;
   border: 1px solid var(--ntf-line); border-radius: 999px;
   background: var(--ntf-pill-bg);
   backdrop-filter: blur(10px);
@@ -234,7 +230,7 @@ onUnmounted(() => {
   border: none; background: none; cursor: pointer;
   font-size: 10.5px; color: var(--ntf-meta); padding: 3px 8px; border-radius: 7px;
 }
-.ntf-foot button:hover { background: var(--ntf-act-bg); color: var(--ntf-title); }
+.ntf-foot button:hover { background: rgba(124, 92, 255, .14); color: var(--ntf-title); }
 .ntf-foot .cnt { margin-left: auto; font-size: 9.5px; color: var(--ntf-meta); font-family: var(--dw-mono, ui-monospace, monospace); }
 
 /* 移动端（≤900px）用独立 UI，通知层不显示，避免遮挡 */

@@ -79,14 +79,16 @@ export async function listAIJobs(): Promise<{ jobs: AIJob[] }> {
   return apiCall('/api/jobs')
 }
 
-export async function createAIJob(body: AIJobBody): Promise<{ id: number }> {
+// warnings：保存成功但定义形态可疑（如同一封邮件拆成多个 send_email 步骤、
+// prompt 里有执行期不会展开的 {{占位符}}），不阻断保存，由界面提示。
+export async function createAIJob(body: AIJobBody): Promise<{ id: number; warnings?: string[] }> {
   return apiCall('/api/jobs', {
     method: 'POST',
     json: body,
   })
 }
 
-export async function updateAIJob(id: number, body: AIJobBody): Promise<void> {
+export async function updateAIJob(id: number, body: AIJobBody): Promise<{ warnings?: string[] }> {
   return apiCall(`/api/jobs/${id}`, {
     method: 'PUT',
     json: body,

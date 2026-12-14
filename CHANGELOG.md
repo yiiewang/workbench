@@ -7,6 +7,67 @@
 
 ### Added
 
+- **两道防线：工具参数白名单 + 定时任务定义保存期提示**
+  - 参数白名单：`execAITool` 按工具 schema 校验参数名，未声明的字段返回 `unknown argument(s) … only accepts …`。此前只做 JSON 解析，模型塞的 `cc` 这类字段被静默忽略——任务返回 ok、实际少发，模型也收不到纠错信号
+  - 保存期提示（`aijob_lint.go` 的 `definitionWarnings`，warning 不阻断）：① 多个 `tool/send_email` 步骤 `subject`/`body` 相同、只有 `to` 不同（应合并为一步用 `cc`；现在是 N 封独立邮件、N 条 `mail_logs`，收件人互相看不到抄送名单）；② llm 步 `prompt` 含执行期不会展开的占位符（`{{日期}}` 等，只有 `{{ params.* }}` / `{{ run.* }}` / `{{ steps.*.output }}` 会被替换），这些 `{{...}}` 会原样交给模型
+  - 出口：`saveAIJob` 返回 `warnings` → HTTP 保存响应带 `warnings` 字段、前端 `/jobs` 在表单顶部展示可关闭的建议块；`create_job` / `update_job` 工具结果带 `warnings` + `hint`，模型可据此改完再保存
+  - 文档：`02` §9「定义保存期提示」、`03` 安全模型段、`05` 排查表（建议提示与 `unknown argument` 两条）
+  - 校验：`TestValidateToolArgs`、`TestDefinitionWarningsDuplicateSend`、`TestDefinitionWarningsPlaceholders`、`TestSaveAIJobReturnsWarnings`；`go test -tags sqlite_fts5 ./...` 与 `vue-tsc --noEmit` 通过
+
+- **站内信保留策略改为分级裁剪：归档不再被新消息挤掉**
+  - 此前 `InsertInboxMessage` 统一按「最近 200 条」删最旧，归档过的消息也会被后续任务挤掉，与「归档 = 处理完毕、以后还要回看」矛盾
+  - 抽出两个常量 `inboxKeepPerUser = 200`（未归档）与 `inboxKeepArchived = 2000`（归档兜底）；写入后执行两条删除：先按 `archived_at = ''` 裁未归档，再按 `archived_at <> ''` 裁归档——归档件只有超过 2000 条才被裁
+  - 单用户总量上限约 2200 条（200 + 2000），仍是有界；正文上限仍是 32KB/条，2000 条约 6MB 量级
+  - 文档：`10` §5.3 保留策略表与 §10 A1（选 ③ 分级 + 兜底）、`02` §10.1、`03` §6.2、`08` §5/§11；前端收件箱与审计侧栏的说明文案同步
+  - 校验：新增 `TestInboxTrimKeepsArchived`（归档件在 205 条新消息后仍在，未归档恰为 200 条）；`go test -tags sqlite_fts5 ./internal/db/ -run TestInbox` 通过
+
+- **站内信 P3：结果字段 + 就地处置 + 移动端收件箱**
+  - 迁移 `000029_inbox_outcome`：`inbox_messages` 增 `status`（ok / failed）/ `summary`（一句话结论）/ `entity_type` / `entity_id` / `anchor`（失败步骤）+ `(user_id, status, id DESC)` 索引
+  - 投递派生：`inboxOutcome`（有失败步骤即 `failed`，证据指向优先 `pipeline_run`，无运行行落 `job_run`）、`inboxSummary`（失败取错误文本；成功从后往前找以「结论 / 总结 / 综上 / 建议 / 结果 / 一句话」开头的段落，找不到取最后一段；去围栏与标题符号、压空白、200 rune 截断）；`notify_user` 也写摘要
+  - 列表与提示条改读 `summary` + 状态徽标，不再截正文开头；失败判定优先用 `status`，历史消息才退回标题前缀
+  - 筛选：`f=failed`（按 `status`，不靠 `subject LIKE '失败%'`）、`CountInboxStats` 增 `failed`，收件箱侧栏变四档（全部 / 未读 / 失败 / 已归档）
+  - 详情页就地拉证据：`entity_type=pipeline_run` 时展示每一步的状态与失败原因（数据来自 `GET /api/pipeline/runs/{id}`），需要全貌再点「查看运行」
+  - 就地重跑：新增 `POST /api/inbox/{id}/rerun`——消息只存 `source_id`（`job_runs.id`），后端 `GetAIJobRunJobID` 反查任务后走 `RunJobNow`（与手动执行同路径，自带归属校验）；非任务类 400、执行记录不存在 404；重跑产生的新结果另起一条消息，旧消息不改
+  - 移动端：新增 `/m/inbox`（`MInbox.vue`：分段筛选 + 列表 + `ModalShell` 底部抽屉详情，可回复 / 重跑 / 归档），底部导航由 5 项变 6 项并带未读角标；`PC_TO_MOBILE` 的 `/inbox` 指向 `/m/inbox`
+  - 文档：`01` SPA 清单、`02` §10.1、`03` §6.1/§6.2/§7.2、`05` §7（迁移 28/56 → 29/58）、`10` 状态与 §5/§6/§7/§8/§9/§10、`docs/README.md` §3.2/§4
+  - 校验：新增 `TestInboxSummary` / `TestInboxSummaryTruncate`（结论段优先、无结论取末段、失败取错误、空输出、超长截断）、`TestGetAIJobRunJobID`（命中 / 不存在）、`TestInboxAPIFailedAndRerunGuards`（失败档 + 提醒类 400 + 记录缺失 404），并把失败筛选与单条查询并入 `TestInboxArchiveAndFilter`；`go test -tags sqlite_fts5 ./internal/server/ ./internal/db/` 全绿，`vue-tsc --noEmit` 与 `npm run build` 通过；本地起服务实测 `/inbox`、`/m/inbox`、`/runs/x` 均 200，`/api/inbox?f=failed` 未登录仍 401
+
+- **站内信 P2：通知与收件箱分面，`/inbox` 建档 + 已读 / 归档分离**
+  - 迁移 `000028_inbox_archive`：`inbox_messages.archived_at`（与 `read_at` 正交，`''` = 未归档）+ `(user_id, archived_at, id DESC)` 索引
+  - 数据层：`ListInboxMessages` 增加 `f` 口径（缺省只返回未归档、`unread` / `archived` 单档，`InboxFilterAll/Unread/Archived` 常量）；新增 `CountInboxStats`（未读 / 已归档 / 全部，一次扫描）、`ArchiveInboxMessage`（幂等，同时补 `read_at`，避免归档后徽标还挂着数字）、`UnarchiveInboxMessage`；`CountUnreadInbox` 排除已归档
+  - 接口：`GET /api/inbox` 增 `f` 参数与 `counts` 字段；新增 `POST /api/inbox/{id}/archive`、`POST /api/inbox/{id}/unarchive`
+  - 收件箱页 `/inbox`（`InboxView.vue` + `InboxSidebar.vue` + `useInboxList`）：左栏三档筛选带计数，右栏详情，选中即已读、归档才是「处理完毕」；详情动作 回复 / 查看运行（带 `from=msg&m=`）/ 归档；`?m=<id>` 深链定位、`?f=` 还原筛选，列表支持「加载更多」
+  - 通知面降级：`NotificationCenter` 只保留提示条（折叠=最新一条，展开=最近 5 条 + 「打开收件箱」，不再有逐条「打开/回复/清除/全部已读」）；`useInboxCenter` 收敛为轮询 + 未读数 + 定位跳转 + 单条「不再提示」
+  - 入口：首页铃铛与活动栏新增的「收件箱」都进 `/inbox`，活动栏带未读角标（>99 显示 99+，`useInboxCenter` 同一份轮询）；窄屏隐藏活动栏入口、`/inbox` 回 `/m`（移动端收件箱留到 P3）
+  - 文档：`01` SPA 路由、`02` §10.1、`03` §5.10/§6.1/§6.2/§7.2、`05` §2/§7（迁移 27/54 → 28/56）、`08` §8、`10` 状态与 §5/§6/§7/§8/§10、`docs/README.md` §3.2/§4
+  - 校验：新增 `TestInboxArchiveAndFilter`（归档 / 默认列表 / 未读 / 取消归档 + 三档计数）与 `TestInboxAPIArchiveAndFilter`（接口层同上 + `f` 筛选 + link 保留）；`go test -tags sqlite_fts5 ./internal/server/ ./internal/db/` 全绿，`vue-tsc --noEmit` 与 `npm run build` 通过；本地起服务实测 `/inbox` 返回 200 `text/html`、`/api/inbox` 未登录仍 401
+
+- **站内信 P1：运行结果可寻址，独立证据页 `/runs/:id`**
+  - 根因：`pipeline_runs` 一行本来自足（`definition` 快照 + `steps` + `status` + `err_msg`），却被实现成 `AiJobsView` 的 `activeRunId` 内部状态，只有本页那个按钮能点亮；收件箱 / 审计 / 邮件都只能退化到 `/jobs?id=` 的编辑环境，落地即「看不懂发生了什么」
+  - 新增 `components/pipeline/PipelineRunView.vue`（自足运行视图：GET 取数、运行中 SSE 跟随、节点详情、运行日志）与 `views/RunView.vue`（页面外壳）；路由 `/runs/:id`，`?node=<stepId>` 定位节点、点节点回写 URL，失败运行默认选中首个失败步骤，`?from=msg&m=<id>` 显示「← 返回站内信」
+  - `AiJobsView` 删除运行视图的状态、模板与样式（约 350 行），三个入口（立即执行、执行记录「查看运行」、进页自动跟随运行中的那次）统一改为跳转；自动跟随用 `router.replace`，返回不会来回跳
+  - `PipelineGraph` 增加受控 `selected` prop 与 `update:selected`，`PipelineBoard` 增加 `readonly`（运行页只读 Definition）并透传选中
+  - 站内信 `link` 改由 `aijob_trigger.go` 的 `inboxRunLink` 派生：有运行行给 `/runs/<pipelineRunId>`，失败再带 `?node=<首个失败步骤>`；失败邮件的「详细结果」同样带链接；前端 `useInboxCenter.open()` 追加 `from=msg&m=<id>`
+  - 后端 `static.go` 新增 `matchRoute`：`routes` 键名以 `/*` 结尾表示前缀匹配（`/runs/*` 命中 `/runs/<id>`，裸 `/runs` 保持 404），`isPublicEntry` 与 `handleRouteRedirect` 共用；`config.yaml` 新增 `/runs/*`
+  - 移动端：`PC_TO_MOBILE` 按 `/runs/` 前缀回 `/m`（运行页只桌面提供）；`DefaultLayout` 的活动栏高亮把 `/runs/*` 归入定时任务
+  - 清理：`desktop.css` 中 `.aijobs-scroll.run-view` 的栅格与窄屏选择器（已迁入组件自身样式）
+  - 文档：`01` §SPA 路由（前缀键）、`02` §9 运行视图拆成「编辑 / 运行」两行、`03` §5.10、`05` §2、`08` §5/§6、`10` 状态改「P1 已实现」并补 §6 路由与实现落点、`docs/README.md` §2/§3.2/§4
+  - 校验：新增 `TestInboxRunLink`（成功 / 失败落步骤 / 无运行行退回）与 `TestMatchRoutePrefix`（精确 / 前缀 / 裸路径 / 未知）；`go test -tags sqlite_fts5 ./internal/server/ ./internal/db/` 全绿，`vue-tsc --noEmit` 与 `npm run build` 通过；本地起服务实测 `/runs/abc123` 返回 200 `text/html`（SPA 兜底生效）、`/nosuchpath` 仍 401
+
+- **新增设计稿 `docs/10-inbox-design.md`：站内信拆成「通知面」与「收件箱面」（不含代码改动）**
+  - 定性：通知负责打断、收件箱负责解释；消息是指向一次事件的、可寻址的入口，不承载证据
+  - 记录四层断层（空间 / 语义 / 时间 / 操作）与根因：`pipeline_runs` 一行本已自足（`definition` 快照 + `steps` + `status` + `err_msg`），却被实现成 `AiJobsView` 的 `activeRunId` 内部状态，任何外部入口只能退化到 `/jobs?id=` 的编辑环境
+  - 给出概念模型（事实 / 投影 / 展示 / 动作四层）、三层连续交互（摘要 → 就地详情 → 证据）、`inbox_messages` 扩展字段与迁移 `000028` 草案、`link` 由后端派生规则、`/runs/:id` 与 `/inbox` 路由、接口扩展、P1–P3 分期与 4 项待定
+  - 文档：`docs/README.md` §2 目录与编号表、§3.2 版本基线、§4 更新记录同步
+
+- **邮件附「AI 建议」：三类邮件按内容给行动建议与风险提示**
+  - 覆盖 `task.due` / `task.reminder`（卡片式）与 `user.notify`（信件式，含定时任务结果与工具发信）：正文之后渲染「AI 建议 · 仅供参考」区块（灰底 + 3px 蓝左边框），纯文本同步追加，`mail_logs.Body` 与实际投递一致
+  - 生成走独立 Agent：把 `aiChatAgent` 抽出 `agentOptions`（system 提示词 / 工具白名单 / 轮次 / thinking），pipeline 的 llm 步与建议共用同一条循环；建议侧 system 要求 2–4 条、行动建议为主 + 风险提示其次、只写有依据的话、不输出 URL，工具白名单**只有** `web_search`（MCP 检索别名，未配置自动缺席，兜底只放行 `mcp_*`），轮次预算 3、允许思考，硬超时 90s；不带用户身份、不提供任何站内工具（信息边界见下方 Fixed）
+  - 注入方式与 `BodyFormatter` 一致：`notify.AdviceGenerator`，notify 包仍不依赖 AI 配置；失败 / 超时 / 空白一律静默降级为「不带建议」，邮件照发（只记 `slog.Warn`）
+  - 配置 `notify.email.ai_advice.{enabled,web_search,thinking,max_rounds,timeout_seconds}`：三个开关用 `*bool` 穿零值合并、缺省全开；`config.yaml` 带 `${EMAIL_ADVICE_*}` 占位
+  - 文档：`02` §7「提醒」与 §9 通知链路补建议口径与成本（每封多 1+N 次调用，与 60s 排版串行），`05` §2 配置表、§6 前置条件、§9 排查与常用变量
+  - 校验：`TestDueMailContentWithAdvice` / `TestDueMailContentWithoutAdvice` / `TestReminderMailContentWithAdvice` / `TestNotifyUserBodyWithAdvice` / `TestAdviseDegradesOnError` / `TestAdviseTimeout` / `TestAdviseWithoutGenerator` / `TestMailAdvicePrompt` / `TestMailAdviceSystemProtocol` / `TestGenerateMailAdviceDisabled` / `TestGenerateMailAdviceWithToolRound` / `TestMailAdviceToolNames` / `TestTrimMailAdvice` / `TestEmailAdviceDefaults` / `TestLoad_EmailAdviceMerge`；`go test -tags sqlite_fts5 ./internal/notify/ ./internal/server/ ./internal/config/` 全绿
+
 - **邮件记录（`mail_logs`，000027）+ 审计详情升级**
   - 新表 `mail_logs`：每封真实投递一行（入队时间、来源、收件人、抄送、主题、纯文本正文、状态、错误、发送成功时间、关联任务/定时任务、归属用户），索引 `(org_id,ts)`/`(user_id,ts)`，与审计同窗口保留 180 天
   - 埋点收敛到 `EmailNotifier.deliver()`：投递前写 `queued`，成功后回写 `sent + sent_at`，失败回写 `failed + error`——覆盖 Todo 到期/时刻提醒（含抄送）、定时任务结果、工具发信；此前 Todo 提醒完全没有记录，`notify.email` 审计也只能看到 subject/to/source 且「入队即 ok」
@@ -63,7 +124,53 @@
   - 跳过：user 提问 < 6 字（"好""继续"）或回答为空时不花这次调用
   - 校验：`TestExtractMemoriesAppliesOps`（update/add/delete 全路径 + 空白 op 丢弃 + 输入带 id）、`TestExtractMemoriesIgnoresJunkReply`、`TestAsyncExtractSkipsTrivialTurn`、`TestHandleAIChatTriggersMemoryExtract`（端到端接线：对话后库里真多一条 `source=auto`）；HTTP 用例默认关抽取（`setupTestServerWith` / `aiApprovalTestServer`），避免上游调用计数被多打一次；`go test -tags sqlite_fts5 ./...` 全绿
 
+### Changed
+
+- **`/jobs` 列表的任务图标改为按目标类型区分**：原来一律是「上涨折线图」，与定时任务语义无关
+  - `pipeline` 任务 → 流程图节点（两个圆角方块 + 连线），青色底
+  - `ai` 任务 → 星芒（一大一小两个四角星），紫色底
+  - 状态色优先级不变：`.dim`（未执行）/ `.err`（失败）排在类型色之后，仍会盖掉类型色
+  - 校验：`vite build` 通过
+
+- **收件箱 / 审计 / 邮件三张表统一到一套骨架**：此前是三份复制粘贴的样式（`inb-*` 一套、`audit-*` 一套，且 `table-layout` 一个 fixed 一个 auto，导致邮件表被挤断行）
+  - 新增全局 `.data-card` / `.data-table` / `.data-row` / `.data-detail` / `.data-empty` / `.data-table .mono`（`styles/desktop.css`）：卡片外壳、吸顶表头、行 hover/展开态、空态、等宽列（`nowrap` + `ellipsis` 防溢出）一处定义，`table-layout: fixed`
+  - `InboxPane.vue`：删掉 `inb-card` / `inb-table` / `inb-row` / `inb-empty` 及整段重复样式，只留列宽（状态 72 / 标题 220 / 来源 96 / 时间 132，摘要吃剩余）
+  - `AuditPane.vue`：审计表与邮件表一起迁移，删掉 `audit-card` / `audit-table` / `audit-row` / `audit-detail-row` / `audit-empty` 规则，改为列宽类（时间 132、分类 80、目标 240、触发 88、状态 76、耗时 72、渠道 110、用户 90；邮件侧 来源 92、收件人 200、抄送 56、关联 180）
+  - 效果：三张表 padding / 字号 / 边框 / hover 完全一致，列宽固定后「任务到期」「已发送」不再被压成两行
+  - 校验：`vue-tsc --noEmit` / `vite build` 通过
+
+- **抽屉改为「无蒙版面板」并补出入场动效**（`components/ui/DrawerShell.vue`）
+  - 去掉 `.drawer-mask` 的全屏半透明遮罩与「点遮罩关闭」：`maskClose` 属性一并删除（无调用点）。宿主 `.drawer-host` 改为 `fixed inset: 0` + `pointer-events: none`，只有抽屉本体 `pointer-events: auto`——抽屉打开时左半边页面照常可点，收件箱/邮件记录能直接切下一条
+  - 动效：挂载后一帧置 `open`，抽屉由 `translateX(100%)` + `opacity: .4` 过渡到原位（240ms `cubic-bezier(.22,.61,.36,1)`）；关闭时先退回再 `emit('close')`，否则父级 `v-if` 会立刻卸载，退场动画根本没机会播；`×` 与 ESC 都走同一条 `requestClose`
+  - 无障碍：`prefers-reduced-motion: reduce` 下取消过渡，直接落到终态
+  - 校验：`vue-tsc --noEmit` / `vite build` 通过
+
+- **运行证据页 `/runs/:id` 补上「AI JOBS」侧栏**：此前该路由 `meta: { hideSidebar: true }`，进到运行视图就只剩流程图，想切到别的任务只能后退
+  - 路由：`runs/:id` 由单 `component` 改为命名视图 `components: { default: RunView, sidebar: AiJobsSidebar }`，`meta.sidebarTitle = 'AI JOBS'`（与 `/jobs` 共用同一份任务侧栏；`DefaultLayout` 已按 `/runs/` 前缀让活动栏保持定时任务高亮）
+  - 侧栏 `open()` 补跨页分支：当前路径在 `/runs/` 下时 `router.push({ path: '/jobs', query })`，否则仍只改 query——只改 query 会留在运行页
+  - 校验：`vue-tsc --noEmit` 无错
+
+- **运行视图右栏空态改为「本次运行」总览**：未选中节点时原来铺的是提示语 + 配色图例 + 四行虚线摘要，大半屏留白，且状态/步数与顶栏重复
+  - 替换为一行 meta（状态 pill · `N / N 步` · 失败步数（有才显示）· 总耗时）+ 一份可点的步骤清单（状态点 / 步骤 id / 能力 / 单步耗时）；点一行即 `selectNode`，同时过滤下方运行日志
+  - 右栏标题按态切换：未选中「本次运行」，选中「节点详情」；删掉 `.pi-sum` / `.pi-hint` / `.pi-legend`（含 `.lg` 配色图例）四组样式，新增 `.pi-run-meta` / `.pi-step*`
+  - 新增 `runStepRows`：按定义里的步骤顺序对齐运行结果，定义缺失时退回运行步骤本身
+  - 校验：`vue-tsc --noEmit` 无错
+
+### Fixed
+
+- **`/jobs` 执行记录行在窄侧栏下「运行中」被压成竖排**：
+  - 根因：`AiJobsView.vue` 模板里有 `.aijob-run-live`，但样式里没有这条规则，它作为 flex 子项参与收缩，中文逐字换行；`.aijob-run-head` 也没有换行能力，同一行的时间同时被挤成两行
+  - 修复：补 `.aijob-run-live`（`flex-shrink: 0; white-space: nowrap;`，11px 主色加粗）；`.aijob-run-head` 加 `flex-wrap: wrap; row-gap: 6px`；`.aijob-run-time` 由 `flex: 1` 改为 `flex: 0 0 auto; white-space: nowrap; margin-right: auto`
+  - 效果：宽屏保持单行（时间靠左、状态与运行入口靠右）；右栏变窄时整行折行，不再出现竖排文字
+  - 校验：`npm run build`（`vue-tsc --noEmit` + `vite build`）通过
+
 ### Removed
+
+- **列表页去掉内联运行日志 console**：`/jobs` 列表底部的「运行日志」区块连同它的 LIVE 订阅链一起删除，运行证据只留独立运行页 `/runs/:id`
+  - 前端：`AiJobsView.vue` 删 `.aj-console` 模板块与 `listLiveRunId` / `listLiveSteps` / `stopListStream` / `followListRun` / `maybeFollowListRun`，以及 `watch([hoverJobId, selected])` 这个订阅触发点；不再需要的 `streamPipelineRun` / `PipelineStepResult` 导入一并移除
+  - 步骤解析收敛：原先 `consoleLines` 与 `timelineItems` 各自解析一遍 `stepsSummary`，现合并为单个 `lastSteps`，timeline 由它派生（右栏「N 步」统计同源）
+  - 样式：`desktop.css` 删 `.aj-console` 及其 head / pre / 状态色共 6 条规则
+  - 校验：`vue-tsc --noEmit` 无错
 
 - **移除文件树的「显示隐藏文件」开关**：过程数据目录已回退到数据库、`/.agent` 不再使用，开关失去存在意义，整条链路删干净而不留半截
   - 后端：`listTreeItems` 去掉 `showHidden` 参数，恒按 `server.hidden` 规则过滤（`pathfs.go`）；`/api/tree` 不再解析 `showHidden=1`（`server.go`），分享目录视图同步改单参调用（`share.go`）；删除 `tree_hidden_test.go`
@@ -71,7 +178,150 @@
   - 保留：配置项 `server.hidden` 与过滤逻辑本身不变（点号目录仍默认不出现在树里）
   - 校验：`go build` / `go vet` 通过，`go test -tags sqlite_fts5 ./internal/server/ ./internal/config/` 全绿；`vue-tsc --noEmit` 无错
 
+### Added
+
+- **新增运行视图原型 `docs/run-view-prototype.html`（静态稿，同批已按此实现）**
+  - 针对三处问题给排布：**节点详情栏 280px 太窄**（`with` 的 JSON 每行折 3–4 段）、**「输出」是纯文本不渲染 markdown**、**参数 `with` 常驻展开把高度吃光**（输出只剩约 120px）
+  - 方案：右栏 380px 且左边缘可拖（320–560，记忆 `wb-run-insp-w`）；`with` 折叠成一行「字段名 · 字段数」，点开才展开；输出走 `renderMarkdown` + `.ai-md`（日志仍等宽）；顶部 kv 改两列网格省 2 行
+  - 附标注开关与折叠态演示；`02` §9 运行视图行指到该原型并注明「尚未实现」
+
+- **新增收件箱原型 `docs/inbox-prototype.html`（静态稿，与线上实现同构）**
+  - 与「审计日志 / 邮件记录」同一套骨架：工具条（筛选 + 计数）→ 表格（状态 / 标题 / 摘要 / 来源 / 时间）→ 点行右侧抽屉（正文 markdown + 运行证据 + 回复/重跑/归档）
+  - 勾选框可叠加间距标注（页签→工具条 14px、工具条→表格 14px、元信息→证据块 14px、证据块→正文 16px），并列出列取值与摘要口径
+  - `02` §10.1、`10` §7 指到该原型
+
 ### Fixed
+
+- **审计日志展开行与上一行粘连**：展开块的底色原先铺在 `td` 上，`td` 的上边距为 0，灰底直接从上一行的分隔线开始，看着像被裁断
+  - 改法：`.data-table tr.data-detail td` 只留内边距（`0 12px 10px`）不再铺底色，底色交给内层 `.audit-detail-box` 并加 `margin-top: 10px` —— 底色若留在 `td` 上，加多少 `padding-top` 都只会把文字下移，块本身仍贴住上一行；同时把底色换成 `rgba(var(--dw-w), .04)`，深浅主题都跟得上
+  - 注意：UI 由 `embed.go` 在编译期打包，改完需 `vite build` + 重新 `go build`（或 `make all`）并重启服务才能看到
+
+- **卡片式邮件在手机上留白过大**（`internal/notify/email_template.go`）：卡片是 `width:100%` + `max-width:880px`，不会溢出，但 `body` 的 `48px 16px` 加卡片 `32px 36px` 在 390px 宽的屏上吃掉 104px。head 里补 `@media only screen and (max-width:600px)`：`.card-body` 收到 `20px 8px`、`.card-box` 收到 `22px 18px`；桌面内联值不变，客户端不支持 `<style>` 时退回原值
+  - 回归：`TestCardEmailMobilePadding`
+
+- **信件式邮件在手机上被 80% 宽度挤成窄条**（`internal/notify/email_letter.go`）
+  - 卡片 table 一直是 `width="80%"` + `max-width:880px`：桌面是刻意收窄的阅读栏，手机上 80% 再减掉 `44px 48px` 的内边距，正文只剩 200px 左右
+  - 改法：head 里补一段媒体查询，`max-width:600px` 下 `.letter-card` 改 `width:100%`、内边距收到 `26px 18px`，并把外层 `.letter-wrap` 的 12px、`body` 的边距、页脚上间距一起收窄；桌面仍走属性上的 80%，观感不变
+  - 降级：客户端不执行 `<style>` 时退回 80%，与改动前一致，不会更差
+  - 回归：新增 `TestLetterEmailMobileWidth`（断言 80% 仍在 + 媒体查询与 `.letter-card` 类名存在）；`go build ./...`、`go test -tags sqlite_fts5 ./internal/notify/` 通过
+
+- **进收件箱会自动弹开第一条消息**
+  - 原因：`useInboxList.load()` 保留了旧「列表 + 右侧常驻详情栏」时期的兜底——`reset` 时若当前选中不在新列表里就把 `selectedId` 指向第一条；抽屉条件是 `v-if="selected"`，于是首条被自动打开。切筛选、归档当前消息也走同一路径，会连带「自动开下一条」
+  - 改法：兜底改为**清空**选中（`selectedId = 0`），归档后同样置 0；只有深链 `?m=<id>` 经 `selectById` 才打开抽屉
+  - 校验：`vue-tsc --noEmit` / `vite build` 通过
+
+- **邮件/审计表格的短标签被挤成两行**：表头「抄送」竖排、`来源` 的「任务到期」变「任务到 / 期」、状态「已发送」变「已发 / 送」
+  - 原因：表格 `table-layout: auto` 下窄列被 主题 / 关联 的长文本挤压，而 `.audit-cat` / `.audit-status` 只是 `inline-block`，中文可在标签内部任意换行
+  - 改法：`.audit-table th`、`.audit-cat`、`.audit-status` 加 `white-space: nowrap`（收件箱面板的 `.inb-status` / `.inb-cat` 同源问题一并加）；时间列 `td.mono` 也锁定单行，`2026-12-11 09:00:27` 不再拆成两行；溢出仍由 主题 / 关联 / 收件人 三列自己的 `ellipsis` 承担
+  - 校验：`vite build` 通过
+
+- **清理同源的「写死颜色 / 作用域外」主题缺陷**（`Markdown 预览深底深字` 的同类问题全量排查后一次修完）
+  - 浅底浅字：`TaskConflictCard` 的差异行 `background:#fff8e6` 改为半透明琥珀 `rgba(255,176,32,.12)`，深色下不再出现浅底 + 浅字
+  - 深色深字：JSON/XML 语法色（`#0a3069` / `#0550ae` / `#d63384` / `#2c5fa3` / `#c0392b` / `#27ae60` / `#666` / `#999`）改用 `--dw-hl-key|fn|str|num`、`--dw-mute`、`--text-dim`；`FilePickerModal` 上传按钮 `#3f6486` → `--dw-accent-text`；`PipelineGraph` 报错条 `#c62828` → `--dw-err`
+  - 只适合一种主题的粉彩标签：`AuditPane` 的分类/运行状态（`#c9bcff` / `#8ff0ff` / `#a5ffd8` / `#ffd0a8` / `#fbbf24`）、`QuickSearchModal` 的结果类型（`#7ee2ff` / `#c9bcff` / `#ffb4d4`）全部换成 `--dw-accent-text` / `--dw-code` / `--dw-ok` / `--dw-warn` / `--dw-err`（浅色下原本在白底上几乎看不见）
+  - 浅色 chip 混进深色界面：`TaskPickerModal`、`EditorArea` 关联任务的进度/完成状态改用 `--dw-warn` / `--dw-ok` + 半透明底
+  - 零散：`.error`/`.viewer-error`/`.ctx-item.danger` 的 `#d00` → `--dw-err`（3 个编辑器 viewer + 分享密码弹窗 + 右键菜单）、`AiRailPanel` 的 `#c04040`、`AdminSidebar` 的 `#b35900`、`ShareModal` 内联 `#999`
+  - 作用域补齐：`desktop.css` 的 `.form-input`（base/focus/readonly/textarea/mono）与 `.pill`（base/dot/cool/hot/ok）选择器组补上 `.drawer`——抽屉同样 Teleport 到 body，此前只有 `.d-shell` 与 `.modal-mask` 两个作用域有外观
+  - 校验：`vite build` 通过
+
+- **任务弹窗的 Markdown 预览在深色下不可读（深底深字）**
+  - 根因两层叠加：① `style.css` 的 `.markdown-body` 写死 GitHub 浅色 `#24292f`（引用 `#666`、链接 `#007acc`、单元格线 `#ebebeb` 同样写死）；② 深色适配只写在 `.d-shell .markdown-body:not(.markdown-body-compact)`，而 `ModalShell` 用 `Teleport to body`（弹窗不在 `.d-shell` 内）且编辑器的分栏预览传 `compact`，两个条件同时不命中。弹窗自身靠 `:root` 上的 `--dw-*` 拿到深色底，正文却仍是浅色主题的深字
+  - 修复：正文 / 引用 / 链接 / 表格分隔线改用令牌（`--text` / `--text-dim` / `--accent` / `--border`）。`main.ts` 里 `desktop.css` 最后加载，其 `:root` 已把 `--text` 映射到 `--dw-text`，Teleport 出去的弹窗同样吃到深色值，不再依赖 `.d-shell` 祖先
+  - 影响面：文件预览被 `.d-shell` 的文档配色覆盖，观感不变；移动端 `:is(.m-app, .aurora-theme)` 覆盖仍在（同步更新注释）
+  - 校验：`vite build` 通过
+
+- **收件箱页签栏与内容之间 0 间距**
+  - 面板容器上内边距是 0，列表首行与详情标题直接贴着页签下边框；重写为表格布局后统一由 `.inbox-pane` 的 `padding: var(--dw-page-y) var(--dw-page-x)` 提供（与审计 / 邮件页签一致）
+
+- **任务详情支持复制引用：头部 `ID: <id>` 胶囊 + 「复制标题和链接 / 复制 ID」菜单**
+  - 任务在系统里没有外部工单号，靠 `/todo?task=<id>` 定位；此前要引用一条任务只能手抄 id
+  - 编辑弹窗头部新增 `ID: <任务 id>` 胶囊（26px 高，与状态徽章 / 关闭按钮对齐），点开是两项复制菜单：`标题 <站点>/todo?task=<id>`、纯 `id`；复制后 toast 提示，点菜单外自动收起
+  - 只对已存在的任务显示（新建态没有 id）；链接用 `window.location.origin` 拼接，与站内 `?task=` 深链同源
+  - 涉及：`views/TodoView.vue`（`copyMenuOpen` / `taskPermalink` / `copyTaskTitleLink` / `copyTaskId`）、`styles/todo.css`（`.tdlg-id*` / `.tdlg-copy-menu`）
+  - 校验：`vue-tsc --noEmit`、`npm run build` 通过
+
+### Changed
+
+- **运行视图节点详情：右栏可拖宽、参数折叠、输出渲染 markdown**
+  - 右栏默认宽改为 **左右 6:4**（`minmax(0,6fr) minmax(0,4fr)`），拖过左边缘后转成像素并记住（`wb-run-insp-w2`，下限 320px、上限「60% 宽且给画布留 420px」，换 key 避免旧版 380px 覆盖新比例）；窄屏（≤1100px）纵向堆叠时隐藏拖拽条
+  - 「参数 with」折叠成一行摘要（`prompt · 1 个字段` / `32 字` / `3 项`），点开才展开，切换节点自动收起；长 prompt 不再吃掉半屏
+  - 字段从 5 行 flex 改为两列网格（能力｜状态 / 条件｜重试 / 依赖跨列），省下 2 行高度
+  - 「输出」按 `outputMode` 分流：字符串结果走 `renderMarkdown` + `.ai-md`（标题/列表/代码块/链接），错误、pending/running、非字符串（JSON、数组）仍用等宽 `pre`；错误态加浅红底
+  - 输出与日志改为 `flex: 1` 占满剩余高度、各自滚动（此前是固定 160/240px 的 `max-height`）；两个页签共用同一种带边框的输出框（`1px` 边 + 圆角 10 + 10/12 内边距，错误态浅红框），不再是一片裸文本
+  - 运行页 `.run-scroll` 补 12px 上内边距：此前只有页头自带的下边距，卡片直接贴上分隔线
+  - 涉及：`components/pipeline/PipelineRunView.vue`
+
+- **收件箱列表改为表格 + 详情抽屉，与审计 / 邮件记录同构**
+  - 此前是「左列表 + 右详情」双栏：列表行把状态、来源挤成第三行 tag，标题到摘要 3px、摘要到 tag 5px，页签栏下方还是 0 间距；右栏正文又窄又空
+  - 现在三页签共用一套骨架：`工具条（筛选 + 计数）` → `.inb-card` 表格（状态 / 标题 / 摘要 / 来源 / 时间，`table-layout: fixed`，摘要单行省略）→ 点行滑出 `DrawerShell`（宽度可拖、记忆 `wb-inbox-drawer-w`）
+  - 未读不再占一列：标题加粗 + 5px 圆点；状态列用与审计同款的 `.inb-status`（成功绿 / 失败红）
+  - 详情抽屉里保留正文 markdown 渲染、运行证据片段与四个动作（回复 / 重跑 / 查看运行 / 归档）；关闭抽屉只清 `?m=`，消息仍在列表里
+  - 侧栏从「筛选器」改为「计数 + 说明」，筛选收进工具条，与审计 / 邮件页签的侧栏职责一致
+  - 涉及：`components/inbox/InboxPane.vue`（重写）、`components/sidebar/InboxSidebar.vue`、`docs/inbox-prototype.html`
+  - 默认宽度改为**视口 30%**（`widthRatio`，随窗口缩放；拖过左边缘后转为固定像素并记住，下限 320px），邮件与收件箱两处不再写死 560
+  - 暗色模式修正：抽屉底色改用不透明的 `--dw-screen`（`--dw-card` 在暗色下是 `rgba(255,255,255,.05)`，整高抽屉当底会透出下面的表格）
+
+- **收件箱与审计合并为「消息与记录」一页三页签**
+  - `/inbox` 成为页签容器：收件箱 / 审计日志 / 邮件记录；三者骨架相同（筛选 + 列表 + 详情），此前是两套页面（`/inbox` 与 `/audit`）各维护一份左栏与列表
+  - `views/AuditView.vue` 降级为页签内容 `components/audit/AuditPane.vue`：去掉自带的 `PageTopbar` 与内部页签栏，只留内容区；通过 `defineExpose({ busy, reloadCurrent, exportCsv })` 让外层顶栏统一驱动「刷新 / 导出 CSV」，并按 `pane` 懒加载（从邮件页签进来不先拉一遍审计）
+  - `views/InboxView.vue` 重写为容器：标题 / 副标题（收件箱页签显示未读与归档数，其余显示只读口径）、页签栏、按页签渲染 `InboxPane` 或 `AuditPane`；`?tab=logs|mail` 可深链，`/audit` 保留为重定向到 `/inbox?tab=logs`
+  - 侧栏 `InboxSidebar` 按页签切换：收件箱页签给三档筛选 + 计数，审计 / 邮件页签复用 `AuditSidebar` 的说明
+  - 活动栏去掉「审计」入口，只留「收件箱」（带未读角标）；`/audit` 仍算该入口的高亮，窄屏 `audit-only` 样式随之删除
+  - 文档：`01` SPA 路由说明、`02` §2.1/§10.2/§10.2.1/§12/§13、`03` §5.10、`05` §8/§9、`10` §6.1/§7
+
+### Fixed
+
+- **收件箱详情布局：正文短时动作按钮沉到页面最底部，中间留半屏空白**
+  - 右栏改为「头部固定 + 内容与动作同一滚动区」：证据片段、正文、动作按钮按顺序排列，正文结束处就是按钮，不再被 `flex:1` 推到栏底；详情栏宽度固定 520px（原来 `width:46%` 会被 flex 压缩，列表被撑得过宽）
+  - 列表选中态加强（浅紫底 + 左边框色条），失败计数为 0 时不再标红
+  - 移动端同步：抽屉里的正文与动作顺序一致
+  - 边距与消息样式二轮调整：详情栏左内边距 16 → 22px，标题 14 → 15px、行高 1.55，元信息行间距 6 → 8px；状态徽标补描边；正文 12.5px / 行高 1.85，markdown 列表缩进、段落间距、长链接 `word-break: break-all` 不再撑破行；证据片段改三列栅格（步骤 / 状态 / 错误原因）、行间虚线分隔、步骤名用等宽字体
+  - 活动栏「收件箱」入口从首页下方挪到「定时」之后（原「审计」位置），保持原有活动栏顺序不变
+
+- **运行页：右栏空态浪费 1/4 屏、日志区死高度 226px**
+  - 未选中节点时右栏不再只剩一行提示：先显示本次运行摘要（状态 / 已完成步数 / 失败数 / 总耗时），图例退到最下面；同时进入页面默认选中失败步，没有失败则选最后一个已执行步骤
+  - 日志区高度可拖拽：三行栅格 `flow / split / log`，拖拽条改 `--log-h`（120px ~ 容器高-220px），高度写入 `localStorage`（键 `wb-run-log-h`）；窄屏纵向堆叠时隐藏拖拽条
+  - 流程图自适应放大：节点是固定 208×76 的绝对定位块，画布不会自己长大，1–2 步的小流程在大屏上只占中间一小块。现在用 `ResizeObserver` 量可用空间，等比放大（`min(可用宽/画布宽, 可用高/画布高)`，0.05 步进、上限 1.5×），放不下仍走滚动、绝不缩小；缩放走 `transform: scale()`，连线与节点同一坐标系不错位，外层 `.pg-stage` 占缩放后尺寸保证居中与滚动范围
+  - 涉及：`components/pipeline/PipelineRunView.vue`、`components/pipeline/PipelineGraph.vue`
+
+- **看板列卡片被压扁、底部「＋ 添加任务」挤成一条**
+  - 根因：`.col-body` 是「固定高度 + 纵向 flex + overflow-y:auto」，子项默认 `flex-shrink:1`，溢出前会先被压扁——卡片被裁掉半截、尾卡只剩几像素高
+  - 修法：`.col-body > * { flex: 0 0 auto }`，溢出交给滚动；同时把列尾虚线卡（新建 / 查看全部）从滚动列表里挪到 `.col-foot` 固定在列底，卡片再多也不用滚到底才能新建
+  - 同源问题一并修：收件箱列表 `.inbox-list`、运行页窄屏步骤列表 `.pg-list` 同样禁止子项收缩
+  - 涉及：`views/TodoView.vue`、`styles/desktop.css`、`components/inbox/InboxPane.vue`、`components/pipeline/PipelineGraph.vue`
+
+- **邮件详情抽屉：正文不渲染 markdown、宽度写死 420px、外壳不可复用**
+  - 抽出全局 `components/ui/DrawerShell.vue`：贴右滑出 + 遮罩 + `escStack` 层叠（与 `ModalShell` 同一套 ESC 语义）+ 左边缘拖拽改宽（`storage-key` 开启并记忆，默认 560px、下限 360px、上限 960px 且不超过视口宽 -80px）；窄屏铺满、隐藏拖拽条。外壳只管布局，内容与排版留给使用方
+  - 邮件详情改用它：宽度可调并记住（`wb-mail-drawer-w`），ESC / 点遮罩关闭；正文从 `<pre>{{body}}</pre>` 改为 `renderMarkdown` + `.ai-md` 渲染，`## 标题`、管道表格、代码块终于正常显示，长内容横向滚动由 `.ai-md table` 自带
+  - 删除 `AuditPane` 里自带的 `.mail-mask` / `.mail-drawer*` / `.mail-close` 与 640px 媒体查询，避免两套抽屉样式并存
+  - 文档：`02` §10.2.1、`03` §12.4（侧边详情优先 `DrawerShell`）
+  - 校验：`vue-tsc --noEmit`、`npm run build` 通过
+
+- **收件箱详情正文被排成三列：类名 `.d-body` 撞上桌面外壳的布局类**
+  - 现象：`执行步骤` / 列表 / `详细结果` 横着排成三列，标题被挤成两字一行
+  - 根因：详情正文用了 `.d-body`，而 `desktop.css` 里 `.d-shell .d-body { display:flex }` 是外壳「rail + sidebar + main」的布局类；两条规则同时命中，正文的三个子元素（h2 / ul / p）变成了 flex 行项目
+  - 修法：收件箱详情的所有内部类改用 `inb-` 前缀（`.inb-body` / `.inb-head` / `.inb-scroll` / `.inb-evi*` / `.inb-steps` / `.inb-tag`），与仓库「组件类必须带前缀」的约定一致；`.tag` 这类通用名一并换掉
+  - 校验：`vue-tsc --noEmit`、`npm run build` 通过；构建产物里正文规则为 `.inb-body[data-v-*]`，不再带 `display:flex`
+
+- **收件箱详情不渲染 markdown，正文原样显示 `## 执行步骤`**
+  - 站内信正文与邮件同源、本身就是 markdown（列表、标题、代码块、`详细结果：` 链接），但收件箱右栏与移动端抽屉一直按纯文本 `pre-wrap` 渲染，读起来是带符号的原始文本
+  - 详情改为走全局渲染层 `renderMarkdown`（`lib/markdownRenderer.ts`：marked + hljs 高亮 + 脚本/内联事件兜底）并挂 `ai-md` 全局样式类，与 AI 对话、移动端任务详情共用同一套 markdown 排版
+  - 列表摘要仍是纯文本（`summaryText` 去符号截断），卡片不渲染 HTML；正文为空时显示占位文案而不是空白
+  - 涉及：`views/InboxView.vue`、`views/mobile/MInbox.vue`；`vue-tsc --noEmit` 与 `npm run build` 通过
+
+- **邮件「AI 建议」泄漏用户其他任务**：建议的工具白名单里放了 `list_tasks` / `recall`，模型据此查了全部任务并写进建议（实测出现「两条 12-09 到期的 SDK 任务已逾期」「11-21 扎堆 4 条高优任务」「12-15 催化仓位准备」），而邮件会抄送给他人——收件人看到了与自己无关的个人任务清单
+  - 白名单只保留外部检索：`mailAdviceToolNames` 只返回 `web_search` 别名展开结果，并兜底过滤成 `mcp_*` 前缀（内置工具即使被误加也进不去）
+  - 身份剥离：`notify.AdviceRequest` 去掉 `OrgID`/`UserID`，`generateMailAdvice` 的 `RunContext` 置为 `(0,0)`——工具即使被误加也读不到用户数据
+  - 提示词加硬约束：新增「信息边界（硬性）」一条，禁止查询/引用站内任务、定时任务、文件、记忆、对话历史，并写明「邮件会抄送他人，出现无关个人信息即视为泄漏」；同时禁止评价邮件本身（此前建议里出现过「多项标『未取得』」「情景 C 文字被截断」这类对邮件的吐槽）
+  - 文档：`02` §9 AI 建议段、`03` 投递链路、`05` 新增「建议会不会带出我的其他任务」排查行
+  - 校验：`TestMailAdviceToolNames`（站内工具不得出现 / 无检索工具时为空 / 关联网后为空）、`TestMailAdviceSystemProtocol`（信息边界、泄漏、不评价邮件）；`go test -tags sqlite_fts5 ./internal/server/ ./internal/notify/` 全绿
+
+- **`send_email` 的 `cc` 被静默丢弃，只发本人**：任务定义里写了 `cc: "a@x,b@x"`，实际只收到本人一封，`mail_logs` 里 `cc_addrs=[]` 且不报错。工具 schema 只有 `subject` / `body` / `to`，`execSendEmail` 也只读 `to`——`cc` 既没进预授权校验，也没进事件载荷，属"看起来配了、实际没发"
+  - schema 加 `cc`（地址数组；同时接受逗号/分号/中文逗号/换行分隔的字符串，库里已有定义不必改写）
+  - `sendEmail` 加 `cc []string` 并返回实际生效的抄送：去空、去重（大小写不敏感）、剔除本人与主收件人，再逐个过 `email:<地址>` 预授权，**任一未授权整封拒绝**（不做部分发出），上限 10
+  - `notify.email` 审计 detail 与 `mail_logs.cc_addrs` 记录实际抄送；工具结果回显 `cc` 便于核对
+  - 文档：`02` §8.3 工具表、§10.3 参数（并写明"多收件人用一封邮件的 To+Cc，不要为每个抄送人建一步"），`08` 预授权说明
+  - 校验：`TestSendEmailCC`（字符串入参归一/去重/剔本人 + 事件 CC）、`TestSendEmailCCArray`、`TestSendEmailCCUnauthorizedRejectsWholeMail`（整封拒绝且不发布事件）、`TestSendEmailCCLimit`、`TestEmailCCArgs`；`go test -tags sqlite_fts5 ./internal/server/` 全绿
 
 - **任务到期提醒邮件没有任务详情**：邮件正文区恒为空，只有标题、状态行和「查看任务」按钮。`dueMailContent` 取 `ev.Task.Content` 渲染正文，而数据源 `ScanDueTasks` 的 SELECT 漏了 `t.content` 列（`tasks.go`），`TaskItem.Content` 恒为零值 → `mdToHTML("")` 输出空串，模板的正文 `<td>` 无条件渲染成一片空白
   - 现象只出现在「到期兜底」这一路：精确时刻提醒（`ScanTimeReminders` / `ScanSpanRepeatReminders` / `ScanCustomReminders`）的 SQL 都带 `content`，所以配了 `scheduled_time`/`due_time`/自定义提醒的任务收到的邮件是有详情的，日期级到期邮件没有——同一任务按不同通道触发，表现不一致

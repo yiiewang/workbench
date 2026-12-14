@@ -121,6 +121,6 @@ const actionsHost = useEditorActionsHost()
 <style scoped>
 .xml-viewer { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .xml-tree { flex: 1; overflow: auto; padding: 8px 16px; }
-.viewer-error { padding: 20px; color: #d00; }
-.xml-invalid { color: #d00; font-size: 12px; }
+.viewer-error { padding: 20px; color: var(--dw-err); }
+.xml-invalid { color: var(--dw-err); font-size: 12px; }
 </style>

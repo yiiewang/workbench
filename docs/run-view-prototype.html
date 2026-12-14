@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>运行视图 · 布局与节点详情原型</title>
+<!--
+  静态原型（不参与构建、不被页面引用）。
+  目的：把「节点详情太窄 / 输出不渲染 markdown / 参数把高度吃光」三件事一次说清。
+  对照实现：frontend/src/components/pipeline/PipelineRunView.vue
+-->
+<style>
+  :root {
+    --bg: #ffffff;
+    --screen: #f7f8fd;
+    --text: #101528;
+    --dim: rgba(16, 21, 40, .68);
+    --mute: rgba(16, 21, 40, .46);
+    --line: rgba(16, 24, 45, .11);
+    --line-soft: rgba(16, 24, 45, .07);
+    --accent: #7c5cff;
+    --ok: #1a7f37;
+    --err: #b3245c;
+    --code: #f7f8fa;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 22px 26px 60px; background: #eef1f8; color: var(--text);
+    font: 13px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  .proto-head { max-width: 1220px; margin: 0 auto 16px; }
+  .proto-head h1 { margin: 0 0 6px; font-size: 19px; }
+  .proto-head p { margin: 0 0 10px; color: var(--mute); font-size: 12px; max-width: 860px; }
+  .proto-head label { font-size: 12px; color: var(--dim); cursor: pointer; margin-right: 16px; user-select: none; }
+
+  .block { max-width: 1220px; margin: 0 auto 24px; }
+  .block > h2 { margin: 0 0 4px; font-size: 14px; font-weight: 650; display: flex; align-items: baseline; gap: 8px; }
+  .block > h2 small { font-size: 11px; font-weight: 400; color: var(--mute); }
+  .block > .lead { margin: 0 0 10px; font-size: 11.5px; color: var(--mute); }
+
+  /* ---------- 应用外壳 ---------- */
+  .app { height: 660px; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: 0 10px 30px rgba(16, 24, 45, .06); }
+  .topbar {
+    display: flex; align-items: center; gap: 10px; padding: 10px 16px;
+    border-bottom: 1px solid var(--line); background: var(--screen);
+  }
+  .topbar .t { font-size: 12.5px; font-weight: 600; }
+  .topbar .sub { font-size: 10.5px; color: var(--mute); }
+  .topbar .spacer { flex: 1; }
+  .btn {
+    font: inherit; font-size: 11px; padding: 5px 12px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--dim); cursor: pointer;
+  }
+  .btn.primary { border-color: rgba(124, 92, 255, .4); color: var(--accent); }
+
+  /* 三区栅格：flow | insp；log | insp */
+  .grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--insp, 380px);
+    grid-template-rows: minmax(0, 1fr) 10px var(--log, 224px);
+    grid-template-areas: "flow insp" "split insp" "log insp";
+    column-gap: 12px; padding: 12px 16px 16px; background: var(--screen);
+    flex: 1; min-height: 0;
+  }
+  .card { background: var(--bg); border: 1px solid var(--line); border-radius: 14px; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .card-head {
+    display: flex; align-items: center; gap: 8px; padding: 9px 12px;
+    border-bottom: 1px solid var(--line-soft); font-size: 11px; color: var(--dim);
+  }
+  .card-head .spacer { flex: 1; }
+  .pill { font-size: 9.5px; padding: 1px 7px; border-radius: 7px; border: 1px solid var(--line); color: var(--mute); }
+  .pill.ok { color: var(--ok); border-color: rgba(26, 127, 55, .3); }
+
+  /* 流程图 */
+  .flow { grid-area: flow; padding: 8px; background-image: radial-gradient(rgba(128,128,128,.18) 1px, transparent 1px); background-size: 20px 20px; }
+  .lanes { display: flex; align-items: center; gap: 26px; height: 100%; justify-content: center; flex-wrap: nowrap; }
+  .node {
+    position: relative; width: 150px; padding: 9px 10px; border-radius: 10px;
+    background: #fff; border: 1px solid var(--line);
+  }
+  .node.on { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(124, 92, 255, .16); }
+  .node .id { font: 600 11px var(--mono); }
+  .node .uses { margin-top: 2px; font-size: 9.5px; color: var(--mute); font-family: var(--mono); }
+  .node .st { position: absolute; right: 8px; top: 8px; width: 13px; height: 13px; border-radius: 50%; background: var(--ok); color: #fff; font-size: 9px; line-height: 13px; text-align: center; }
+  .arrow { width: 24px; height: 1px; background: var(--line); position: relative; flex: none; }
+  .arrow::after { content: ""; position: absolute; right: -1px; top: -3px; border: 3px solid transparent; border-left-color: var(--line); }
+
+  /* 拖拽条 */
+  .split { grid-area: split; position: relative; cursor: row-resize; }
+  .split::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--line); }
+
+  /* 节点详情 */
+  .insp { grid-area: insp; }
+  .insp-body { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .kv { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 4px 8px; font-size: 11px; }
+  .kv dt { color: var(--mute); }
+  .kv dd { margin: 0; color: var(--dim); font-family: var(--mono); font-size: 10.5px; word-break: break-word; }
+  .acc {
+    border: 1px solid var(--line); border-radius: 9px; overflow: hidden;
+  }
+  .acc-head {
+    display: flex; align-items: center; gap: 8px; padding: 7px 10px;
+    font-size: 11px; color: var(--dim); background: rgba(16, 24, 45, .02); cursor: pointer;
+  }
+  .acc-head .sum { margin-left: auto; font-size: 10px; color: var(--mute); }
+  .acc-body { padding: 8px 10px; border-top: 1px dashed var(--line-soft); }
+  .acc-body pre { margin: 0; font: 10px/1.6 var(--mono); color: var(--dim); white-space: pre-wrap; word-break: break-word; }
+
+  .tabs { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--line-soft); }
+  .tab { padding: 6px 10px; font-size: 11px; color: var(--mute); border-bottom: 2px solid transparent; margin-bottom: -1px; cursor: pointer; }
+  .tab.on { color: var(--text); border-bottom-color: var(--accent); }
+  .tabs .copy { margin-left: auto; font-size: 10px; color: var(--mute); padding: 0 8px; }
+
+  /* 输出（markdown 渲染） */
+  .out { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px; font-size: 12px; line-height: 1.8; color: var(--dim); }
+  .out h4 { margin: 0 0 6px; font-size: 13px; color: var(--text); }
+  .out ul { margin: 4px 0 10px; padding-left: 18px; }
+  .out li { margin: 2px 0; }
+  .out p { margin: 0 0 8px; }
+  .out code { font-family: var(--mono); font-size: 11px; background: var(--code); border: 1px solid var(--line-soft); border-radius: 4px; padding: 0 4px; }
+  .out pre { margin: 8px 0; padding: 8px 10px; background: var(--code); border: 1px solid var(--line-soft); border-radius: 8px; overflow-x: auto; }
+  .out pre code { background: none; border: none; padding: 0; }
+  .out a { color: var(--accent); }
+
+  /* 日志（等宽） */
+  .logpane { flex: 1; min-height: 0; overflow: auto; padding: 8px 12px; font: 10.5px/1.7 var(--mono); color: var(--dim); white-space: pre-wrap; word-break: break-word; }
+
+  /* 运行日志卡 */
+  .console { grid-area: log; }
+  .console-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 12px; font: 10.5px/1.7 var(--mono); color: var(--dim); }
+  .console-body .t { color: var(--accent); }
+
+  /* 标注 */
+  .anno { display: none; }
+  body.show-anno .anno { display: block; }
+  .anno-bar { position: relative; height: 16px; margin: 1px 0; border-left: 1px dashed var(--err); border-right: 1px dashed var(--err); }
+  .anno-bar::after {
+    content: attr(data-n); position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    padding: 0 5px; background: #fff; color: var(--err); font-size: 9.5px; white-space: nowrap;
+  }
+  .anno-v {
+    position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed var(--err); z-index: 3;
+  }
+  .anno-v span {
+    position: absolute; top: 6px; left: 4px; padding: 0 4px; background: #fff;
+    color: var(--err); font-size: 9.5px; white-space: nowrap;
+  }
+
+  table.spec { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; font-size: 12px; }
+  table.spec th, table.spec td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+  table.spec th { color: var(--mute); font-weight: 600; font-size: 11px; background: var(--code); }
+  table.spec code { font-family: var(--mono); font-size: 11px; background: var(--code); padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body class="show-anno">
+
+<header class="proto-head">
+  <h1>运行视图 · 布局与节点详情原型</h1>
+  <p>
+    要解决三件事：<b>节点详情只有 280px 太窄</b>、<b>「参数 with」把高度吃光</b>、<b>「输出」是纯文本不渲染 markdown</b>。
+    下面是改后的排布，勾选框可叠加标注、可切换参数折叠态。
+  </p>
+  <label><input type="checkbox" id="anno-toggle" checked> 显示标注</label>
+  <label><input type="checkbox" id="acc-toggle"> 展开「参数 with」（默认折叠）</label>
+</header>
+
+<section class="block">
+  <h2>方案：宽右栏 + 可拖分隔 + 输出渲染 markdown</h2>
+  <p class="lead">
+    节点详情 280 → <b>380px</b>，与日志一样可拖（320–560，记忆 <code>wb-run-insp-w</code>）；
+    参数折叠后省下的高度全给「输出 / 日志」（<code>flex: 1</code> 而不是固定 120px）；
+    输出走 <code>renderMarkdown</code> + <code>.ai-md</code>，日志保持等宽。
+  </p>
+
+  <div class="app">
+    <div class="topbar">
+      <div>
+        <div class="t">编排运行</div>
+        <div class="sub">每周五个周报与下周规划 · run #c1a47ed1 · 已完成 · 5 / 5 步</div>
+      </div>
+      <span class="spacer"></span>
+      <button class="btn">跟随最新</button>
+      <button class="btn primary">返回</button>
+    </div>
+
+    <div class="grid" id="grid" style="--insp:380px; --log:224px">
+      <!-- 流程图 -->
+      <div class="card flow" style="grid-area:flow">
+        <div class="card-head" style="margin:-8px -8px 0; padding:9px 12px; border-bottom:1px solid var(--line-soft); background:#fff">
+          <span>流程图</span><span class="spacer"></span>
+          <span class="pill">5 / 5 步完成</span><span class="pill ok">已完成</span>
+        </div>
+        <div class="lanes">
+          <div class="node on"><span class="st">✓</span><div class="id">fetch_tasks</div><div class="uses">tool/list_tasks</div></div>
+          <div class="arrow"></div>
+          <div class="node"><span class="st">✓</span><div class="id">analyze</div><div class="uses">llm</div></div>
+          <div class="arrow"></div>
+          <div class="node"><span class="st">✓</span><div class="id">create_followups</div><div class="uses">llm</div></div>
+          <div class="arrow"></div>
+          <div class="node"><span class="st">✓</span><div class="id">notify</div><div class="uses">tool/notify_user</div></div>
+        </div>
+      </div>
+
+      <!-- 竖直分隔：流程图 / 节点详情 -->
+      <div class="anno-v anno" style="left:calc(100% - 392px)"><span>12px 列间距（可拖：320–560）</span></div>
+
+      <!-- 节点详情 -->
+      <div class="card insp" style="grid-area:insp">
+        <div class="card-head">
+          <span>节点详情</span><span class="spacer"></span><span style="color:var(--mute);cursor:pointer">×</span>
+        </div>
+        <div class="insp-body">
+          <div style="font:600 12px var(--mono)">create_followups</div>
+          <dl class="kv">
+            <dt>能力</dt><dd>llm</dd>
+            <dt>依赖</dt><dd>analyze、fetch_tasks</dd>
+            <dt>条件</dt><dd>on_success</dd>
+            <dt>重试</dt><dd>0</dd>
+            <dt>状态</dt><dd style="color:var(--ok)">ok</dd>
+          </dl>
+
+          <div class="acc">
+            <div class="acc-head">参数 with <span class="sum">prompt · 1 个字段</span><span>▸</span></div>
+            <div class="acc-body" id="acc-body" style="display:none">
+              <pre>{
+  "prompt": "你是任务管理助手，下面是本周调研与分析当前任务列表。\n【本周分析】\n\n…"
+}</pre>
+            </div>
+          </div>
+
+          <div class="tabs">
+            <span class="tab on">输出</span>
+            <span class="tab">日志</span>
+            <span class="copy">复制</span>
+          </div>
+
+          <!-- 输出：markdown 渲染 -->
+          <div class="out">
+            <h4>本周复盘与下周规划</h4>
+            <p>本周共完成 5 项、延期 2 项，三个方向都有推进：</p>
+            <ul>
+              <li><b>sdk 汇报</b> → 周五已同步，<code>v1.0.1-qc</code> 基线确认</li>
+              <li><b>依赖修复</b> → <code>list_jobs</code> 全量返回导致加载超时，已修</li>
+              <li><b>分片删除</b> → GatewayToGateways 关系表已清理</li>
+            </ul>
+            <p>下周重点：把「只查当天任务」的过滤下沉到 <code>list_tasks</code>，避免每轮重复全量拉取。</p>
+            <pre><code>update_task({"taskId": "ai-1796377445690-e9741f34", "due": "2026-12-11"})</code></pre>
+            <p>详细结果：<a href="#">https://clooks.cn/runs/c1a47ed1</a></p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 竖直方向分隔：画布 / 日志 -->
+      <div class="split" title="拖动调整日志高度">
+        <div class="anno-bar anno" data-n="可拖：日志高 120px – 容器高-220px" style="position:absolute;left:0;right:0;top:-8px"></div>
+      </div>
+
+      <!-- 运行日志 -->
+      <div class="card console" style="grid-area:log">
+        <div class="card-head">
+          <span>运行日志</span><span class="pill ok">已完成</span>
+          <span class="spacer"></span>
+          <span style="font-size:10px;color:var(--mute)">全部步骤 ▾</span>
+          <span style="font-size:10px;color:var(--mute)">复制</span>
+        </div>
+        <div class="console-body">
+[20:11:53] <span class="t">工具返回</span> update_task: 182 字节 (1ms)
+[20:11:53] <span class="t">工具调用</span> update_task({"taskId": "ai-1796377445690-e9741f34", "title": "【逾期跟进】非农提醒 今晚21:30非农数据发布，提前做好A股应对方案", "due": "2026-12-11"})
+[20:11:53] <span class="t">工具返回</span> update_task: 236 字节 (1ms)
+[20:11:57] <span class="t">第 9 轮</span> 请求模型（消息 9 条，工具 1 个）
+[20:11:57] <span class="t">首字</span> 3.6s，耗时 12s，finish=stop，正文 459 字，思考 2715 字
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block">
+  <h2>三处改动的理由</h2>
+  <table class="spec">
+    <thead><tr><th style="width:150px">问题</th><th style="width:38%">现状</th><th>改法</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>右栏太窄</td>
+        <td>固定 <code>280px</code>，<code>with</code> 的 JSON 每行折成 3–4 段，能力/依赖挤成两列也读不顺</td>
+        <td>默认 <code>380px</code>，左边缘可拖（320–560），宽度写 <code>localStorage</code>；窄屏仍走纵向堆叠</td>
+      </tr>
+      <tr>
+        <td>输出不渲染</td>
+        <td><code>&lt;pre&gt;{{ inspectedOutput }}&lt;/pre&gt;</code>：标题、列表、代码块、链接全是原文</td>
+        <td>输出走 <code>renderMarkdown</code> + <code>.ai-md</code>；失败的「错误」仍用等宽红字，切 tab 不变</td>
+      </tr>
+      <tr>
+        <td>参数吃高度</td>
+        <td><code>with</code> 常驻展开，长的 prompt 能占半屏，输出区只剩约 120px</td>
+        <td>折叠为一行（字段名 · 字段数），点开才展开；输出/日志用 <code>flex: 1</code> 吃满剩余高度</td>
+      </tr>
+      <tr>
+        <td>kv 占 5 行</td>
+        <td>能力 / 依赖 / 条件 / 重试 / 状态 各占一行</td>
+        <td>两列网格（能力·依赖 / 条件·重试 / 状态），省 2 行给输出</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<script>
+  const anno = document.getElementById('anno-toggle')
+  anno.addEventListener('change', () => document.body.classList.toggle('show-anno', anno.checked))
+
+  // 演示折叠态：勾选后展开参数区
+  const acc = document.getElementById('acc-toggle')
+  const accBody = document.getElementById('acc-body')
+  acc.addEventListener('change', () => {
+    accBody.style.display = acc.checked ? 'block' : 'none'
+  })
+</script>
+</body>
+</html>

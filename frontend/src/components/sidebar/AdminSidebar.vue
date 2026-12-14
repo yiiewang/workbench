@@ -183,8 +183,8 @@ function avatarClass(u: { id: number; role: string }) {
   color: var(--dw-err);
 }
 .role-tag.org_admin {
-  background: #fff4e1;
-  color: #b35900;
+  background: rgba(255, 176, 32, .14);
+  color: var(--dw-warn);
 }
 .role-tag.user {
   background: var(--code-bg);

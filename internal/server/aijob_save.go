@@ -40,63 +40,74 @@ func aiJobInternal(msg string) *aiJobSaveError {
 //     若在此静态引用 validateAIJobTarget 会形成 aiTools → execCreateAIJob → … → aiTools 的初始化环
 //   - 落库并同步 cron trigger；创建时 trigger 写失败回滚 job 与 trigger
 func (s *Server) saveAIJob(ctx context.Context, orgID, userID int64, body *aiJobBody, jobID int64,
-	preflight func(db.AIJobWithOwner) error) (int64, error) {
+	preflight func(db.AIJobWithOwner) error) (int64, []string, error) {
 	if msg := validateAIJobBody(body); msg != "" {
-		return 0, aiJobBadRequest(msg)
+		return 0, nil, aiJobBadRequest(msg)
 	}
 	// 抄送对象必须是本组织成员（不做独立关系表，直接从 users 里选）
 	if err := s.validateJobCC(ctx, orgID, userID, body.Notify); err != nil {
-		return 0, aiJobBadRequest(err.Error())
+		return 0, nil, aiJobBadRequest(err.Error())
 	}
 
 	if jobID > 0 {
 		cur, err := s.db.GetAIJob(ctx, orgID, userID, jobID)
 		if err != nil {
 			slog.Error("get ai job failed", "org", orgID, "user", userID, "job", jobID, "err", err)
-			return 0, aiJobInternal("get ai job failed")
+			return 0, nil, aiJobInternal("get ai job failed")
 		}
 		if cur == nil {
-			return 0, aiJobNotFound("job not found")
+			return 0, nil, aiJobNotFound("job not found")
 		}
 	}
 
 	spec := aiJobSpecFromBody(body)
 	preview := aiJobPreview(spec, orgID, userID)
 	if err := s.normalizeTargetToPipeline(ctx, &preview); err != nil {
-		return 0, aiJobBadRequest("invalid target: " + err.Error())
+		return 0, nil, aiJobBadRequest("invalid target: " + err.Error())
 	}
 	spec.TargetType = preview.TargetType
 	spec.TargetJSON = string(preview.Target)
 	if preflight != nil {
 		if err := preflight(preview); err != nil {
-			return 0, aiJobBadRequest(err.Error())
+			return 0, nil, aiJobBadRequest(err.Error())
 		}
 	}
+	// 结构合法但形态可疑的定义：不阻断，随结果回传给调用方
+	warnings := jobDefinitionWarnings(preview)
 
 	if jobID == 0 {
 		id, err := s.db.CreateAIJobWithSpec(ctx, orgID, userID, spec)
 		if err != nil {
 			slog.Error("create ai job failed", "org", orgID, "user", userID, "err", err)
-			return 0, aiJobInternal("create ai job failed")
+			return 0, nil, aiJobInternal("create ai job failed")
 		}
 		if err := s.upsertAIJobTrigger(ctx, orgID, userID, id, body.CronExpr, *body.Enabled); err != nil {
 			_ = s.deleteAIJobTriggers(ctx, orgID, userID, id)
 			_ = s.db.DeleteAIJob(ctx, orgID, userID, id)
 			slog.Error("create ai job trigger failed", "org", orgID, "user", userID, "job", id, "err", err)
-			return 0, aiJobInternal("create ai job trigger failed")
+			return 0, nil, aiJobInternal("create ai job trigger failed")
 		}
-		return id, nil
+		return id, warnings, nil
 	}
 
 	if err := s.db.UpdateAIJobWithSpec(ctx, orgID, userID, jobID, spec); err != nil {
 		slog.Error("update ai job failed", "org", orgID, "user", userID, "job", jobID, "err", err)
-		return 0, aiJobInternal("update ai job failed")
+		return 0, nil, aiJobInternal("update ai job failed")
 	}
 	if err := s.upsertAIJobTrigger(ctx, orgID, userID, jobID, body.CronExpr, *body.Enabled); err != nil {
 		slog.Error("update ai job trigger failed", "org", orgID, "user", userID, "job", jobID, "err", err)
-		return 0, aiJobInternal("update ai job trigger failed")
+		return 0, nil, aiJobInternal("update ai job trigger failed")
 	}
-	return jobID, nil
+	return jobID, warnings, nil
+}
+
+// jobDefinitionWarnings 对归一后的定义做保存期提示（解析失败按无提示处理）
+func jobDefinitionWarnings(job db.AIJobWithOwner) []string {
+	target, err := parseAIJobTarget(job.AIJob)
+	if err != nil || target.Definition == nil {
+		return nil
+	}
+	return definitionWarnings(*target.Definition)
 }
 
 // writeAIJobSaveError 把 saveAIJob 的错误写成 HTTP 响应（内部错误已在 saveAIJob 记日志）

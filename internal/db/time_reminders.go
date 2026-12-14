@@ -566,6 +566,20 @@ type AIJobRun struct {
 	FinishedAt    string `json:"finishedAt,omitempty"`
 }
 
+// GetAIJobRunJobID 按执行记录 id 反查 job_id。
+// 站内信「重跑」用：消息只存了 job_runs.id（source_id），重跑要有 job 才能走 RunJobNow。
+func (d *DB) GetAIJobRunJobID(ctx context.Context, runID int64) (int64, bool, error) {
+	var jobID int64
+	err := d.conn.QueryRowContext(ctx, `SELECT job_id FROM job_runs WHERE id = ?`, runID).Scan(&jobID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+	return jobID, true, nil
+}
+
 // ListAIJobRuns 任务的执行历史（最近 limit 条，倒序）
 func (d *DB) ListAIJobRuns(ctx context.Context, jobID int64, limit int) ([]AIJobRun, error) {
 	if limit <= 0 || limit > 100 {

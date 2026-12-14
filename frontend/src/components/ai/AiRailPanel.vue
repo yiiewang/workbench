@@ -319,7 +319,7 @@ function tocSummary(m: { role: string; content: string; toolCalls?: readonly unk
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 9px; color: var(--text-dim);
 }
-.ai-index-stat.bad b { color: #c04040; }
+.ai-index-stat.bad b { color: var(--dw-err); }
 
 .ai-sessions-list.ai-index-list { gap: 0; }
 .ai-index-group {
@@ -344,7 +344,7 @@ function tocSummary(m: { role: string; content: string; toolCalls?: readonly unk
 .ai-index-group-meta {
   flex: none; font-family: inherit; font-size: 9.5px; color: var(--text-muted);
 }
-.ai-index-group-meta.bad { color: #c04040; }
+.ai-index-group-meta.bad { color: var(--dw-err); }
 
 .ai-index-item {
   flex: none; display: flex; align-items: center; gap: 6px;
@@ -352,17 +352,17 @@ function tocSummary(m: { role: string; content: string; toolCalls?: readonly unk
 }
 .ai-index-item:hover { background: var(--code-bg); }
 .ai-index-dot-slot { flex: none; width: 7px; }
-.ai-index-dot { display: block; width: 7px; height: 7px; border-radius: 50%; background: #c04040; }
+.ai-index-dot { display: block; width: 7px; height: 7px; border-radius: 50%; background: var(--dw-err); }
 .ai-index-name {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--text);
 }
-.ai-index-item.error .ai-index-name { color: #c04040; }
+.ai-index-item.error .ai-index-name { color: var(--dw-err); }
 .ai-index-chunks {
   flex: none; font-size: 10px; color: var(--text-muted); font-variant-numeric: tabular-nums;
 }
 .ai-index-chunks b { font-weight: 500; color: var(--text-dim); }
-.ai-index-fail { flex: none; font-size: 9.5px; color: #c04040; }
+.ai-index-fail { flex: none; font-size: 9.5px; color: var(--dw-err); }
 
 .ai-sessions-list {
   flex: 1;

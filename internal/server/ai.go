@@ -953,15 +953,20 @@ func (s *Server) handleAIJobCreate(ctx iris.Context) {
 		return
 	}
 	rctx := ctx.Request().Context()
-	id, err := s.saveAIJob(rctx, currentOrgID(ctx), currentUserID(ctx), &req, 0, func(j db.AIJobWithOwner) error {
+	id, warnings, err := s.saveAIJob(rctx, currentOrgID(ctx), currentUserID(ctx), &req, 0, func(j db.AIJobWithOwner) error {
 		return s.validateAIJobTarget(rctx, j)
 	})
 	if err != nil {
 		writeAIJobSaveError(ctx, err)
 		return
 	}
-	slog.Info("ai job created", "user", currentUserID(ctx), "job", req.Name, "cron", req.CronExpr)
-	writeOK(ctx, map[string]any{"id": id})
+	slog.Info("ai job created", "user", currentUserID(ctx), "job", req.Name, "cron", req.CronExpr,
+		"warnings", len(warnings))
+	resp := map[string]any{"id": id}
+	if len(warnings) > 0 {
+		resp["warnings"] = warnings // 保存成功但形态可疑：前端提示，不阻断
+	}
+	writeOK(ctx, resp)
 }
 
 func (s *Server) handleAIJobUpdate(ctx iris.Context) {
@@ -975,14 +980,19 @@ func (s *Server) handleAIJobUpdate(ctx iris.Context) {
 		return
 	}
 	rctx := ctx.Request().Context()
-	if _, err := s.saveAIJob(rctx, currentOrgID(ctx), currentUserID(ctx), &req, id, func(j db.AIJobWithOwner) error {
+	_, warnings, err := s.saveAIJob(rctx, currentOrgID(ctx), currentUserID(ctx), &req, id, func(j db.AIJobWithOwner) error {
 		return s.validateAIJobTarget(rctx, j)
-	}); err != nil {
+	})
+	if err != nil {
 		writeAIJobSaveError(ctx, err)
 		return
 	}
-	slog.Info("ai job updated", "user", currentUserID(ctx), "job", req.Name)
-	writeOK(ctx, map[string]any{"status": "ok"})
+	slog.Info("ai job updated", "user", currentUserID(ctx), "job", req.Name, "warnings", len(warnings))
+	resp := map[string]any{"status": "ok"}
+	if len(warnings) > 0 {
+		resp["warnings"] = warnings
+	}
+	writeOK(ctx, resp)
 }
 
 func (s *Server) handleAIJobDelete(ctx iris.Context) {

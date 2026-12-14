@@ -125,7 +125,7 @@ const statusLabel: Record<string, string> = { todo: '待办', progress: '进行�
 }
 .tp-meta { display: flex; align-items: center; gap: 8px; margin-top: 3px; font-size: 11px; color: var(--text-dim); }
 .tp-status { padding: 0 5px; border-radius: 3px; background: var(--code-bg); }
-.tp-status.progress { color: #b35900; background: #fff4e1; }
+.tp-status.progress { color: var(--dw-warn); background: rgba(255, 176, 32, .14); }
 .tp-linked-tag {
   flex-shrink: 0;
   font-size: 10px;

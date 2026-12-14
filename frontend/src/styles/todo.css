@@ -165,6 +165,35 @@
 }
 .tdlg-close:hover { color: var(--text); }
 
+/* ---- 任务引用（ID + 复制菜单）----
+   头部的小胶囊：点开复制「标题和链接」或「ID」，省去手抄 id。 */
+.tdlg-id-wrap { position: relative; flex: none; }
+.tdlg-id {
+    display: inline-flex; align-items: center; gap: 6px;
+    /* 与头部右侧的徽章 / 关闭按钮同为 26px 高，避免一行三种高度 */
+    height: 26px; padding: 0 9px; border-radius: 13px;
+    border: 1px solid var(--border); background: var(--hover, #f4f5f7);
+    color: var(--text-dim); font-size: 10.5px; font-family: var(--mono, monospace);
+    cursor: pointer;
+}
+.tdlg-id svg { width: 14px; height: 14px; }
+.tdlg-id:hover { color: var(--accent); border-color: var(--accent); }
+.tdlg-copy-menu {
+    position: absolute; top: calc(100% + 6px); right: 0; z-index: 6;
+    min-width: 186px; padding: 5px;
+    background: var(--bg, #fff); border: 1px solid var(--border); border-radius: 10px;
+    box-shadow: 0 12px 28px rgba(15, 20, 40, .16);
+    display: flex; flex-direction: column; gap: 2px;
+}
+.tdlg-copy-menu button {
+    display: flex; align-items: center; gap: 9px;
+    padding: 8px 10px; border: none; border-radius: 7px; background: none;
+    font-size: 12px; color: var(--text); text-align: left; cursor: pointer;
+}
+.tdlg-copy-menu button:hover { background: var(--hover, #f2f3f5); }
+.tdlg-copy-menu svg { width: 15px; height: 15px; color: var(--text-dim); flex: none; }
+.tdlg-copy-menu button:hover svg { color: var(--accent); }
+
 .tdlg-body {
     display: flex; flex: 1; min-height: 0; overflow: hidden;
     padding: 0;

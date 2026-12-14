@@ -1,6 +1,6 @@
 # Workbench 文档中心
 
-> 文档版本：`docs v2.63`｜ 更新日期：2026-12-09 ｜ 状态：现行
+> 文档版本：`docs v2.80`｜ 更新日期：2026-12-10 ｜ 状态：现行
 > 本文件是 `docs/` 的 **00 号入口**：统一组织全部文档，定义编号规则、目录结构、版本说明、更新记录与维护规范。
 
 ## 1. 文档编号规则
@@ -29,6 +29,10 @@ workbench/
     ├── 07-ai-capability-benchmark.md # 07 AI 助手能力对标与演进路线
     ├── 08-aijob-notify-audit-design.md # 08 定时任务结果投递与审计设计
     ├── 09-agent-capability-design.md  # 09 AI Agent 能力设计
+    ├── 10-inbox-design.md          # 10 站内信：通知与收件箱设计
+    ├── inbox-prototype.html        # 附：收件箱列表与详情抽屉原型（静态，非编号）
+    ├── run-view-prototype.html     # 附：运行视图布局与节点详情原型（静态，非编号）
+    ├── notify-email-prototype.html # 附：站内通知邮件模板原型（静态，非编号）
     └── platform-improvement-suggestions.md # 附：AI 工具层与 LLM 底座改进建议（非编号）
 ```
 
@@ -44,6 +48,7 @@ workbench/
 | 07 | [`07-ai-capability-benchmark.md`](07-ai-capability-benchmark.md) | 开发者 | 对标 CodeBuddy 5.0：六项演进候选（会话轨迹、用量分项、长会话压缩、对话级权限档、Fork、全文检索）、现状核对、优先级、不采纳清单、待确认项 | 规划 AI 助手演进、评估是否引入某项能力 |
 | 08 | [`08-aijob-notify-audit-design.md`](08-aijob-notify-audit-design.md) | 开发者 | 定时任务结果投递：默认站内信 + 审计日志、邮件仅在流程定义 `tool/send_email` 或任务显式开启时发送；数据模型、执行链路改动、接口、前端入口、分期与验收 | 评审通知/审计方案、实现 P0–P2 |
 | 09 | [`09-agent-capability-design.md`](09-agent-capability-design.md) | 开发者 | AI Agent 能力设计：一个执行体、四类原语（感知/计算/写/记忆）、三种使用姿势、发散性的来源与约束、设计判据（能力 vs 功能）、现状对照与已回收的功能化设计 | 评审 agent 能力、决定要不要新增工具 |
+| 10 | [`10-inbox-design.md`](10-inbox-design.md) | 开发者 | 站内信的通知面与收件箱面拆分：通知 vs 收件箱的定义、四层断层与根因（证据不可寻址）、三层连续交互、字段与 `link` 契约、`/runs/:id` 与 `/inbox` 路由、接口扩展、分期验收 | 评审站内信体验、改造收件箱或运行落地页 |
 | 附 | [`platform-improvement-suggestions.md`](platform-improvement-suggestions.md) | 开发者 | AI 工具层的实际踩坑（单条查询、编排产出回传、结果超限降级）与 LLM 底座参数（`maxRounds` / `reasoning`）的改进建议与落地记录：每条含现象、根因、修法、落点；A/B 系列优先级表 | 改造 AI 工具、模型调用或排查「取不到/改不动」类问题 |
 
 | 状态 | 含义 | 处理 |
@@ -64,12 +69,12 @@ workbench/
 
 | 项 | 值 |
 |---|---|
-| 文档版本 | `docs v2.63`（2026-12-09；邮箱是用户唯一键） |
+| 文档版本 | `docs v2.80`（2026-12-10；抽屉默认宽度改为视口 30%） |
 | 代码基线 | `v1.4.2`（发版基线）+ 迁移 `000007`–`000013`（000007 会话摘要、000008 标签、000009 精确提醒、000010 站内信与审计、000011 重复规则、000012 审计分类/网段、000013 审计目标名） |
 | 工作树增量 | 预览面统一（行号/JSON/XML/Markdown 共用 `pv-*` 操作区，信息进状态栏，关联任务收进状态栏悬框）；SVG MIME 修复；无扩展名文件走代码预览；配置统一 `${VAR}` 引用环境变量；`notify_user` / `send_email` 共用发信核心、邮件模板统一为信件式；AI 工具层单条查询 / 三档读取 / 产出回传 / 超限降级；LLM 底座 `maxRounds` 与 `reasoning` 自省；`list_tasks` 过滤翻页；任务「全天」开关；平板顶栏操作组换行 |
 | 撰写结束后新增 | 000021 已纳入 v2.3；000022–000026 随定时任务改造纳入；000027 随 v2.4 模板移除纳入；SSE 进度流与两处修复随 v2.5 纳入；AI 提示词工具白名单与 Agent 循环随 v2.6 纳入；信件式结果邮件与 AI 排版随 v2.7 纳入；trace / 上下文分项 / 长会话压缩 / DAG 动效随 v2.8 纳入；写工具会话级放行随 v2.9 纳入；编排 llm 步流式化与步骤日志随 v2.10 纳入；站内信 / 全平台审计 / 桌面工作台随 v2.11 纳入；Todo 四类日历视图与手势、README 目标名（000013）、提醒规则统一随 v2.12 纳入；`notify_user` / `send_email` 发信路径与邮件模板统一随 v2.16 纳入；AI 工具层三档读取与编排产出回传随 v2.17 纳入；`list_tasks` 过滤翻页、全天开关与平板顶栏随 v2.18 纳入。`07` 的 3.5 Fork 会话与 3.6 历史提问全文检索仍待做 |
 | 最近已发布版本 | `v1.4.2`（2026-12-02） |
-| 数据库迁移基线 | `000027_mail_logs`（27 个版本 / 54 个脚本；`000001`–`000006` 为按域合并的 baseline，`baselineVersion = 6`） |
+| 数据库迁移基线 | `000029_inbox_outcome`（29 个版本 / 58 个脚本；`000001`–`000006` 为按域合并的 baseline，`baselineVersion = 6`） |
 | 内置 AI 工具 | 20 个入口（含 `run_pipeline`、`run_job`；11 个需审批） |
 | SSE 自定义事件 | AI 对话流 9 类（含 `run_id`、`trace`）；另编排进度流 `progress` / `log` / `end` / `error` |
 | 运行时 | Go 1.25.0、`CGO_ENABLED=1`、tag `sqlite_fts5`；Vue 3 + Vite 5；SQLite WAL |
@@ -82,6 +87,21 @@ workbench/
 
 | 版本 | 日期 | 变更 | 对应代码基线 |
 |---|---|---|---|
+| `docs v2.80` | 2026-12-10 | **`DrawerShell` 默认宽度改为视口 30%**：新增 `widthRatio`（默认 0.3），未拖拽时随窗口缩放，拖过左边缘后转成固定像素并记忆（`storage-key`，下限 320px、上限 960 且不超视口 -80px）；邮件与收件箱两处不再写死 560。同批修暗色透明度：抽屉底色 `--dw-card`（暗色下是 `rgba(255,255,255,.05)`）→ 不透明的 `--dw-screen`。`02` §10.2.1、`03` §12.4 同步 | 同一代码基线 + 工作树 |
+| `docs v2.79` | 2026-12-10 | **运行视图节点详情落地原型**：右栏与流程图按 6:4 分配且左边缘可拖（拖后转像素、记忆 `wb-run-insp-w2`，下限 320px、上界 60% 宽且给画布留 420px）；`参数 with` 折叠成一行摘要、点开才展开；字段改两列网格（能力｜状态 / 条件｜重试 / 依赖跨列）；输出按 `outputMode` 分流（字符串走 `renderMarkdown` + `.ai-md`，错误/进度/非字符串仍等宽 pre）；输出与日志改 `flex:1` 各自滚动；`.run-scroll` 补 12px 上内边距。`02` §9 运行视图行同步为已实现 | 同一代码基线 + 工作树 |
+| `docs v2.78` | 2026-12-10 | **新增原型 `docs/run-view-prototype.html`（未实现）**：针对节点详情栏过窄、输出不渲染 markdown、参数 with 吃高度三处问题给出排布——右栏 280 → 380px 且可拖（320–560，记忆 `wb-run-insp-w`）、`with` 折叠为一行、输出走 `renderMarkdown` + `.ai-md`、kv 改两列网格；含标注开关与折叠演示。`02` §9 运行视图行指到该原型并标注「尚未实现」 | 同一代码基线 + 工作树 |
+| `docs v2.77` | 2026-12-10 | **收件箱列表与审计 / 邮件记录同构**：工具条（筛选 + 计数）→ `.inb-card` 表格（状态 / 标题 / 摘要 / 来源 / 时间，摘要单行省略、未读圆点 + 加粗）→ 点行 `DrawerShell` 抽屉（正文 markdown + 运行证据 + 回复/重跑/查看运行/归档）；侧栏从筛选器改为计数与说明。原型 `docs/inbox-prototype.html` 同步改为表格 + 抽屉并保留间距标注；`02` §10.1、`10` §7 更新 | 同一代码基线 + 工作树 |
+| `docs v2.76` | 2026-12-10 | **新增原型 `docs/inbox-prototype.html`**：并排对比「现状 / 方案 A 调数值 / 方案 B 信息前置」三种收件箱消息行排布，可切换间距标注（页签→列表 14px、标题→摘要 5px、摘要→标签 7px、详情顶部 16px、证据块 14/16px、正文→动作 20px），并给出「摘要由后端按结果类型派生」的规则表。同批修线上间距：`.inbox-body` 上内边距 0 → 12px，行内 12/11px、摘要 11.5px；`02` §10.1、`10` §7 指到原型，§2 目录树收录 `inbox-prototype.html` 与 `notify-email-prototype.html` | 同一代码基线 + 工作树 |
+| `docs v2.75` | 2026-12-10 | **收件箱详情类名冲突**：正文用了 `.d-body`，与 `desktop.css` 里外壳的 `.d-shell .d-body { display:flex }` 撞名，导致 h2 / 列表 / 段落被排成三列。收件箱详情内部类统一改为 `inb-` 前缀（`.inb-body` / `.inb-head` / `.inb-scroll` / `.inb-evi*` / `.inb-steps` / `.inb-tag`）；`03` §12.4 补「不要用 `.d-*` 前缀」的约定 | 同一代码基线 + 工作树 |
+| `docs v2.74` | 2026-12-10 | **新增全局抽屉 `components/ui/DrawerShell.vue`**：贴右滑出、ESC/遮罩关闭（与 `ModalShell` 共用 `escStack`）、左边缘拖拽改宽并由 `storage-key` 记忆（默认 560px、360–960px 且不超视口 -80px），窄屏铺满。邮件详情改用它并让正文走 `renderMarkdown` + `.ai-md`（标题/表格/代码块正常显示），删除 AuditPane 自带的 `.mail-drawer*` 与 640px 媒体查询。`02` §10.2.1、`03` §12.4 同步 | 同一代码基线 + 工作树 |
+| `docs v2.73` | 2026-12-10 | **任务详情支持复制引用**：编辑弹窗头部新增 `ID: <id>` 胶囊，点开可「复制标题和链接」（`标题 <站点>/todo?task=<id>`）或「复制 ID」；只对已有任务显示，点菜单外收起。`02` §7.3 补「任务引用」一行 | 同一代码基线 + 工作树 |
+| `docs v2.72` | 2026-12-10 | **收件箱与审计合并为「消息与记录」一页三页签**：`/inbox` 承载 收件箱 / 审计日志 / 邮件记录，`views/AuditView.vue` 降级为 `components/audit/AuditPane.vue`（去掉自带头部与页签，`defineExpose` 供外层刷新/导出，按 `pane` 懒加载），`InboxSidebar` 按页签切换筛选与说明，活动栏去掉「审计」入口、`/audit` 改为重定向 `/inbox?tab=logs`。同批修布局：收件箱右栏改为「头部固定 + 内容与动作同滚动」，详情宽度固定 520px、选中态加强、失败计数 0 不标红；运行页右栏空态显示运行摘要并默认选中失败/末步，日志区高度可拖拽并记忆，流程图按可用空间等比放大（0.05 步进、上限 1.5×，放不下仍滚动不缩小）。二轮再调收件箱详情边距与 markdown 排版（左内边距 22px、标题 15px、正文 12.5/1.85、长链接换行、证据片段三列栅格），并把活动栏「收件箱」入口挪回「定时」之后（原审计位置）。同步 `01`、`02` §2.1/§10.1/§10.2/§10.2.1/§12/§13、`03` §5.10、`05` §8/§9、`10` §6.1/§7 | 同一代码基线 + 工作树 |
+| `docs v2.71` | 2026-12-10 | **收件箱详情渲染 markdown**：正文与邮件同源是 markdown，此前按纯文本 `pre-wrap` 渲染（`## 执行步骤` 原样显示）。收件箱右栏与移动端抽屉改走 `renderMarkdown` + 全局 `.ai-md` 排版，列表摘要仍是纯文本；`02` §10.1 补「正文渲染」一条 | 同一代码基线 + 工作树 |
+| `docs v2.70` | 2026-12-10 | **站内信保留策略分级**：`InsertInboxMessage` 由「统一 200 条」改为两条删除——未归档按 `inboxKeepPerUser = 200` 裁、归档按 `inboxKeepArchived = 2000` 兜底裁（归档不再被新消息挤掉，单用户总量约 2200 条有界）；`10` §5.3 保留策略表重写、§10 A1 定为「③ 分级 + 兜底」，`02` §10.1、`03` §6.2、`08` §5/§11 同步；前端收件箱与审计侧栏文案跟着改 | 同一代码基线 + 工作树 |
+| `docs v2.69` | 2026-12-10 | **站内信 P3 落地：就地处置**。迁移 `000029` 给 `inbox_messages` 补 `status` / `summary` / `entity_type` / `entity_id` / `anchor` + `(user_id,status,id DESC)` 索引；投递侧新增 `inboxOutcome`（有失败步骤即 failed、证据指向与锚点）与 `inboxSummary`（失败取错误，成功从后往前找结论段，200 rune 截断），`notify_user` 也写摘要；`ListInboxMessages` 增 `f=failed` 与 `CountInboxStats.failed`，新增 `GetInboxMessage` / `GetAIJobRunJobID` 与 `POST /api/inbox/{id}/rerun`（按 `job_runs.id` 反查任务走 `RunJobNow`）。前端：提示条与列表读 `summary` + 状态徽标，收件箱侧栏加「失败」档，右栏内嵌运行证据片段并支持就地重跑，新增移动端 `/m/inbox`（底部导航第 3 项 + 未读角标）与 `PC_TO_MOBILE`/`MOBILE_TO_PC` 映射。同步 `01`/`02` §10.1/`03` §6.1、§6.2、§7.2/`05` §7/`10` 状态与 §5–§8；迁移基线 28/56 → 29/58 | 同一代码基线 + 工作树 |
+| `docs v2.68` | 2026-12-10 | **站内信 P2 落地：通知与收件箱分面**。迁移 `000028` 给 `inbox_messages` 加 `archived_at`（与 `read_at` 正交）+ `(user_id,archived_at,id DESC)` 索引；`ListInboxMessages` 增加 `f` 口径（缺省只返回未归档、`unread` / `archived` 单档），新增 `CountInboxStats`（三档计数）、`ArchiveInboxMessage` / `UnarchiveInboxMessage`（归档同时补已读）；接口增 `POST /api/inbox/{id}/archive`、`/unarchive` 与 `f` 参数。前端新增 `/inbox` 收件箱页（`InboxView.vue` + `InboxSidebar.vue` + `useInboxList`）与活动栏入口（带未读角标），全局浮层降级为提示条（仅最新一条 + 最近 5 行 + 「打开收件箱」，批量动作全部收回收件箱），首页铃铛改为入口；`useInboxCenter` 只保留通知面职责。同步 `01`/`02` §10.1/`03` §5.10、§6.1、§6.2、§7.2/`05` §2、§7/`08` §8/`10` 状态、§5、§6、§7、§8、§10；迁移基线 27/54 → 28/56 | 同一代码基线 + 工作树 |
+| `docs v2.67` | 2026-12-10 | **站内信 P1 落地：证据可寻址**。运行视图从 `AiJobsView` 的页面内部状态抽成独立证据页 `/runs/:id`（`views/RunView.vue` + `components/pipeline/PipelineRunView.vue`，自己读 `GET /api/pipeline/runs/{id}`，不依赖任务表单）：`?node=` 定位节点（点节点回写 URL），失败运行默认选中首个失败步骤，`?from=msg&m=` 显示「返回站内信」；`PipelineGraph` 增加受控 `selected`、`PipelineBoard` 增加 `readonly`；`/jobs` 三个入口改为跳转（自动跟随用 `router.replace`）。站内信 `link` 由 `aijob_trigger.go` 的 `inboxRunLink` 派生为 `/runs/<pipelineRunId>[?node=<失败步骤>]`，失败邮件正文同样带链接；前端 `open()` 追加来源参数。后端 `static.go` 新增 `matchRoute`，`routes` 支持 `/*` 前缀键（`/runs/*`），`isPublicEntry` 与 `handleRouteRedirect` 共用。同步 `01` §SPA 路由、`02` §9、`03` §5.10、`05` §2、`08` §5/§6、`10` 状态与 §6 | 同一代码基线 + 工作树 |
+| `docs v2.66` | 2026-12-10 | **新增 `10-inbox-design.md`（设计稿未实现）**：把站内信拆成「通知面」与「收件箱面」，定性通知负责打断、收件箱负责解释；记录四层断层（空间/语义/时间/操作）与根因——`pipeline_runs` 本已自足却被锁在 `AiJobsView` 的 `activeRunId` 内部状态里，导致任何外部入口只能退化到 `/jobs?id=` 的编辑环境；给出概念模型（事实/投影/展示/动作四层）、三层连续交互、`inbox_messages` 扩展字段（`status`/`summary`/`entity_type`/`entity_id`/`anchor`/`archived_at`，迁移 `000028` 草案）、`link` 由后端派生规则、`/runs/:id` 与 `/inbox` 路由与接口扩展、P1–P3 分期验收与待定项。本文不改代码 | 同一代码基线 + 工作树 |
 | `docs v2.65` | 2026-12-09 | **记忆自动抽取**：对话结束后后台跑一次整理 pass（`aimemory_extract.go`）：输入 = 本轮 user 提问 + 最终回答 + pinned/最近 10 条候选记忆，输出 `{"ops":[...]}`（add / update / delete，最多 4 条），落库复用 `AddMemory` / `UpdateMemory` / `DeleteMemory`，`source=auto`、`source_ref=会话 id`；`context.WithoutCancel` 剥掉请求取消信号 + 60s 超时，失败只记日志；开关 `ai.chat.memory_extract`（缺省开，`AI_MEMORY_EXTRACT=false` 关）。09 现状表、03 §6.2 同步 | 同一代码基线 + 工作树 |
 | `docs v2.64` | 2026-12-09 | **记忆可改写 + pinned 恒注入**：新增 `update_memory` 工具与 `db.UpdateMemory`（局部更新 `content`/`kind`/`tags`/`pinned`，改正文重算 `content_hash`，撞到另一条同一句话报 `ErrMemoryDuplicate` 不静默合并）；`SearchMemories` 的 `pinned = 1 OR 关键词` 让 pinned 真正每轮注入（此前 query 非空时会被关键词裁掉，与设计描述不符）；记忆四工具补注册断言。09 现状表同步 | 同一代码基线 + 工作树 |
 | `docs v2.63` | 2026-12-09 | **邮箱成为用户唯一键且必填**：迁移 `000023` 规范化 + 空值回填 + 唯一索引；登录/改密/初始化只认邮箱（不再需要 orgId）；创建与改邮箱强制校验与查重、不可清空；`UpsertUser` 退化为种子用、新增 `UpsertUserWithEmail`。前端登录表单改邮箱。01/02/03/05 同步 | 同一代码基线 + 工作树 |

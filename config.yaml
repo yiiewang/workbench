@@ -31,6 +31,9 @@ auth:
 #   "Display Name" -> display name alias in directory listing
 routes:
   "/jobs": "__spa__"
+  "/inbox": "__spa__"
+  # 运行证据页带参数（/runs/<pipelineRunId>）：键名以 /* 结尾表示前缀匹配
+  "/runs/*": "__spa__"
   "/todo": "__spa__"
   "/audit": "__spa__"
   # 移动端 SPA 入口（与 frontend/src/router 中 /m 子路由一一对应；新增移动页面需同步加键）
@@ -39,6 +42,7 @@ routes:
   "/m/file": "__spa__"
   "/m/ai": "__spa__"
   "/m/todo": "__spa__"
+  "/m/inbox": "__spa__"
   "/m/profile": "__spa__"
   "/shares": "__spa__"
   "/login": "__spa__"
@@ -134,3 +138,10 @@ notify:
     from_name: "${EMAIL_FROM_NAME:-Workbench Robot}" # 发件人显示名，缺省 "Workbench"
     # 收件人（to）= 任务归属用户的 email（用户管理/移动端「我的」页配置），无需在此配置
     # 账号与授权码不落配置：user 引用 ${EMAIL_USER}，授权码走 ${EMAIL_PASS}（QQ 邮箱为完整地址 + SMTP 授权码）
+    # 每封邮件附「AI 建议」：根据邮件内容给行动建议与风险提示（缺省全开；每封多 1+N 次模型调用）
+    ai_advice:
+      enabled: ${EMAIL_ADVICE_ENABLED:-true}          # 关闭后邮件回到纯正文
+      web_search: ${EMAIL_ADVICE_WEB_SEARCH:-true}    # 允许联网检索；需 MCP 检索工具，未配置自动缺席
+      thinking: ${EMAIL_ADVICE_THINKING:-true}        # 允许模型思考
+      max_rounds: 3        # 工具轮次预算
+      timeout_seconds: 90  # 硬超时：到点只发正文，不带建议

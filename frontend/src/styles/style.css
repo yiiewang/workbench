@@ -446,7 +446,9 @@ body {
   box-sizing: border-box;
   margin: 0;
   line-height: 1.75;
-  color: #24292f;
+  /* 走令牌而不是写死 GitHub 浅色：弹窗 Teleport 到 body、不在 .d-shell 内，
+     深色主题只靠桌面层那套 `:not(.markdown-body-compact)` 覆盖会漏，正文变深底深字 */
+  color: var(--text);
   font-size: 15px;
   word-wrap: break-word;
 }
@@ -610,7 +612,7 @@ body {
 .markdown-body .md-table-scroll th,
 .markdown-body .md-table-scroll td {
   border: 0;
-  border-bottom: 1px solid #ebebeb;
+  border-bottom: 1px solid var(--border);
 }
 
 .markdown-body .md-table-scroll tbody tr:last-child td,
@@ -680,14 +682,14 @@ body {
 }
 
 .markdown-body blockquote {
-  border-left: 3px solid #007acc;
+  border-left: 3px solid var(--accent);
   padding: 4px 16px;
-  color: #666;
+  color: var(--text-dim);
   margin: 0 0 16px;
 }
 
 .markdown-body a {
-  color: #007acc;
+  color: var(--accent);
 }
 
 /* Text preview */

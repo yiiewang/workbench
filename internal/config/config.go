@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -48,6 +49,43 @@ type EmailNotifyConfig struct {
 	Password string `yaml:"password"`  // SMTP 授权码（缺省回落到环境变量 EMAIL_PASS）
 	From     string `yaml:"from"`      // 系统发件邮箱（收件人看到的发件地址）
 	FromName string `yaml:"from_name"` // 发件人显示名，缺省 "Workbench"
+	// AIAdvice 每封邮件附「AI 建议」：根据邮件内容给行动建议与风险提示
+	AIAdvice EmailAdviceConfig `yaml:"ai_advice"`
+}
+
+// EmailAdviceConfig 邮件 AI 建议配置。缺省全开：每封邮件多一次（含工具轮次）模型调用，
+// 显式写 false 才关闭。指针字段用于穿过 mergeConfig 的零值合并。
+type EmailAdviceConfig struct {
+	Enabled        *bool `yaml:"enabled"`         // 缺省 true
+	WebSearch      *bool `yaml:"web_search"`      // 缺省 true；需 MCP 检索工具，未配置自动缺席
+	Thinking       *bool `yaml:"thinking"`        // 缺省 true
+	MaxRounds      int   `yaml:"max_rounds"`      // 工具轮次预算，缺省 3
+	TimeoutSeconds int   `yaml:"timeout_seconds"` // 强制建议生成的硬超时，缺省 90
+}
+
+// IsEnabled 是否生成建议（缺省开）
+func (c EmailAdviceConfig) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
+
+// UseWebSearch 是否允许联网检索（缺省开）
+func (c EmailAdviceConfig) UseWebSearch() bool { return c.WebSearch == nil || *c.WebSearch }
+
+// UseThinking 是否允许模型思考（缺省开）
+func (c EmailAdviceConfig) UseThinking() bool { return c.Thinking == nil || *c.Thinking }
+
+// Rounds 工具轮次预算：未配置时用调用方给的缺省值
+func (c EmailAdviceConfig) Rounds(fallback int) int {
+	if c.MaxRounds <= 0 {
+		return fallback
+	}
+	return c.MaxRounds
+}
+
+// Timeout 建议生成的硬超时：建议不值得拖住邮件投递
+func (c EmailAdviceConfig) Timeout() time.Duration {
+	if c.TimeoutSeconds <= 0 {
+		return 90 * time.Second
+	}
+	return time.Duration(c.TimeoutSeconds) * time.Second
 }
 
 // ServerConfig HTTP 服务配置
@@ -448,6 +486,25 @@ func mergeConfig(dst, src *Config) {
 	}
 	if src.Notify.Email.Enabled {
 		dst.Notify.Email.Enabled = true
+	}
+	// 建议开关全是指针：nil = 没配（保留缺省开），非 nil = 用户显式指定
+	if advice := src.Notify.Email.AIAdvice; advice.Enabled != nil || advice.WebSearch != nil ||
+		advice.Thinking != nil || advice.MaxRounds != 0 || advice.TimeoutSeconds != 0 {
+		if advice.Enabled != nil {
+			dst.Notify.Email.AIAdvice.Enabled = advice.Enabled
+		}
+		if advice.WebSearch != nil {
+			dst.Notify.Email.AIAdvice.WebSearch = advice.WebSearch
+		}
+		if advice.Thinking != nil {
+			dst.Notify.Email.AIAdvice.Thinking = advice.Thinking
+		}
+		if advice.MaxRounds != 0 {
+			dst.Notify.Email.AIAdvice.MaxRounds = advice.MaxRounds
+		}
+		if advice.TimeoutSeconds != 0 {
+			dst.Notify.Email.AIAdvice.TimeoutSeconds = advice.TimeoutSeconds
+		}
 	}
 	if src.Routes != nil {
 		dst.Routes = src.Routes

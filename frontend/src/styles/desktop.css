@@ -249,6 +249,7 @@
   }
 
   .d-shell .activity-item {
+    position: relative; /* 未读角标相对它定位 */
     width: 54px;
     height: 52px;
     flex: none;
@@ -287,6 +288,24 @@
   }
 
   .d-shell .activity-item.active svg { filter: drop-shadow(0 0 8px rgba(124, 92, 255, .8)); }
+
+  /* 未读角标：挂在图标右上角，不挤占标签行 */
+  .d-shell .activity-badge {
+    position: absolute;
+    top: 4px;
+    right: 8px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 3px;
+    border-radius: 7px;
+    background: var(--dw-err, #ff4d9d);
+    color: #fff;
+    font-size: 8.5px;
+    line-height: 14px;
+    text-align: center;
+    font-family: var(--dw-mono);
+    box-shadow: 0 0 0 2px var(--dw-bg, #fff);
+  }
 
   /* 桌面端 rail 常显文字标签（移动端底部导航由 style.css 的断点规则接管） */
   .d-shell .activity-label {
@@ -602,7 +621,8 @@
    宽度交给各页上下文决定（flex 行用 flex:1，flex 列默认拉伸），这里只管外观。
    ModalShell 会 Teleport 到 body（脱离 .d-shell 作用域），弹窗内控件同样需要这套外观。 */
 .d-shell .form-input,
-.modal-mask .form-input {
+.modal-mask .form-input,
+.drawer .form-input {
   box-sizing: border-box;
   padding: 7px 10px;
   border: 1px solid var(--dw-line);
@@ -615,22 +635,26 @@
 }
 
 .d-shell .form-input:focus,
-.modal-mask .form-input:focus {
+.modal-mask .form-input:focus,
+.drawer .form-input:focus {
   outline: none;
   border-color: var(--dw-v);
   box-shadow: 0 0 0 3px rgba(124, 92, 255, .14);
 }
 
 .d-shell .form-input[readonly],
-.modal-mask .form-input[readonly] {
+.modal-mask .form-input[readonly],
+.drawer .form-input[readonly] {
   background: rgba(var(--dw-w), .05);
   color: var(--dw-dim);
 }
 
 .d-shell textarea.form-input,
-.modal-mask textarea.form-input { resize: vertical; line-height: 1.6; }
+.modal-mask textarea.form-input,
+.drawer textarea.form-input { resize: vertical; line-height: 1.6; }
 .d-shell .form-input.mono,
-.modal-mask .form-input.mono { font-family: var(--dw-mono, monospace); }
+.modal-mask .form-input.mono,
+.drawer .form-input.mono { font-family: var(--dw-mono, monospace); }
 
 /* ========== 页面头部（原型 .topbar，组件 components/shell/PageTopbar.vue） ==========
    首页的工作台头（品牌 + 全局搜索）与文件页的标签栏不是 topbar，不套这一层。 */
@@ -1295,7 +1319,8 @@
 }
 
 .d-shell .pill,
-.modal-mask:not(.aurora-theme) .pill {
+.modal-mask:not(.aurora-theme) .pill,
+.drawer .pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1309,15 +1334,18 @@
   white-space: nowrap;
 }
 .d-shell .pill .dot,
-.modal-mask:not(.aurora-theme) .pill .dot { width: 5px; height: 5px; border-radius: 50%; flex: none; background: var(--dw-c); }
+.modal-mask:not(.aurora-theme) .pill .dot,
+.drawer .pill .dot { width: 5px; height: 5px; border-radius: 50%; flex: none; background: var(--dw-c); }
 .d-shell .pill.cool,
-.modal-mask:not(.aurora-theme) .pill.cool {
+.modal-mask:not(.aurora-theme) .pill.cool,
+.drawer .pill.cool {
   color: var(--dw-code);
   border-color: rgba(34, 211, 238, .3);
   background: rgba(34, 211, 238, .1);
 }
 .d-shell .pill.hot,
-.modal-mask:not(.aurora-theme) .pill.hot {
+.modal-mask:not(.aurora-theme) .pill.hot,
+.drawer .pill.hot {
   color: var(--dw-err);
   border-color: rgba(255, 77, 157, .32);
   background: rgba(255, 77, 157, .12);
@@ -1957,7 +1985,11 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  /* 纵向 flex + 固定高度时，子项默认 flex-shrink:1 会在溢出前被压扁：
+     卡片被裁成一截、底部「＋ 添加任务」压成一条。这里禁止收缩，溢出交给滚动。 */
+  padding-right: 2px;
 }
+.d-shell .td-col .col-body > * { flex: 0 0 auto; }
 .d-shell .td-col .col-empty {
   padding: 16px 6px;
   text-align: center;
@@ -2022,8 +2054,11 @@
   font-size: 10.5px;
 }
 .d-shell .td-card.ghost:hover { color: var(--dw-text); border-color: rgba(124, 92, 255, .4); }
+/* 列尾卡（新建 / 查看全部）固定在列底，不参与列表滚动 */
+.d-shell .td-card.ghost.col-foot { flex: none; margin-top: 10px; }
 .d-shell .pill.ok,
-.modal-mask:not(.aurora-theme) .pill.ok {
+.modal-mask:not(.aurora-theme) .pill.ok,
+.drawer .pill.ok {
   color: var(--dw-ok);
   border-color: rgba(52, 211, 153, .3);
   background: rgba(52, 211, 153, .1);
@@ -2828,8 +2863,11 @@
 .d-shell .aj-icon {
   width: 30px; height: 30px; flex: none; border-radius: 9px;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(34, 211, 238, .14); color: var(--dw-code);
+  /* 默认给 AI 任务：紫色 + 星芒；pipeline 任务走 .flow（青色 + 流程图节点） */
+  background: rgba(124, 92, 255, .13); color: var(--dw-accent-text);
 }
+.d-shell .aj-icon.flow { background: rgba(34, 211, 238, .14); color: var(--dw-code); }
+/* 状态色放最后：失败 / 未执行要盖掉类型色 */
 .d-shell .aj-icon.dim { background: rgba(var(--dw-w), .06); color: var(--dw-mute); }
 .d-shell .aj-icon.err { background: rgba(255, 77, 157, .14); color: var(--dw-err); }
 .d-shell .aj-icon svg { width: 14px; height: 14px; }
@@ -2872,28 +2910,6 @@
   font-size: 9.5px; color: var(--dw-mute); border-top: 1px solid var(--dw-line-soft);
 }
 
-/* 内联 console（列表底部运行日志） */
-.d-shell .aj-console {
-  flex: 1; min-height: 80px; max-height: 200px; margin: 4px 20px 12px;
-  border-radius: 12px; overflow: hidden;
-  background: rgba(var(--dw-w), .03); border: 1px solid var(--dw-line-soft);
-  display: flex; flex-direction: column;
-}
-.d-shell .aj-console-head {
-  flex: none; display: flex; align-items: center; gap: 7px; padding: 8px 12px;
-  font-size: 9px; letter-spacing: .08em; text-transform: uppercase; color: var(--dw-mute);
-  border-bottom: 1px solid var(--dw-line-soft);
-}
-.d-shell .aj-console-head .spacer { flex: 1; }
-.d-shell .aj-console pre {
-  flex: 1; min-height: 0; margin: 0; padding: 8px 13px; overflow: auto;
-  font-family: var(--dw-mono); font-size: 9.5px; line-height: 1.85;
-  color: var(--dw-dim); white-space: pre-wrap;
-}
-.d-shell .aj-console .ln { color: var(--dw-mute); }
-.d-shell .aj-console .ok { color: var(--dw-ok); }
-.d-shell .aj-console .err { color: var(--dw-err); }
-.d-shell .aj-console .warn { color: var(--dw-warn); }
 
 /* 右栏 run-panel */
 .d-shell .aj-run-panel {
@@ -2967,22 +2983,8 @@
 .d-shell .job-side .runs-card { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .d-shell .job-side .runs-card .aijobs-card-body { flex: 1; min-height: 0; overflow-y: auto; }
 
-/* 屏 15：运行视图切为 run-grid（flow insp / log insp），表单与右栏让位 */
-.d-shell .aijobs-page .aijobs-scroll.run-view {
-  grid-template-columns: minmax(0, 1fr) var(--dw-page-rail);
-  grid-template-rows: minmax(0, 1fr) 226px;
-  grid-template-areas: "flow insp" "log insp";
-  align-content: stretch; overflow: hidden;
-}
-.d-shell .aijobs-page .aijobs-scroll.run-view .detail-form,
-.d-shell .aijobs-page .aijobs-scroll.run-view .job-side { display: none; }
-/* 拆掉 pipe-main 的盒子，让 board / inspector / console 成为 run-grid 的直接项目 */
-.d-shell .aijobs-page .aijobs-scroll.run-view .pipe-main { display: contents; }
-.d-shell .aijobs-page .aijobs-scroll.run-view .pipe-board { grid-area: flow; min-height: 0; height: 100%; }
-/* 日志栏占满 run-grid 的 log 行：控制台自身滚动，不再用固定 240px 撑破 226px 行高 */
-.d-shell .aijobs-page .aijobs-scroll.run-view .pipe-console { grid-area: log; min-height: 0; display: flex; flex-direction: column; }
-.d-shell .aijobs-page .aijobs-scroll.run-view .pipe-console .pipe-console-body { flex: 1; min-height: 0; height: auto; }
-.d-shell .aijobs-page .aijobs-scroll.run-view .pipe-inspector { grid-area: insp; min-height: 0; overflow: auto; }
+/* 运行视图（屏 15 的 run-grid）已独立成 /runs/:id，栅格改由
+   components/pipeline/PipelineRunView.vue 自己维护，这里不再保留副本 */
 
 /* 右栏辅助卡（原型 Next run / 结果投递） */
 .d-shell .job-side { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
@@ -3012,6 +3014,23 @@
 }
 .d-shell .aijobs-card-title { font-size: 10px; color: var(--dw-mute); }
 .d-shell .aijob-form { padding: 14px 18px; gap: 12px; }
+/* 保存期建议：结构合法但形态可疑（同一封邮件拆成多个步骤 / prompt 里的死占位符） */
+.d-shell .aijob-warnings {
+  border: 1px solid rgba(245, 158, 11, .35); background: rgba(245, 158, 11, .08);
+  border-radius: 10px; padding: 10px 12px;
+  font-size: 11.5px; line-height: 1.7; color: var(--dw-text);
+}
+.d-shell .aijob-warnings-head {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 10px; letter-spacing: .06em; text-transform: uppercase;
+  color: #f59e0b; padding-bottom: 4px;
+}
+.d-shell .aijob-warnings-close {
+  border: 0; background: transparent; color: var(--dw-mute); cursor: pointer;
+  font-size: 14px; line-height: 1; padding: 0 2px;
+}
+.d-shell .aijob-warnings ul { margin: 0; padding-left: 16px; }
+.d-shell .aijob-warnings li { padding: 2px 0; }
 .d-shell .form-row label { font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--dw-mute); }
 .d-shell .form-input {
   height: 30px; border-radius: 8px; font-size: 12px;
@@ -3190,10 +3209,11 @@
 .d-shell .admin-sidebar .user-sub { font-size: 9px; }
 .d-shell .admin-sidebar .role-tag { font-size: 8px; }
 
-/* ====== ≤900px 定时任务 13–15 屏移动端适配 ======
+/* ====== ≤900px 定时任务 13–14 屏移动端适配 ======
    /jobs 不在 PC_TO_MOBILE 映射里，窄屏仍渲染 AiJobsView.vue；而桌面
-   .aijobs-scroll 是 1fr 348px、run-view 是 1fr 286px + overflow:hidden，
-   固定右栏会把主区挤空。这里把布局、滚动与高度全部还给纵向流式。
+   .aijobs-scroll 是 1fr 348px，固定右栏会把主区挤空。这里把布局、
+   滚动与高度全部还给纵向流式。运行视图已独立成 /runs/:id（窄屏回移动首页），
+   其栅格由 PipelineRunView 自己按 1100px 断点处理。
    放在详情页规则之后，保证同特异性时由本段覆盖。 */
 @media (max-width: 900px) {
   /* 屏 13：两栏 -> 单栏，任务行只保留名称与状态 */
@@ -3211,25 +3231,13 @@
   /* 屏 14/15 顶栏：4 个操作按钮折行，不再挤出屏外（高度/折行由 .page-head 统一处理） */
   .d-shell .aijobs-head-actions { flex-wrap: wrap; }
 
-  /* 编辑态与运行态统一单列；grid-area / grid-template-* 在 flex 下自动失效 */
-  .d-shell .aijobs-page .aijobs-scroll,
-  .d-shell .aijobs-page .aijobs-scroll.run-view {
+  /* 编辑态单列；运行态（/runs/:id）的栅格由 PipelineRunView 自己按 1100px 断点切换 */
+  .d-shell .aijobs-page .aijobs-scroll {
     display: flex; flex-direction: column; flex: 1; min-height: 0;
     gap: 12px; overflow-y: auto; overflow-x: hidden; align-content: stretch;
     padding: 12px 12px calc(72px + env(safe-area-inset-bottom, 0px));
   }
   .d-shell .aijobs-page .aijobs-scroll > * { flex-shrink: 0; min-width: 0; }
-  .d-shell .aijobs-page .aijobs-scroll .pipe-main,
-  .d-shell .aijobs-page .aijobs-scroll.run-view .pipe-main {
-    display: flex; flex-direction: column; gap: 12px; align-items: stretch;
-  }
-
-  /* 窄屏流程图改为纵向步骤列表（PipelineGraph.vue 按同一 900px 断点切换），
-     高度交给内容，超高时由列表内部滚动，不再固定 300px 裁掉后续节点 */
-  .d-shell .aijobs-scroll.run-view .pipe-board,
-  .d-shell .pipe-main .pipe-board { height: auto; min-height: 0; max-height: 60vh; }
-  .d-shell .aijobs-scroll.run-view .pipe-inspector { overflow: visible; max-height: none; }
-  .d-shell .pipe-console .pipe-console-body { height: 200px; }
   .d-shell .job-side .runs-card .aijobs-card-body { overflow: visible; max-height: none; }
 
   /* DAG 头：标题一行、工具按钮换行；日志头允许筛选器与按钮折行 */
@@ -3242,6 +3250,46 @@
   .d-shell .aijobs-page .form-input { height: 40px; font-size: 16px; }
   .d-shell .aijobs-page textarea.form-input { height: auto; min-height: 120px; }
 
-  /* 审计页只在桌面提供（/audit 在窄屏回移动首页），底栏不露出入口 */
-  .d-shell .activity-item.audit-only { display: none; }
+  /* 收件箱在窄屏用移动端底部导航的独立入口（/m/inbox），活动栏这份不重复露出 */
+  .d-shell .activity-item.inbox-only { display: none; }
+}
+
+/* ============================================================
+   数据表格：收件箱 / 审计日志 / 邮件记录共用一套骨架
+   - .data-card  卡片外壳（圆角 + 边框 + 滚动）
+   - .data-table 表格本体：table-layout: fixed，列宽由各页的 .c-* 指定
+   - .data-row   可点行（hover / 展开态）
+   - .data-empty 空态
+   ============================================================ */
+.d-shell .data-card {
+  flex: 1; min-height: 0; overflow: auto; border-radius: 18px;
+  border: 1px solid var(--dw-line); background: var(--dw-card);
+}
+.d-shell .data-table { width: 100%; border-collapse: collapse; font-size: 11px; table-layout: fixed; }
+.d-shell .data-table th {
+  position: sticky; top: 0; z-index: 1; text-align: left; font-weight: 600;
+  padding: 9px 12px; color: var(--dw-mute); background: var(--dw-card);
+  border-bottom: 1px solid var(--dw-line);
+  /* 表头不断行：「抄送」被挤成竖排会顶高整行 */
+  white-space: nowrap;
+}
+.d-shell .data-table td {
+  padding: 8px 12px; border-bottom: 1px solid var(--dw-line-soft); color: var(--dw-text);
+}
+.d-shell .data-table tbody tr.data-row { cursor: pointer; }
+.d-shell .data-table tbody tr.data-row:hover td { background: rgba(var(--dw-w), .03); }
+.d-shell .data-table tbody tr.data-row.open td { background: rgba(var(--dw-w), .05); }
+/* 展开行（审计 detail）：底色交给内层块，单元格本身透明——
+   这样内层块的上外边距才看得见（底色若铺在 td 上，贴住上一行仍像是被裁断） */
+.d-shell .data-table tbody tr.data-detail td {
+  padding: 0 12px 10px;
+}
+.d-shell .data-table td.data-empty {
+  text-align: center; padding: 42px 0; color: var(--dw-mute); line-height: 1.9;
+}
+.d-shell .data-table td.data-empty span { font-size: 10px; opacity: .8; }
+/* 等宽列（时间 / 耗时 / 渠道）不换行；渠道可能很长，超出用省略号而不是溢出到邻列 */
+.d-shell .data-table .mono {
+  font-family: var(--dw-mono); font-size: 10px; color: var(--dw-dim);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }

@@ -11,6 +11,7 @@ import {
 } from '../stores/auth'
 import { useSidebarResize } from '../composables/useSidebarResize'
 import { useSidebarHeader } from '../composables/useSidebarHeader'
+import { useInboxCenter } from '../composables/useInboxCenter'
 import FileContextMenu from '../components/menu/FileContextMenu.vue'
 import PromptModal from '../components/modal/PromptModal.vue'
 import AiChat from '../components/ai/AiChat.vue'
@@ -43,13 +44,18 @@ const sidebarTitle = computed(() => {
   return (route.meta.sidebarTitle as string) || ''
 })
 
+// 未读数：与全局提示条、首页铃铛共用同一个单例，轮询只起一份
+const { unread: inboxUnread } = useInboxCenter()
+
 const isHomeActive = computed(() => route.path === '/')
+// 审计已并入收件箱页的页签：/audit 仍算这个入口（旧链接会重定向）
+const isInboxActive = computed(() => route.path === '/inbox' || route.path === '/audit')
 const isExplorerActive = computed(() =>
   route.path === '/file' || route.path.startsWith('/s/')
 )
 const isTodoActive = computed(() => route.path === '/todo')
-const isJobsActive = computed(() => route.path === '/jobs')
-const isAuditActive = computed(() => route.path === '/audit')
+// 运行证据页（/runs/:id）归属定时任务，活动栏保持高亮
+const isJobsActive = computed(() => route.path === '/jobs' || route.path.startsWith('/runs/'))
 const isAdminActive = computed(() => route.path === '/admin')
 
 // 首页（/）无侧栏：隐藏 sidebar/resizer/toggle，主区域占满
@@ -115,10 +121,11 @@ function ensureMobileDrawer() {
 }
 
 function handleHomeClick() { router.push('/') }
+function handleInboxClick() { router.push('/inbox'); ensureMobileDrawer() }
 function handleExplorerClick() { router.push('/file'); ensureMobileDrawer() }
 function handleTodoClick() { router.push('/todo'); ensureMobileDrawer() }
 function handleJobsClick() { router.push('/jobs'); ensureMobileDrawer() }
-function handleAuditClick() { router.push('/audit'); ensureMobileDrawer() }
+
 function handleAdminClick() { router.push('/admin'); ensureMobileDrawer() }
 
 const userInitial = computed(() => (currentUser.value?.userName || '?').charAt(0).toUpperCase())
@@ -176,9 +183,11 @@ async function onSwitchOrg(orgId: number) {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
     <span class="activity-label">定时</span>
   </div>
-  <div v-if="loggedIn" class="activity-item audit-only" :class="{ active: isAuditActive }" title="审计日志" @click="handleAuditClick">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 5h9a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h3"/><path d="M9 3v4"/><path d="M8 12h8M8 16h5"/></svg>
-    <span class="activity-label">审计</span>
+  <!-- 收件箱放在「定时」之后：与原「审计」入口同一位置，保持活动栏顺序不变 -->
+  <div v-if="loggedIn" class="activity-item inbox-only" :class="{ active: isInboxActive }" title="收件箱" @click="handleInboxClick">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+    <span v-if="inboxUnread" class="activity-badge">{{ inboxUnread > 99 ? '99+' : inboxUnread }}</span>
+    <span class="activity-label">收件箱</span>
   </div>
   <div v-if="canManageUsers" class="activity-item" :class="{ active: isAdminActive }" title="用户管理" @click="handleAdminClick">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>

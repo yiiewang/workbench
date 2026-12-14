@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -107,11 +109,13 @@ func (s *Server) runAIJobOnce(ctx context.Context, job db.AIJobWithOwner, trigge
 	}
 	ccTargets, ccSkipped := s.jobCCUsers(context.Background(), job)
 	if s.db != nil && !noop {
-		link := "/jobs?id=" + fmt.Sprint(job.ID)
+		link := inboxRunLink(job.ID, res)
+		status, summary, entType, entID, anchor := inboxOutcome(res, err)
 		if _, ierr := s.db.InsertInboxMessage(context.Background(), db.InboxMessage{
 			OrgID: job.OrgID, UserID: job.UserID, Source: "job_run",
 			SourceID: fmt.Sprint(res.RunRowID), Subject: inboxSubject, Body: body,
-			Link: link,
+			Link: link, Status: status, Summary: summary,
+			EntityType: entType, EntityID: entID, Anchor: anchor,
 		}); ierr != nil {
 			slog.Warn("inbox write failed", "job", job.ID, "user", job.UserID, "err", ierr)
 		}
@@ -124,7 +128,8 @@ func (s *Server) runAIJobOnce(ctx context.Context, job db.AIJobWithOwner, trigge
 			if _, cerr := s.db.InsertInboxMessage(context.Background(), db.InboxMessage{
 				OrgID: job.OrgID, UserID: t.ID, Source: "job_run",
 				SourceID: fmt.Sprint(res.RunRowID), Subject: ccInboxSubject(inboxSubject), Body: body,
-				Link: link,
+				Link: link, Status: status, Summary: summary,
+				EntityType: entType, EntityID: entID, Anchor: anchor,
 			}); cerr != nil {
 				slog.Warn("inbox cc write failed", "job", job.ID, "user", t.ID, "err", cerr)
 			}
@@ -223,6 +228,10 @@ func (s *Server) renderAIJobNotify(job db.AIJobWithOwner, res aiJobRunResult, ru
 			body = "任务「" + job.Name + "」执行失败：" + runErr.Error() +
 				"\n\n请检查任务配置或 AI 配置（ai.base_url / AI_API_KEY）后重试。"
 		}
+		// 失败也要能点进去看断在哪一步，不能只在正文里读一句错误
+		if job.TargetType == aiJobTypePipeline && strings.TrimSpace(s.cfg.SiteURL) != "" {
+			body += "\n\n详细结果：" + strings.TrimRight(s.cfg.SiteURL, "/") + inboxRunLink(job.ID, res)
+		}
 		return subject, body
 	}
 	switch job.TargetType {
@@ -232,10 +241,107 @@ func (s *Server) renderAIJobNotify(job db.AIJobWithOwner, res aiJobRunResult, ru
 		}
 	case aiJobTypePipeline:
 		if strings.TrimSpace(s.cfg.SiteURL) != "" {
-			body += "\n\n详细结果：" + strings.TrimRight(s.cfg.SiteURL, "/") + "/jobs?id=" + fmt.Sprint(job.ID)
+			body += "\n\n详细结果：" + strings.TrimRight(s.cfg.SiteURL, "/") + inboxRunLink(job.ID, res)
 		}
 	}
 	return subject, body
+}
+
+// inboxOutcome 把一次执行结果压成消息能自己解释的字段（docs/10 §5.1）：
+// 成败、一句话结论、证据指向（哪次运行、哪一步）。
+func inboxOutcome(res aiJobRunResult, runErr error) (status, summary, entityType, entityID, anchor string) {
+	status = "ok"
+	if runErr != nil {
+		status = "failed"
+	}
+	for _, st := range res.Steps {
+		if st.Status == "failed" {
+			status = "failed"
+			if anchor == "" {
+				anchor = st.ID
+			}
+		}
+	}
+	if id := strings.TrimSpace(res.PipelineRunID); id != "" {
+		entityType, entityID = "pipeline_run", id
+	} else if res.RunRowID > 0 {
+		entityType, entityID = "job_run", strconv.FormatInt(res.RunRowID, 10)
+	}
+	summary = inboxSummary(res.Output, runErr)
+	return
+}
+
+// inboxSummaryMax 摘要上限：列表两行、提示条一行都够用
+const inboxSummaryMax = 200
+
+// inboxSummary 从输出里取「结论」而不是开头。模型输出常见结构是「过程 → 结论」，
+// 直接截开头往往只拿到第一项条目，读起来不知道这轮到底发生了什么。
+// 规则：失败取错误文本；否则从后往前找结论段（结论/总结/综上/建议/结果），
+// 找不到就取最后一段，再不行取第一段。
+func inboxSummary(output string, runErr error) string {
+	if runErr != nil {
+		if s := strings.TrimSpace(runErr.Error()); s != "" {
+			return clipSummary(s)
+		}
+	}
+	text := strings.TrimSpace(output)
+	if text == "" {
+		return ""
+	}
+	text = strings.ReplaceAll(text, "```", "")
+	paras := strings.Split(text, "\n\n")
+	clean := make([]string, 0, len(paras))
+	for _, p := range paras {
+		p = strings.TrimLeft(strings.TrimSpace(p), "#>-*• ")
+		p = strings.Join(strings.Fields(p), " ")
+		if p != "" {
+			clean = append(clean, p)
+		}
+	}
+	if len(clean) == 0 {
+		return ""
+	}
+	for i := len(clean) - 1; i >= 0; i-- {
+		if conclusionPrefix(clean[i]) {
+			return clipSummary(clean[i])
+		}
+	}
+	return clipSummary(clean[len(clean)-1])
+}
+
+// conclusionPrefix 段落是否以结论类词开头（标题被 markdown 符号挡住也算）
+func conclusionPrefix(s string) bool {
+	for _, kw := range []string{"结论", "总结", "综上", "建议", "结果", "一句话"} {
+		if strings.HasPrefix(s, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func clipSummary(s string) string {
+	if r := []rune(s); len(r) > inboxSummaryMax {
+		return string(r[:inboxSummaryMax]) + "…"
+	}
+	return s
+}
+
+// inboxRunLink 站内信/邮件正文的落地页：指向那一次运行的可寻址证据页。
+// 运行行自带 definition + steps + status，页面不依赖任务表单即可独立解释；
+// 失败时带 node=<失败步骤>，点进去直接定位到断掉的那一步（见 docs/10）。
+// 没有运行行（工具类 target 未走编排）时退回任务详情。
+func inboxRunLink(jobID int64, res aiJobRunResult) string {
+	runID := strings.TrimSpace(res.PipelineRunID)
+	if runID == "" {
+		return "/jobs?id=" + fmt.Sprint(jobID)
+	}
+	link := "/runs/" + url.PathEscape(runID)
+	for _, st := range res.Steps {
+		if st.Status == "failed" {
+			return link + "?node=" + url.QueryEscape(st.ID)
+		}
+	}
+	return link
 }
 
 // upsertAIJobTrigger 写入/更新任务的调度规则（target_type="job"）。

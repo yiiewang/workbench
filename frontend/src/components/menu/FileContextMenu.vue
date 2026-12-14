@@ -242,6 +242,6 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 .ctx-item:hover { background: var(--hover, #f2f3f5); }
-.ctx-item.danger { color: #d00; }
+.ctx-item.danger { color: var(--dw-err); }
 .ctx-item.danger:hover { background: #fde8ea; }
 </style>

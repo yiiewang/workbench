@@ -18,7 +18,7 @@
     <div class="audit-side-section">保留策略</div>
     <ul class="audit-side-list">
       <li>审计日志保留 180 天，每天 04:30 清理</li>
-      <li>站内信每用户保留最近 200 条</li>
+      <li>站内信未归档留 200 条、归档留 2000 条</li>
     </ul>
 
     <div class="audit-side-section">可见范围</div>

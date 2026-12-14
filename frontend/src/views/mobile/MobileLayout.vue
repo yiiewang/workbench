@@ -6,6 +6,10 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { loggedIn, clearAuth } from '../../stores/auth'
 import { resetIdentityScopedState } from '../../stores/identityReset'
+import { useInboxCenter } from '../../composables/useInboxCenter'
+
+// 未读角标：与桌面提示条 / 活动栏共用同一份轮询
+const { unread: inboxUnread } = useInboxCenter()
 
 const router = useRouter()
 const route = useRoute()
@@ -65,14 +69,20 @@ onBeforeUnmount(() => {
   vv?.removeEventListener('scroll', scheduleSync)
 })
 
-// 底部导航：平铺 5 项（原型 v2），不做悬浮球与玻璃胶囊
+// 底部导航：平铺 6 项（收件箱随 P3 补齐），不做悬浮球与玻璃胶囊
 const navs = [
   { to: '/m', label: '首页', exact: true, icon: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/>' },
   { to: '/m/files', label: '文件', icon: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>' },
+  { to: '/m/inbox', label: '收件箱', icon: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>' },
   { to: '/m/ai', label: 'AI', icon: '<path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="4"/>' },
   { to: '/m/todo', label: '待办', icon: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>' },
   { to: '/m/profile', label: '我的', icon: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/>' },
 ]
+
+/** 收件箱 tab 的未读角标（其它 tab 不显示） */
+function badgeOf(to: string): number {
+  return to === '/m/inbox' ? inboxUnread.value : 0
+}
 
 function doLogout() {
   clearAuth()
@@ -99,6 +109,7 @@ function doLogout() {
       active-class="active"
     >
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" v-html="n.icon"></svg>
+      <span v-if="badgeOf(n.to)" class="m-tab-badge">{{ badgeOf(n.to) > 99 ? '99+' : badgeOf(n.to) }}</span>
       <span>{{ n.label }}</span>
     </RouterLink>
   </nav>
@@ -178,6 +189,12 @@ function doLogout() {
 }
 .m-tab svg { width: 24px; height: 24px; }
 .m-tab.active { color: var(--accent); }
+.m-tab { position: relative; }
+.m-tab-badge {
+  position: absolute; top: 2px; left: 50%; margin-left: 4px;
+  min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px;
+  background: #ff4d9d; color: #fff; font-size: 9px; line-height: 15px; text-align: center;
+}
 
 /* 悬浮按钮区：fixed 右下角，纵向堆叠，压在底部导航 / 预览页底部状态条之上 */
 .fab-dock {

@@ -62,7 +62,7 @@ func TestSaveAIJobCreateThenUpdate(t *testing.T) {
 		CronExpr: "0 9 * * *",
 		Target:   json.RawMessage(`{"type":"pipeline","definition":{"steps":[{"id":"s1","uses":"llm","with":{"prompt":"写日报"}}]}}`),
 	}
-	id, err := srv.saveAIJob(ctx, orgID, userID, body, 0, nil)
+	id, _, err := srv.saveAIJob(ctx, orgID, userID, body, 0, nil)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestSaveAIJobCreateThenUpdate(t *testing.T) {
 	}
 
 	// 更新：同一任务不应新增第二条 trigger
-	updatedID, err := srv.saveAIJob(ctx, orgID, userID, &aiJobBody{
+	updatedID, _, err := srv.saveAIJob(ctx, orgID, userID, &aiJobBody{
 		Name:     "周报",
 		CronExpr: "0 10 * * 1",
 		Target:   json.RawMessage(`{"type":"pipeline","definition":{"steps":[{"id":"s1","uses":"llm","with":{"prompt":"写周报"}}]}}`),
@@ -140,7 +140,7 @@ func TestSaveAIJobErrors(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := srv.saveAIJob(ctx, orgID, userID, tc.body, tc.jobID, nil)
+			_, _, err := srv.saveAIJob(ctx, orgID, userID, tc.body, tc.jobID, nil)
 			var se *aiJobSaveError
 			if !errors.As(err, &se) {
 				t.Fatalf("want *aiJobSaveError, got %v", err)
@@ -170,7 +170,7 @@ func TestSaveAIJobPreflightRejects(t *testing.T) {
 		CronExpr: "0 9 * * *",
 		Target:   json.RawMessage(`{"type":"pipeline","definition":{"steps":[{"id":"s1","uses":"llm","with":{"prompt":"x"}}]}}`),
 	}
-	_, err = srv.saveAIJob(ctx, orgID, userID, body, 0, func(db.AIJobWithOwner) error {
+	_, _, err = srv.saveAIJob(ctx, orgID, userID, body, 0, func(db.AIJobWithOwner) error {
 		return errors.New("target not runnable")
 	})
 	var se *aiJobSaveError
@@ -207,7 +207,7 @@ func TestHandleAIJobGetOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := srv.saveAIJob(ctx, orgID, aliceID, &aiJobBody{
+	id, _, err := srv.saveAIJob(ctx, orgID, aliceID, &aiJobBody{
 		Name:     "日报",
 		CronExpr: "0 9 * * *",
 		Target:   json.RawMessage(`{"type":"pipeline","definition":{"steps":[{"id":"s1","uses":"llm","with":{"prompt":"写日报"}}]}}`),
@@ -254,7 +254,7 @@ func TestExecListAIJobsSummaryAndSingle(t *testing.T) {
 	if len(target) <= aiToolMaxResult {
 		t.Fatalf("test fixture must exceed the tool result limit, got %d", len(target))
 	}
-	id, err := srv.saveAIJob(ctx, orgID, aliceID, &aiJobBody{
+	id, _, err := srv.saveAIJob(ctx, orgID, aliceID, &aiJobBody{
 		Name: "收盘总结", CronExpr: "10 15 * * 1-5", Target: json.RawMessage(target),
 	}, 0, nil)
 	if err != nil {
@@ -322,7 +322,7 @@ func TestExecListAIJobsSummaryAndSingle(t *testing.T) {
 
 	// 常规长度（~2.4 KB prompt）的单步能完整取到 prompt 原文
 	shortPrompt := strings.Repeat("把结论写成三点。", 100)
-	id2, err := srv.saveAIJob(ctx, orgID, aliceID, &aiJobBody{
+	id2, _, err := srv.saveAIJob(ctx, orgID, aliceID, &aiJobBody{
 		Name: "开盘快报", CronExpr: "30 9 * * 1-5",
 		Target: json.RawMessage(fmt.Sprintf(`{"type":"pipeline","definition":{"steps":[
 			{"id":"run","uses":"llm","with":{"prompt":%q}},
@@ -363,7 +363,7 @@ func TestExecUpdateAIJobStepPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := srv.saveAIJob(ctx, orgID, uid, &aiJobBody{
+	id, _, err := srv.saveAIJob(ctx, orgID, uid, &aiJobBody{
 		Name: "开盘快报", CronExpr: "30 9 * * 1-5",
 		Target: json.RawMessage(`{"type":"pipeline","definition":{"steps":[
 			{"id":"run","uses":"llm","with":{"prompt":"旧提示词","tools":["search_files"]}},

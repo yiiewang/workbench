@@ -22,6 +22,58 @@ func TestDefaultConfig(t *testing.T) {
 	}
 }
 
+// 邮件 AI 建议缺省全开；显式 false 才关闭（指针穿过零值合并）
+func TestEmailAdviceDefaults(t *testing.T) {
+	a := DefaultConfig().Notify.Email.AIAdvice
+	if !a.IsEnabled() || !a.UseWebSearch() || !a.UseThinking() {
+		t.Fatalf("advice should default to enabled: %+v", a)
+	}
+	if got := a.Rounds(3); got != 3 {
+		t.Fatalf("default rounds = %d, want fallback 3", got)
+	}
+	if got := a.Timeout().Seconds(); got != 90 {
+		t.Fatalf("default timeout = %v, want 90s", a.Timeout())
+	}
+	off := false
+	a.Enabled = &off
+	if a.IsEnabled() {
+		t.Fatal("explicit false must disable advice")
+	}
+}
+
+// YAML 里的 ai_advice 覆盖默认值；未写的字段保持缺省
+func TestLoad_EmailAdviceMerge(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "advice.yaml")
+	content := `
+notify:
+  email:
+    ai_advice:
+      enabled: false
+      max_rounds: 5
+`
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := cfg.Notify.Email.AIAdvice
+	if a.IsEnabled() {
+		t.Fatal("enabled: false not applied")
+	}
+	if a.MaxRounds != 5 {
+		t.Fatalf("max_rounds = %d, want 5", a.MaxRounds)
+	}
+	// 未配置的字段保留缺省开
+	if !a.UseThinking() || !a.UseWebSearch() {
+		t.Fatal("unset flags should keep default true")
+	}
+	if got := a.Timeout().Seconds(); got != 90 {
+		t.Fatalf("unset timeout = %v, want 90s", a.Timeout())
+	}
+}
+
 func TestLoad_MissingFile(t *testing.T) {
 	cfg, err := Load(filepath.Join(t.TempDir(), "nope.yaml"))
 	if err != nil {

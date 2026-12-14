@@ -305,8 +305,8 @@ function onEditorClick(e: MouseEvent) {
   background: var(--code-bg);
   color: var(--text-dim);
 }
-.related-task-item.progress .rt-status { color: #b35900; background: #fff4e1; }
-.related-task-item.done .rt-status { color: #1a7f37; background: #dafbe1; }
+.related-task-item.progress .rt-status { color: var(--dw-warn); background: rgba(255, 176, 32, .14); }
+.related-task-item.done .rt-status { color: var(--dw-ok); background: rgba(52, 211, 153, .14); }
 .rt-title {
   flex: 1;
   min-width: 0;

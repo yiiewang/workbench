@@ -1,24 +1,20 @@
 <script setup lang="ts">
-// AI 定时任务主区域：选中任务（route query id）的详情编辑 + 执行历史。
-// 任务列表在侧栏（AiJobsSidebar），选中经 route query ?id= 同步。
+// AI 定时任务主区域：未选中时是任务列表，?id= 进详情编辑 + 执行历史。
+// 任务列表同样在侧栏（AiJobsSidebar），选中经 route query ?id= 同步。
 // 表单校验/提交体、执行记录分别在 composables/useAIJobForm、useJobRuns；
-// 运行视图（DAG 状态 + 运行控制台日志）在本文件内维护。
-import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+// 运行视图是独立证据页 /runs/:id（components/pipeline/PipelineRunView），本文件只负责跳转。
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   listAIJobs, createAIJob, updateAIJob, deleteAIJob, runAIJob, listAIJobRuns,
   type AIJob, type AIJobRun,
 } from '../api/aiJobs'
 import CcTokenInput from '../components/ui/CcTokenInput.vue'
-import {
-  runPipeline, getPipelineRun, streamPipelineRun,
-  type PipelineStepResult, type PipelineGraphStep,
-} from '../api/pipelines'
-import { showToast, errMsg, prettyJson, formatElapsed, formatDuration, copyToClipboard } from '../lib/common'
+import { runPipeline } from '../api/pipelines'
+import { showToast, errMsg, formatDuration } from '../lib/common'
 import { cronNextLabel } from '../lib/cronNext'
 import { JOB_TEMPLATES, useAIJobForm, emptyAIJobForm, CRON_PRESETS } from '../composables/useAIJobForm'
 import { useJobRuns } from '../composables/useJobRuns'
-import { useNow } from '../composables/useNow'
 import PageTopbar from '../components/shell/PageTopbar.vue'
 import PipelineBoard from '../components/pipeline/PipelineBoard.vue'
 import { confirmAction } from '../lib/confirm'
@@ -28,6 +24,8 @@ const router = useRouter()
 
 const jobs = ref<AIJob[]>([])
 const saving = ref(false)
+// 保存期提示（结构合法但形态可疑，不阻断保存）：随保存结果返回，切换任务时清空
+const formWarnings = ref<string[]>([])
 // 列表搜索（原型 13 topbar 搜索框）：按名称 / 指令文本真过滤
 const jobQuery = ref('')
 
@@ -39,66 +37,8 @@ const hoverRuns = ref<AIJobRun[]>([])
 const hoverJob = computed(() => jobs.value.find(j => j.id === hoverJobId.value) || jobs.value[0] || null)
 const latestRun = computed(() => hoverRuns.value[0] || null)
 
-// 列表页 LIVE 日志（原型 13 interact-note）：选中任务运行中时订阅其最近一次 run，
-// 内联 console 与 run-panel timeline 实时跟随；切走 / 结束 / 进详情即停。
-const listLiveRunId = ref<string | null>(null)
-const listLiveSteps = ref<PipelineStepResult[] | null>(null)
-let listStreamAbort: AbortController | null = null
-
-function stopListStream() {
-  listStreamAbort?.abort()
-  listStreamAbort = null
-  listLiveRunId.value = null
-  listLiveSteps.value = null
-}
-
-function followListRun(runId: string) {
-  stopListStream()
-  listLiveRunId.value = runId
-  const ac = new AbortController()
-  listStreamAbort = ac
-  streamPipelineRun(runId, {
-    signal: ac.signal,
-    onProgress: (r) => {
-      if (listLiveRunId.value !== runId) return
-      if (r.steps) listLiveSteps.value = r.steps
-      // 跑完：停订阅并刷新列表与最近运行（状态/耗时回落到归档数据）
-      if (r.status !== 'running') {
-        stopListStream()
-        if (hoverJobId.value !== null) loadHoverRuns(hoverJobId.value)
-        loadJobs()
-      }
-    },
-  })
-    .catch(() => { /* 断流：保留已收到的快照，列表页不做重连兜底 */ })
-    .finally(() => { if (listStreamAbort === ac) listStreamAbort = null })
-}
-
-// 选中任务或进出详情变化时：仅列表态且任务运行中才建立 LIVE 订阅（selected 声明见下方 computed）
-function maybeFollowListRun() {
-  const id = hoverJobId.value
-  stopListStream()
-  if (selected.value !== null || id === null) return
-  const j = jobs.value.find(x => x.id === id)
-  if (!j || j.lastStatus !== 'running') return
-  listAIJobRuns(j.id, 1)
-    .then((data) => {
-      const live = (data?.runs || [])[0]
-      if (live?.status === 'running' && live.pipelineRunId && selected.value === null) followListRun(live.pipelineRunId)
-    })
-    .catch(() => { /* 静默 */ })
-}
-
-// 列表内联 console：LIVE 跟随时取实时快照，否则回放最近运行的归档步骤
-const consoleLines = computed(() => {
-  if (listLiveSteps.value) {
-    return listLiveSteps.value.map((s) => ({
-      id: s.id,
-      uses: s.uses || '',
-      status: s.status || 'unknown',
-      duration: s.durationMs ? formatDuration(s.durationMs) : '',
-    }))
-  }
+// 最近一次运行的归档步骤：run-panel 的进度统计与 timeline 共用一份解析
+const lastSteps = computed(() => {
   const r = latestRun.value
   if (!r || !r.stepsSummary) return []
   try {
@@ -113,29 +53,11 @@ const consoleLines = computed(() => {
   } catch { return [] }
 })
 
-// run-panel timeline：LIVE 跟随优先，否则取最近一次运行
-const timelineItems = computed(() => {
-  if (listLiveSteps.value) {
-    return listLiveSteps.value.map((s) => ({
-      id: s.id,
-      uses: s.uses || '',
-      status: s.status || 'unknown',
-      dot: s.status === 'failed' ? 'err' : s.status === 'running' ? 'run' : 'ok',
-    }))
-  }
-  const r = latestRun.value
-  if (!r || !r.stepsSummary) return []
-  try {
-    const steps = JSON.parse(r.stepsSummary)
-    if (!Array.isArray(steps)) return []
-    return steps.map((s: any) => ({
-      id: s.id || '?',
-      uses: s.uses || '',
-      status: s.status || 'unknown',
-      dot: s.status === 'failed' ? 'err' : s.status === 'running' ? 'run' : 'ok',
-    }))
-  } catch { return [] }
-})
+// run-panel timeline：取最近一次运行
+const timelineItems = computed(() => lastSteps.value.map(s => ({
+  ...s,
+  dot: s.status === 'failed' ? 'err' : s.status === 'running' ? 'run' : 'ok',
+})))
 
 // 加载某个任务的执行记录（用于 run-panel）
 async function loadHoverRuns(id: number) {
@@ -199,9 +121,6 @@ function createObserverJob() {
   router.push({ query: { id: 'new', tpl: 'observe' } })
 }
 
-// 列表 LIVE 订阅的触发点：选中行变化或进出详情
-watch([hoverJobId, selected], () => maybeFollowListRun())
-
 // 列表选中行同步给左侧「AI JOBS」侧栏高亮（侧栏不参与路由，只订阅这个事件）
 watch(hoverJobId, (id) => {
   if (id != null) {
@@ -244,264 +163,16 @@ async function toggleEmailNotify() {
   }
 }
 
-// 编排可视化：JSON / 流程图切换、节点 Inspector、运行视图。
-// 运行视图 = 一次运行上下文：DAG 叠加状态 + 运行控制台合并日志，
-// 由同一个 SSE 订阅驱动（运行中实时跟随，已结束则回放归档结果）。
-const showJson = ref(false)
-const activeRunId = ref<string | null>(null)
-const runSteps = ref<PipelineStepResult[] | undefined>(undefined)
-const runStatus = ref<'running' | 'done' | 'failed' | null>(null)
+// 运行视图 = 一次运行的独立证据页（/runs/:id，见 docs/10）：本页只负责跳过去。
+// 曾经把 DAG 状态、Inspector、日志副本都维护在这里，导致收件箱 / 审计 / 邮件
+// 这些外部入口无法指向「同一次运行」——证据不可寻址，才会出现环境断层。
 const running = ref(false)
-// DAG 头部进度：已结束（ok/failed/skipped）的步骤 / 总步骤
-const totalSteps = computed(() => runSteps.value?.length || 0)
-const doneSteps = computed(() =>
-  (runSteps.value || []).filter(s => s.status !== 'pending' && s.status !== 'running').length)
-// 运行视图头部（原型 15 屏）：run 短 ID + 状态文案，topbar 与侧栏摘要共用
-const shortRunId = computed(() => (activeRunId.value || '').slice(0, 8))
-const runStatusLabel = computed(() =>
-  runStatus.value === 'done' ? '已完成' : runStatus.value === 'failed' ? '失败' : '运行中')
-// 侧栏「本次运行」摘要：AiJobsSidebar 订阅 aijobs:run 事件（与 aijobs:changed 同一套轻量事件约定）
-watch([activeRunId, runStatus, doneSteps, totalSteps], () => {
-  window.dispatchEvent(new CustomEvent('aijobs:run', {
-    detail: activeRunId.value
-      ? { runId: activeRunId.value, status: runStatus.value, done: doneSteps.value, total: totalSteps.value }
-      : null,
-  }))
-})
-// 重新订阅当前 run：断流或落后时手动跟上最新快照（原型「跟随最新」）
-function followLatest() {
-  if (activeRunId.value) openRunStream(activeRunId.value, runSteps.value)
-}
-// Inspector 只记录选中节点 id，运行结果按 id 从 runSteps 实时取：
-// 订阅推来新快照时详情面板自动跟着更新，不依赖 select 事件穿透的那份旧快照
-const inspectedStep = ref<PipelineGraphStep | null>(null)
-const inspected = computed(() => {
-  const step = inspectedStep.value
-  if (!step) return null
-  return { step, result: runSteps.value?.find(s => s.id === step.id) }
-})
-const inspectedRunning = computed(() => inspected.value?.result?.status === 'running')
-const nowMs = useNow(() => inspectedRunning.value)
 
-// 日志块：按到达顺序累积，一个块 = 一次 SSE 批次或一步的归档日志
-interface LogChunk { step: string; text: string }
-const runLog = ref<LogChunk[]>([])
-const logFilter = ref('')
-const consoleEl = ref<HTMLElement | null>(null)
-const runLogPinned = ref(true)
-const consoleCollapsed = ref(false)
-const piTab = ref<'output' | 'log'>('output')
-const logEl = ref<HTMLElement | null>(null)
-// 用户手动上翻后不再自动跟到底部
-const logPinned = ref(true)
-
-// 控制台展示块：相邻同步骤合并，可按步骤过滤
-const logBlocks = computed(() => {
-  const out: LogChunk[] = []
-  for (const c of runLog.value) {
-    if (logFilter.value && c.step !== logFilter.value) continue
-    const last = out[out.length - 1]
-    if (last && last.step === c.step) last.text += c.text
-    else out.push({ step: c.step, text: c.text })
-  }
-  return out
-})
-const logStepIds = computed(() => [...new Set(runLog.value.map(c => c.step))])
-// Inspector 只关心当前节点：从同一份日志按步骤合并，不再单独维护副本
-const logsByStep = computed(() => {
-  const out: Record<string, string> = {}
-  for (const c of runLog.value) out[c.step] = (out[c.step] || '') + c.text
-  return out
-})
-const inspectedLog = computed(() => {
-  const id = inspected.value?.step.id
-  return (id ? logsByStep.value[id] : '') || ''
-})
-// 实时订阅：SSE 连接的 AbortController 与「运行中」指示
-const runStreamAbort = ref<AbortController | null>(null)
-const streaming = ref(false)
-
-/** 停掉进行中的实时订阅（切换运行 / 关闭视图 / 离开页面） */
-function stopRunStream() {
-  runStreamAbort.value?.abort()
-  runStreamAbort.value = null
-  streaming.value = false
-}
-
-onBeforeUnmount(stopRunStream)
-
-/** 步骤结果里的归档日志 → 日志块（按定义顺序，每步一块） */
-function logsFromSteps(steps?: PipelineStepResult[]): LogChunk[] {
-  return (steps || []).filter(s => s.log).map(s => ({ step: s.id, text: s.log as string }))
-}
-
-/** 关闭运行视图：停订阅、清状态与日志 */
-function clearRun() {
-  stopRunStream()
-  activeRunId.value = null
-  runSteps.value = undefined
-  runStatus.value = null
-  runLog.value = []
-  logFilter.value = ''
-  inspectedStep.value = null
-}
-
-/** 打开一次运行：运行中直接建立 SSE 跟随，已结束则回放归档结果与日志 */
-async function viewRun(runId: string) {
-  stopRunStream()
-  try {
-    const detail = await getPipelineRun(runId)
-    if (detail.status === 'running') {
-      openRunStream(runId, detail.steps)
-      return
-    }
-    activeRunId.value = runId
-    runSteps.value = detail.steps
-    runStatus.value = detail.status
-    logFilter.value = ''
-    runLog.value = logsFromSteps(detail.steps)
-    runLogPinned.value = true
-    consoleCollapsed.value = false
-  } catch {
-    showToast('加载编排运行详情失败')
-  }
-}
-
-/** 建立 SSE 订阅：一次连接同时驱动 DAG 快照与合并日志 */
-function openRunStream(runId: string, initialSteps?: PipelineStepResult[]) {
-  stopRunStream()
-  activeRunId.value = runId
-  runSteps.value = initialSteps ?? []
-  runStatus.value = 'running'
-  logFilter.value = ''
-  runLog.value = [] // 订阅即回放已有日志，先清空避免与 GET 到的重复
-  runLogPinned.value = true
-  consoleCollapsed.value = false
-  followRun(runId)
-}
-
-function onLogScroll() {
-  const el = logEl.value
-  if (el) logPinned.value = el.scrollHeight - el.scrollTop - el.clientHeight < 40
-}
-
-function onConsoleScroll() {
-  const el = consoleEl.value
-  if (el) runLogPinned.value = el.scrollHeight - el.scrollTop - el.clientHeight < 40
-}
-
-// 新日志到达后跟到底部（仅当用户没有上翻）
-watch(inspectedLog, async () => {
-  await nextTick()
-  const el = logEl.value
-  if (el && logPinned.value) el.scrollTop = el.scrollHeight
-})
-watch(logBlocks, async () => {
-  await nextTick()
-  const el = consoleEl.value
-  if (el && runLogPinned.value) el.scrollTop = el.scrollHeight
-})
-// 折叠期间新到的日志在展开时补跟到底部
-watch(consoleCollapsed, async (collapsed) => {
-  if (collapsed) return
-  await nextTick()
-  const el = consoleEl.value
-  if (el) el.scrollTop = el.scrollHeight
-  runLogPinned.value = true
-})
-
-function copyLog() {
-  if (!inspectedLog.value) return
-  copyToClipboard(inspectedLog.value)
-  showToast('日志已复制')
-}
-
-function copyRunLog() {
-  if (!logBlocks.value.length) return
-  copyToClipboard(logBlocks.value.map(b => `===== ${b.step} =====\n${b.text}`).join('\n'))
-  showToast('运行日志已复制')
-}
-
-function pretty(v: unknown): string {
-  if (v === undefined || v === null) return '—'
-  if (typeof v === 'string') return v
-  return prettyJson(v)
-}
-// 输出与错误分开呈现：运行中显示尝试次数 + 本地走秒，失败才展示错误文本
-const inspectedOutput = computed(() => {
-  const r = inspected.value?.result
-  if (!r) return '（无运行结果，点「查看运行日志」或先执行一次）'
-  if (r.status === 'pending') return '等待执行…'
-  if (r.status === 'running') {
-    const parts: string[] = []
-    if (r.attempts && r.attempts > 1) parts.push(`第 ${r.attempt}/${r.attempts} 次尝试`)
-    if (r.startedAt) parts.push(`已运行 ${formatElapsed(nowMs.value - r.startedAt)}`)
-    parts.push('等待输出…')
-    return parts.join(' · ')
-  }
-  if (r.error) return r.error
-  return pretty(r.output ?? '（无输出）')
-})
-const inspectedOutputLabel = computed(() => {
-  const st = inspected.value?.result?.status
-  if (st === 'pending' || st === 'running') return '运行进度'
-  if (st === 'failed') return '错误'
-  return '输出'
-})
-
-function onInspect(payload: { step: PipelineGraphStep; result?: PipelineStepResult } | null) {
-  inspectedStep.value = payload?.step ?? null
-  // 点节点联动过滤控制台日志（原型 15「点节点可过滤」）：再次点同一节点或点空白清除
-  const id = payload?.step.id
-  logFilter.value = id ? (logFilter.value === id ? '' : id) : ''
-}
-const needsText = computed(() => {
-  const n = inspected.value?.step.needs
-  if (n === undefined) return '默认：依赖前一步'
-  if (!n.length) return '[]（无依赖，可并行）'
-  return n.join('、')
-})
-
-// 订阅一次编排运行的进度与步骤日志：连上先推快照 + 日志回放，之后增量推送
-function followRun(runId: string) {
-  const ac = new AbortController()
-  runStreamAbort.value = ac
-  streaming.value = true
-  streamPipelineRun(runId, {
-    signal: ac.signal,
-    onProgress: (r) => {
-      if (activeRunId.value !== runId) return // 已切换/关闭运行视图
-      runSteps.value = r.steps
-      runStatus.value = r.status
-      // 终态快照带全量日志：用它替换增量累积，补齐可能被丢弃的块
-      if (r.status !== 'running') runLog.value = logsFromSteps(r.steps)
-    },
-    onLog: (ev) => {
-      if (activeRunId.value !== runId || !ev.step) return
-      // reset = 订阅回放：该步已有日志整体替换，避免刷新后重复追加
-      if (ev.reset) runLog.value = runLog.value.filter(c => c.step !== ev.step)
-      runLog.value.push({ step: ev.step, text: ev.text })
-    },
-  })
-    .catch(async () => {
-      // 断流兜底：拉一次最终详情补齐（非 end 结束 = 连接异常中断）
-      if (activeRunId.value !== runId) return
-      try {
-        const detail = await getPipelineRun(runId)
-        runSteps.value = detail.steps
-        runStatus.value = detail.status
-        if (detail.status !== 'running') runLog.value = logsFromSteps(detail.steps)
-      } catch { /* 静默：保留已有快照 */ }
-    })
-    .finally(() => {
-      if (runStreamAbort.value === ac) {
-        runStreamAbort.value = null
-        streaming.value = false
-      }
-      if (activeRunId.value === runId && typeof selected.value === 'number') {
-        loadRuns(selected.value)
-      }
-    })
+/** 打开一次运行：常规新开；进入任务页自动跟随运行中的那次时改用 replace，避免返回时来回跳 */
+function openRun(runId: string, replace = false) {
+  const target = { path: `/runs/${runId}` }
+  if (replace) router.replace(target)
+  else router.push(target)
 }
 
 async function runNow() {
@@ -512,9 +183,9 @@ async function runNow() {
       await runAIJob(selected.value)
       showToast('已触发，正在跟随本次运行')
       await loadRuns(selected.value)
-      // 直接订阅：job_runs 已拿到 pipelineRunId，不必先 GET（避免新建 run 的读竞态）
+      // job_runs 已拿到 pipelineRunId：直接进运行页，运行中的那次由它自己订阅 SSE
       const live = runs.value.find(r => r.status === 'running' && r.pipelineRunId)
-      if (live?.pipelineRunId) openRunStream(live.pipelineRunId)
+      if (live?.pipelineRunId) openRun(live.pipelineRunId)
     } catch (e: any) {
       showToast('触发失败：' + (errMsg(e, '')))
     } finally {
@@ -535,8 +206,8 @@ async function runNow() {
     const data = await runPipeline(def)
     showToast('已在后台启动，runId：' + data.runId)
     if (typeof selected.value === 'number') await loadRuns(selected.value)
-    // 本次运行没有 job_runs 记录，直接按 runId 建立订阅
-    openRunStream(data.runId)
+    // 本次运行没有 job_runs 记录，按 runId 直接进运行页（未写入时由页面自己重试）
+    openRun(data.runId)
   } catch (e: any) {
     showToast('触发失败：' + (errMsg(e, '')))
   } finally {
@@ -559,8 +230,7 @@ async function loadJobs() {
 // 选中变化：new → 空表单；数字 → 填表单 + 拉执行历史 + 自动跟随仍在运行的那次
 watch(selected, async (sel) => {
   resetRuns()
-  showJson.value = false
-  clearRun()
+  formWarnings.value = []
   if (sel === 'new') {
     form.value = emptyAIJobForm()
     // 引导入口带 tpl=observe：直接套观察型模板，用户不用再点一次
@@ -574,9 +244,9 @@ watch(selected, async (sel) => {
       fillForm(j)
       await loadRuns(sel)
       // 进详情页先跟上最近一次仍在运行的执行，不必再点「查看」。
-      // 直接订阅而不 GET：刚触发的 run 落库与详情可读之间有短暂竞态（同 runNow）
+      // replace：这一次跳转是「进任务」的副作用，返回时不该再回到运行页
       const live = runs.value.find(r => r.status === 'running' && r.pipelineRunId)
-      if (live?.pipelineRunId) openRunStream(live.pipelineRunId)
+      if (live?.pipelineRunId) openRun(live.pipelineRunId, true)
     }
   }
 }, { immediate: true })
@@ -598,12 +268,14 @@ async function save() {
     const body = buildBody()
     if (selected.value === 'new') {
       const data = await createAIJob(body)
-      showToast('已创建，下一分钟生效')
+      formWarnings.value = data.warnings || []
+      showToast(formWarnings.value.length ? `已创建，${formWarnings.value.length} 条建议待检查` : '已创建，下一分钟生效')
       await loadJobs()
       router.replace({ query: { id: String(data.id) } })
     } else if (typeof selected.value === 'number') {
-      await updateAIJob(selected.value, body)
-      showToast('已更新')
+      const data = await updateAIJob(selected.value, body)
+      formWarnings.value = data.warnings || []
+      showToast(formWarnings.value.length ? `已更新，${formWarnings.value.length} 条建议待检查` : '已更新')
       await loadJobs()
     }
     notifyChanged()
@@ -696,15 +368,10 @@ function nextRunNote(j: AIJob): string {
   return '已启用'
 }
 
-// 详情页头部标题/说明：运行视图、新建、编辑三种形态共用一处
+// 详情页头部标题/说明：新建、编辑两种形态共用一处（运行视图已独立成 /runs/:id）
 const headTitle = computed(() =>
-  activeRunId.value ? '编排运行'
-    : selected.value === 'new' ? '新建定时任务'
-      : (form.value.name || '定时任务'))
+  selected.value === 'new' ? '新建定时任务' : (form.value.name || '定时任务'))
 const headSubtitle = computed(() => {
-  if (activeRunId.value) {
-    return `${selectedJob.value?.name || form.value.name || '定时任务'} · run #${shortRunId.value} · ${runStatusLabel.value}`
-  }
   if (running.value) return '正在执行…'
   if (!selectedJob.value) return ''
   return statusText(selectedJob.value) + (form.value.enabled ? ` · 下次 ${nextRunLabel.value}` : '')
@@ -753,7 +420,18 @@ const headSubtitle = computed(() => {
         </div>
         <div v-for="j in filteredJobs" :key="j.id" class="aj-row" :class="{ active: hoverJobId === j.id }" @click="selectJobRow(j)">
           <div class="aj-main">
-            <span class="aj-icon" :class="jobIconClass(j)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M21 3v6h-6"/></svg></span>
+            <!-- 图标按目标类型区分：pipeline = 流程图节点，ai = 星芒；配色仍由状态类切换 -->
+            <span class="aj-icon" :class="[jobIconClass(j), j.targetType === 'pipeline' ? 'flow' : 'ai']">
+              <svg v-if="j.targetType === 'pipeline'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="7" height="7" rx="1.8" />
+                <rect x="14" y="14" width="7" height="7" rx="1.8" />
+                <path d="M10 6.5h3.2A2.8 2.8 0 0 1 16 9.3V14" />
+              </svg>
+              <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M11 3.6l1.5 4.1 4.1 1.5-4.1 1.5L11 14.8 9.5 10.7 5.4 9.2l4.1-1.5z" />
+                <path d="M17.4 14.6l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7z" />
+              </svg>
+            </span>
             <div style="min-width:0">
               <div class="nm">{{ j.name }}<span v-if="j.isGlobal" class="aj-tag">公共</span></div>
               <div class="sub">{{ j.prompt ? j.prompt.slice(0, 50) : '—' }}</div>
@@ -774,18 +452,6 @@ const headSubtitle = computed(() => {
         </div>
         <div v-else-if="!filteredJobs.length" class="aj-list-empty">
           没有匹配「{{ jobQuery.trim() }}」的任务
-        </div>
-        <!-- 内联 console：LIVE 跟随选中任务的运行，否则回放最近运行的归档步骤 -->
-        <div v-if="consoleLines.length || listLiveRunId" class="aj-console">
-          <div class="aj-console-head">
-            <span class="dot" style="width:5px;height:5px"></span>
-            <span>运行日志 · {{ hoverJob?.name || '—' }}</span>
-            <span class="spacer"></span>
-            <span v-if="listLiveRunId" class="pill ok"><span class="dot"></span>LIVE</span>
-            <span v-else-if="latestRun" class="pill" :class="latestRun.status === 'ok' ? 'ok' : latestRun.status.startsWith('error') ? 'hot' : ''">{{ latestRun.status.startsWith('error') ? '失败' : latestRun.status }}</span>
-          </div>
-          <pre><template v-for="(s, i) in consoleLines" :key="i"><span class="ln">{{ s.id }}</span> {{ s.uses }} <span :class="s.status === 'ok' ? 'ok' : s.status === 'failed' ? 'err' : 'warn'">{{ s.status }}</span>{{ s.duration ? ' · ' + s.duration : '' }}
-</template></pre>
         </div>
         <div class="aj-list-foot">
           <span>共 {{ jobs.length }} 个任务 · {{ jobs.filter(j => j.enabled).length }} 个启用</span>
@@ -808,7 +474,7 @@ const headSubtitle = computed(() => {
           <!-- 统计 -->
           <div class="rp-stat">
             <div class="cell"><b>{{ latestRun ? (latestRun.durationMs ? formatDuration(latestRun.durationMs) : '—') : '—' }}</b><span>本次耗时</span></div>
-            <div class="cell"><b>{{ consoleLines.length }} 步</b><span>步骤进度</span></div>
+            <div class="cell"><b>{{ lastSteps.length }} 步</b><span>步骤进度</span></div>
             <div class="cell"><b>{{ latestRun?.status === 'ok' ? '✓' : latestRun?.status === 'failed' ? '✕' : '—' }}</b><span>结果</span></div>
           </div>
           <!-- Timeline -->
@@ -853,26 +519,20 @@ const headSubtitle = computed(() => {
   <template v-else>
     <PageTopbar :title="headTitle" :subtitle="headSubtitle">
       <div class="aijobs-head-actions">
-        <template v-if="activeRunId">
-          <button class="btn" @click="clearRun">关闭运行视图</button>
-          <button class="btn btn-primary" @click="followLatest">跟随最新</button>
-        </template>
-        <template v-else>
-          <button class="btn" :disabled="running" @click="runNow">
-            {{ running ? '启动中…' : '立即执行' }}
-          </button>
-          <button
-            v-if="selected !== 'new' && !selectedJob?.isGlobal"
-            class="btn" :class="form.enabled ? '' : 'btn-primary'"
-            @click="toggle"
-          >{{ form.enabled ? '停用' : '启用' }}</button>
-          <button v-if="selected !== 'new' && !selectedJob?.isGlobal" class="btn btn-danger-ghost" @click="remove">删除</button>
-          <button class="btn btn-primary" :disabled="saving" @click="save">{{ saving ? '保存中…' : '保存' }}</button>
-        </template>
+        <button class="btn" :disabled="running" @click="runNow">
+          {{ running ? '启动中…' : '立即执行' }}
+        </button>
+        <button
+          v-if="selected !== 'new' && !selectedJob?.isGlobal"
+          class="btn" :class="form.enabled ? '' : 'btn-primary'"
+          @click="toggle"
+        >{{ form.enabled ? '停用' : '启用' }}</button>
+        <button v-if="selected !== 'new' && !selectedJob?.isGlobal" class="btn btn-danger-ghost" @click="remove">删除</button>
+        <button class="btn btn-primary" :disabled="saving" @click="save">{{ saving ? '保存中…' : '保存' }}</button>
       </div>
     </PageTopbar>
 
-    <div class="aijobs-scroll" :class="{ 'run-view': !!activeRunId }">
+    <div class="aijobs-scroll">
       <!-- 任务详情卡片 -->
       <section class="aijobs-card detail-form">
         <div class="aijobs-card-head">
@@ -884,6 +544,16 @@ const headSubtitle = computed(() => {
           <span v-if="selectedJob?.isGlobal" class="aijobs-global-tag">公共 · 系统内置</span>
         </div>
         <div class="aijob-form">
+          <!-- 保存期建议：结构合法但形态可疑（同一封邮件拆成多个步骤 / prompt 里的死占位符） -->
+          <div v-if="formWarnings.length" class="aijob-warnings">
+            <div class="aijob-warnings-head">
+              <span>建议检查（已保存，不影响本次保存）</span>
+              <button type="button" class="aijob-warnings-close" @click="formWarnings = []">×</button>
+            </div>
+            <ul>
+              <li v-for="(w, i) in formWarnings" :key="i">{{ w }}</li>
+            </ul>
+          </div>
           <!-- 模板：只在新建时给预设，点一下把名称/cron/Definition/打扰预算一起填好 -->
           <div v-if="selected === 'new'" class="form-row">
             <label>模板</label>
@@ -980,88 +650,6 @@ const headSubtitle = computed(() => {
         </div>
       </section>
 
-      <!-- 编排流程图 + 节点 Inspector（运行视图；与详情页共用 PipelineBoard） -->
-      <div v-if="activeRunId" class="pipe-main">
-        <PipelineBoard v-model="form.definition" v-model:json="showJson" :steps="runSteps" @select="onInspect">
-          <template #tools>
-            <span v-if="streaming" class="pill cool"><span class="dot"></span>运行中</span>
-            <span v-if="totalSteps" class="pill">{{ doneSteps }} / {{ totalSteps }} 步完成</span>
-          </template>
-        </PipelineBoard>
-
-        <aside class="pipe-inspector">
-          <div class="aijobs-card-title">节点详情</div>
-          <template v-if="inspected">
-            <div class="pi-head">
-              <code>{{ inspected.step.id }}</code>
-              <button class="pi-close" @click="onInspect(null)">×</button>
-            </div>
-            <div class="pi-row"><label>能力</label><code>{{ inspected.step.uses }}</code></div>
-            <div class="pi-row"><label>依赖 needs</label><span>{{ needsText }}</span></div>
-            <div class="pi-row"><label>条件 when</label><span>{{ inspected.step.when || 'on_success' }}</span></div>
-            <div class="pi-row"><label>重试 retry</label><span>{{ inspected.step.retry || 0 }}</span></div>
-            <div class="pi-row" v-if="inspected.result">
-              <label>运行状态</label>
-              <span class="pi-state" :class="inspected.result.status">{{ inspected.result.status }}</span>
-            </div>
-            <div class="pi-block">
-              <label>参数 with</label>
-              <pre>{{ pretty(inspected.step.with) }}</pre>
-            </div>
-            <div class="pi-block">
-              <div class="pi-tabs">
-                <button class="pi-tab" :class="{ on: piTab === 'output' }" @click="piTab = 'output'">
-                  {{ inspectedOutputLabel }}
-                </button>
-                <button class="pi-tab" :class="{ on: piTab === 'log' }" @click="piTab = 'log'">
-                  日志<span v-if="inspectedLog" class="pi-tab-mark"></span>
-                </button>
-                <button v-if="piTab === 'log' && inspectedLog" class="pi-copy" @click="copyLog">复制</button>
-              </div>
-              <pre v-if="piTab === 'output'">{{ inspectedOutput }}</pre>
-              <pre v-else ref="logEl" class="pi-log" @scroll="onLogScroll">{{ inspectedLog || '（该步还没有日志）' }}</pre>
-            </div>
-          </template>
-          <div v-else class="pi-empty">
-            点击流程图中的节点查看定义与运行结果。
-            <div class="pi-legend">
-              <span><i class="lg tool"></i>AI 工具</span>
-              <span><i class="lg api"></i>站内 API</span>
-              <span><i class="lg llm"></i>LLM 生成</span>
-            </div>
-          </div>
-        </aside>
-      </div>
-
-      <!-- 运行控制台：DAG 只管状态，日志按到达顺序合并展示（点节点可过滤，可折叠） -->
-      <section v-if="activeRunId" class="pipe-console" :class="{ 'is-collapsed': consoleCollapsed }">
-        <div class="pipe-console-head">
-          <button class="pc-toggle" :title="consoleCollapsed ? '展开日志' : '收起日志'" @click="consoleCollapsed = !consoleCollapsed">
-            {{ consoleCollapsed ? '▸' : '▾' }}
-          </button>
-          <button class="pc-title" @click="consoleCollapsed = !consoleCollapsed">运行日志</button>
-          <span v-if="runStatus === 'running'" class="pc-status running">LIVE</span>
-          <span v-else class="pc-status" :class="runStatus">{{ runStatus === 'done' ? '已完成' : runStatus === 'failed' ? '失败' : '' }}</span>
-          <template v-if="!consoleCollapsed">
-            <select v-if="logStepIds.length > 1" v-model="logFilter" class="pc-filter">
-              <option value="">全部步骤</option>
-              <option v-for="id in logStepIds" :key="id" :value="id">{{ id }}</option>
-            </select>
-            <button v-if="inspected" class="pc-btn" @click="logFilter = inspected.step.id">只看 {{ inspected.step.id }}</button>
-          </template>
-          <button class="pc-btn" :disabled="!logBlocks.length" @click="copyRunLog">复制</button>
-        </div>
-        <div v-show="!consoleCollapsed" ref="consoleEl" class="pipe-console-body" @scroll="onConsoleScroll">
-          <div v-for="(b, i) in logBlocks" :key="`${b.step}-${i}`" class="pc-block">
-            <div class="pc-step">{{ b.step }}</div>
-            <pre>{{ b.text }}</pre>
-          </div>
-          <div v-if="!logBlocks.length" class="pc-empty">
-            {{ runStatus === 'running' ? '等待日志…' : '（本次运行没有日志）' }}
-          </div>
-        </div>
-      </section>
-
       <!-- 原型 14 右栏：Next run / 执行记录 / 结果投递 -->
       <aside class="job-side">
         <section class="aijobs-card next-card">
@@ -1092,9 +680,9 @@ const headSubtitle = computed(() => {
                 <span
                   v-if="r.pipelineRunId"
                   class="aijob-run-open"
-                  :title="activeRunId === r.pipelineRunId ? '关闭运行视图' : r.status === 'running' ? '跟随本次运行' : '查看运行日志'"
-                  @click.stop="activeRunId === r.pipelineRunId ? clearRun() : viewRun(r.pipelineRunId!)"
-                >{{ activeRunId === r.pipelineRunId ? '关闭运行视图' : r.status === 'running' ? '跟随本次运行 ↗' : '查看运行 ↗' }}</span>
+                  :title="r.status === 'running' ? '跟随本次运行' : '查看运行日志'"
+                  @click.stop="openRun(r.pipelineRunId!)"
+                >{{ r.status === 'running' ? '跟随本次运行 ↗' : '查看运行 ↗' }}</span>
                 <span class="aijob-run-toggle">{{ runsOpen.has(i) ? '收起' : '查看输出' }}</span>
               </button>
               <div v-show="runsOpen.has(i)" class="aijob-run-detail">
@@ -1262,7 +850,7 @@ const headSubtitle = computed(() => {
 .aijob-run { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 6px; overflow: hidden; background: var(--bg); }
 .aijob-run.is-err { border-color: rgba(220, 80, 80, .4); }
 .aijob-run-head {
-  display: flex; align-items: center; gap: 10px; width: 100%;
+  display: flex; align-items: center; gap: 10px; width: 100%; flex-wrap: wrap; row-gap: 6px;
   border: none; background: none; padding: 8px 12px; cursor: pointer;
   font-size: 12px; color: var(--text);
 }
@@ -1270,7 +858,8 @@ const headSubtitle = computed(() => {
 .aijob-run-status { width: 16px; height: 16px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 10px; color: #fff; flex-shrink: 0; }
 .aijob-run-status.ok { background: var(--dw-ok); }
 .aijob-run-status.err { background: var(--dw-err); }
-.aijob-run-time { font-family: var(--mono, monospace); flex: 1; text-align: left; }
+.aijob-run-time { font-family: var(--mono, monospace); flex: 0 0 auto; white-space: nowrap; margin-right: auto; text-align: left; }
+.aijob-run-live { flex-shrink: 0; white-space: nowrap; font-size: 11px; font-weight: 600; color: var(--dw-ok, #0b7a55); }
 .aijob-run-toggle { color: var(--text-dim); font-size: 11px; flex-shrink: 0; }
 /* 行上直出的运行入口（原型 14 屏）：不必展开记录即可跟随/查看运行 */
 .aijob-run-open { color: var(--accent); font-size: 11px; flex-shrink: 0; cursor: pointer; }
@@ -1302,92 +891,4 @@ const headSubtitle = computed(() => {
 .aijob-run-steps .s-detail summary { cursor: pointer; color: var(--text-muted, #888); }
 .aijob-run-steps .s-detail pre { margin: 4px 0 8px; padding: 8px; background: var(--bg-soft, #f6f8fa); border-radius: 4px; white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; }
 
-/* 流程图 + Inspector：默认上下堆叠，只有足够宽的主区域才并排。
-   侧栏 + activity bar 会吃掉 ~290px，视口宽度不能代表这里可用宽度。 */
-.pipe-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
-@media (min-width: 1700px) { .pipe-main { grid-template-columns: minmax(0, 1fr) 280px; } }
-
-/* 运行控制台：与流程图同宽，日志按步骤分块、按到达顺序排列 */
-.pipe-console {
-  border: 1px solid var(--border); border-radius: 12px; background: var(--bg);
-  display: flex; flex-direction: column; overflow: hidden;
-}
-.pipe-console-head {
-  display: flex; align-items: center; gap: 8px; padding: 8px 12px;
-  border-bottom: 1px solid var(--border); background: var(--code-bg);
-}
-.pc-toggle {
-  border: none; background: none; color: var(--text-dim); font-size: 11px;
-  cursor: pointer; padding: 0 2px; line-height: 1;
-}
-.pc-title {
-  border: none; background: none; padding: 0; cursor: pointer;
-  font-size: 11px; font-weight: 600; letter-spacing: .8px;
-  color: var(--text-dim); text-transform: uppercase;
-}
-.pc-toggle:hover, .pc-title:hover { color: var(--accent); }
-.pipe-console.is-collapsed .pipe-console-head { border-bottom: none; }
-.pc-status {
-  margin-right: auto; font-size: 10px; padding: 1px 7px; border-radius: 8px;
-  border: 1px solid var(--border); color: var(--text-dim);
-}
-.pc-status.running { color: var(--accent); border-color: var(--accent); }
-.pc-status.done { color: var(--dw-ok); }
-.pc-status.failed { color: var(--dw-err); }
-.pc-filter {
-  font-size: 11px; border: 1px solid var(--border); border-radius: 8px;
-  background: var(--bg); color: var(--text); padding: 2px 6px;
-}
-.pc-btn {
-  border: 1px solid var(--border); background: var(--bg); color: var(--text-dim);
-  border-radius: 8px; padding: 2px 8px; font-size: 11px; cursor: pointer; white-space: nowrap;
-}
-.pc-btn:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
-.pc-btn:disabled { opacity: 0.5; cursor: default; }
-.pipe-console-body { height: 240px; overflow: auto; background: var(--code-bg); padding: 8px 12px; }
-.pc-block + .pc-block { margin-top: 6px; }
-.pc-step { font-family: var(--mono, monospace); font-size: 10px; color: var(--text-dim); margin-bottom: 2px; }
-.pc-block pre {
-  margin: 0; font-family: var(--mono, monospace); font-size: 11px; line-height: 1.55;
-  white-space: pre-wrap; word-break: break-word; color: var(--text);
-}
-.pc-empty { font-size: 11px; color: var(--text-dim); padding: 6px 0; }
-
-.pipe-inspector {
-  border: 1px solid var(--border); border-radius: 12px; background: var(--bg);
-  padding: 12px 14px;
-}
-.pi-head { display: flex; align-items: center; gap: 8px; margin: 10px 0 12px; }
-.pi-head code { font-size: 14px; font-weight: 650; color: var(--text); }
-.pi-close { margin-left: auto; border: none; background: none; color: var(--text-dim); font-size: 18px; cursor: pointer; line-height: 1; }
-.pi-row { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; font-size: 12px; }
-.pi-row label, .pi-block label { color: var(--text-dim); font-size: 10px; min-width: 66px; }
-.pi-row code, .pi-row span { color: var(--text); word-break: break-all; }
-.pi-state { font-size: 10px; padding: 1px 7px; border-radius: 8px; border: 1px solid var(--border); }
-.pi-state.ok { color: var(--dw-ok); }
-.pi-state.failed { color: var(--dw-err); }
-.pi-block { margin-top: 10px; }
-.pi-block label { display: block; margin-bottom: 4px; }
-.pi-block pre {
-  margin: 0; padding: 8px; border-radius: 8px; background: var(--code-bg);
-  font-size: 10px; white-space: pre-wrap; word-break: break-all; max-height: 160px; overflow: auto;
-}
-/* 输出 / 日志切换：标签贴在代码块顶部，日志块单独给墨色等宽样式 */
-.pi-tabs { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; }
-.pi-tab {
-  border: 1px solid var(--border); background: none; color: var(--text-dim);
-  font-size: 10px; padding: 2px 8px; border-radius: 8px; cursor: pointer;
-}
-.pi-tab.on { color: var(--text); border-color: var(--text-dim); }
-.pi-tab-mark { display: inline-block; width: 4px; height: 4px; margin-left: 4px; border-radius: 50%; background: #10a37f; vertical-align: middle; }
-.pi-copy { margin-left: auto; border: none; background: none; color: var(--text-dim); font-size: 10px; cursor: pointer; }
-.pi-copy:hover { color: var(--text); }
-.pi-block pre.pi-log { max-height: 240px; font-size: 10px; line-height: 1.6; white-space: pre-wrap; }
-.pi-empty { font-size: 12px; color: var(--text-dim); line-height: 1.8; margin-top: 16px; }
-.pi-legend { display: flex; flex-direction: column; gap: 6px; margin-top: 16px; font-size: 11px; }
-.pi-legend span { display: flex; align-items: center; gap: 6px; }
-.lg { width: 4px; height: 12px; border-radius: 2px; display: inline-block; }
-.lg.tool { background: #3b82f6; }
-.lg.api { background: #8b5cf6; }
-.lg.llm { background: #10a37f; }
 </style>

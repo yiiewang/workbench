@@ -119,8 +119,40 @@ func stripToolMarkers(text string) string {
 // 返回值带完整 reasoning：定时任务没有流式通道，思考过程只能随响应一次落库。
 // 每轮的首字/耗时/工具调用都写进步骤日志（stepID），慢任务能看出卡在哪一轮。
 // 空正文视为失败——否则 runPipeline 记 ok，邮件只剩步骤列表（实测 job 9）。
+// defaultAgentSystem 定时任务 llm 步的默认 system 提示词
+const defaultAgentSystem = "你是 Workbench 的定时任务助手。可以调用已授权的工具完成任务，工具结果会回传给你。\n" +
+	"思考与执行协议：\n" +
+	"1. 每轮只推进一个步骤；已确认的事实与已得到的结果不要重复复述，已排除的方案不再重提。\n" +
+	"2. 信息足够时直接给出最终回答；不要为确认细节反复检索同一问题，检索无命中即停止并说明未取得。\n" +
+	"3. 只写有依据的事实，不要编造未取得的信息。\n" +
+	"4. 正文即交付物：不要输出工具调用标记、检索过程或「我将要…」之类的说明。"
+
+// agentOptions 工具循环参数：pipeline 的 llm 步与邮件建议共用同一套循环，
+// 差别只在 system 提示词、工具白名单、轮次预算与是否思考。
+type agentOptions struct {
+	StepID     string
+	Prompt     string
+	System     string // 空 = defaultAgentSystem
+	ToolNames  []string
+	AllowWrite []string
+	MaxRounds  int
+	Thinking   *bool // nil = 跟随 ai.chat.thinking / 网关配置
+}
+
 func (s *Server) aiChatAgent(stepID string, ctx context.Context, prompt string, names []string, def pipeline.Definition, rctx *pipeline.RunContext, maxRounds int) (string, string, error) {
-	tools := s.scheduledAgentTools(names, rctx)
+	return s.aiChatAgentWith(agentOptions{
+		StepID:     stepID,
+		Prompt:     prompt,
+		ToolNames:  names,
+		AllowWrite: def.AllowWrite,
+		MaxRounds:  maxRounds,
+	}, ctx, rctx)
+}
+
+// aiChatAgentWith 按 opt 驱动工具循环；rctx 可为空实现（不落步骤日志）。
+func (s *Server) aiChatAgentWith(opt agentOptions, ctx context.Context, rctx *pipeline.RunContext) (string, string, error) {
+	stepID := opt.StepID
+	tools := s.scheduledAgentTools(opt.ToolNames, rctx)
 	if len(tools) == 0 {
 		return "", "", fmt.Errorf("no usable tools in whitelist")
 	}
@@ -128,19 +160,25 @@ func (s *Server) aiChatAgent(stepID string, ctx context.Context, prompt string, 
 	if !ok {
 		return "", "", fmt.Errorf("AI not configured (ai.chat.gateways)")
 	}
-	maxRounds = normalizeMaxRounds(maxRounds)
-	stepDef := def
-	stepDef.AllowWrite = mergeAllowWrite(def.AllowWrite, names)
-	msgs := []aiMessage{
-		{Role: "system", Content: "你是 Workbench 的定时任务助手。可以调用已授权的工具完成任务，工具结果会回传给你。\n" +
-			"思考与执行协议：\n" +
-			"1. 每轮只推进一个步骤；已确认的事实与已得到的结果不要重复复述，已排除的方案不再重提。\n" +
-			"2. 信息足够时直接给出最终回答；不要为确认细节反复检索同一问题，检索无命中即停止并说明未取得。\n" +
-			"3. 只写有依据的事实，不要编造未取得的信息。\n" +
-			"4. 正文即交付物：不要输出工具调用标记、检索过程或「我将要…」之类的说明。"},
-		{Role: "user", Content: prompt},
+	maxRounds := normalizeMaxRounds(opt.MaxRounds)
+	stepDef := pipeline.Definition{AllowWrite: mergeAllowWrite(opt.AllowWrite, opt.ToolNames)}
+	system := opt.System
+	if strings.TrimSpace(system) == "" {
+		system = defaultAgentSystem
 	}
-	rctx.Logf(stepID, "工具轮次上限 %d，模型 %s", maxRounds, gw.Model)
+	msgs := []aiMessage{
+		{Role: "system", Content: system},
+		{Role: "user", Content: opt.Prompt},
+	}
+	if rctx != nil {
+		rctx.Logf(stepID, "工具轮次上限 %d，模型 %s", maxRounds, gw.Model)
+	}
+	// logf 允许 rctx 为空：邮件建议这类非 pipeline 调用不落步骤日志
+	logf := func(format string, args ...any) {
+		if rctx != nil {
+			rctx.Logf(stepID, format, args...)
+		}
+	}
 	toolCallsUsed := 0
 	var reasoning strings.Builder
 	var usage aiUsage
@@ -157,14 +195,17 @@ func (s *Server) aiChatAgent(stepID string, ctx context.Context, prompt string, 
 		payload := map[string]any{
 			"messages": payloadMsgs,
 		}
+		if opt.Thinking != nil {
+			payload["_thinking"] = *opt.Thinking
+		}
 		if !forceAnswer {
 			payload["tools"] = aiToolsPayload(tools)
 			payload["tool_choice"] = "auto"
 		}
 		if forceAnswer {
-			rctx.Logf(stepID, "第 %d 轮：轮次已用尽，强制输出回答（不带工具）", round+1)
+			logf("第 %d 轮：轮次已用尽，强制输出回答（不带工具）", round+1)
 		} else {
-			rctx.Logf(stepID, "第 %d 轮：请求模型（消息 %d 条，工具 %d 个）", round+1, len(payloadMsgs), len(tools))
+			logf("第 %d 轮：请求模型（消息 %d 条，工具 %d 个）", round+1, len(payloadMsgs), len(tools))
 		}
 		start := time.Now()
 		var firstAt time.Duration
@@ -180,7 +221,7 @@ func (s *Server) aiChatAgent(stepID string, ctx context.Context, prompt string, 
 			}
 		})
 		if err != nil {
-			rctx.Logf(stepID, "第 %d 轮失败（%s）：%v", round+1, formatLogDuration(time.Since(start)), err)
+			logf("第 %d 轮失败（%s）：%v", round+1, formatLogDuration(time.Since(start)), err)
 			return "", reasoning.String(), err
 		}
 		if roundUsage != nil {
@@ -188,30 +229,30 @@ func (s *Server) aiChatAgent(stepID string, ctx context.Context, prompt string, 
 			usage.CompletionTokens += roundUsage.CompletionTokens
 			usage.TotalTokens += roundUsage.TotalTokens
 		}
-		rctx.Logf(stepID, "第 %d 轮：首字 %s，耗时 %s，finish=%s，正文 %d 字，思考 %d 字",
+		logf("第 %d 轮：首字 %s，耗时 %s，finish=%s，正文 %d 字，思考 %d 字",
 			round+1, formatFirstByte(firstAt), formatLogDuration(time.Since(start)), finish, contentChars, reasoningChars)
 		reasoning.WriteString(msg.ReasoningContent)
 		if forceAnswer || finish != "tool_calls" || len(msg.ToolCalls) == 0 {
 			text := stripToolMarkers(msg.Content)
 			if strings.TrimSpace(text) == "" {
-				rctx.Logf(stepID, "第 %d 轮未返回正文，任务失败", round+1)
+				logf("第 %d 轮未返回正文，任务失败", round+1)
 				if r := strings.TrimSpace(reasoning.String()); r != "" {
 					return "", reasoning.String(), fmt.Errorf("empty model response (reasoning %d chars)", len([]rune(r)))
 				}
 				return "", reasoning.String(), fmt.Errorf("empty model response")
 			}
-			rctx.Logf(stepID, "最终回答 %d 字，累计 tokens %d（in %d / out %d）",
+			logf("最终回答 %d 字，累计 tokens %d（in %d / out %d）",
 				len([]rune(text)), usage.TotalTokens, usage.PromptTokens, usage.CompletionTokens)
 			return text, reasoning.String(), nil
 		}
 		msgs = append(msgs, aiMessage{Role: "assistant", Content: msg.Content, ToolCalls: sanitizeToolCalls(msg.ToolCalls)})
 		for _, call := range msg.ToolCalls {
 			toolCallsUsed++
-			rctx.Logf(stepID, "工具调用 %s(%s)", call.Function.Name, truncateStr(call.Function.Arguments, 200))
+			logf("工具调用 %s(%s)", call.Function.Name, truncateStr(call.Function.Arguments, 200))
 			toolStart := time.Now()
-			result := s.execAgentTool(ctx, call, names, stepDef, rctx)
+			result := s.execAgentTool(ctx, call, opt.ToolNames, stepDef, rctx)
 			resultJSON, _ := json.Marshal(result)
-			rctx.Logf(stepID, "工具返回 %s：%d 字节（%s）", call.Function.Name, len(resultJSON), formatLogDuration(time.Since(toolStart)))
+			logf("工具返回 %s：%d 字节（%s）", call.Function.Name, len(resultJSON), formatLogDuration(time.Since(toolStart)))
 			msgs = append(msgs, aiMessage{Role: "tool", ToolCallID: call.ID,
 				Content: summarizeToolResult(call.Function.Name, resultJSON) + string(resultJSON)})
 		}

@@ -398,7 +398,7 @@ var aiTools = []aiTool{
 	},
 	{
 		Name: "send_email",
-		Desc: "把正文以邮件发给当前用户（默认本人邮箱；发往其他地址需在静态预授权列出 email:<地址>）。定时任务默认不发邮件，只有在流程里显式加入本步骤并在静态预授权列出 send_email 时才会发送；执行前需要用户在界面上确认",
+		Desc: "把正文以邮件发给当前用户（默认本人邮箱；发往其他地址需在静态预授权列出 email:<地址>）。支持抄送：cc 里的每个地址同样需要 email:<地址> 预授权，一封邮件的 To + Cc 一次投递，不要为每个抄送人各建一个步骤。定时任务默认不发邮件，只有在流程里显式加入本步骤并在静态预授权列出 send_email 时才会发送；执行前需要用户在界面上确认",
 		Params: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -413,6 +413,11 @@ var aiTools = []aiTool{
 				"to": map[string]any{
 					"type":        "string",
 					"description": "收件人；缺省为本人邮箱，其他地址需静态预授权 email:<地址>",
+				},
+				"cc": map[string]any{
+					"type":        "array",
+					"items":       map[string]any{"type": "string"},
+					"description": "抄送地址列表（≤10；也接受逗号分隔字符串）。每个地址都要在静态预授权列出 email:<地址>，任一未授权则整封拒绝；本人与主收件人自动剔除",
 				},
 			},
 			"required": []string{"subject", "body"},
@@ -590,8 +595,37 @@ func summarizeToolArgs(raw string) string {
 	return strings.Join(parts, " ")
 }
 
+// validateToolArgs 参数名白名单校验：schema 里没声明的字段直接报错。
+//
+// 此前只做 JSON 解析，模型塞的未知字段被静默忽略——`send_email` 的 `cc` 就这么
+// 消失过（任务返回 ok、实际只发本人），模型也永远收不到纠错信号。
+// properties 为空（无参工具 / 远端 MCP 未给 schema）时不限制。
+func validateToolArgs(tool *aiTool, args map[string]any) error {
+	props, _ := tool.Params["properties"].(map[string]any)
+	if len(props) == 0 || len(args) == 0 {
+		return nil
+	}
+	var unknown []string
+	for key := range args {
+		if _, ok := props[key]; !ok {
+			unknown = append(unknown, key)
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	sort.Strings(unknown)
+	allowed := make([]string, 0, len(props))
+	for key := range props {
+		allowed = append(allowed, key)
+	}
+	sort.Strings(allowed)
+	return fmt.Errorf("unknown argument(s) %s: %s only accepts %s",
+		strings.Join(unknown, ", "), tool.Name, strings.Join(allowed, ", "))
+}
+
 // execAITool 分发执行一次工具调用：
-// 解析 arguments JSON → 查注册表 → 执行（panic 兜底）→ 结果限长。
+// 解析 arguments JSON → 查注册表 → 校验参数名 → 执行（panic 兜底）→ 结果限长。
 func (s *Server) execAITool(ctx iris.Context, call aiToolCall) (result any) {
 	tool := s.aiToolByName(call.Function.Name)
 	if tool == nil {
@@ -610,6 +644,9 @@ func (s *Server) execAITool(ctx iris.Context, call aiToolCall) (result any) {
 		if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
 			return map[string]any{"error": "invalid arguments JSON: " + err.Error()}
 		}
+	}
+	if verr := validateToolArgs(tool, args); verr != nil {
+		return map[string]any{"error": verr.Error()}
 	}
 
 	// 读类/检索类调用高频且无副作用，降为 Debug；写操作与编排保留 Info，
@@ -1671,12 +1708,18 @@ func aiJobArgsToBody(args map[string]any) *aiJobBody {
 // execCreateAIJob 创建定时任务（写类，审批后执行）
 func execCreateAIJob(s *Server, ctx iris.Context, args map[string]any) any {
 	b := aiJobArgsToBody(args)
-	id, err := s.saveAIJob(aiToolRunCtx(ctx), currentOrgID(ctx), currentUserID(ctx), b, 0, nil)
+	id, warnings, err := s.saveAIJob(aiToolRunCtx(ctx), currentOrgID(ctx), currentUserID(ctx), b, 0, nil)
 	if err != nil {
 		return map[string]any{"error": aiJobSaveErrMsg(err)}
 	}
-	slog.Info("ai tool create ai job", "user", currentUserID(ctx), "job", b.Name, "cron", b.CronExpr)
-	return map[string]any{"ok": true, "jobId": id, "name": b.Name, "cron": b.CronExpr, "note": "下一分钟生效"}
+	slog.Info("ai tool create ai job", "user", currentUserID(ctx), "job", b.Name, "cron", b.CronExpr,
+		"warnings", len(warnings))
+	out := map[string]any{"ok": true, "jobId": id, "name": b.Name, "cron": b.CronExpr, "note": "下一分钟生效"}
+	if len(warnings) > 0 {
+		out["warnings"] = warnings
+		out["hint"] = "任务已保存，但上面几条值得修：可再调 update_job 调整定义后重试"
+	}
+	return out
 }
 
 // execUpdateAIJob 更新定时任务（写类，审批后执行）：先读现有合并，全局任务不可改
@@ -1761,10 +1804,16 @@ func execUpdateAIJob(s *Server, ctx iris.Context, args map[string]any) any {
 			merged.Notify = raw
 		}
 	}
-	if _, err := s.saveAIJob(aiToolRunCtx(ctx), currentOrgID(ctx), currentUserID(ctx), merged, int64(jobID), nil); err != nil {
+	_, warnings, err := s.saveAIJob(aiToolRunCtx(ctx), currentOrgID(ctx), currentUserID(ctx), merged, int64(jobID), nil)
+	if err != nil {
 		return map[string]any{"error": aiJobSaveErrMsg(err)}
 	}
-	return map[string]any{"ok": true, "jobId": int64(jobID), "name": merged.Name, "cron": merged.CronExpr}
+	out := map[string]any{"ok": true, "jobId": int64(jobID), "name": merged.Name, "cron": merged.CronExpr}
+	if len(warnings) > 0 {
+		out["warnings"] = warnings
+		out["hint"] = "任务已保存，但上面几条值得修：可再调 update_job 调整定义"
+	}
+	return out
 }
 
 // execDeleteAIJob 删除定时任务（写类，审批后执行）
@@ -1829,6 +1878,8 @@ func execNotifyUser(s *Server, ctx iris.Context, args map[string]any) any {
 		if _, ierr := s.db.InsertInboxMessage(context.Background(), db.InboxMessage{
 			OrgID: oid, UserID: uid, Source: "notify_user",
 			Subject: subject, Body: body, Link: "/todo",
+			// 提醒类没有执行结果：状态留空，摘要取正文首段，列表不必再截正文开头
+			Summary: inboxSummary(body, nil),
 		}); ierr != nil {
 			slog.Warn("inbox write failed (notify_user)", "user", uid, "err", ierr)
 		}
@@ -1840,7 +1891,7 @@ func execNotifyUser(s *Server, ctx iris.Context, args map[string]any) any {
 			Detail: `{"subject":` + strconv.Quote(subject) + `}`,
 		})
 	}
-	recipient, err := s.sendEmail(ctx, subject, body, "", "notify_user")
+	recipient, _, err := s.sendEmail(ctx, subject, body, "", nil, "notify_user")
 	if errors.Is(err, errNoUserEmail) {
 		return map[string]any{"ok": true, "channels": "inbox", "note": "已写站内信（用户未配置邮箱，跳过邮件）"}
 	}
@@ -1867,27 +1918,35 @@ func execSendEmail(s *Server, ctx iris.Context, args map[string]any) any {
 		return map[string]any{"error": "body too large (max 64KB)"}
 	}
 	to, _ := args["to"].(string)
-	recipient, err := s.sendEmail(ctx, subject, body, to, "send_email")
+	recipient, ccSent, err := s.sendEmail(ctx, subject, body, to, emailCCArgs(args["cc"]), "send_email")
 	if err != nil {
 		return map[string]any{"error": err.Error()}
 	}
-	return map[string]any{"ok": true, "to": recipient, "note": "邮件已入队（SMTP 异步投递）"}
+	out := map[string]any{"ok": true, "to": recipient, "note": "邮件已入队（SMTP 异步投递）"}
+	if len(ccSent) > 0 {
+		out["cc"] = ccSent // 回显实际生效的抄送（归一 + 剔除本人/主收件人之后）
+	}
+	return out
 }
 
 // errNoUserEmail 当前用户未配置邮箱且未指定收件人
 var errNoUserEmail = errors.New("当前用户未配置邮箱，无法发送邮件")
 
+// sendEmailMaxCC 单封邮件抄送上限（与任务抄送 tasks.cc 同口径，避免变成群发通道）
+const sendEmailMaxCC = 10
+
 // sendEmail 平台唯一发信路径（send_email / notify_user 共用）：
-// 收件人预授权 → 发布 user.notify → 记 notify.email 审计（唯一产生点）。
-// to 为空时发往本人邮箱；source 写入审计 detail，区分调用来源。返回实际收件人。
-func (s *Server) sendEmail(ctx iris.Context, subject, body, to, source string) (string, error) {
+// 收件人与每个抄送地址逐个过参数级预授权 → 发布 user.notify → 记 notify.email 审计。
+// to 为空时发往本人邮箱；cc 中的地址必须逐条在 allowWrite 里列出 email:<地址>，
+// 任一未授权即整封拒绝（不做"部分发出"，否则调用方以为发全了、实际漏人）。
+func (s *Server) sendEmail(ctx iris.Context, subject, body, to string, cc []string, source string) (string, []string, error) {
 	if s.db == nil {
-		return "", errors.New("database not available")
+		return "", nil, errors.New("database not available")
 	}
 	uid, oid := currentUserID(ctx), currentOrgID(ctx)
 	own, err := s.db.GetUserEmail(ctx, uid)
 	if err != nil {
-		return "", fmt.Errorf("get user email failed: %w", err)
+		return "", nil, fmt.Errorf("get user email failed: %w", err)
 	}
 	var allowWrite []string
 	if v, ok := ctx.Values().Get("jobAllowWrite").([]string); ok {
@@ -1895,24 +1954,30 @@ func (s *Server) sendEmail(ctx iris.Context, subject, body, to, source string) (
 	}
 	to = strings.TrimSpace(to)
 	if own == "" && to == "" {
-		return "", errNoUserEmail
+		return "", nil, errNoUserEmail
 	}
 	if rerr := emailRecipientAllowed(to, own, allowWrite); rerr != nil {
-		return "", rerr
+		return "", nil, rerr
 	}
 	recipient := own
 	if to != "" {
 		recipient = to
 	}
+	ccAddrs, cerr := normalizeEmailCC(cc, recipient, own, allowWrite)
+	if cerr != nil {
+		return "", nil, cerr
+	}
 	// 发布事件用独立 ctx：订阅者各自 goroutine 异步执行，请求 ctx 在工具返回后即被取消。
 	s.bus.Publish(context.Background(), schedule.Event{
 		Topic: schedule.TopicUserNotify,
 		Payload: schedule.UserNotifyEvent{
-			UserID: uid, OrgID: oid, Subject: subject, Body: body, To: recipient,
+			UserID: uid, OrgID: oid, Subject: subject, Body: body, To: recipient, CC: ccAddrs,
 			UserName: currentUserName(ctx), Source: "tool." + source,
 		},
 	})
-	detail, _ := json.Marshal(map[string]any{"subject": subject, "to": recipient, "source": source})
+	detail, _ := json.Marshal(map[string]any{
+		"subject": subject, "to": recipient, "cc": ccAddrs, "source": source,
+	})
 	_ = s.db.InsertAuditLog(context.Background(), db.AuditLog{
 		OrgID: oid, UserID: uid, Action: "notify.email", Category: "system",
 		TargetType: "user", TargetID: fmt.Sprint(uid),
@@ -1920,8 +1985,65 @@ func (s *Server) sendEmail(ctx iris.Context, subject, body, to, source string) (
 		Status:      "ok", Channels: "email",
 		Detail: string(detail),
 	})
-	slog.Info("ai tool send email", "source", source, "user", uid, "to", recipient, "subject", subject)
-	return recipient, nil
+	slog.Info("ai tool send email", "source", source, "user", uid, "to", recipient,
+		"cc", len(ccAddrs), "subject", subject)
+	return recipient, ccAddrs, nil
+}
+
+// normalizeEmailCC 归一抄送列表：去空、去重（大小写不敏感）、剔除主收件人与本人，
+// 再逐个过 email:<地址> 预授权；超过上限或任一未授权返回错误。
+func normalizeEmailCC(cc []string, recipient, own string, allowWrite []string) ([]string, error) {
+	seen := make(map[string]bool, len(cc))
+	out := make([]string, 0, len(cc))
+	for _, raw := range cc {
+		addr := strings.TrimSpace(raw)
+		if addr == "" {
+			continue
+		}
+		lower := strings.ToLower(addr)
+		if lower == strings.ToLower(recipient) || (own != "" && lower == strings.ToLower(own)) {
+			continue // 主收件人/本人已在 To（或本来就是发给本人），不重复抄送
+		}
+		if seen[lower] {
+			continue
+		}
+		if rerr := emailRecipientAllowed(addr, own, allowWrite); rerr != nil {
+			return nil, fmt.Errorf("cc recipient not allowed: %w", rerr)
+		}
+		seen[lower] = true
+		out = append(out, addr)
+	}
+	if len(out) > sendEmailMaxCC {
+		return nil, fmt.Errorf("too many cc recipients (max %d)", sendEmailMaxCC)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+// emailCCArgs 解析工具入参 cc：JSON 数组优先，同时接受逗号/分号分隔字符串
+// （库里已有的编排定义是字符串写法，不必为了一个参数改写任务）。
+func emailCCArgs(v any) []string {
+	switch val := v.(type) {
+	case nil:
+		return nil
+	case []string:
+		return val
+	case []any:
+		out := make([]string, 0, len(val))
+		for _, item := range val {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	case string:
+		return strings.FieldsFunc(val, func(r rune) bool {
+			return r == ',' || r == ';' || r == '，' || r == '；' || r == '\n'
+		})
+	}
+	return nil
 }
 
 // emailRecipientAllowed 参数级收件人预授权：空地址或本人邮箱直接放行；

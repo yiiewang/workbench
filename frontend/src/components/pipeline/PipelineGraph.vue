@@ -3,7 +3,7 @@
 // 分层规则复刻 internal/pipeline 的 needs 语义：
 //   缺省 = 依赖数组前一步（顺序）、[] = 无依赖可并行、id 列表 = 菱形 DAG。
 // steps 传入时叠加运行状态；点击节点 emit select，详情由父级 Inspector 展示。
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { PipelineGraphStep, PipelineStepResult } from '../../api/pipelines'
 import { formatElapsed, formatDuration } from '../../lib/common'
 import { useNow } from '../../composables/useNow'
@@ -36,9 +36,12 @@ interface Layout {
 const props = defineProps<{
   definition?: unknown
   steps?: PipelineStepResult[]
+  /** 受控选中节点（运行视图用 URL 的 node 参数驱动）；不传则由组件自己维护 */
+  selected?: string
 }>()
 const emit = defineEmits<{
   select: [payload: { step: PipelineGraphStep; result?: PipelineStepResult } | null]
+  'update:selected': [id: string]
 }>()
 
 // 窄屏（≤900px，与全局断点一致）改用纵向步骤列表：横向 DAG 按 208px 节点 +
@@ -62,7 +65,9 @@ const PAD = 28
 const arrowId = 'pg-arrow-' + Math.random().toString(36).slice(2, 9)
 // 流动连线的箭头用 accent 色：marker 的 fill 不继承 path 的 stroke
 const arrowActiveId = 'pg-arrow-a-' + Math.random().toString(36).slice(2, 9)
-const selectedId = ref('')
+// 选中态：外部给了 selected 就跟着外部走（可深链定位），否则用内部 ref
+const innerId = ref('')
+const selectedId = computed(() => (props.selected === undefined ? innerId.value : props.selected))
 
 function empty(error: string): Layout {
   return { nodes: [], edges: [], width: 0, height: 0, error }
@@ -224,20 +229,75 @@ function needsText(n: LayoutNode): string {
 }
 
 function toggle(n: LayoutNode) {
-  selectedId.value = selectedId.value === n.step.id ? '' : n.step.id
-  emit('select', selectedId.value ? { step: n.step, result: n.result } : null)
+  const next = selectedId.value === n.step.id ? '' : n.step.id
+  innerId.value = next
+  emit('update:selected', next)
+  emit('select', next ? { step: n.step, result: n.result } : null)
 }
 
 // Definition JSON 或叠加的运行状态变化时，同步刷新 Inspector（或清空选中）
 watch([() => props.definition, () => props.steps], () => {
   const n = layout.value.nodes.find(x => x.step.id === selectedId.value)
   if (!n) {
-    selectedId.value = ''
+    if (props.selected === undefined) innerId.value = ''
     emit('select', null)
   } else {
     emit('select', { step: n.step, result: n.result })
   }
 })
+
+// 外部选中变化（URL 的 node 参数）：把对应节点推给 Inspector
+watch(() => props.selected, (id) => {
+  const n = id ? layout.value.nodes.find(x => x.step.id === id) : undefined
+  emit('select', n ? { step: n.step, result: n.result } : null)
+})
+
+// ---------- 画布自适应缩放 ----------
+// 节点是绝对定位的 HTML 块（固定 208×76），画布给多大的空间都不会自己长大，
+// 于是小流程（1–2 步）在大屏上只占中间一小块，四周全是空白。
+// 这里按可用空间等比放大：放得下就放大（最多 1.5×），放不下仍走滚动、绝不缩小
+// （缩小会让 11px 的步骤说明不可读）。缩放走 transform，连线与节点同一坐标系，不会错位。
+const scrollEl = ref<HTMLElement | null>(null)
+const availW = ref(0)
+const availH = ref(0)
+let ro: ResizeObserver | null = null
+
+function measure() {
+  const el = scrollEl.value
+  if (!el) return
+  // 减去一点内边距，避免放大后正好贴边
+  availW.value = Math.max(0, el.clientWidth - 16)
+  availH.value = Math.max(0, el.clientHeight - 16)
+}
+
+/** 只在有富余时放大：取宽高两个方向的较小比例，按 0.05 步进避免抖动 */
+const scale = computed(() => {
+  const w = layout.value.width
+  const h = layout.value.height
+  if (!w || !h || !availW.value || !availH.value) return 1
+  const k = Math.min(availW.value / w, availH.value / h)
+  if (k < 1.05) return 1
+  return Math.min(1.5, Math.floor(k * 20) / 20)
+})
+/** 外层占位 = 缩放后的尺寸，保证 margin:auto 居中与滚动范围正确 */
+const stageW = computed(() => Math.round(layout.value.width * scale.value))
+const stageH = computed(() => Math.round(layout.value.height * scale.value))
+
+function bindObserver() {
+  ro?.disconnect()
+  ro = null
+  if (typeof ResizeObserver === 'undefined') return
+  nextTick(() => {
+    if (!scrollEl.value) return
+    ro = new ResizeObserver(measure)
+    ro.observe(scrollEl.value)
+    measure()
+  })
+}
+
+// 画布只在「非窄屏且没有解析错误」时渲染，ref 会随后才可用
+watch([narrow, () => layout.value.error], bindObserver, { immediate: true })
+onBeforeUnmount(() => { ro?.disconnect(); ro = null })
 </script>
 
 <template>
@@ -264,8 +324,13 @@ watch([() => props.definition, () => props.steps], () => {
       </span>
     </button>
   </div>
-  <div v-else class="pg-scroll">
-    <div class="pg-canvas" :style="{ width: layout.width + 'px', height: layout.height + 'px' }">
+  <div v-else ref="scrollEl" class="pg-scroll">
+    <!-- stage 占缩放后的尺寸用于居中/滚动，canvas 里面保持原始坐标系 -->
+    <div class="pg-stage" :style="{ width: stageW + 'px', height: stageH + 'px' }">
+    <div
+      class="pg-canvas"
+      :style="{ width: layout.width + 'px', height: layout.height + 'px', transform: `scale(${scale})` }"
+    >
       <svg class="pg-edges" :width="layout.width" :height="layout.height" aria-hidden="true">
         <defs>
           <marker :id="arrowId" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
@@ -304,6 +369,7 @@ watch([() => props.definition, () => props.steps], () => {
         </div>
       </div>
     </div>
+    </div>
   </div>
 </div>
 </template>
@@ -315,6 +381,8 @@ watch([() => props.definition, () => props.steps], () => {
   flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column;
   gap: 8px; padding: 10px; background: var(--bg);
 }
+/* 步骤条不允许被压扁，超出由列表滚动 */
+.pg-list > * { flex: 0 0 auto; }
 .pg-item {
   position: relative; width: 100%; box-sizing: border-box; text-align: left;
   border: 1px solid var(--border); border-radius: 12px; background: var(--bg);
@@ -344,7 +412,7 @@ watch([() => props.definition, () => props.steps], () => {
 .pg-item .pg-chips { flex-wrap: wrap; overflow: visible; margin-top: 0; }
 .pg-chip-need { color: var(--text-muted); }
 .pg-error {
-  font-size: 12px; color: #c62828; background: var(--code-bg);
+  font-size: 12px; color: var(--dw-err); background: var(--code-bg);
   border-radius: 10px; padding: 14px; line-height: 1.6;
 }
 /* 圆角统一由父级 .pipe-board（overflow:hidden）裁切：这里再自带 border+radius
@@ -356,7 +424,9 @@ watch([() => props.definition, () => props.steps], () => {
   background-image: radial-gradient(rgba(128, 128, 128, .22) 1px, transparent 1px);
   background-size: 20px 20px;
 }
-.pg-canvas { position: relative; flex-shrink: 0; margin: auto; }
+/* stage 只负责占位与居中（margin:auto 在内容超宽时自动归零，滚动仍可用） */
+.pg-stage { flex-shrink: 0; margin: auto; }
+.pg-canvas { position: relative; flex-shrink: 0; transform-origin: top left; }
 .pg-edges { position: absolute; left: 0; top: 0; pointer-events: none; }
 .pg-edges path { fill: none; stroke: var(--border); stroke-width: 1.5; opacity: .9; }
 .pg-edges path.done { stroke: var(--text-muted); }

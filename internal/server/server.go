@@ -96,7 +96,8 @@ func New(database *db.DB, cfg *config.Config, tokenSecret []byte, logFile string
 	// schedule.enabled 时启动 cron 引擎（表达式配置错误 fail fast）
 	bus := schedule.NewEventBus()
 	srv.bus = bus
-	if err := notify.SubscribeEmailNotifier(cfg.Notify.Email, cfg.SiteURL, database, bus, srv.formatNotifyBody); err != nil {
+	if err := notify.SubscribeEmailNotifier(cfg.Notify.Email, cfg.SiteURL, database, bus,
+		srv.formatNotifyBody, srv.generateMailAdvice, cfg.Notify.Email.AIAdvice.Timeout()); err != nil {
 		return nil, err
 	}
 	if cfg.Schedule.Enabled {

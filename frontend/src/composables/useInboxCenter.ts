@@ -1,10 +1,9 @@
-// 全局站内信通知中心（单例）：轮询未读、常驻堆叠、逐条处理。
-// 任何页面都能实时收到；首页铃铛与全局浮层（components/shell/NotificationCenter.vue）
-// 共用这一份状态，轮询只起一份。
+// 站内信「通知面」单例：轮询未读、常驻提示条（components/shell/NotificationCenter.vue）。
+// 只负责一件事——告诉你来了一条新的；回顾与处置在收件箱页 /inbox（docs/10）。
+// 活动栏未读角标与首页铃铛共用这里的 unread，轮询只起一份。
 import { ref } from 'vue'
 import router from '../router'
-import { listInbox, markInboxRead, markAllInboxRead, replyInbox, type InboxMessage } from '../api/inbox'
-import { showToast } from '../lib/common'
+import { listInbox, markInboxRead, type InboxMessage } from '../api/inbox'
 
 const msgs = ref<InboxMessage[]>([])
 const unread = ref(0)
@@ -18,13 +17,13 @@ let seenMaxId = 0
 /** 站内信轮询：未读进堆；新出现的滑入置顶 */
 async function sync() {
   try {
-    const data = await listInbox(20)
-    const unreadMsgs = (data?.messages || []).filter(m => !m.readAt)
+    const data = await listInbox(20, 0, 'unread')
+    const unreadMsgs = (data?.messages || []).filter(m => !m.readAt && !m.archivedAt)
     const maxId = unreadMsgs.reduce((mx, m) => Math.max(mx, m.id), 0)
     if (seenMaxId && maxId > seenMaxId) arriveId.value = maxId
     seenMaxId = Math.max(seenMaxId, maxId)
     msgs.value = unreadMsgs
-    unread.value = data?.unread || 0
+    unread.value = data?.counts?.unread ?? data?.unread ?? 0
   } catch { /* 静默：通知失败不影响页面 */ }
 }
 
@@ -60,50 +59,25 @@ function toggle() {
   expanded.value = !expanded.value
 }
 
-/** 打开：标记已读 + 跳转 link */
-async function open(m: InboxMessage) {
+/**
+ * 去收件箱：可选定位到某条（?m=<id>）。
+ * 提示条不做「已读 + 跳转」的二合一——读与走分开，读不花钱、走才留痕（docs/10 §4.3）。
+ */
+function goInbox(m?: InboxMessage) {
   expanded.value = false
-  try { await markInboxRead(m.id) } catch { /* 静默 */ }
-  removeMsg(m.id)
-  if (m.link) router.push(m.link)
+  if (m) router.push({ path: '/inbox', query: { m: String(m.id) } })
+  else router.push('/inbox')
 }
 
-/** 回复：写 replied_at + 打开对话面板预填引用（不自动发送） */
-async function reply(m: InboxMessage) {
-  try {
-    const res = await replyInbox(m.id)
-    expanded.value = false
-    removeMsg(m.id)
-    window.dispatchEvent(new CustomEvent('workbench:ai-prefill', { detail: { text: res.prefill } }))
-  } catch {
-    showToast('回复失败，请重试')
-  }
-}
-
-/** ×：仅清除（标记已读，不跳转） */
-async function clear(m: InboxMessage) {
+/** ×：这条不想再看到——标记已读并本地移除，不跳转 */
+async function dismiss(m: InboxMessage) {
   try { await markInboxRead(m.id) } catch { /* 静默 */ }
   removeMsg(m.id)
 }
 
-async function readAll() {
-  try {
-    await markAllInboxRead()
-    msgs.value = []
-    unread.value = 0
-    expanded.value = false
-  } catch {
-    showToast('标记已读失败')
-  }
-}
-
-/** 折叠态点卡片 = 展开堆叠；展开态点卡片 = 打开（iOS 语义） */
-function cardClick(m: InboxMessage) {
-  if (!expanded.value) { expanded.value = true; return }
-  open(m)
-}
-
+/** 失败判定：优先用后端给的结果状态，历史消息退回标题前缀 */
 function isFail(m: InboxMessage): boolean {
+  if (m.status) return m.status === 'failed'
   return (m.subject || '').startsWith('失败')
 }
 
@@ -113,8 +87,10 @@ function srcName(m: InboxMessage): string {
   return '系统'
 }
 
-/** 卡片正文摘要：去 Markdown 符号与空白，截断到两行足够 */
+/** 卡片摘要：优先用后端给的结论（summary），历史消息才退回正文开头 */
 function bodyText(m: InboxMessage): string {
+  const s = (m.summary || '').replace(/\s+/g, ' ').trim()
+  if (s) return s.slice(0, 140)
   return (m.body || '').replace(/[#*`>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 140)
 }
 
@@ -138,7 +114,7 @@ function timeText(m: InboxMessage): string {
 export function useInboxCenter() {
   return {
     msgs, unread, expanded, arriveId,
-    start, stop, sync, toggle, open, reply, clear, readAll, cardClick,
+    start, stop, sync, toggle, goInbox, dismiss,
     isFail, srcName, bodyText, timeText,
   }
 }

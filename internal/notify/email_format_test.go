@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"errors"
+	"html/template"
 	"strings"
 	"testing"
 
@@ -36,7 +37,7 @@ func TestNotifyUserBodyAIFormat(t *testing.T) {
 			`<a href="https://evil.example.com">外链</a></p>`, nil
 	})
 	text, html := n.notifyUserBody(context.Background(), jobNotifyEvent("原始正文 Markdown"),
-		"", "管理定时任务")
+		"", "管理定时任务", "")
 
 	for _, want := range []string{"建议", "逾期项", "看板"} {
 		if !strings.Contains(text, want) {
@@ -62,7 +63,7 @@ func TestNotifyUserBodyFallback(t *testing.T) {
 		return "", errors.New("upstream down")
 	})
 	text, html := n.notifyUserBody(context.Background(), jobNotifyEvent("原始正文"),
-		"", "管理定时任务")
+		"", "管理定时任务", "")
 	if !strings.Contains(html, "艺，你好！") || !strings.Contains(html, "原始正文") {
 		t.Fatalf("fallback should keep letter shell with markdown body: %s", html)
 	}
@@ -80,7 +81,7 @@ func TestNotifyUserBodyShortNoticeSkipsAI(t *testing.T) {
 	})
 	ev := schedule.UserNotifyEvent{UserID: 1, Subject: "提醒", Body: "买牛奶"}
 	text, html := n.notifyUserBody(context.Background(), ev,
-		"https://wb.example.com/todo", "打开 Workbench")
+		"https://wb.example.com/todo", "打开 Workbench", "")
 	if called {
 		t.Fatal("short notice should not invoke AI formatter")
 	}
@@ -99,7 +100,7 @@ func TestNotifyUserBodyScriptSanitized(t *testing.T) {
 		return `<p>正文</p><script>alert(1)</script><img src="https://evil.example.com/p.png">`, nil
 	})
 	_, html := n.notifyUserBody(context.Background(), jobNotifyEvent("原始正文"),
-		"", "管理定时任务")
+		"", "管理定时任务", "")
 	for _, bad := range []string{"<script", "alert", "<img", "evil.example.com"} {
 		if strings.Contains(html, bad) {
 			t.Fatalf("unsafe %q survived: %s", bad, html)
@@ -122,4 +123,45 @@ func TestOnUserNotifyUsesEventRecipient(t *testing.T) {
 		}
 	}()
 	n.onUserNotify(context.Background(), schedule.Event{Payload: ev})
+}
+
+// 信件模板的宽度：桌面维持 80% 的窄栏观感，窄屏由媒体查询取消限制铺满。
+// 客户端不支持 <style> 时退回 80%，与改动前一致（不算回归）。
+func TestLetterEmailMobileWidth(t *testing.T) {
+	out := renderLetterEmailHTML(emailLetterContent{
+		JobName:  "每日工作总结",
+		BodyHTML: template.HTML("<p>正文</p>"),
+	})
+	if !strings.Contains(out, `width="80%"`) {
+		t.Fatalf("letter card lost desktop 80%% width: %s", out)
+	}
+	for _, want := range []string{
+		"@media only screen and (max-width:600px)",
+		".letter-card{width:100% !important",
+		`class="letter-card"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("letter html missing %q", want)
+		}
+	}
+}
+
+// 卡片式模板：桌面维持 48/36 的卡片留白，窄屏由媒体查询收边，正文不被边距挤窄。
+func TestCardEmailMobilePadding(t *testing.T) {
+	out := renderEmailHTML(emailContent{
+		Kind:     "WORKBENCH · 任务到期提醒",
+		Title:    "写周报",
+		BodyHTML: template.HTML("<p>正文</p>"),
+		Footer:   "测试",
+	})
+	for _, want := range []string{
+		"@media only screen and (max-width:600px)",
+		".card-box{padding:22px 18px !important",
+		`class="card-box"`,
+		`class="card-body"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("card html missing %q", want)
+		}
+	}
 }

@@ -25,13 +25,14 @@
 | `server` | `port` / `static_dir` / `allow_symlink` / `hidden` | `8080` / `./static` / `false` / `.*,*.zip,*.tar,*.gz,*.tgz,*.rar,*.7z,*.bz2,*.xz` | `8001` / `./preview` / `false` / 使用默认 |
 | `database` | `path` | `./data/workbench.db` | 同 |
 | `auth` | `token_expiry_days` / `admin_setup_token` | `30` / `""` | `7` / 环境变量注入 |
-| `routes` | 路径 → `__spa__` / `__listdir__` / 别名 / 302 目标 | 3 个历史键 | 全部 SPA 入口（示例共 13 个 `__spa__` 键，定时任务与编排共用 `/jobs`） |
+| `routes` | 路径 → `__spa__` / `__listdir__` / 别名 / 302 目标 | 3 个历史键 | 全部 SPA 入口（示例共 13 个 `__spa__` 键 + 1 个前缀键 `/runs/*`，定时任务与编排共用 `/jobs`；键名以 `/*` 结尾表示前缀匹配，用于带参数的 `/runs/<id>`） |
 | `logging` | `dir` / `level` | `~/.local/state/workbench` / `info` | `logs` / `info` |
 | `ai.chat` | `default` / `gateways[]`（`id`/`name`/`base_url`/`api_key`/`model`，可选 `tools`/`thinking` 按网关覆盖）/ `tools` / `thinking` | `""`（取第一个可用网关）/ 空 / `false` / `false` | `llm-gateway` / 两个网关（chat-model、DeepSeek-V4-Pro）/ `true` / `true` |
 | `ai.embedding` | `base_url` / `api_key` / `model` / `dim` / `max_distance` / `judge_model` / `digest_model` | `""`/`""`/`""`/`1024`/`0.9`/`""`/`""` | 模型网关 / `Qwen3-Embedding-8B` / `1024` / `0.9` / `deepseek-flash` ×2 |
 | `ai.mcp.servers` | `name` / `url` / `headers` | 无（关闭） | 两个 `exa-websearch`、`tavily` 服务 |
 | `schedule` | `enabled` / `timezone` / `todo_due_cron` | `false` / `Asia/Shanghai` / `*/5 * * * *` | `true` / 同 / 同 |
 | `notify.email` | `enabled` / `host` / `port` / `user` / `password` / `from` / `from_name` | `false` / `smtp.qq.com` / `587` / `""` / 回退环境变量 `EMAIL_PASS` / 回退 `user` / 运行回退 `Workbench` | `true` / 同 / `587` / `${EMAIL_USER}` / `${EMAIL_PASS}` / — / `Workbench Robot` |
+| `notify.email.ai_advice` | 邮件「AI 建议」：`enabled` / `web_search` / `thinking` / `max_rounds` / `timeout_seconds` | 全开 / 3 / 90（三个开关用指针，缺省 true，显式 `false` 才关） | `true` / `true` / `true` / `3` / `90` |
 
 `server.hidden` 默认隐藏点开头文件与常见压缩包；命中的文件**仍可上传**，但不在目录树显示，上传响应会单独列出 `hiddenNames`。
 
@@ -65,7 +66,7 @@ ai:
         api_key: "${AI_API_KEY}"
 ```
 
-常用变量（在 `config.yaml` 里引用）：`PORT`、`STATIC_DIR`、`DB_PATH`、`LOG_DIR`、`ALLOW_SYMLINK`、`ADMIN_SETUP_TOKEN`、`WORKBENCH_SITE_URL`、`AI_API_KEY`、`AI_BASE_URL`、`AI_MODEL`、`AI_EMBEDDING_*`、`SMTP_HOST`、`EMAIL_USER`、`EMAIL_PASS`、`MCP_EXA_URL`、`EXA_API_KEY`、`TVLY_API_KEY`。占位符都带默认值，所以不 export 也能直接跑。
+常用变量（在 `config.yaml` 里引用）：`PORT`、`STATIC_DIR`、`DB_PATH`、`LOG_DIR`、`ALLOW_SYMLINK`、`ADMIN_SETUP_TOKEN`、`WORKBENCH_SITE_URL`、`AI_API_KEY`、`AI_BASE_URL`、`AI_MODEL`、`AI_EMBEDDING_*`、`SMTP_HOST`、`EMAIL_USER`、`EMAIL_PASS`、`MCP_EXA_URL`、`EXA_API_KEY`、`TVLY_API_KEY`、`EMAIL_ADVICE_ENABLED`、`EMAIL_ADVICE_WEB_SEARCH`、`EMAIL_ADVICE_THINKING`。占位符都带默认值，所以不 export 也能直接跑。
 
 ## 4. 功能启用矩阵
 
@@ -81,6 +82,9 @@ ai:
 | 邮件通知 | `notify.email.enabled: true` **且** `schedule.enabled: true`，`host`/`user` 非空、`EMAIL_PASS` 已注入 | 事件照常发布但无订阅者；配置缺失时启动直接报错 |
 | 信件式结果邮件 | 上述条件 + `ai.chat.api_key` / `base_url` 已配置（AI 排版器可用） | 排版报错或 60s 超时 → 正文降级为 `mdToHTML`，同一信件式模板照发；`notify_user` / `send_email` 的正文本来就走 `mdToHTML`（不调排版器）；到期/时刻提醒邮件始终用卡片式 |
 | 邮件跳转按钮 | `site_url` 为合法 http(s) 地址 | 邮件不含任何链接（避免 `localhost` 死链）；AI 也不会生成站内链接 |
+| 邮件「AI 建议」 | 上述邮件链路可用 + `ai.chat` 已配置 + `notify.email.ai_advice.enabled` 未显式关（缺省开） | 三个开关缺省全开；`web_search` 需要 MCP 检索工具，未配置时该工具自动缺席、退化为纯推理；生成失败/90s 超时只丢建议，邮件照发 |
+| 建议里的联网检索 | `notify.email.ai_advice.web_search: true` + MCP 里至少一个 `*search*` 工具（如 `mcp_exa_*`），且 `allowWrite` 无需授权（只读） | 无检索工具时建议只基于邮件内容，不报错 |
+| 建议会不会带出我的其他任务 | 不会：建议只拿到邮件本身，不提供 `list_tasks` / `recall` / 文件类工具，生成侧也不带用户身份 | 邮件会抄送他人，历史上给过 `list_tasks` 导致把无关任务写进建议（已修）；如再出现，检查 MCP 是否暴露了站内数据类工具 |
 
 ## 5. RAG 索引运维
 
@@ -193,7 +197,7 @@ HTTP 与 Agent 共用同一套「RAG 可用性检查 → org:user 防重 → 后
 
 ## 7. 升级与迁移
 
-`internal/db/migrations/` 用 golang-migrate 管理，`//go:embed` 内嵌；当前共 **23 个版本 / 46 个脚本**（每个版本一对 `.up.sql` / `.down.sql`），最高版本 `000023_users_email_key`。`000001`–`000006` 为按域合并的 baseline（`baselineVersion = 6`）：`000001_core`（组织/用户/角色/成员/分享/限流/密钥/通知）、`000002_tasks`、`000003_files_rag`（文件索引 + FTS5；向量表由启动时 `EnsureVecIndex` 创建）、`000004_ai_sessions`、`000005_pipeline_runs`、`000006_jobs`（`jobs` / `job_runs` / `schedule_triggers`）；其后 17 个增量：
+`internal/db/migrations/` 用 golang-migrate 管理，`//go:embed` 内嵌；当前共 **29 个版本 / 58 个脚本**（每个版本一对 `.up.sql` / `.down.sql`），最高版本 `000029_inbox_outcome`。`000001`–`000006` 为按域合并的 baseline（`baselineVersion = 6`）：`000001_core`（组织/用户/角色/成员/分享/限流/密钥/通知）、`000002_tasks`、`000003_files_rag`（文件索引 + FTS5；向量表由启动时 `EnsureVecIndex` 创建）、`000004_ai_sessions`、`000005_pipeline_runs`、`000006_jobs`（`jobs` / `job_runs` / `schedule_triggers`）；其后 22 个增量：
 
 | 版本 | 主题 | 是否影响存量数据 |
 |---|---|---|
@@ -202,10 +206,13 @@ HTTP 与 Agent 共用同一套「RAG 可用性检查 → org:user 防重 → 后
 | `000016` | 建 `job_state`；`inbox_messages.replied_at` | 只加表加列 |
 | `000018` | 预置任务 6 的定义追加 `tool/send_email` | 是：幂等改写 job 定义 |
 | `000019` | `tasks.completed_at`，并按 `updated_at` 回填存量已完成任务 | 是：回填为近似值 |
+| `000020`–`000027` | 运行明细外置 / 任务产物 / 会话与记忆 / 邮箱唯一键 / 抄送昵称 / 邮件记录（逐条见 `03-design.md` §6.1） | 见该表「是否影响存量数据」列 |
+| `000028` | `inbox_messages.archived_at`（站内信归档，见 `10` §5） | 只加列加索引 |
+| `000029` | `inbox_messages` 的 `status` / `summary` / `entity_*` / `anchor`（结果与证据指向，见 `10` §5.1） | 只加列加索引 |
 
-原 000001–000028 历史迁移已 squash 为这 6 组最终 schema。
+squash 前的历史迁移已合并为这 6 组最终 schema。
 
-- squash 前 000001–000028 的历史演进不再逐版本回放；存量库（已有 `schema_migrations`）由版本记录直接视为 000006，新库从 000001 全量建，再顺序执行 000007–000023。squash 前如需回滚到中间版本，只能用备份库。
+- squash 前的历史演进不再逐版本回放；存量库（已有 `schema_migrations`）由版本记录直接视为 000006，新库从 000001 全量建，再顺序执行 000007 及之后的增量。squash 前如需回滚到中间版本，只能用备份库。
 - 启动时自动 `m.Up()`；`sqlite3.Config{NoTxWrap:true}`（`PRAGMA foreign_keys` 在事务内无效）。
 - 存量库无 `schema_migrations` 但有 `users` 时 `Force(baselineVersion=6)` 跳过 baseline。
 - **生产不自动执行 down**；需要回滚时用 CLI 或显式调用 `m.Steps(-1)` / `m.Down()`。
@@ -219,10 +226,10 @@ HTTP 与 Agent 共用同一套「RAG 可用性检查 → org:user 防重 → 后
 | stdout `slog` JSON | 结构化运行日志，级别由 `logging.level` 控制（`debug`/`info`/`warn`/`error`） |
 | `logging.dir/preview.log` | 每请求访问日志（时间/IP/UA/path/status）；SSE 与媒体路径跳过 `ctx.Record()` 以保持流式 |
 | `rag: reindex progress` | 全量重建每 20 个文件输出一次进度 |
-| 审计日志 | `audit_logs` 表：全平台写请求（`http.*`）+ AI（`ai.chat` / `ai.run.finish` / `tool.*` / `ai.approval`）+ 定时执行（`job.run.*` / `notify.*`）；`/audit` 只读查询与 CSV 导出。保留 180 天（启动清理一次 + 每天 04:30 `audit_retention`），不存请求体原文，IP 只存网段 |
+| 审计日志 | `audit_logs` 表：全平台写请求（`http.*`）+ AI（`ai.chat` / `ai.run.finish` / `tool.*` / `ai.approval`）+ 定时执行（`job.run.*` / `notify.*`）；`/inbox` 的「审计日志 / 邮件记录」页签只读查询与 CSV 导出。保留 180 天（启动清理一次 + 每天 04:30 `audit_retention`），不存请求体原文，IP 只存网段 |
 | 告警示例 | 「首个注册者将成为超管」、MCP 服务不可达、cron/时区非法、RAG 建表失败降级、索引钩子失败、`cron trigger done/failed`（未知 `target_type`、非法 cron 与目标不存在会写 `error: ...` 状态） |
 
-**审计留存与查询**：审计表按 180 天保留（`auditRetentionDays`，`internal/server/audit.go`）；启动时清理一次，调度开启后每天 04:30 由 `audit_retention` 任务再清一次。需要长期留存时在 `/audit` 导出 CSV 归档，不要依赖改大窗口。常用排查：
+**审计留存与查询**：审计表按 180 天保留（`auditRetentionDays`，`internal/server/audit.go`）；启动时清理一次，调度开启后每天 04:30 由 `audit_retention` 任务再清一次。需要长期留存时在 `/inbox` 的「审计日志」页签导出 CSV 归档，不要依赖改大窗口。常用排查：
 
 ```sql
 -- 某个任务的执行审计
@@ -256,6 +263,10 @@ SELECT ts, category, action, status FROM audit_logs
 | 定时任务结果邮件正文排版乱 / 没有样式 | 查 `ai.chat.api_key`/`base_url` 是否配置、上游是否支持非流式生成、日志 `email notify: AI format failed`；60s 超时或返回空会降级为 `mdToHTML` 正文（模板不变），邮件仍会投递 |
 | 邮件正文里的外链 / 图片 / 脚本不见了 | 消毒层只放行语义标签与 `site_url` 同域链接，脚本/图片/表单整棵丢弃、外链降级为纯文字；属预期行为 |
 | 邮件里没有跳转按钮 | `site_url` 未配置或不是 http(s) |
+| 邮件里没有「AI 建议」区块 | 依次查 `notify.email.ai_advice.enabled`（显式 false 即关）、`ai.chat` 是否配好、日志 `email notify: advice failed, send without it`；超时 90s、模型返回空白或工具循环无结果都会静默降级（属预期，邮件照发） |
+| 建议里没有联网信息 | 未配置 MCP 检索工具，或 `notify.email.ai_advice.web_search: false`；`web_search` 是能力别名，只在 MCP 工具名含 `search` 时展开 |
+| 保存任务时出现「建议检查」提示 | 不是错误：① 多个 `tool/send_email` 步骤只差 `to` → 合并为一步并用 `cc`；② llm 步 prompt 里有 `{{日期}}` 这类不会展开的占位符 → 改成正文或 `{{ params.* }}` / `{{ steps.*.output }}`。两类都可直接忽略保存 |
+| 工具报 `unknown argument(s) … only accepts …` | 模型传了 schema 没声明的参数（此前被静默忽略）；按提示改参数名，或确属新能力时先加 schema |
 | AI 入口不显示 | `GET /api/ai/status` 的 `enabled`；检查 `AI_API_KEY` 与 `base_url` |
 | 公网访问 API 很慢 | 确认响应压缩生效、客户端带 `Accept-Encoding`、反代 `proxy_buffering off` |
 | 疑似 token 泄漏 | 轮换 `app_secrets` 的 token 密钥并重启，全部用户重新登录 |

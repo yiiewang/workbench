@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -66,6 +67,153 @@ func TestInboxAPIListAndReadAll(t *testing.T) {
 			t.Fatalf("message %d still unread", m.ID)
 		}
 	}
+}
+
+// 收件箱归档与筛选（docs/10 P2）：归档件退出默认列表、可按「已归档」取出、未读计数同步。
+func TestInboxAPIArchiveAndFilter(t *testing.T) {
+	e, d, secret, _ := setupTestServer(t)
+	tok := createUser(t, d, secret, "acme", "dave", "pw123456")
+	ctx := context.Background()
+	orgID, uid, _, _, _, err := d.FindUserByName(ctx, "acme", "dave")
+	if err != nil {
+		t.Fatalf("find user: %v", err)
+	}
+	var ids []int64
+	for _, sub := range []string{"每日观察", "失败 · 周报"} {
+		id, err := d.InsertInboxMessage(ctx, db.InboxMessage{
+			OrgID: orgID, UserID: uid, Source: "job_run", Subject: sub, Body: "正文",
+			Link: "/runs/run-1?node=observe",
+		})
+		if err != nil {
+			t.Fatalf("insert inbox: %v", err)
+		}
+		ids = append(ids, id)
+	}
+
+	type inboxResp struct {
+		Messages []struct {
+			ID         int64  `json:"id"`
+			Subject    string `json:"subject"`
+			ReadAt     string `json:"readAt"`
+			ArchivedAt string `json:"archivedAt"`
+			Link       string `json:"link"`
+		} `json:"messages"`
+		Unread int `json:"unread"`
+		Counts struct {
+			Unread   int `json:"unread"`
+			Archived int `json:"archived"`
+			Total    int `json:"total"`
+		} `json:"counts"`
+	}
+	listInbox := func(query string) inboxResp {
+		body := e.GET("/api/inbox").WithURL(query).WithHeader("Authorization", authHeader(tok)).
+			Expect().Status(200).Body().Raw()
+		var wrapper struct {
+			Data inboxResp `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(body), &wrapper); err != nil {
+			t.Fatalf("decode: %v (%s)", err, body)
+		}
+		return wrapper.Data
+	}
+
+	// 归档最旧那条：默认列表只剩 1 条，未读从 2 降到 1
+	e.POST("/api/inbox/"+strconv.FormatInt(ids[0], 10)+"/archive").
+		WithHeader("Authorization", authHeader(tok)).Expect().Status(200)
+	got := listInbox("")
+	if len(got.Messages) != 1 || got.Messages[0].ID != ids[1] {
+		t.Fatalf("default list after archive = %+v, want only %d", got.Messages, ids[1])
+	}
+	if got.Counts.Unread != 1 || got.Counts.Archived != 1 || got.Counts.Total != 2 {
+		t.Fatalf("counts after archive = %+v", got.Counts)
+	}
+
+	// 已归档列表可见，且已读时间被一并补上
+	arch := listInbox("?f=archived")
+	if len(arch.Messages) != 1 || arch.Messages[0].ID != ids[0] {
+		t.Fatalf("archived list = %+v", arch.Messages)
+	}
+	if arch.Messages[0].ArchivedAt == "" || arch.Messages[0].ReadAt == "" {
+		t.Fatalf("archived row should be read: %+v", arch.Messages[0])
+	}
+	if arch.Messages[0].Link != "/runs/run-1?node=observe" {
+		t.Fatalf("link = %q", arch.Messages[0].Link)
+	}
+
+	// 未读筛选只剩第二条
+	unread := listInbox("?f=unread")
+	if len(unread.Messages) != 1 || unread.Messages[0].ID != ids[1] {
+		t.Fatalf("unread list = %+v", unread.Messages)
+	}
+
+	// 取消归档 → 回到默认列表，已读保持、未读不回升
+	e.POST("/api/inbox/"+strconv.FormatInt(ids[0], 10)+"/unarchive").
+		WithHeader("Authorization", authHeader(tok)).Expect().Status(200)
+	got = listInbox("")
+	if len(got.Messages) != 2 {
+		t.Fatalf("default list after unarchive = %d, want 2", len(got.Messages))
+	}
+	if got.Counts.Unread != 1 || got.Counts.Archived != 0 {
+		t.Fatalf("counts after unarchive = %+v", got.Counts)
+	}
+}
+
+// 失败档筛选与「重跑」的错误分支（docs/10 P3）：
+// 失败按 status 而非标题判断；提醒类没有可重跑的任务；找不到执行记录时明确 404。
+func TestInboxAPIFailedAndRerunGuards(t *testing.T) {
+	e, d, secret, _ := setupTestServer(t)
+	tok := createUser(t, d, secret, "acme", "erin", "pw123456")
+	ctx := context.Background()
+	orgID, uid, _, _, _, err := d.FindUserByName(ctx, "acme", "erin")
+	if err != nil {
+		t.Fatalf("find user: %v", err)
+	}
+	failID, err := d.InsertInboxMessage(ctx, db.InboxMessage{
+		OrgID: orgID, UserID: uid, Source: "job_run", SourceID: "999999",
+		Subject: "周报", Status: "failed", Summary: "model timeout", Link: "/runs/run-9",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	noteID, err := d.InsertInboxMessage(ctx, db.InboxMessage{
+		OrgID: orgID, UserID: uid, Source: "notify_user", Subject: "提醒", Body: "记得交周报",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 标题不带「失败」也能进失败档
+	body := e.GET("/api/inbox").WithURL("?f=failed").WithHeader("Authorization", authHeader(tok)).
+		Expect().Status(200).Body().Raw()
+	var wrapper struct {
+		Data struct {
+			Messages []struct {
+				ID      int64  `json:"id"`
+				Status  string `json:"status"`
+				Summary string `json:"summary"`
+			} `json:"messages"`
+			Counts struct {
+				Failed int `json:"failed"`
+			} `json:"counts"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(body), &wrapper); err != nil {
+		t.Fatalf("decode: %v (%s)", err, body)
+	}
+	if len(wrapper.Data.Messages) != 1 || wrapper.Data.Messages[0].ID != failID {
+		t.Fatalf("failed list = %+v", wrapper.Data.Messages)
+	}
+	if wrapper.Data.Messages[0].Summary != "model timeout" || wrapper.Data.Counts.Failed != 1 {
+		t.Fatalf("status/summary/counts not round-tripped: %+v", wrapper.Data)
+	}
+
+	// 提醒类没有 job_runs：拒绝重跑
+	e.POST("/api/inbox/"+strconv.FormatInt(noteID, 10)+"/rerun").
+		WithHeader("Authorization", authHeader(tok)).Expect().Status(400)
+
+	// 消息里的执行记录已不存在：404
+	e.POST("/api/inbox/"+strconv.FormatInt(failID, 10)+"/rerun").
+		WithHeader("Authorization", authHeader(tok)).Expect().Status(404)
 }
 
 // 审计导出：CSV 内容与过滤规则（docs/08 P2）。

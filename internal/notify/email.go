@@ -32,12 +32,32 @@ const notifyFormatTimeout = 60 * time.Second
 // 由 server 装配时注入，notify 包不依赖 AI 配置与 Server。
 type BodyFormatter func(ctx context.Context, subject, body, siteURL string) (string, error)
 
+// AdviceRequest 生成 AI 建议所需的邮件上下文：主题与正文说明"这封邮件在说什么"，
+// Meta 是结构化补充（任务元信息、定时任务名），让模型不必从自然语言里反推事实。
+// 刻意不带 OrgID/UserID：建议只依据邮件本身，生成侧拿不到身份就查不了站内数据
+// （邮件会抄送给他人，把用户其他任务写进建议等于泄露）。
+type AdviceRequest struct {
+	Kind    string // task.due / task.reminder / user.notify
+	Subject string
+	Body    string
+	Meta    string
+}
+
+// AdviceGenerator 由 server 注入：阅读邮件内容与元信息，产出 2-4 条 markdown 建议。
+// 返回空串与错误都视为"没有建议"，邮件照发。
+type AdviceGenerator func(ctx context.Context, req AdviceRequest) (string, error)
+
+// defaultAdviceTimeout 建议生成的硬超时：多轮检索可能很慢，但不能拖住投递。
+const defaultAdviceTimeout = 90 * time.Second
+
 // EmailNotifier 邮件通知器：订阅 task.due → 发邮件给任务归属用户
 type EmailNotifier struct {
-	cfg     config.EmailNotifyConfig
-	siteURL string // 全局站点根地址（Config.SiteURL），生成邮件跳转链接用
-	db      *db.DB
-	format  BodyFormatter
+	cfg           config.EmailNotifyConfig
+	siteURL       string // 全局站点根地址（Config.SiteURL），生成邮件跳转链接用
+	db            *db.DB
+	format        BodyFormatter
+	advice        AdviceGenerator
+	adviceTimeout time.Duration
 }
 
 // SubscribeEmailNotifier 创建通知器并订阅三类事件（enabled=false 时静默跳过）。
@@ -46,14 +66,16 @@ type EmailNotifier struct {
 // siteURL 由 server 装配时从全局配置传入，notify 包不依赖整个 Config。
 // 事件总线持有订阅的方法值，实例无需返回给调用方。
 func SubscribeEmailNotifier(cfg config.EmailNotifyConfig,
-	siteURL string, database *db.DB, bus *schedule.EventBus, format BodyFormatter) error {
+	siteURL string, database *db.DB, bus *schedule.EventBus, format BodyFormatter,
+	advice AdviceGenerator, adviceTimeout time.Duration) error {
 	if !cfg.Enabled {
 		return nil
 	}
 	if cfg.Host == "" || cfg.User == "" {
 		return fmt.Errorf("notify.email: host and user (SMTP auth) are required when enabled")
 	}
-	n := &EmailNotifier{cfg: cfg, siteURL: siteURL, db: database, format: format}
+	n := &EmailNotifier{cfg: cfg, siteURL: siteURL, db: database, format: format,
+		advice: advice, adviceTimeout: adviceTimeout}
 	bus.Subscribe(schedule.TopicTaskDue, n.onTaskDue)
 	bus.Subscribe(schedule.TopicTaskReminder, n.onTaskReminder)
 	bus.Subscribe(schedule.TopicUserNotify, n.onUserNotify)
@@ -86,7 +108,16 @@ func (n *EmailNotifier) onTaskDue(ctx context.Context, evt schedule.Event) {
 		return
 	}
 
-	subject, text, html := dueMailContent(ev, n.siteURL)
+	subject := dueMailSubject(ev)
+	advice := n.advise(ctx, AdviceRequest{
+		Kind:    "task.due",
+		Subject: subject,
+		Body:    ev.Task.Content,
+		Meta: fmt.Sprintf("任务：%s｜逾期：%d 天｜截止：%s｜状态：%s｜优先级：%s｜进度：%d%%",
+			ev.Task.Title, ev.OverdueDays, ev.DueDate, statusLabel(ev.Task.Status),
+			priorityLabel(ev.Task.Priority), ev.Task.Progress),
+	})
+	subject, text, html := dueMailContent(ev, n.siteURL, advice)
 	cc := n.taskCCEmails(ctx, ev.Task, ev.OrgID, ev.UserID)
 	rec := db.MailLog{
 		OrgID: ev.OrgID, UserID: ev.UserID, Source: "task.due",
@@ -125,7 +156,13 @@ func (n *EmailNotifier) onUserNotify(ctx context.Context, evt schedule.Event) {
 		actionPath, actionLabel = "/jobs", "管理定时任务"
 	}
 	actionURL := siteActionURL(n.siteURL, actionPath)
-	text, html := n.notifyUserBody(ctx, ev, actionURL, actionLabel)
+	advice := n.advise(ctx, AdviceRequest{
+		Kind:    "user.notify",
+		Subject: ev.Subject,
+		Body:    ev.Body,
+		Meta:    userNotifyAdviceMeta(ev),
+	})
+	text, html := n.notifyUserBody(ctx, ev, actionURL, actionLabel, advice)
 	rec := db.MailLog{
 		OrgID: ev.OrgID, UserID: ev.UserID, Source: userNotifySource(ev),
 		To: to, CC: ev.CC, Subject: ev.Subject, Body: text,
@@ -142,6 +179,18 @@ func (n *EmailNotifier) onUserNotify(ctx context.Context, evt schedule.Event) {
 		return
 	}
 	slog.Info("email notify: sent (user.notify)", "to", to, "subject", ev.Subject)
+}
+
+// userNotifyAdviceMeta 建议生成的结构化补充：来源与定时任务名（正文里通常没有）
+func userNotifyAdviceMeta(ev schedule.UserNotifyEvent) string {
+	var parts []string
+	if ev.JobName != "" {
+		parts = append(parts, "定时任务："+ev.JobName)
+	}
+	if ev.Source != "" {
+		parts = append(parts, "来源："+ev.Source)
+	}
+	return strings.Join(parts, "｜")
 }
 
 // userNotifySource 邮件来源：新代码在事件里显式给；旧生产者没给时按 JobName 推断。
@@ -180,12 +229,41 @@ func (n *EmailNotifier) deliver(ctx context.Context, rec db.MailLog, html string
 	return sendErr
 }
 
+// advise 生成 AI 建议：未注入、失败、超时或空内容一律返回空串（邮件照发）。
+// 建议是增强项，不能因为它把提醒本身拖没。
+func (n *EmailNotifier) advise(ctx context.Context, req AdviceRequest) string {
+	if n.advice == nil {
+		return ""
+	}
+	timeout := n.adviceTimeout
+	if timeout <= 0 {
+		timeout = defaultAdviceTimeout
+	}
+	actx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	advice, err := n.advice(actx, req)
+	if err != nil {
+		slog.Warn("email notify: advice failed, send without it",
+			"kind", req.Kind, "subject", req.Subject, "err", err)
+		return ""
+	}
+	return strings.TrimSpace(advice)
+}
+
+// advicePlainBlock 纯文本里的建议段，与 HTML 区块同一份内容（mail_logs 记录一致）
+func advicePlainBlock(advice string) string {
+	if advice == "" {
+		return ""
+	}
+	return "\nAI 建议（仅供参考）：\n" + advice + "\n"
+}
+
 // notifyUserBody 组装 user.notify 的纯文本与 HTML：所有 user.notify 邮件
 // （notify_user / send_email / 定时任务结果）共用信件式模板，外观一致。
 // 定时任务结果（JobName 非空）正文先交给注入的 AI 排版器整理；未配置、
 // 排版失败或非定时任务通知时，正文用 mdToHTML 渲染，不产生额外 LLM 调用。
 func (n *EmailNotifier) notifyUserBody(ctx context.Context, ev schedule.UserNotifyEvent,
-	actionURL, actionLabel string) (string, string) {
+	actionURL, actionLabel, advice string) (string, string) {
 	footer := "本邮件由 Workbench 自动发出，内容由 AI 整理，请自行核对关键信息。"
 	if ev.JobName != "" {
 		footer = "" // 模板默认文案：本邮件由定时任务「…」自动生成
@@ -207,6 +285,7 @@ func (n *EmailNotifier) notifyUserBody(ctx context.Context, ev schedule.UserNoti
 	if bodyHTML == "" {
 		bodyHTML = mdToHTML(ev.Body, n.siteURL)
 	}
+	text += advicePlainBlock(advice)
 	if actionURL != "" {
 		text += "\n\n" + actionLabel + "：" + actionURL
 	}
@@ -214,6 +293,7 @@ func (n *EmailNotifier) notifyUserBody(ctx context.Context, ev schedule.UserNoti
 		UserName:    ev.UserName,
 		JobName:     ev.JobName,
 		BodyHTML:    bodyHTML,
+		AdviceHTML:  mdToHTML(advice, n.siteURL),
 		ActionURL:   template.URL(actionURL),
 		ActionLabel: actionLabel,
 		Footer:      footer,
@@ -234,7 +314,16 @@ func (n *EmailNotifier) onTaskReminder(ctx context.Context, evt schedule.Event) 
 	if to == "" {
 		return
 	}
-	subject, text, html := reminderMailContent(ev, n.siteURL)
+	subject := reminderMailSubject(ev)
+	advice := n.advise(ctx, AdviceRequest{
+		Kind:    "task.reminder",
+		Subject: subject,
+		Body:    ev.Task.Content,
+		Meta: fmt.Sprintf("任务：%s｜提醒：%s｜时刻：%s｜计划：%s｜截止：%s｜状态：%s｜优先级：%s｜进度：%d%%",
+			ev.Task.Title, reminderActionLabel(ev), ev.At, ev.Task.Scheduled, ev.Task.Due,
+			statusLabel(ev.Task.Status), priorityLabel(ev.Task.Priority), ev.Task.Progress),
+	})
+	subject, text, html := reminderMailContent(ev, n.siteURL, advice)
 	cc := n.taskCCEmails(ctx, ev.Task, ev.OrgID, ev.UserID)
 	rec := db.MailLog{
 		OrgID: ev.OrgID, UserID: ev.UserID, Source: "task.reminder",
@@ -286,26 +375,42 @@ func reminderOffsetLabel(min int) string {
 	}
 }
 
-// reminderMailContent 组装精确时间提醒：主题 + 纯文本 + HTML（简约模板）
-func reminderMailContent(ev schedule.TaskReminderEvent, siteURL string) (subject, text, html string) {
-	var head, action string
+// reminderHeadAction 提醒类型对应的主题词与动作描述（主题与正文共用一份判断）
+func reminderHeadAction(ev schedule.TaskReminderEvent) (head, action string) {
 	switch ev.Kind {
 	case "start":
-		head, action = "计划开始", "计划开始时间已到"
+		return "计划开始", "计划开始时间已到"
 	case "custom":
 		head = "任务提醒"
 		if ev.Offset == 0 {
-			action = "提醒时间已到（准时）"
-		} else {
-			action = reminderOffsetLabel(ev.Offset) + "提醒"
+			return head, "提醒时间已到（准时）"
 		}
+		return head, reminderOffsetLabel(ev.Offset) + "提醒"
 	case "repeat":
 		// 跨天任务：任务持续期内按 repeat 节拍每天提醒，今天仍在期内
-		head, action = "任务提醒", "持续期内每日提醒"
+		return "任务提醒", "持续期内每日提醒"
 	default:
-		head, action = "即将截止", "截止时间已到"
+		return "即将截止", "截止时间已到"
 	}
-	subject = fmt.Sprintf("%s提醒：%s（%s）", head, ev.Task.Title, ev.At)
+}
+
+// reminderMailSubject 精确提醒主题（advise 需要先知道这封邮件在说什么）
+func reminderMailSubject(ev schedule.TaskReminderEvent) string {
+	head, _ := reminderHeadAction(ev)
+	return fmt.Sprintf("%s提醒：%s（%s）", head, ev.Task.Title, ev.At)
+}
+
+// reminderActionLabel 提醒动作的人话（建议生成的结构化补充信息用）
+func reminderActionLabel(ev schedule.TaskReminderEvent) string {
+	_, action := reminderHeadAction(ev)
+	return action
+}
+
+// reminderMailContent 组装精确时间提醒：主题 + 纯文本 + HTML（简约模板）。
+// advice 为空时邮件与未接入 AI 前完全一致。
+func reminderMailContent(ev schedule.TaskReminderEvent, siteURL, advice string) (subject, text, html string) {
+	_, action := reminderHeadAction(ev)
+	subject = reminderMailSubject(ev)
 
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("你的任务「%s」%s（%s）。\n", ev.Task.Title, action, ev.At))
@@ -326,22 +431,31 @@ func reminderMailContent(ev schedule.TaskReminderEvent, siteURL string) (subject
 		Title:       ev.Task.Title,
 		Meta:        template.HTML(meta),
 		BodyHTML:    mdToHTML(ev.Task.Content, siteURL),
+		AdviceHTML:  mdToHTML(advice, siteURL),
 		ActionURL:   template.URL(actionURL),
 		ActionLabel: "查看任务",
 		Footer:      "到点自动发送 · " + ev.At,
 	})
-	return subject, b.String(), html
+	return subject, b.String() + advicePlainBlock(advice), html
 }
 
-// dueMailContent 组装到期提醒：主题 + 纯文本 + HTML（简约模板）
-func dueMailContent(ev schedule.TaskDueEvent, siteURL string) (subject, text, html string) {
-	var head string
-	if ev.OverdueDays == 0 {
-		head = "今天截止"
-	} else {
+// dueMailSubject 到期提醒主题（advise 需要先知道这封邮件在说什么）
+func dueMailSubject(ev schedule.TaskDueEvent) string {
+	head := "今天截止"
+	if ev.OverdueDays > 0 {
 		head = fmt.Sprintf("已逾期 %d 天", ev.OverdueDays)
 	}
-	subject = fmt.Sprintf("任务提醒：%s（%s）", ev.Task.Title, head)
+	return fmt.Sprintf("任务提醒：%s（%s）", ev.Task.Title, head)
+}
+
+// dueMailContent 组装到期提醒：主题 + 纯文本 + HTML（简约模板）。
+// advice 为空时邮件与未接入 AI 前完全一致。
+func dueMailContent(ev schedule.TaskDueEvent, siteURL, advice string) (subject, text, html string) {
+	subject = dueMailSubject(ev)
+	head := "今天截止"
+	if ev.OverdueDays > 0 {
+		head = fmt.Sprintf("已逾期 %d 天", ev.OverdueDays)
+	}
 
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("你的任务「%s」%s。\n", ev.Task.Title, head))
@@ -371,11 +485,12 @@ func dueMailContent(ev schedule.TaskDueEvent, siteURL string) (subject, text, ht
 		Title:       ev.Task.Title,
 		Meta:        template.HTML(meta),
 		BodyHTML:    mdToHTML(content, siteURL),
+		AdviceHTML:  mdToHTML(advice, siteURL),
 		ActionURL:   template.URL(actionURL),
 		ActionLabel: "查看任务",
 		Footer:      "完成任务后不再提醒 · " + time.Now().Format("2006-01-02 15:04"),
 	})
-	return subject, b.String(), html
+	return subject, b.String() + advicePlainBlock(advice), html
 }
 
 // statusLabel/priorityLabel 中文标签

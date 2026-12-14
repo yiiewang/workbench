@@ -49,7 +49,7 @@ function onKeydown(e: KeyboardEvent) {
 </template>
 
 <style scoped>
-.error { color: #d00; font-size: 12px; margin-bottom: 8px; }
+.error { color: var(--dw-err); font-size: 12px; margin-bottom: 8px; }
 input {
   width: 100%;
   padding: 8px 12px;

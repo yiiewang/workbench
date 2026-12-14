@@ -29,7 +29,10 @@ function syncFromRoute() {
 }
 
 function open(id: number | 'new') {
-  router.push({ query: { id: id === 'new' ? 'new' : String(id) } })
+  const query = { id: id === 'new' ? 'new' : String(id) }
+  // 运行证据页（/runs/:id）共用这份侧栏：跨页跳必须带回 /jobs，只改 query 会留在运行页
+  if (route.path.startsWith('/runs/')) router.push({ path: '/jobs', query })
+  else router.push({ query })
 }
 
 // 主区域列表的选中行同步到侧栏高亮（列表是预览选择，不改路由）
@@ -37,7 +40,6 @@ function onSelectFromList(ev: Event) {
   const id = (ev as CustomEvent).detail?.id
   if (typeof id === 'number') activeId.value = id
 }
-window.addEventListener('aijobs:select', onSelectFromList)
 
 async function load() {
   loading.value = true
@@ -51,21 +53,18 @@ async function load() {
 
 // 主区域增删改后刷新列表
 function onChanged() { load() }
-window.addEventListener('aijobs:changed', onChanged)
-// 运行视图的「本次运行」摘要：主区域 aijobs:run 事件带 runId/状态/步骤进度，关闭时 detail=null
-interface LiveRun { runId: string; status: string | null; done: number; total: number }
-const liveRun = ref<LiveRun | null>(null)
-function onRunEvent(ev: Event) {
-  liveRun.value = ((ev as CustomEvent).detail as LiveRun | null) ?? null
-}
-window.addEventListener('aijobs:run', onRunEvent)
+
 // 路由 query 变化时同步高亮（点击列表项只改 query，不重新挂载组件）
 watch(() => route.query.id, syncFromRoute, { immediate: true })
-onMounted(load)
+// 监听与加载成对出现在挂载/卸载里，避免顶层注册后忘了清理
+onMounted(() => {
+  window.addEventListener('aijobs:select', onSelectFromList)
+  window.addEventListener('aijobs:changed', onChanged)
+  load()
+})
 onUnmounted(() => {
-  window.removeEventListener('aijobs:changed', onChanged)
-  window.removeEventListener('aijobs:run', onRunEvent)
   window.removeEventListener('aijobs:select', onSelectFromList)
+  window.removeEventListener('aijobs:changed', onChanged)
 })
 </script>
 
@@ -90,15 +89,6 @@ onUnmounted(() => {
       </div>
       <span v-if="j.lastStatus === 'running'" class="aijobs-s-live">运行中</span>
     </div>
-
-    <template v-if="liveRun">
-      <div class="aijobs-s-section">本次运行</div>
-      <div class="aijobs-s-note">
-        run #{{ liveRun.runId.slice(0, 8) }} ·
-        {{ liveRun.status === 'running' ? '运行中' : liveRun.status === 'done' ? '已完成' : liveRun.status === 'failed' ? '失败' : '—' }}<br />
-        {{ liveRun.done }} / {{ liveRun.total }} 步 · 订阅 SSE 实时更新
-      </div>
-    </template>
 
     <div class="aijobs-s-section">运行概览</div>
     <div class="aijobs-s-stat">
@@ -126,11 +116,6 @@ onUnmounted(() => {
 .aijobs-s-section {
   margin-top: 8px; padding: 12px 4px 6px; border-top: 1px solid var(--border);
   font-size: 9px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-dim);
-}
-/* 本次运行摘要（原型 15 屏 side-note）：run 短 ID / 状态 / 步骤进度 */
-.aijobs-s-note {
-  padding: 0 4px; font-size: 10px; line-height: 1.8; color: var(--text-dim);
-  font-family: var(--mono, monospace); word-break: break-word;
 }
 .aijobs-s-stat { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0 2px; }
 .aijobs-s-stat .cell {

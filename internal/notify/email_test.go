@@ -17,7 +17,7 @@ func TestDueMailContent(t *testing.T) {
 		DueDate:     "2026-11-11",
 		OverdueDays: 0,
 	}
-	subject, text, html := dueMailContent(ev, "")
+	subject, text, html := dueMailContent(ev, "", "")
 	if !strings.Contains(subject, "写周报") || !strings.Contains(subject, "今天截止") {
 		t.Fatalf("subject = %q", subject)
 	}
@@ -29,7 +29,7 @@ func TestDueMailContent(t *testing.T) {
 	}
 
 	ev.OverdueDays = 3
-	subject, _, html = dueMailContent(ev, "")
+	subject, _, html = dueMailContent(ev, "", "")
 	if !strings.Contains(subject, "已逾期 3 天") {
 		t.Fatalf("overdue subject = %q", subject)
 	}
@@ -172,7 +172,7 @@ func TestEmailActionLinks(t *testing.T) {
 		Task:    db.TaskItem{ID: "t1", Title: "写周报", Due: "2026-11-11", Status: "progress", Priority: "high"},
 		DueDate: "2026-11-11",
 	}
-	_, text, html := dueMailContent(ev, "https://wb.example.com")
+	_, text, html := dueMailContent(ev, "https://wb.example.com", "")
 	if !strings.Contains(html, `href="https://wb.example.com/todo?task=t1"`) || !strings.Contains(html, "查看任务") {
 		t.Fatalf("action button missing: %s", html)
 	}
@@ -180,7 +180,7 @@ func TestEmailActionLinks(t *testing.T) {
 		t.Fatalf("plain text link missing: %s", text)
 	}
 	for _, site := range []string{"", "javascript:alert(1)", "wb.example.com"} {
-		_, _, html = dueMailContent(ev, site)
+		_, _, html = dueMailContent(ev, site, "")
 		if strings.Contains(html, "href=") {
 			t.Errorf("invalid site_url %q should not render a link: %s", site, html)
 		}

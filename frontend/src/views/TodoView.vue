@@ -13,6 +13,7 @@ import ModalShell from '../components/ui/ModalShell.vue'
 import CcTokenInput from '../components/ui/CcTokenInput.vue'
 import { collectTags, tagOfTask, tagsOfTask } from '../lib/todoTags'
 import { formatDate } from '../lib/todoUtils'
+import { copyToClipboard, showToast } from '../lib/common'
 import {
   REPEAT_ORDINAL_OPTIONS, REPEAT_UNIT_OPTIONS, REPEAT_WEEKDAY_OPTIONS, WEEKDAY_PICKS,
   addMinutes, anchorOf, dayOfMonthOf, effectiveLeadDays, firstRepeatDate, firstRepeatInstance,
@@ -734,6 +735,41 @@ export default {
       dayPopover.value = null
     }
 
+    // ---- 任务引用：复制标题+链接 / 复制 ID（详情头部的小菜单）----
+    // 任务在系统里没有外部工单号，靠 `/todo?task=<id>` 定位；复制出去的文本
+    // 能直接贴进对话或提交信息，省去手抄 id。
+    const copyMenuOpen = ref(false)
+    // editingTask 来自 todoApp（未展开到 setup 作用域），这里必须走 todoApp.
+    const taskPermalink = computed(() => {
+      const id = todoApp.editingTask.value?.id
+      if (!id) return ''
+      return `${window.location.origin}/todo?task=${encodeURIComponent(String(id))}`
+    })
+    function toggleCopyMenu() { copyMenuOpen.value = !copyMenuOpen.value }
+    function copyTaskTitleLink() {
+      const t = todoApp.editingTask.value
+      if (!t?.id) return
+      copyToClipboard(`${t.title || '（未命名任务）'} ${taskPermalink.value}`)
+      copyMenuOpen.value = false
+      showToast('已复制标题和链接')
+    }
+    function copyTaskId() {
+      const id = todoApp.editingTask.value?.id
+      if (!id) return
+      copyToClipboard(String(id))
+      copyMenuOpen.value = false
+      showToast('已复制任务 ID')
+    }
+    // 点菜单以外的地方收起（modal 内部点击不应穿透到关闭弹窗逻辑）
+    function onCopyMenuOutside(e) {
+      if (!copyMenuOpen.value) return
+      const el = e.target
+      if (el && el.closest && el.closest('.tdlg-id-wrap')) return
+      copyMenuOpen.value = false
+    }
+    onMounted(() => document.addEventListener('click', onCopyMenuOutside))
+    onUnmounted(() => document.removeEventListener('click', onCopyMenuOutside))
+
     return {
       ...todoApp, progressOptions, progressLabel, CAL_WEEKDAYS,
       viewTitle, crumbText, ringOffset, priorityPill, dueText, assigneeInitial,
@@ -754,6 +790,7 @@ export default {
       REPEAT_LEAD_OPTIONS, repeatAnchorLabel, repeatMark, openSeriesRoot,
       repeatTodayPassed, repeatSummary, deleteScope, deleteButtonText,
       dayPopover, openDayPopover, closeDayPopover,
+      copyMenuOpen, taskPermalink, toggleCopyMenu, copyTaskTitleLink, copyTaskId,
       monthWeeksRef, monthChipCap, monthMoreCount, hoverBarKey,
       onSwipeStart, onSwipeMove, onSwipeEnd, onSwipeCancel, swipeHint,
     }
@@ -890,11 +927,12 @@ export default {
                                         <i :style="{ width: (task.progress || 0) + '%' }"></i>
                                     </div>
                                 </div>
-                                <div v-if="col.key !== 'done' && !viewingMember" class="td-card ghost" @click="createInStatus(col.key)">＋ 添加任务</div>
-                                <div v-else-if="col.key === 'done' && getTasksByStatus('done').length > 4"
-                                    class="td-card ghost" @click="doneExpanded = !doneExpanded">
-                                    {{ doneExpanded ? '收起' : '查看全部 ' + getTasksByStatus('done').length + ' 项 →' }}
-                                </div>
+                            </div>
+                            <!-- 列表尾卡固定在列底：卡片再多也不用滚到底才能新建 -->
+                            <div v-if="col.key !== 'done' && !viewingMember" class="td-card ghost col-foot" @click="createInStatus(col.key)">＋ 添加任务</div>
+                            <div v-else-if="col.key === 'done' && getTasksByStatus('done').length > 4"
+                                class="td-card ghost col-foot" @click="doneExpanded = !doneExpanded">
+                                {{ doneExpanded ? '收起' : '查看全部 ' + getTasksByStatus('done').length + ' 项 →' }}
                             </div>
                     </div>
                 </div>
@@ -1151,6 +1189,32 @@ export default {
                         <div class="sub">{{ dlgSub }}</div>
                     </div>
                     <span class="spacer"></span>
+                    <!-- 任务引用：点开可复制「标题+链接」或「ID」 -->
+                    <div v-if="!isCreating && editingTask.id" class="tdlg-id-wrap">
+                        <button type="button" class="tdlg-id" title="复制任务引用" @click.stop="toggleCopyMenu">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M10 13a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L11 4.93" />
+                                <path d="M14 11a5 5 0 0 0-7.07 0L4.1 13.83a5 5 0 0 0 7.07 7.07L13 19.07" />
+                            </svg>
+                            <span>ID: {{ editingTask.id }}</span>
+                        </button>
+                        <div v-if="copyMenuOpen" class="tdlg-copy-menu" @click.stop>
+                            <button type="button" @click="copyTaskTitleLink">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M10 13a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L11 4.93" />
+                                    <path d="M14 11a5 5 0 0 0-7.07 0L4.1 13.83a5 5 0 0 0 7.07 7.07L13 19.07" />
+                                </svg>
+                                复制标题和链接
+                            </button>
+                            <button type="button" @click="copyTaskId">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                    <rect x="3" y="5" width="18" height="14" rx="2" />
+                                    <path d="M8 10h.01M12 10h.01M16 10h.01M8 14h8" />
+                                </svg>
+                                复制 ID
+                            </button>
+                        </div>
+                    </div>
                     <span v-if="!isCreating" class="pill" :class="statusPill(editingTask.status)">{{ statusText(editingTask.status) }}</span>
                     <button class="tdlg-close" title="关闭" @click="closeModal">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">

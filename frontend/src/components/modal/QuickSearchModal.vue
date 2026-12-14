@@ -259,9 +259,9 @@ function onKeydown(e: KeyboardEvent) {
   border: 1px solid var(--border);
   color: var(--text-dim);
 }
-.qs-kind.file { color: #7ee2ff; border-color: rgba(34, 211, 238, 0.35); }
-.qs-kind.task { color: #c9bcff; border-color: rgba(124, 92, 255, 0.35); }
-.qs-kind.session { color: #ffb4d4; border-color: rgba(255, 77, 157, 0.35); }
+.qs-kind.file { color: var(--dw-code); border-color: rgba(34, 211, 238, 0.35); }
+.qs-kind.task { color: var(--dw-accent-text); border-color: rgba(124, 92, 255, 0.35); }
+.qs-kind.session { color: var(--dw-err); border-color: rgba(255, 77, 157, 0.35); }
 .qs-title {
   flex: 1;
   min-width: 0;

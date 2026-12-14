@@ -732,7 +732,7 @@ async function onDelete() {
   font-weight: 500;
 }
 .role-tag.admin { background: rgba(255, 77, 157, .12); color: var(--dw-err); }
-.role-tag.org_admin { background: #fff4e1; color: #b35900; }
+.role-tag.org_admin { background: rgba(255, 176, 32, .14); color: var(--dw-warn); }
 .role-tag.user { background: var(--code-bg); color: var(--text-dim); }
 
 /* 统计卡片 */

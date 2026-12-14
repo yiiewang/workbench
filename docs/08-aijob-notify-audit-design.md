@@ -4,7 +4,7 @@
 >
 > 一句话：**编排跑完默认只发站内信并写审计日志，不发邮件；只有流程里明确定义了发邮件步骤（或任务显式开启邮件投递）才发邮件。**
 >
-> 实现落地：迁移 `000010_inbox_audit`、`internal/db/inbox_audit.go`、`internal/server/aijob_exec.go`（审计 start）、`internal/server/aijob_trigger.go`（站内信 + 审计 finish + 邮件显式开关）、`tool/send_email`（`internal/server/aitools.go`，收件人 `email:<地址>` 参数级预授权）；P1 接口 `internal/server/inbox.go`（`/api/inbox`、`/api/audit`）+ 前端 `src/api/inbox.ts`、`HomeView.vue`（铃铛未读与浮层）、`AiJobsView.vue`（结果投递策略与邮件开关）；P2 审计页 `src/views/AuditView.vue` + `AuditSidebar.vue`（路由 `/audit`、桌面左栏「审计」入口）+ `GET /api/audit/export` CSV 导出。
+> 实现落地：迁移 `000010_inbox_audit`、`internal/db/inbox_audit.go`、`internal/server/aijob_exec.go`（审计 start）、`internal/server/aijob_trigger.go`（站内信 + 审计 finish + 邮件显式开关）、`tool/send_email`（`internal/server/aitools.go`，收件人与每个抄送地址都走 `email:<地址>` 参数级预授权，任一未授权整封拒绝）；P1 接口 `internal/server/inbox.go`（`/api/inbox`、`/api/audit`）+ 前端 `src/api/inbox.ts`、`HomeView.vue`（铃铛未读与浮层）、`AiJobsView.vue`（结果投递策略与邮件开关）；P2 审计页 `src/views/AuditView.vue` + `AuditSidebar.vue`（路由 `/audit`、桌面左栏「审计」入口）+ `GET /api/audit/export` CSV 导出。
 >
 > 原型：`desktop-ui.html` / `desktop-ui-light.html` 的 02 屏（铃铛 + 站内信浮层）、14 屏（结果投递策略卡）、15a 屏（审计日志，新增）。
 
@@ -72,7 +72,7 @@ CREATE TABLE inbox_messages (
     source_id TEXT NOT NULL DEFAULT '',      -- job_run id / pipeline_run_id，便于回跳
     subject TEXT NOT NULL,
     body TEXT NOT NULL DEFAULT '',           -- Markdown（与邮件正文同源）
-    link TEXT NOT NULL DEFAULT '',           -- 前端跳转路径，如 /jobs?id=9
+    link TEXT NOT NULL DEFAULT '',           -- 前端跳转路径，现行 /runs/<pipelineRunId>[?node=<步骤>]
     read_at TEXT NOT NULL DEFAULT '',
     created_at TEXT DEFAULT (datetime('now')),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -103,7 +103,7 @@ CREATE INDEX idx_audit_user ON audit_logs(org_id, user_id, id DESC);
 CREATE INDEX idx_audit_category ON audit_logs(org_id, category, id DESC);
 ```
 
-保留策略：审计保留 **180 天**（启动时清理一次 + 每天 04:30 定时清理，调度关闭时仅启动清理）；站内信按用户保留最近 200 条（写入时裁剪）。
+保留策略：审计保留 **180 天**（启动时清理一次 + 每天 04:30 定时清理，调度关闭时仅启动清理）；站内信分级裁剪——未归档留最近 200 条、归档留最近 2000 条（写入时裁剪，见 `10` §5.3）。
 
 **邮件记录（000027 `mail_logs`）**：`audit_logs` 只记「发生了发信」（action=`notify.email`，detail 只有 subject/to/source），看不到抄送、正文与真实投递结果。邮件明细单独落 `mail_logs`，由 `notify.EmailNotifier` 在投递前写入、投递后回写状态：
 
@@ -143,7 +143,8 @@ CREATE INDEX idx_mail_logs_user_ts ON mail_logs(user_id, ts);
 1. `execAIJob`（`aijob_exec.go`）
    - defer 里在写完 `job_runs` 后追加：`InsertAudit(job.run.finish)` + `InsertInbox(...)`。
    - 站内信正文复用 `renderAIJobNotify` 的 body，主题去掉 `[定时任务]` 前缀（原有去前缀逻辑在 `notify/email.go`，下沉到渲染处统一一次）。
-   - `link` = `/jobs?id=<job_id>`；失败时正文附首个错误与 `pipeline_run_id`。
+   - `link` = `inboxRunLink` 派生（`aijob_trigger.go`）：有运行行时指向 `/runs/<pipelineRunId>`，失败再带 `?node=<首个失败步骤>`；没有运行行的 target 退回 `/jobs?id=<job_id>`。正文的「详细结果」链接与 `link` 同源。
+   - 落地页形态与「可寻址证据」的动机见 [`10-inbox-design.md`](10-inbox-design.md) §2.3 / §6.3。
 2. `runAIJobOnce`（`aijob_trigger.go`）
    - 删除无条件 `bus.Publish(TopicUserNotify)`。
    - 保留 `notify.email === true` 的分支（显式开启）才发布邮件事件。
@@ -172,7 +173,7 @@ CREATE INDEX idx_mail_logs_user_ts ON mail_logs(user_id, ts);
 
 ## 8. 前端
 
-- **顶栏铃铛**（`HomeView.vue:232`）：未读数 badge + 点击打开右侧抽屉列表；点击条目跳 `link` 并标记已读。
+- **两个面**（`10-inbox-design.md`）：全局浮层只做提示条（`NotificationCenter.vue`：最新一条 + 「还有 N 条」+「打开收件箱」），不承担回顾与处置；历史与详情在收件箱 `/inbox`（`InboxView.vue` + `InboxSidebar.vue`：三档筛选、右栏详情、归档 / 回复 / 查看运行）。首页顶栏铃铛与活动栏「收件箱」都进 `/inbox`，活动栏带未读角标；未读数由 `useInboxCenter` 单例轮询，提示条与角标共用。
 - **任务详情右栏「结果投递」卡**：改为显示当前策略——`站内信 ✓ / 邮件 ✗（未在流程中定义）`，并在检测到 Definition 含 `tool/send_email` 时显示 `邮件 ✓`；提供「允许邮件投递」开关（写 `notify.email`）。
 - **执行记录行**：运行完成的行若同时有站内信，展开区顶部给「查看站内信」链接（复用 `link`）。
 - **审计页双页签**：`/audit` 顶部「审计日志 / 邮件记录」；邮件行点开右侧抽屉看收件人/抄送/正文/投递结果，关联可跳任务或定时任务；审计行展开改为「结构化键值 + 原始 JSON 折叠」，不再只有一段 JSON 原文。
@@ -198,5 +199,5 @@ CREATE INDEX idx_mail_logs_user_ts ON mail_logs(user_id, ts);
 
 - **邮件步骤需要预授权**：`send_email` 是写类工具，定时执行必须在 `allowWrite` 显式列出，否则该步失败——这与现有「定时执行无人审批」原则一致，不做例外。
 - **审计写放大**：全平台写请求 + 每次工具调用都留痕，高频使用下增长较快；用 `(target_type,target_id)` / `(org_id,category)` 索引 + 180 天保留窗口控制，导出走 CSV 归档。
-- **站内信裁剪**：每用户 200 条上限，早期消息会被裁掉；需要长期留存请走审计导出。
+- **站内信裁剪**：未归档 200 条、归档 2000 条两级上限，超出后早期消息会被裁掉；长期留存请走审计导出。
 - **AI 排版成本下降**：默认不再排版邮件，省一次 LLM 调用；`send_email` 仍按现有模板排版。

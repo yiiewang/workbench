@@ -199,7 +199,7 @@ function formatShareText(url: string, pwd: string, rem: string) {
     <el-form v-else label-position="top" @submit.prevent>
       <el-form-item label="Resource path">
         <el-input :model-value="activeTabPath" readonly></el-input>
-        <div style="font-size:11px;color:#999;margin-top:3px;">
+        <div style="font-size:11px;color:var(--dw-mute);margin-top:3px;">
           Type: {{ shareResourceType === 'dir' ? 'Folder' : 'File' }}
         </div>
       </el-form-item>

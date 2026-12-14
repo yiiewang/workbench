@@ -134,6 +134,9 @@ func (s *Server) registerAIAPIRoutes(api iris.Party, auth iris.Handler) {
 	api.Post("/inbox/read-all", auth, s.handleInboxReadAll)
 	api.Post("/inbox/{id}/reply", auth, s.handleInboxReply)
 	api.Post("/inbox/{id}/read", auth, s.handleInboxRead)
+	api.Post("/inbox/{id}/archive", auth, s.handleInboxArchive)
+	api.Post("/inbox/{id}/unarchive", auth, s.handleInboxUnarchive)
+	api.Post("/inbox/{id}/rerun", auth, s.handleInboxRerun)
 	api.Get("/audit", auth, s.handleAuditList)
 	api.Get("/audit/export", auth, s.handleAuditExport)
 	// 邮件记录：所有真实投递各一行（mail_logs），隔离规则同审计

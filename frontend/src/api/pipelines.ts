@@ -52,6 +52,16 @@ export interface PipelineRun {
   updatedAt: string
 }
 
+/** 运行视图头部用的元信息（由 PipelineRunView 向上抛出，避免页面重复取数） */
+export interface PipelineRunMeta {
+  name: string
+  status: '' | 'running' | 'done' | 'failed'
+  error: string
+  startedAt: string
+  done: number
+  total: number
+}
+
 /** 直接提交一份 Definition 执行（不落模板） */
 export async function runPipeline(definition: unknown): Promise<{ runId: string; started: boolean }> {
   return apiCall('/api/pipeline/run', {

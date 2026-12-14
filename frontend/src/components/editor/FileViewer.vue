@@ -305,7 +305,7 @@ async function loadFile() {
 .md-panel-body :deep(.md-split) { height: 100%; }
 .media-audio audio { width: 100%; max-width: 480px; }
 .viewer-loading { display: flex; align-items: center; justify-content: center; height: 100%; }
-.viewer-error { padding: 20px; color: #d00; }
+.viewer-error { padding: 20px; color: var(--dw-err); }
 /* 微信内的 HTML 兜底提示：居中说明 + 下载 */
 .html-fallback { display: flex; flex-direction: column; align-items: center; justify-content: center;
   height: 100%; gap: 10px; padding: 24px; text-align: center; }

@@ -293,7 +293,7 @@ const FILE_ICON = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 1
   border: 1px solid rgba(92, 117, 151, .30);
   border-radius: 13px;
   background: rgba(92, 117, 151, .09);
-  color: #3f6486;
+  color: var(--dw-accent-text);
   font-size: 10.5px;
   cursor: pointer;
 }

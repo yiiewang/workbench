@@ -33,6 +33,7 @@ const router = createRouter({
         { path: 'file', component: () => import('../views/mobile/MFileView.vue') },
         { path: 'ai', component: () => import('../views/mobile/MAI.vue') },
         { path: 'todo', component: () => import('../views/mobile/MTodo.vue') },
+        { path: 'inbox', component: () => import('../views/mobile/MInbox.vue') },
         { path: 'profile', component: () => import('../views/mobile/MProfile.vue') },
         // 分享访问（公开）：目录列表/文件预览统一，isDir=false 自动预览
         { path: 's/:token', component: () => import('../views/mobile/MShareView.vue'), meta: { public: true } },
@@ -69,6 +70,15 @@ const router = createRouter({
           meta: { sidebarTitle: 'TASKS' },
         },
         {
+          // 消息与记录：收件箱 / 审计日志 / 邮件记录三个页签（docs/10 §7）
+          path: 'inbox',
+          components: {
+            default: () => import('../views/InboxView.vue'),
+            sidebar: () => import('../components/sidebar/InboxSidebar.vue'),
+          },
+          meta: { sidebarTitle: 'INBOX' },
+        },
+        {
           path: 'jobs',
           components: {
             default: () => import('../views/AiJobsView.vue'),
@@ -77,12 +87,20 @@ const router = createRouter({
           meta: { sidebarTitle: 'AI JOBS' },
         },
         {
-          path: 'audit',
+          // 一次运行的独立证据面：收件箱 / 审计 / 邮件都深链到这里（docs/10）
+          // ?node=<stepId> 定位节点，?from=msg&m=<id> 标记来源
+          // 侧栏与 /jobs 共用任务列表：看运行结果时还能直接切到别的任务
+          path: 'runs/:id',
           components: {
-            default: () => import('../views/AuditView.vue'),
-            sidebar: () => import('../components/sidebar/AuditSidebar.vue'),
+            default: () => import('../views/RunView.vue'),
+            sidebar: () => import('../components/sidebar/AiJobsSidebar.vue'),
           },
-          meta: { sidebarTitle: 'AUDIT' },
+          meta: { sidebarTitle: 'AI JOBS' },
+        },
+        {
+          // 审计已并入收件箱页的页签（docs/10 §7）；旧链接保留跳转
+          path: 'audit',
+          redirect: { path: '/inbox', query: { tab: 'logs' } },
         },
         {
           path: 'admin',
@@ -125,6 +143,7 @@ const PC_TO_MOBILE: Record<string, string> = {
   '/todo': '/m/todo',
   '/shares': '/m',
   '/admin': '/m',
+  '/inbox': '/m/inbox',
   // 定时任务（编排/运行视图）只在 PC 提供：手机端不做半套适配，直接回首页
   '/jobs': '/m',
   // 审计页同理，窄屏回移动首页
@@ -135,6 +154,7 @@ const MOBILE_TO_PC: Record<string, string> = {
   '/m': '/',
   '/m/files': '/file',
   '/m/todo': '/todo',
+  '/m/inbox': '/inbox',
   '/jobs': '/jobs',
   '/m/ai': '/',
   '/m/profile': '/',
@@ -152,6 +172,8 @@ router.beforeEach((to) => {
     return { path: to.path.slice(2), replace: true }
   }
   if (to.path !== '/login') {
+    // 带参数的深链（/runs/:id）按前缀分流：移动端没有运行视图，回移动首页
+    if (mobile && to.path.startsWith('/runs/')) return { path: '/m', replace: true }
     if (mobile && !to.path.startsWith('/m')) {
       const target = PC_TO_MOBILE[to.path]
       if (target) return { path: target, replace: true }

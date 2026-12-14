@@ -67,6 +67,6 @@ function onCopy() {
 .json-container { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .json-content { flex: 1; overflow: auto; }
 .json-viewer { padding: 8px 0; }
-.viewer-error { padding: 20px; color: #d00; }
-.json-invalid { color: #d00; font-size: 12px; }
+.viewer-error { padding: 20px; color: var(--dw-err); }
+.json-invalid { color: var(--dw-err); font-size: 12px; }
 </style>

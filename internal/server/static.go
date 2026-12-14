@@ -20,8 +20,26 @@ import (
 // 路由映射（静态文件路由重定向）
 // ============================================================
 
+// matchRoute 查路由映射：先精确匹配；键名以 "/*" 结尾表示前缀匹配
+// （SPA 深链，如 "/runs/*" 命中 /runs/x）。前缀键只影响自己，不动其它精确键。
+func (s *Server) matchRoute(p string) (string, bool) {
+	if target, ok := s.cfg.Routes[p]; ok {
+		return target, true
+	}
+	for key, target := range s.cfg.Routes {
+		if !strings.HasSuffix(key, "/*") {
+			continue
+		}
+		prefix := strings.TrimSuffix(key, "*") // "/runs/*" → "/runs/"
+		if strings.HasPrefix(p, prefix) && len(p) > len(prefix) {
+			return target, true
+		}
+	}
+	return "", false
+}
+
 func (s *Server) handleRouteRedirect(ctx iris.Context) bool {
-	target, exists := s.cfg.Routes[ctx.Path()]
+	target, exists := s.matchRoute(ctx.Path())
 	if !exists {
 		return false
 	}
@@ -133,8 +151,8 @@ func (s *Server) isPublicEntry(path string) bool {
 	if isUIAsset(cleaned) {
 		return true
 	}
-	// 路由映射中配置的公开路径（如 /todo 重定向到 /todo.html）
-	if _, exists := s.cfg.Routes[path]; exists {
+	// 路由映射中配置的公开路径（如 /todo 重定向到 /todo.html；/runs/* 为前缀键）
+	if _, ok := s.matchRoute(path); ok {
 		return true
 	}
 	return false

@@ -12,8 +12,15 @@ import (
 	"unicode/utf8"
 )
 
-// inboxKeepPerUser 每用户保留的站内信条数，超出时裁剪最旧的
-const inboxKeepPerUser = 200
+// 保留策略（docs/10 §5.3 方案 C）：
+//   - 未归档：每用户只留最近 inboxKeepPerUser 条，新消息挤掉最旧的
+//   - 归档：代表「处理完了、以后还要回看」，不随新消息裁；只有归档量超过
+//     inboxKeepArchived 这条兜底线时才裁最旧的归档件
+// 因此单用户总量上限约 2200 条（200 未归档 + 2000 归档），不会无限增长。
+const (
+	inboxKeepPerUser  = 200
+	inboxKeepArchived = 2000
+)
 
 // auditDetailMax 审计 detail 字段上限（与 job_runs 输出同级别的截断保护）
 const auditDetailMax = 4096
@@ -34,8 +41,19 @@ type InboxMessage struct {
 	Subject   string `json:"subject"`
 	Body      string `json:"body"`
 	Link      string `json:"link,omitempty"`
+	// Status 执行结果：ok / failed / skipped；空串 = 未知（历史行）
+	Status string `json:"status,omitempty"`
+	// Summary 一句话结论，列表与提示条只读它，不读正文
+	Summary string `json:"summary,omitempty"`
+	// EntityType / EntityID 证据指向（P3 只写 pipeline_run + pipeline_runs.id）
+	EntityType string `json:"entityType,omitempty"`
+	EntityID   string `json:"entityId,omitempty"`
+	// Anchor 落地锚点（失败步骤 id），与 link 的 ?node= 一致
+	Anchor    string `json:"anchor,omitempty"`
 	ReadAt    string `json:"readAt,omitempty"`
-	CreatedAt string `json:"createdAt,omitempty"`
+	// ArchivedAt 显式「处理完毕」的时刻；与 ReadAt 正交（读了可以不归档，归档不回填已读）
+	ArchivedAt string `json:"archivedAt,omitempty"`
+	CreatedAt  string `json:"createdAt,omitempty"`
 }
 
 // InsertInboxMessage 写一条站内信，并把该用户的历史裁剪到最近 inboxKeepPerUser 条。
@@ -51,9 +69,12 @@ func (d *DB) InsertInboxMessage(ctx context.Context, m InboxMessage) (int64, err
 		m.Body = m.Body[:inboxBodyMax] + "\n…（截断）"
 	}
 	res, err := d.conn.ExecContext(ctx,
-		`INSERT INTO inbox_messages (org_id, user_id, source, source_id, subject, body, link)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		m.OrgID, m.UserID, m.Source, m.SourceID, m.Subject, m.Body, m.Link)
+		`INSERT INTO inbox_messages
+		     (org_id, user_id, source, source_id, subject, body, link,
+		      status, summary, entity_type, entity_id, anchor)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.OrgID, m.UserID, m.Source, m.SourceID, m.Subject, m.Body, m.Link,
+		m.Status, m.Summary, m.EntityType, m.EntityID, m.Anchor)
 	if err != nil {
 		return 0, err
 	}
@@ -61,13 +82,22 @@ func (d *DB) InsertInboxMessage(ctx context.Context, m InboxMessage) (int64, err
 	if err != nil {
 		return 0, err
 	}
-	// 保留窗口：只留最近 inboxKeepPerUser 条（按 id 倒序）
+	// 未归档只留最近 inboxKeepPerUser 条（按 id 倒序）
 	_, _ = d.conn.ExecContext(ctx,
 		`DELETE FROM inbox_messages
-		 WHERE user_id = ? AND id NOT IN (
-		     SELECT id FROM inbox_messages WHERE user_id = ? ORDER BY id DESC LIMIT ?
+		 WHERE user_id = ? AND archived_at = '' AND id NOT IN (
+		     SELECT id FROM inbox_messages
+		     WHERE user_id = ? AND archived_at = '' ORDER BY id DESC LIMIT ?
 		 )`,
 		m.UserID, m.UserID, inboxKeepPerUser)
+	// 归档件不被未归档的新消息挤掉；只有归档量超过兜底上限才裁最旧的
+	_, _ = d.conn.ExecContext(ctx,
+		`DELETE FROM inbox_messages
+		 WHERE user_id = ? AND archived_at <> '' AND id NOT IN (
+		     SELECT id FROM inbox_messages
+		     WHERE user_id = ? AND archived_at <> '' ORDER BY id DESC LIMIT ?
+		 )`,
+		m.UserID, m.UserID, inboxKeepArchived)
 	return id, nil
 }
 
@@ -161,14 +191,35 @@ func (d *DB) PurgeAuditLogs(ctx context.Context, before string) (int64, error) {
 	return res.RowsAffected()
 }
 
+// InboxFilter 收件箱列表筛选口径。
+const (
+	InboxFilterAll      = ""         // 默认：未归档的全部（已读未读都在）
+	InboxFilterUnread   = "unread"   // 只看未读
+	InboxFilterFailed   = "failed"   // 只看失败（按 status，不靠标题前缀猜）
+	InboxFilterArchived = "archived" // 只看已归档
+)
+
 // ListInboxMessages 按用户倒序分页；beforeID>0 表示只取 id 更小的（翻页令牌）。
-func (d *DB) ListInboxMessages(ctx context.Context, userID int64, limit int, beforeID int64) ([]InboxMessage, error) {
+// filter 见 InboxFilter*：默认排除已归档，归档件单独用 InboxFilterArchived 取。
+func (d *DB) ListInboxMessages(ctx context.Context, userID int64, limit int, beforeID int64, filter string) ([]InboxMessage, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 30
 	}
-	q := `SELECT id, org_id, user_id, source, source_id, subject, body, link, read_at, created_at
+	q := `SELECT id, org_id, user_id, source, source_id, subject, body, link,
+	             status, summary, entity_type, entity_id, anchor,
+	             read_at, archived_at, created_at
 	      FROM inbox_messages WHERE user_id = ?`
 	args := []any{userID}
+	switch filter {
+	case InboxFilterArchived:
+		q += ` AND archived_at <> ''`
+	case InboxFilterUnread:
+		q += ` AND read_at = '' AND archived_at = ''`
+	case InboxFilterFailed:
+		q += ` AND status = 'failed' AND archived_at = ''`
+	default:
+		q += ` AND archived_at = ''`
+	}
 	if beforeID > 0 {
 		q += ` AND id < ?`
 		args = append(args, beforeID)
@@ -184,7 +235,9 @@ func (d *DB) ListInboxMessages(ctx context.Context, userID int64, limit int, bef
 	for rows.Next() {
 		var m InboxMessage
 		if err := rows.Scan(&m.ID, &m.OrgID, &m.UserID, &m.Source, &m.SourceID,
-			&m.Subject, &m.Body, &m.Link, &m.ReadAt, &m.CreatedAt); err != nil {
+			&m.Subject, &m.Body, &m.Link,
+			&m.Status, &m.Summary, &m.EntityType, &m.EntityID, &m.Anchor,
+			&m.ReadAt, &m.ArchivedAt, &m.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -204,10 +257,10 @@ func (d *DB) MarkInboxReplied(ctx context.Context, userID, id int64) (InboxMessa
 	}
 	var m InboxMessage
 	err := d.conn.QueryRowContext(ctx,
-		`SELECT id, org_id, user_id, source, source_id, subject, body, link, read_at, created_at
+		`SELECT id, org_id, user_id, source, source_id, subject, body, link, read_at, archived_at, created_at
 		 FROM inbox_messages WHERE id = ? AND user_id = ?`, id, userID).
 		Scan(&m.ID, &m.OrgID, &m.UserID, &m.Source, &m.SourceID,
-			&m.Subject, &m.Body, &m.Link, &m.ReadAt, &m.CreatedAt)
+			&m.Subject, &m.Body, &m.Link, &m.ReadAt, &m.ArchivedAt, &m.CreatedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return InboxMessage{}, false, nil
@@ -217,12 +270,73 @@ func (d *DB) MarkInboxReplied(ctx context.Context, userID, id int64) (InboxMessa
 	return m, true, nil
 }
 
-// CountUnreadInbox 未读数（顶栏铃铛 badge）
+// CountUnreadInbox 未读数（顶栏铃铛 badge）：已归档的不计入，归档即视为处理过
 func (d *DB) CountUnreadInbox(ctx context.Context, userID int64) (int, error) {
 	var n int
 	err := d.conn.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM inbox_messages WHERE user_id = ? AND read_at = ''`, userID).Scan(&n)
+		`SELECT COUNT(*) FROM inbox_messages
+		 WHERE user_id = ? AND read_at = '' AND archived_at = ''`, userID).Scan(&n)
 	return n, err
+}
+
+// InboxStats 收件箱计数：各档条数，供侧栏筛选显示
+type InboxStats struct {
+	Unread   int `json:"unread"`
+	Failed   int `json:"failed"`
+	Archived int `json:"archived"`
+	Total    int `json:"total"`
+}
+
+// CountInboxStats 一次扫描算出各档计数，避免前端为每个筛选各发一次请求
+func (d *DB) CountInboxStats(ctx context.Context, userID int64) (InboxStats, error) {
+	var st InboxStats
+	err := d.conn.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(CASE WHEN read_at = '' AND archived_at = '' THEN 1 ELSE 0 END), 0),
+		        COALESCE(SUM(CASE WHEN status = 'failed' AND archived_at = '' THEN 1 ELSE 0 END), 0),
+		        COALESCE(SUM(CASE WHEN archived_at <> '' THEN 1 ELSE 0 END), 0),
+		        COUNT(*)
+		 FROM inbox_messages WHERE user_id = ?`, userID).
+		Scan(&st.Unread, &st.Failed, &st.Archived, &st.Total)
+	return st, err
+}
+
+// GetInboxMessage 取一条（只能取自己的）：归档 / 重跑等单条动作先校验归属。
+func (d *DB) GetInboxMessage(ctx context.Context, userID, id int64) (InboxMessage, bool, error) {
+	var m InboxMessage
+	err := d.conn.QueryRowContext(ctx,
+		`SELECT id, org_id, user_id, source, source_id, subject, body, link,
+		        status, summary, entity_type, entity_id, anchor,
+		        read_at, archived_at, created_at
+		 FROM inbox_messages WHERE id = ? AND user_id = ?`, id, userID).
+		Scan(&m.ID, &m.OrgID, &m.UserID, &m.Source, &m.SourceID,
+			&m.Subject, &m.Body, &m.Link,
+			&m.Status, &m.Summary, &m.EntityType, &m.EntityID, &m.Anchor,
+			&m.ReadAt, &m.ArchivedAt, &m.CreatedAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return InboxMessage{}, false, nil
+		}
+		return InboxMessage{}, false, err
+	}
+	return m, true, nil
+}
+
+// ArchiveInboxMessage 归档（幂等）：显式「处理完毕」。归档同时补已读，
+// 否则归档一条未读消息后徽标还挂着数字，与实际列表对不上。
+func (d *DB) ArchiveInboxMessage(ctx context.Context, userID, id int64) error {
+	_, err := d.conn.ExecContext(ctx,
+		`UPDATE inbox_messages
+		 SET archived_at = CASE WHEN archived_at = '' THEN datetime('now','localtime') ELSE archived_at END,
+		     read_at     = CASE WHEN read_at     = '' THEN datetime('now','localtime') ELSE read_at     END
+		 WHERE id = ? AND user_id = ?`, id, userID)
+	return err
+}
+
+// UnarchiveInboxMessage 取消归档：回到收件箱（已读状态保持）
+func (d *DB) UnarchiveInboxMessage(ctx context.Context, userID, id int64) error {
+	_, err := d.conn.ExecContext(ctx,
+		`UPDATE inbox_messages SET archived_at = '' WHERE id = ? AND user_id = ?`, id, userID)
+	return err
 }
 
 // MarkInboxRead 标记已读（幂等；只能标记自己的信）

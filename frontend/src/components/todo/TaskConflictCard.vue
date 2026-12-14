@@ -115,7 +115,8 @@ function submit() {
   color: var(--text-dim);
   min-height: 32px;
 }
-.tcc-row.diff { background: #fff8e6; }
+/* 差异行：半透明琥珀叠色，明暗主题都不必另配一份 */
+.tcc-row.diff { background: rgba(255, 176, 32, .12); }
 .tcc-field { padding: 0 10px; color: var(--text-dim); }
 .tcc-col {
   padding: 6px 8px;

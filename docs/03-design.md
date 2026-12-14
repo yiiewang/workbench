@@ -95,7 +95,7 @@ flowchart LR
 | `server` | iris 路由与全部 handler、鉴权、沙箱、AI 代理/Agent/审批、后台 run、编排与通用触发的装配层 | `server.go`（`Server`/`New`/`App`/`safeJoin`）、`auth.go`、`ai.go`（`handleAIChat`/`aiRunWriter`/`handleAIRuns*`）、`aitools.go`、`aitools_mcp.go`、`aiapproval.go`、`pipeline.go`（`runPipeline`）、`pipeline_http.go`、`aijob_target.go`（`ResolveTarget`/`ValidateJobTarget`）、`aijob_exec.go`、`aijob_trigger.go`、`schedule_triggers.go`（`supportedTriggerTargets`/`validateTriggerTarget`）、`fsops.go`、`upload.go`、`media.go`、`share.go`、`admin.go`、`org.go`、`codes.go`、`response.go` | iris、db、rag、schedule、notify、mcpclient、pipeline、UIFS |
 | `rag` | 文件索引与混合检索、LLM 相关性预判与摘要卡 | `service.go`（`Service`/`IndexFile`/`ReindexTree`/`Search`）、`chunk.go`、`embedding.go`、`judge.go`、`extract.go` | db、OpenAI 兼容 HTTP |
 | `schedule` | 手写 cron 引擎、进程内事件总线、通用定时触发分发 | `scheduler.go`（`ParseCron`/`Scheduler`）、`bus.go`（`EventBus`）、`jobs.go`（`KnownTopics`）、`triggers.go`（`NewTriggersJob`/`TriggerHandler`/`runCronTriggers`/`ClaimCronTrigger`） | db、标准库；包内无业务对象类型 |
-| `notify` | 订阅事件总线并发邮件；注入 `BodyFormatter` 做 AI 排版 | `email.go`（`SubscribeEmailNotifier`/`notifyUserBody`）、`email_template.go`（`mdToHTML`/`safeHref`）、`email_letter.go`（`renderLetterEmailHTML`/`sanitizeAIHTML`/`htmlToPlainText`）、`email_helper.go`；排版器实现在 `server/email_format.go` | net/smtp、schedule、db |
+| `notify` | 订阅事件总线并发邮件；注入 `BodyFormatter` 做 AI 排版、`AdviceGenerator` 生成 AI 建议 | `email.go`（`SubscribeEmailNotifier`/`notifyUserBody`/`advise`）、`email_template.go`（`mdToHTML`/`safeHref`）、`email_letter.go`（`renderLetterEmailHTML`/`sanitizeAIHTML`/`htmlToPlainText`）、`email_helper.go`；排版器在 `server/email_format.go`，建议生成器在 `server/mail_advice.go` | net/smtp、schedule、db |
 | `mcpclient` | MCP Streamable HTTP 最小客户端 | `client.go`（`initialize` → `notifications/initialized` → `tools/list` / `tools/call`） | net/http |
 | `pipeline` | **声明式编排执行引擎**（DAG 分层 + 同层并行），不依赖 HTTP/iris/db | `pipeline.go`：`Definition` / `Step`（`Needs`/`When`/`Retry`）/ `StepResult` / `Layers()` / `RunContext.Interpolate` / `Runner.Run` / `Executor` | 仅标准库 |
 | `sqlitevec` | 注册 sqlite-vec 静态扩展、向量序列化 | `vec.go`（`Auto`/`SerializeFloat32`）+ vendor C 源码 | cgo |
@@ -345,6 +345,7 @@ flowchart TD
 - 自定义提醒：基准依次取 `scheduled + scheduled_time` → `due + due_time` → 当天 09:00，去重键同「任务 + 分钟」。
 - 触发租约：同分钟不重跑；跨分钟的长任务因租约未过期不会被重复触发；状态回写用独立 ctx。
 - 邮件：`notify_user` / `send_email` 共用同一套信件式模板，`To` 非空用该地址，否则查本人邮箱。
+- AI 建议（`notify.email.ai_advice`，缺省开）：三条投递路径（`task.due` / `task.reminder` / `user.notify`）在组装正文后各调一次 `EmailNotifier.advise`，由 `server.generateMailAdvice` 复用 `aiChatAgentWith` 的 Agent 循环产出 2–4 条 markdown（轮次 3、thinking 可关），渲染进模板的 `AdviceHTML` 区块并同步纯文本；硬超时 90s，失败只丢建议。notify 通过 `AdviceGenerator` 注入，不反向依赖 server 与 AI 配置。**信息边界**：`AdviceRequest` 不带 OrgID/UserID、Agent 的 RunContext 身份置零、工具白名单只放行 `mcp_*` 检索工具（`mailAdviceToolNames` 兜底过滤），因为邮件会抄送他人——建议只能来自邮件本身与公开检索，读到站内任务/记忆就等于泄露。
 
 结果投递策略（`docs/08`）：任务执行结束默认只写 `inbox_messages`(source=`job_run`) + `audit_logs`（`job.run.start` / `job.run.finish`），不发布 `user.notify`；邮件必须显式——任务 `notify_json.email=true`，或 Definition 里含 `tool/send_email` 步骤（该步自行发布 `user.notify`）。`send_email` 收件人默认本人邮箱，其他地址需在 `allow_write` 列出 `email:<地址>`（`execPipelineTool` 把 allowWrite 放进工具上下文，`emailRecipientAllowed` 校验）。
 
@@ -389,11 +390,11 @@ flowchart TD
 
 **领域解耦**：编排 Definition 内联在 `jobs.target_json` 里（`000027` 删除独立模板表与版本表）；`jobs` 只存执行定义（`target_type` / `target_json` / `allow_write` / context / notify），cron / 启停 / 最近状态由 `target_type='job'` 的 `schedule_triggers` 规则提供。`db` 层不解析 Definition。`schedule.NewTriggersJob` 只按 `target_type` 分发，`supportedTriggerTargets` 白名单只登记 `job`，目标是否存在与归谁所有由 `server/schedule_triggers.go` 的 `validateTriggerTarget` 在装配层校验（创建后目标绑定不可变）；删除任务经 `DeleteCronTriggersForTarget` 清理孤儿规则。`jobs` / `pipeline_runs` / `schedule_triggers` 都按 `org_id + user_id` 隔离，跨身份读任务返回 `40401`。
 
-安全模型：`allowWrite` 必须显式列出写类工具与非 GET 的 api 步骤，否则该步失败；`api/<path>` 限定站内 `/api/*`，不能外访。定时执行无人审批，创建 / 更新时即做 Definition 级预检，并拒绝 `tool/run_pipeline`、任务自修改工具、`api/ai/chat`、非 GET `api/jobs`、`api/pipeline/*`。`ai` 类型下 `allowWrite` 还是模型唯一可见的工具白名单（填写即预授权，写类工具无需重复填写），归一化后写进 `llm` 步 `with.tools`，由非流式 Agent 循环消费；创建时拒绝未知工具名与 `api/<path>` 条目，执行时再拦截白名单外的工具名。`internal/pipeline` 不依赖 HTTP/iris/db，`Executor` 由 server 注入，可独立单测。
+安全模型：`allowWrite` 必须显式列出写类工具与非 GET 的 api 步骤，否则该步失败；`api/<path>` 限定站内 `/api/*`，不能外访。定时执行无人审批，创建 / 更新时即做 Definition 级预检，并拒绝 `tool/run_pipeline`、任务自修改工具、`api/ai/chat`、非 GET `api/jobs`、`api/pipeline/*`。`ai` 类型下 `allowWrite` 还是模型唯一可见的工具白名单（填写即预授权，写类工具无需重复填写），归一化后写进 `llm` 步 `with.tools`，由非流式 Agent 循环消费；创建时拒绝未知工具名与 `api/<path>` 条目，执行时再拦截白名单外的工具名。`internal/pipeline` 不依赖 HTTP/iris/db，`Executor` 由 server 注入，可独立单测。工具参数在 `execAITool` 里按 schema 白名单校验（未知字段直接报错，避免"模型塞了参数、系统静默忽略"）；`saveAIJob` 在结构校验之外跑 `definitionWarnings`（`aijob_lint.go`）产出**不阻断**的保存期提示：同一封邮件拆成多个 `tool/send_email` 步骤、llm 步 prompt 里的死占位符。
 
 ### 5.10 SPA 路由与深链兜底
 
-前端用 `createWebHistory()`，深链由后端兜底：`handleStaticWithAuth` → `handleRouteRedirect`，`routes` 为 `__spa__` 时返回 embed 的 `index.html`，`__listdir__` 时列目录。**新增前端路由必须同步在 `config.yaml` 的 `routes` 注册**，否则刷新该 URL 得到 401。`/jobs`、`/audit` 仅桌面提供，在 `PC_TO_MOBILE` 中分别映射回 `/m`；编排流程已并入 `/jobs`，无独立 `/pipelines` 路由。
+前端用 `createWebHistory()`，深链由后端兜底：`handleStaticWithAuth` → `handleRouteRedirect`，`routes` 为 `__spa__` 时返回 embed 的 `index.html`，`__listdir__` 时列目录。**新增前端路由必须同步在 `config.yaml` 的 `routes` 注册**，否则刷新该 URL 得到 401。带参数的页面用前缀键：`matchRoute` 先精确匹配，再对以 `/*` 结尾的键（如 `/runs/*`）做前缀匹配，裸 `/runs` 不命中；`isPublicEntry` 与 `handleRouteRedirect` 共用这一处判断。`/jobs`、`/inbox` 仅桌面提供，在 `PC_TO_MOBILE` 中分别映射回 `/m`（`/m/inbox` 为移动端收件箱；`/audit` 已并入 `/inbox`，同样只桌面）；`/runs/:id` 同样仅桌面，路由守卫按 `/runs/` 前缀回 `/m`。编排流程已并入 `/jobs`，无独立 `/pipelines` 路由；运行视图是独立证据页 `/runs/:id`（[`10-inbox-design.md`](10-inbox-design.md) §6），它只读运行行自身，不依赖任务表单。站内信同样分成两个面：全局浮层只做「来了一条新的」提示，历史与处置在 `/inbox`（收件箱）。`/inbox` 现在是三个页签的容器——收件箱（左栏四档筛选 + 右栏详情 + 归档 / 重跑）与审计日志、邮件记录（只读，见 `AuditPane.vue`），三者共用同一套筛选/列表/详情骨架；原 `/audit` 改为重定向到 `/inbox?tab=logs`，活动栏只保留「收件箱」一个入口（带未读角标）。未读数由 `useInboxCenter` 单例轮询，浮层与角标共用。
 
 ## 6. 数据模型
 
@@ -426,6 +427,8 @@ flowchart TD
 | `000025` | 用户昵称 | `users.nickname` |
 | `000026` | 联系人昵称 | 邮箱联系人昵称归一为 `@` 前内容 |
 | `000027` | 邮件记录 | 建 `mail_logs`（收件人/抄送/正文/投递状态，见 `08` §5） |
+| `000028` | 站内信归档 | `inbox_messages.archived_at`（与 `read_at` 正交，「处理完毕」的显式标记）+ `(user_id, archived_at, id DESC)` 索引，见 `10` §5 |
+| `000029` | 站内信结果 | `inbox_messages` 增 `status` / `summary` / `entity_type` / `entity_id` / `anchor` + `(user_id, status, id DESC)` 索引（失败筛选与结论摘要），见 `10` §5.1 |
 
 > `000015` 与 `000017` 是一对：前者建表、后者删表，历史上存在过「研究对象」这一功能模块，现已回收（见 `09-agent-capability-design.md` §9）。新建库会完整走完两条迁移，净效果是无此表。
 
@@ -464,7 +467,7 @@ flowchart TD
 | **后台运行** | `ai_runs` | `id TEXT PK`、org/user、`qa_id`/`session_id`、`status running/done/failed`、`events JSON`、`result`、`err_msg`、时间戳；索引 `(org_id,user_id,started_at DESC)` |
 | **编排运行** | `pipeline_runs` | `id TEXT PK`、org/user、`name`、`definition JSON`、`status`、`steps JSON`（完整步骤）、`err_msg`、时间戳；同款 owner 索引；Definition 由任务 `target_json` 内联提供 |
 | **通用触发规则** | `schedule_triggers` | `id`、org/user、`target_type`（当前仅 `job`）、`target_id`、`cron_expr`、`enabled`、`last_run_at`/`last_status`、`lease_until`、时间戳；索引含 owner、enabled 与 `(target_type,target_id)` |
-| **站内信** | `inbox_messages` | `id`、org/user、`source`（`job_run`/`notify_user`/`system`/`observation`）、`source_id`、`subject`、`body`(Markdown)、`link`、`read_at`、`replied_at`（000016：用户从这条消息进了对话的时刻，供 agent 判断「哪条被接话」）、`created_at`；索引 `(user_id,id DESC)` 与 `(user_id,read_at)`；写入后按用户裁剪到最近 200 条 |
+| **站内信** | `inbox_messages` | `id`、org/user、`source`（`job_run`/`notify_user`/`system`/`observation`）、`source_id`、`subject`、`body`(Markdown)、`link`（运行类指向 `/runs/<pipelineRunId>[?node=]`）、`status` / `summary` / `entity_type` / `entity_id` / `anchor`（000029：结果状态、一句话结论、证据指向与落地锚点）、`read_at`、`replied_at`（000016：用户从这条消息进了对话的时刻，供 agent 判断「哪条被接话」）、`archived_at`（000028：显式「处理完毕」，与已读正交）、`created_at`；索引 `(user_id,id DESC)` / `(user_id,read_at)` / `(user_id,archived_at,id DESC)` / `(user_id,status,id DESC)`；写入后分级裁剪：未归档留最近 200 条、归档留最近 2000 条（`inboxKeepPerUser` / `inboxKeepArchived`，见 `10` §5.3） |
 | **任务状态** | `job_state` | 与 `jobs` 1:1（`job_id` 为主键，`ON DELETE CASCADE`）：`iteration` / `status`（active/paused/done）/ `meta`（JSON，系统用：事件游标与打扰预算）/ `last_run_at` / `updated_at`。**只放调度控制，不放内容**——进展与结论一律进 `memories`（000022 删掉 `goal`/`state`/`best`）。执行前由 runner 注入「第几轮 + 状态」，模型用 `update_state` 只改 status；`status=done/paused` 后 cron 与事件不再推进（手动仍可跑） |
 | **邮件记录** | `mail_logs` | 每封真实投递一行（000027）：`ts`/org/user、`source`（`task.due`/`task.reminder`/`job.run`/`tool.send_email`/`tool.notify_user`）、`to_addr`、`cc_addrs`(JSON)、`subject`、`body`（纯文本≤64KB，rune 边界截断）、`status`（`queued`/`sent`/`failed`）、`error`、`sent_at`、`related_type`/`related_id`/`related_label`（task/job 快照）；索引 `(org_id,ts)`、`(user_id,ts)`；与审计同窗口保留 180 天；由 `notify.EmailNotifier.deliver()` 写入并回写投递结果 |
 | **审计** | `audit_logs` | 只追加：`ts`、org/user、`category`（auth/user/file/task/share/ai/job/system）、`action`（`job.run.*` / `tool.<name>` / `ai.approval` / `http.<m> <route>`）、`target_type`/`target_id`/`target_label`（000013：目标当时的可读名快照，job 名 / 任务标题 / 会话标题 / 用户名，≤80 字，不回填历史）、`trigger`（http/ai/cron/manual）、`status`、`duration_ms`、`channels`、`ip`（脱敏网段）、`detail` JSON（≤4KB，不含请求体原文）；索引 `(target_type,target_id,id DESC)`、`(org_id,user_id,id DESC)`、`(org_id,category,id DESC)`；列表查询 `LEFT JOIN users` 带出 `user_name`；保留 180 天 |
@@ -554,8 +557,11 @@ erDiagram
 
 | Method | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/inbox?limit=&before=` | 站内信分页（倒序，`before` 为翻页令牌），同时返回 `unread` 总数 |
-| POST | `/api/inbox/{id}/read` · `/api/inbox/read-all` | 标记已读（幂等）/ 全部已读 |
+| GET | `/api/inbox?limit=&before=&f=` | 站内信分页（倒序，`before` 为翻页令牌），同时返回 `unread` 与 `counts{unread,failed,archived,total}`；`f` 为筛选口径：缺省 = 未归档的全部，`unread` / `failed` / `archived` 单档 |
+| POST | `/api/inbox/{id}/read` · `/api/inbox/read-all` | 标记已读（幂等）/ 全部已读（只清未读，不动归档） |
+| POST | `/api/inbox/{id}/archive` · `/api/inbox/{id}/unarchive` | 归档（幂等，同时补已读）/ 取消归档（已读保持）；归档件退出默认列表，可按 `f=archived` 取回 |
+| POST | `/api/inbox/{id}/rerun` | 就地重跑：按消息的 `source_id`（`job_runs.id`）反查任务，走 `RunJobNow`（与手动执行同路径）；非任务类 400、执行记录不存在 404 |
+| POST | `/api/inbox/{id}/reply` | 记录「人接话了」的时刻并返回对话预填文案 |
 | GET | `/api/audit?category=&target=&id=&limit=` | 审计查询：分类 / `target_type` / `target_id` 过滤，列表 `LEFT JOIN users` 带出 `userName` |
 | GET | `/api/audit/export?…` | 同过滤条件的 CSV 导出（UTF-8 BOM，默认最多 5000 行，含 `target_label` 列） |
 
@@ -719,9 +725,11 @@ erDiagram
 
 ### 12.4 命名与作用域
 
-- kebab-case；页面/组件带前缀：`.aj-`（定时任务）、`.td-`（Todo 页面）、`.tdlg-`（任务弹窗内容）、`.pg-`（编排图）、`.fp-`（文件选择器）。
+- kebab-case；页面/组件带前缀：`.aj-`（定时任务）、`.td-`（Todo 页面）、`.tdlg-`（任务弹窗内容）、`.pg-`（编排图）、`.fp-`（文件选择器）、`.inb-`（收件箱）。
+- **不要用 `.d-*` 前缀**：那是桌面外壳的命名空间（`.d-shell .d-body` / `.d-page` 等，见 `desktop.css`）。scoped 样式只加属性选择器、不隔离类名，同名规则会叠加——曾把收件箱正文的 `.d-body` 命中外壳的 `display:flex`，正文被排成三列。
 - 组件样式一律 `<style scoped>`；**禁止在页面里重定义全局控件类**（历史教训：`#todo-app .btn` 以 1,1,0 压过 `.d-shell .btn`，整页按钮被打回旧皮肤）。
 - 弹窗优先用 `components/ui/ModalShell.vue`；内容若被 teleport 到 body，样式必须用自有前缀（`.tdlg-*`）而不是页面根选择器（`#todo-app`），否则脱离作用域后静默失效。
+- 侧边详情 / 预览优先用 `components/ui/DrawerShell.vue`（贴右滑出、ESC/遮罩关闭与 `escStack` 共用；默认宽度是视口 30%（`widthRatio`），传 `storage-key` 即开启左边缘拖拽，拖过之后按像素记住）。它只提供外壳，内容与排版由使用方决定；正文是 markdown 时挂 `.ai-md` 走全局渲染层，不要再各写一套 `pre-wrap`。
 - 状态类用后缀：`on` / `active` / `done` / `is-*`；不要为同一状态新造变体类名。
 
 ### 12.5 注释与清理

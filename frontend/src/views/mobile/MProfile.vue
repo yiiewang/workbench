@@ -10,6 +10,7 @@ import { updateMyEmail } from '../../api/auth'
 import { getTree } from '../../api/files'
 import { getTasks } from '../../api/tasks'
 import { listAISessions } from '../../api/ai'
+import Button from '../../components/ui/Button.vue'
 
 const router = useRouter()
 
@@ -139,8 +140,8 @@ function doLogout() {
         class="m-inline-input"
       />
       <div class="m-inline-btns">
-        <button class="m-btn-s" @click="emailEditing = false">取消</button>
-        <button class="m-btn-s pri" @click="saveEmail">保存</button>
+        <Button size="sm" variant="secondary" @click="emailEditing = false">取消</Button>
+        <Button size="sm" variant="primary" @click="saveEmail">保存</Button>
       </div>
     </div>
   </div>
@@ -161,93 +162,87 @@ function doLogout() {
     <div v-if="!orgs.length" class="m-page-empty">暂无组织信息</div>
   </div>
 
-  <button class="m-logout" @click="doLogout">退出登录</button>
+  <div class="m-logout-wrap">
+    <Button variant="danger-ghost" size="lg" @click="doLogout">退出登录</Button>
+  </div>
 </div>
 </template>
 
 <style scoped>
 .m-profile {
-  padding: 0 0 24px;
+  padding: 0 0 var(--sp-6);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-2);
 }
 
-.m-page-header { padding: 4px 12px 10px; }
-.m-page-title { text-align: center; font-size: 17px; font-weight: 600; }
+.m-page-header { padding: var(--sp-1) var(--sp-3) var(--sp-2); }
+.m-page-title { text-align: center; font-size: var(--fs-5); font-weight: var(--fw-semibold); }
 
 /* 用户卡片：素卡，无渐变 */
 .m-user-card {
-  margin: 0 16px;
-  padding: 16px;
-  border-radius: 14px;
-  background: var(--glass);
+  margin: 0 var(--sp-4);
+  padding: var(--sp-4);
+  border-radius: var(--r-xl);
+  background: var(--skin-glass);
 }
-.m-p-row { display: flex; align-items: center; gap: 14px; }
+.m-p-row { display: flex; align-items: center; gap: var(--sp-3); }
 .m-avatar {
   width: 52px; height: 52px; border-radius: 50%; flex-shrink: 0;
-  background: rgba(88, 86, 214, .12); color: var(--accent);
+  background: color-mix(in srgb, var(--c-accent) 12%, transparent); color: var(--c-accent);
   display: flex; align-items: center; justify-content: center;
-  font-size: 20px; font-weight: 700;
+  font-size: var(--fs-7); font-weight: var(--fw-bold);
 }
 .m-user-meta { min-width: 0; }
-.m-user-name { font-size: 17px; font-weight: 600; color: var(--text); }
-.m-user-org { font-size: 12px; color: var(--text-muted); margin: 3px 0 7px; }
+.m-user-name { font-size: var(--fs-5); font-weight: var(--fw-semibold); color: var(--c-text); }
+.m-user-org { font-size: var(--fs-2); color: var(--c-text-mute); margin: var(--sp-1) 0 var(--sp-2); }
 .m-role-tag {
-  display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 6px;
-  background: var(--hover); color: var(--text-dim);
+  display: inline-block; font-size: var(--fs-1); padding: var(--sp-1) var(--sp-2); border-radius: var(--r-sm);
+  background: var(--c-bg-hover); color: var(--c-text-dim);
 }
 
 /* 统计行：贴在用户卡底部，用发丝线分隔 */
-.m-stats { display: flex; margin-top: 14px; padding-top: 12px; border-top: .5px solid var(--border); }
+.m-stats { display: flex; margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: .5px solid var(--c-border); }
 .m-stat { flex: 1; text-align: center; }
-.m-stat + .m-stat { border-left: .5px solid var(--border); }
-.m-stat b { display: block; font-size: 17px; font-weight: 600; color: var(--text); }
-.m-stat span { font-size: 11px; color: var(--text-muted); }
+.m-stat + .m-stat { border-left: .5px solid var(--c-border); }
+.m-stat b { display: block; font-size: var(--fs-5); font-weight: var(--fw-semibold); color: var(--c-text); }
+.m-stat span { font-size: var(--fs-1); color: var(--c-text-mute); }
 
 /* 分组标题 / 卡片 */
-.m-sec { display: flex; align-items: center; gap: 8px; margin: 8px 20px -4px; }
-.m-sec-t { font-size: 12px; font-weight: 600; letter-spacing: .06em; color: var(--text-muted); text-transform: uppercase; }
-.m-sec-n { font-size: 11px; color: var(--text-muted); border: 0; background: none; padding: 0; }
+.m-sec { display: flex; align-items: center; gap: var(--sp-2); margin: var(--sp-2) var(--sp-5) calc(var(--sp-1) * -1); }
+.m-sec-t { font-size: var(--fs-2); font-weight: var(--fw-semibold); letter-spacing: .06em; color: var(--c-text-mute); text-transform: uppercase; }
+.m-sec-n { font-size: var(--fs-1); color: var(--c-text-mute); border: 0; background: none; padding: 0; }
 
-.m-card-list { margin: 0 16px; background: var(--glass); border-radius: 14px; overflow: hidden; }
+.m-card-list { margin: 0 var(--sp-4); background: var(--skin-glass); border-radius: var(--r-xl); overflow: hidden; }
 
 /* 设置行 */
 .m-set-row {
-  display: flex; align-items: center; gap: 12px; padding: 12px 16px; position: relative;
+  display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); position: relative;
 }
 .m-set-row + .m-set-row::before {
-  content: ""; position: absolute; left: 16px; right: 0; top: 0; height: .5px; background: var(--border);
+  content: ""; position: absolute; left: 16px; right: 0; top: 0; height: .5px; background: var(--c-border);
 }
 .m-set-row.is-clickable { cursor: pointer; }
-.m-set-row.is-clickable:active { background: var(--hover); }
-.m-set-row.active .m-set-tx { color: var(--text); }
-.m-set-tx { flex: 1; min-width: 0; font-size: 15px; color: var(--text); }
-.m-set-tx small { display: block; font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+.m-set-row.is-clickable:active { background: var(--c-bg-hover); }
+.m-set-row.active .m-set-tx { color: var(--c-text); }
+.m-set-tx { flex: 1; min-width: 0; font-size: var(--fs-4); color: var(--c-text); }
+.m-set-tx small { display: block; font-size: var(--fs-2); color: var(--c-text-mute); margin-top: var(--sp-1); }
 .m-set-val {
-  font-size: 13px; color: var(--text-muted); max-width: 45%;
+  font-size: var(--fs-3); color: var(--c-text-mute); max-width: 45%;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.m-set-val.check { color: var(--accent); font-size: 14px; font-weight: 700; }
+.m-set-val.check { color: var(--c-accent); font-size: var(--fs-4); font-weight: var(--fw-bold); }
 
 /* 邮箱行内编辑 */
-.m-inline-edit { display: flex; align-items: center; gap: 8px; padding: 0 16px 12px; }
+.m-inline-edit { display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-4) var(--sp-3); }
 .m-inline-input {
-  flex: 1; min-width: 0; height: 38px; padding: 0 12px;
-  border: .5px solid var(--border); border-radius: 10px;
-  background: var(--bg); color: var(--text); font-size: 16px; outline: none;
+  flex: 1; min-width: 0; height: 38px; padding: 0 var(--sp-3);
+  border: .5px solid var(--c-border); border-radius: var(--r-lg);
+  background: var(--c-bg-screen); color: var(--c-text); font-size: var(--fs-5); outline: none;
 }
-.m-inline-input:focus { border-color: var(--accent); }
-.m-inline-btns { display: flex; gap: 6px; }
-.m-btn-s {
-  padding: 6px 14px; border: .5px solid var(--border); border-radius: 10px;
-  background: var(--glass); color: var(--text-dim); font-size: 13px; cursor: pointer;
-}
-.m-btn-s.pri { background: var(--accent); color: #fff; border-color: transparent; }
+.m-inline-input:focus { border-color: var(--c-accent); }
+.m-inline-btns { display: flex; gap: var(--sp-2); }
 
-.m-logout {
-  margin: 6px 16px 0; height: 50px; border: 0; border-radius: 14px;
-  background: var(--glass); color: #d12f2f; font-size: 15px; cursor: pointer;
-}
-.m-logout:active { background: var(--hover); }
+.m-logout-wrap { margin: var(--sp-2) var(--sp-4) 0; }
+.m-logout-wrap :deep(.ui-btn) { width: 100%; height: 50px; border-radius: var(--r-xl); font-size: var(--fs-4); }
 </style>

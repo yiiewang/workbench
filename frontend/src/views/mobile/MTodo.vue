@@ -9,6 +9,8 @@ import { currentUser } from '../../stores/auth'
 import { showToast, errMsg } from '../../lib/common'
 import { renderMarkdown } from '../../lib/markdownRenderer'
 import ModalShell from '../../components/ui/ModalShell.vue'
+import IconButton from '../../components/ui/IconButton.vue'
+import Segmented from '../../components/ui/Segmented.vue'
 
 const router = useRouter()
 const tasks = ref<Task[]>([])
@@ -53,6 +55,10 @@ const segments = computed(() => [
   { key: 'todo' as const, label: '待办', count: counts.value.todo },
   { key: 'done' as const, label: '已完成', count: counts.value.done },
 ])
+const segOptions = computed(() => segments.value.map(s => ({ label: `${s.label} ${s.count}`, value: s.key })))
+function onSegFilter(v: string | number) {
+  filter.value = String(v) as 'progress' | 'todo' | 'done'
+}
 const visibleTasks = computed(() => tasks.value
   .filter(t => t.status === filter.value)
   .sort((a, b) => (a.due || '9999') < (b.due || '9999') ? -1 : 1))
@@ -127,9 +133,9 @@ function openFile(path: string) {
 <div class="m-page">
   <header class="m-page-header">
     <span class="m-page-title">待办</span>
-    <button class="m-icon-btn" title="刷新" @click="load">
+    <IconButton plain label="刷新" class="m-header-refresh" @click="load">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
-    </button>
+    </IconButton>
   </header>
 
   <div class="mt-body">
@@ -139,14 +145,8 @@ function openFile(path: string) {
 
     <template v-else>
       <!-- 分段筛选 -->
-      <div class="mt-seg">
-        <button
-          v-for="s in segments"
-          :key="s.key"
-          class="mt-seg-item"
-          :class="{ on: filter === s.key }"
-          @click="filter = s.key"
-        >{{ s.label }} {{ s.count }}</button>
+      <div class="mt-seg-wrap">
+        <Segmented block :model-value="filter" :options="segOptions" @update:model-value="onSegFilter" />
       </div>
 
       <!-- 任务列表 -->
@@ -181,9 +181,9 @@ function openFile(path: string) {
       <div class="mt-sheet-handle"></div>
       <div class="mt-sheet-head">
         <div class="mt-sheet-title">{{ selected.title }}</div>
-        <button class="m-icon-btn mt-sheet-close" title="关闭" @click="selected = null">
+        <IconButton label="关闭" @click="selected = null">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
-        </button>
+        </IconButton>
       </div>
       <div class="mt-sheet-body">
         <div class="mt-detail-status">
@@ -217,71 +217,56 @@ function openFile(path: string) {
 </div>
 </template>
 <style scoped>
-.m-page-header { position: relative; display: flex; align-items: center; justify-content: center; padding: 4px 12px 8px; }
+.m-page-header { position: relative; display: flex; align-items: center; justify-content: center; padding: var(--sp-1) var(--sp-3) var(--sp-2); }
 /* 标题绝对居中：右侧只有一个刷新按钮时，flex 居中会整体左偏 */
-.m-page-title { flex: none; font-size: 17px; font-weight: 600; letter-spacing: 0; }
-.m-page-header .m-icon-btn {
-  position: absolute; right: 12px; top: 50%; transform: translateY(-50%);
-  border: 0; background: none; color: var(--accent); width: 32px; height: 32px;
-}
-.m-page-header .m-icon-btn svg { width: 22px; height: 22px; }
+.m-page-title { flex: none; font-size: var(--fs-5); font-weight: var(--fw-semibold); letter-spacing: 0; }
+.m-header-refresh { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); }
+.m-page-header :deep(.ui-icon-btn) { color: var(--c-accent); }
+.m-page-header :deep(.ui-icon-btn svg) { width: 22px; height: 22px; }
 
-.mt-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 0 20px; }
+.mt-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 0 var(--sp-5); }
 
-/* iOS 分段筛选 */
-.mt-seg {
-  display: flex; gap: 2px; margin: 2px 16px 16px; padding: 2px;
-  border-radius: 9px; background: #e5e6ec;
-}
-.mt-seg-item {
-  flex: 1; padding: 5px 0; border: none; border-radius: 7px; background: none;
-  color: var(--text-dim); font-size: 13px; cursor: pointer;
-}
-.mt-seg-item.on {
-  background: var(--glass); color: var(--text); font-weight: 600;
-  box-shadow: 0 1px 2px rgba(17, 19, 26, .08);
-}
+/* 分段筛选（复用 Segmented） */
+.mt-seg-wrap { margin: var(--sp-1) var(--sp-4) var(--sp-4); }
 
 /* 任务列表：整块白卡 + 发丝线 */
-.mt-list { margin: 0 16px; background: var(--glass); border-radius: 14px; overflow: hidden; }
+.mt-list { margin: 0 var(--sp-4); background: var(--skin-glass); border-radius: var(--r-xl); overflow: hidden; }
 .mt-task {
-  display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px;
+  display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4);
   position: relative; cursor: pointer;
 }
 .mt-task + .mt-task::before {
-  content: ""; position: absolute; left: 48px; right: 0; top: 0; height: .5px; background: var(--border);
+  content: ""; position: absolute; left: 48px; right: 0; top: 0; height: .5px; background: var(--c-border);
 }
-.mt-task:active { background: var(--hover); }
+.mt-task:active { background: var(--c-bg-hover); }
 
 .mt-check {
-  width: 20px; height: 20px; margin-top: 1px; padding: 0; flex-shrink: 0;
-  border-radius: 50%; border: 1.5px solid var(--border); background: none;
-  display: flex; align-items: center; justify-content: center; color: #fff; cursor: pointer;
+  width: 20px; height: 20px; margin-top: var(--sp-1); padding: 0; flex-shrink: 0;
+  border-radius: 50%; border: 1.5px solid var(--c-border); background: none;
+  display: flex; align-items: center; justify-content: center; color: var(--c-text-on-accent); cursor: pointer;
 }
-.mt-check.done { background: #248a3d; border-color: #248a3d; }
+.mt-check.done { background: var(--c-ok); border-color: var(--c-ok); }
 .mt-check svg { width: 11px; height: 11px; }
 
 .mt-main { flex: 1; min-width: 0; }
-.mt-name { font-size: 15px; line-height: 1.35; color: var(--text); word-break: break-word; }
-.mt-task.done .mt-name { text-decoration: line-through; color: var(--text-muted); }
+.mt-name { font-size: var(--fs-4); line-height: 1.35; color: var(--c-text); word-break: break-word; }
+.mt-task.done .mt-name { text-decoration: line-through; color: var(--c-text-mute); }
 .mt-meta {
-  display: flex; align-items: center; gap: 8px; margin-top: 3px;
-  font-size: 12px; color: var(--text-muted);
+  display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1);
+  font-size: var(--fs-2); color: var(--c-text-mute);
 }
 .mt-pill {
-  font-size: 11px; padding: 1px 6px; border-radius: 5px;
-  background: var(--hover); color: var(--text-dim);
+  font-size: var(--fs-1); padding: var(--sp-1) var(--sp-2); border-radius: var(--r-sm);
+  background: var(--c-bg-hover); color: var(--c-text-dim);
 }
-.mt-pill.hot { background: rgba(178, 80, 0, .1); color: #b25000; }
-.mt-pill.warm { background: rgba(178, 80, 0, .08); color: #8a5a20; }
+.mt-pill.hot { background: color-mix(in srgb, var(--c-warn) 10%, transparent); color: var(--c-warn); }
+.mt-pill.warm { background: color-mix(in srgb, var(--c-warn) 8%, transparent); color: var(--c-warn); }
 .mt-files { margin-left: auto; }
 
 @media (prefers-color-scheme: dark) {
-  .mt-seg { background: #2c2c2e; }
-  .mt-seg-item.on { background: #636366; color: #fff; box-shadow: none; }
-  .mt-check.done { background: #30d158; border-color: #30d158; }
-  .mt-pill.hot { background: rgba(255, 159, 10, .16); color: #ff9f0a; }
-  .mt-pill.warm { background: rgba(255, 159, 10, .12); color: #ffb340; }
+  .mt-check.done { background: var(--c-ok); border-color: var(--c-ok); }
+  .mt-pill.hot { background: color-mix(in srgb, var(--c-warn) 16%, transparent); color: var(--c-warn); }
+  .mt-pill.warm { background: color-mix(in srgb, var(--c-warn) 12%, transparent); color: var(--c-warn); }
 }
 
 /* 详情抽屉 */
@@ -289,84 +274,83 @@ function openFile(path: string) {
 .mt-sheet-handle {
   width: 38px;
   height: 4px;
-  border-radius: 2px;
-  background: var(--hover);
-  margin: 10px auto 2px;
+  border-radius: var(--r-sm);
+  background: var(--c-bg-hover);
+  margin: var(--sp-2) auto var(--sp-1);
   flex-shrink: 0;
 }
 .mt-sheet-head {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 8px 16px 12px;
-  border-bottom: 1px solid var(--border);
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4) var(--sp-3);
+  border-bottom: 1px solid var(--c-border);
   flex-shrink: 0;
 }
 .mt-sheet-title {
   flex: 1;
-  font-size: 15px;
-  font-weight: 700;
+  font-size: var(--fs-4);
+  font-weight: var(--fw-bold);
   line-height: 1.45;
-  color: var(--text);
+  color: var(--c-text);
 }
-.mt-sheet-close { width: 30px; height: 30px; border-radius: 10px; }
 .mt-sheet-body {
-  padding: 14px 16px 24px;
+  padding: var(--sp-3) var(--sp-4) var(--sp-6);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 
-.mt-detail-status { display: flex; gap: 8px; }
+.mt-detail-status { display: flex; gap: var(--sp-2); }
 .mt-status-btn {
   flex: 1;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--glass);
-  color: var(--text-dim);
-  font-size: 12px;
-  padding: 8px 0;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-xl);
+  background: var(--skin-glass);
+  color: var(--c-text-dim);
+  font-size: var(--fs-2);
+  padding: var(--sp-2) 0;
   cursor: pointer;
 }
-.mt-status-btn.active.todo { border-color: var(--border); color: var(--text); background: var(--hover); }
-.mt-status-btn.active.progress { border-color: rgba(150, 124, 86, .45); color: #75603f; background: rgba(150, 124, 86, .10); }
-.mt-status-btn.active.done { border-color: rgba(79, 127, 120, .45); color: #3f6b64; background: rgba(79, 127, 120, .10); }
+.mt-status-btn.active.todo { border-color: var(--c-border); color: var(--c-text); background: var(--c-bg-hover); }
+.mt-status-btn.active.progress { border-color: color-mix(in srgb, var(--c-warn) 45%, transparent); color: var(--c-warn); background: var(--c-warn-bg); }
+.mt-status-btn.active.done { border-color: color-mix(in srgb, var(--c-ok) 45%, transparent); color: var(--c-ok); background: var(--c-ok-bg); }
 
 .mt-detail-content {
-  font-size: 12px;
-  color: var(--text-dim);
+  font-size: var(--fs-2);
+  color: var(--c-text-dim);
   line-height: 1.75;
   word-break: break-word;
 }
 .mt-detail-meta {
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 2px 12px;
-  background: var(--glass);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-xl);
+  padding: var(--sp-1) var(--sp-3);
+  background: var(--skin-glass);
 }
 .mt-detail-row {
   display: flex;
   justify-content: space-between;
-  padding: 7px 0;
-  font-size: 12px;
-  color: var(--text-muted);
-  border-bottom: 1px solid var(--border);
+  padding: var(--sp-2) 0;
+  font-size: var(--fs-2);
+  color: var(--c-text-mute);
+  border-bottom: 1px solid var(--c-border);
 }
 .mt-detail-row:last-child { border-bottom: none; }
-.mt-detail-row b { color: var(--text); font-weight: 500; }
+.mt-detail-row b { color: var(--c-text); font-weight: var(--fw-medium); }
 
-.mt-detail-files-title { font-size: 10.5px; color: var(--text-muted); margin-bottom: 6px; }
+.mt-detail-files-title { font-size: var(--fs-code); color: var(--c-text-mute); margin-bottom: var(--sp-2); }
 .mt-file-chip {
   display: inline-flex;
   align-items: center;
   height: 22px;
-  padding: 0 9px;
-  border: 1px solid rgba(92, 117, 151, .30);
-  border-radius: 11px;
-  background: rgba(92, 117, 151, .09);
-  color: #3f6486;
-  font-size: 10.5px;
-  margin: 0 6px 6px 0;
+  padding: 0 var(--sp-2);
+  border: 1px solid color-mix(in srgb, var(--c-accent) 30%, transparent);
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--c-accent) 9%, transparent);
+  color: var(--c-accent-text);
+  font-size: var(--fs-code);
+  margin: 0 var(--sp-2) var(--sp-2) 0;
   cursor: pointer;
   max-width: 100%;
   overflow: hidden;

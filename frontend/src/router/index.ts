@@ -87,6 +87,16 @@ const router = createRouter({
           meta: { sidebarTitle: 'AI JOBS' },
         },
         {
+          // 运行记录：左列表 + 中回放画布 + 右检查器（按原型「运行记录」模式）
+          // ?run=<id> 选运行，?node=<stepId> 定位节点
+          path: 'runs',
+          components: {
+            default: () => import('../views/PipelineRunsView.vue'),
+            sidebar: () => import('../components/sidebar/AiJobsSidebar.vue'),
+          },
+          meta: { sidebarTitle: 'AI JOBS' },
+        },
+        {
           // 一次运行的独立证据面：收件箱 / 审计 / 邮件都深链到这里（docs/10）
           // ?node=<stepId> 定位节点，?from=msg&m=<id> 标记来源
           // 侧栏与 /jobs 共用任务列表：看运行结果时还能直接切到别的任务

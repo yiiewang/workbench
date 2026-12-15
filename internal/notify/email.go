@@ -91,11 +91,29 @@ func (n *EmailNotifier) from() string {
 	return n.cfg.User
 }
 
+// taskEmailAllowed 「任务邮件提醒」功能开关（user_org_feature.task_email）：
+// 关系非 active 或开关关闭时不投递；无 db（离线单测）按允许处理。
+func (n *EmailNotifier) taskEmailAllowed(ctx context.Context, userID, orgID int64) bool {
+	if n.db == nil {
+		return true
+	}
+	ok, err := n.db.UserHasFeature(ctx, userID, orgID, db.FeatureTaskEmail)
+	if err != nil {
+		slog.Warn("email notify: check task_email feature failed", "user", userID, "org", orgID, "err", err)
+		return false
+	}
+	return ok
+}
+
 // onTaskDue task.due 事件处理：查用户邮箱 → 组装正文 → 投递。
 // 无邮箱/投递失败只记日志（提醒尽力而为，不影响总线与其他订阅者）。
 func (n *EmailNotifier) onTaskDue(ctx context.Context, evt schedule.Event) {
 	ev, ok := evt.Payload.(schedule.TaskDueEvent)
 	if !ok {
+		return
+	}
+	if !n.taskEmailAllowed(ctx, ev.UserID, ev.OrgID) {
+		slog.Info("email notify: task_email feature disabled, skip task.due", "user", ev.UserID, "task", ev.Task.ID)
 		return
 	}
 	to, err := n.db.GetUserEmail(ctx, ev.UserID)
@@ -136,6 +154,10 @@ func (n *EmailNotifier) onTaskDue(ctx context.Context, evt schedule.Event) {
 func (n *EmailNotifier) onUserNotify(ctx context.Context, evt schedule.Event) {
 	ev, ok := evt.Payload.(schedule.UserNotifyEvent)
 	if !ok {
+		return
+	}
+	if !n.taskEmailAllowed(ctx, ev.UserID, ev.OrgID) {
+		slog.Info("email notify: task_email feature disabled, skip user.notify", "user", ev.UserID, "subject", ev.Subject)
 		return
 	}
 	to := strings.TrimSpace(ev.To)
@@ -304,6 +326,10 @@ func (n *EmailNotifier) notifyUserBody(ctx context.Context, ev schedule.UserNoti
 func (n *EmailNotifier) onTaskReminder(ctx context.Context, evt schedule.Event) {
 	ev, ok := evt.Payload.(schedule.TaskReminderEvent)
 	if !ok {
+		return
+	}
+	if !n.taskEmailAllowed(ctx, ev.UserID, ev.OrgID) {
+		slog.Info("email notify: task_email feature disabled, skip task.reminder", "user", ev.UserID, "task", ev.Task.ID)
 		return
 	}
 	to, err := n.db.GetUserEmail(ctx, ev.UserID)

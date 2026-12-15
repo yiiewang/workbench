@@ -163,7 +163,7 @@ var aiTools = []aiTool{
 	},
 	{
 		Name: "create_task",
-		Desc: "为当前用户创建一条 Todo 任务（状态为待办）。scheduled/due 可省略：省略开始取当前时刻，省略截止取「开始时间 + 1 小时」——用户没说截止时间时就用这个默认，不要自行编造更远的日期。日期与时刻一律按系统提示中的当前时间换算为真实值。需要循环提醒（每天/每周/每月第几个星期几）时传 repeat",
+		Desc: "为当前用户创建一条 Todo 任务（默认待办；用户说「这件事已经做完了」时直接传 status=done，一次调用落地，不要再补一次 update_task）。scheduled/due 可省略：省略开始取当前时刻，省略截止取「开始时间 + 1 小时」——用户没说截止时间时就用这个默认，不要自行编造更远的日期。日期与时刻一律按系统提示中的当前时间换算为真实值。需要循环提醒（每天/每周/每月第几个星期几）时传 repeat",
 		Params: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -179,6 +179,11 @@ var aiTools = []aiTool{
 					"type":        "string",
 					"enum":        []string{"high", "medium", "low"},
 					"description": "优先级，默认 medium",
+				},
+				"status": map[string]any{
+					"type":        "string",
+					"enum":        []string{"todo", "progress", "done"},
+					"description": "创建时的状态（默认 todo）：用户说「这件事已经做完了」传 done（同时进度置 100，不再留待办），已开始未完成传 progress；不要先建待办再 update_task",
 				},
 				"scheduled": map[string]any{
 					"type":        "string",
@@ -457,7 +462,7 @@ var aiTools = []aiTool{
 func pipelineTool() aiTool {
 	return aiTool{
 		Name: "run_pipeline",
-		Desc: "按依赖编排执行一组能力：每步可以是现有 AI 工具、站内 API 或 LLM 生成。字符串参数支持 {{ steps.<id>.output }} 引用上一步输出；steps[].needs 声明依赖（缺省=依赖前一步即顺序执行，显式 []=无依赖可并行，填 id 列表组成 DAG），主流程失败即停；steps[].when 控制条件（on_success 默认 / on_failure / always，可写失败补偿步骤），steps[].retry 指定失败重试次数（0-5）。整条流程只需一次界面确认；写类工具与非 GET 的 api 步骤必须在 allowWrite 里显式授权。执行状态写入 pipeline_runs；返回结果含最后一步的 output（可用 returnStep 指定别的步骤，超长会截断）。传 jobId 可把本次执行同时写入该任务的运行历史（不读取任务 Definition）",
+		Desc: "按依赖编排执行一组能力：每步可以是现有 AI 工具、站内 API 或 LLM 生成。字符串参数支持 {{ steps.<id>.output }}（或 {{ steps.<id>.<字段> }} 取对象字段）引用上游产出，也支持 {{ run.date }} / {{ run.id }} 等运行上下文字段；steps[].needs 声明依赖（缺省=依赖前一步即顺序执行，显式 []=无依赖可并行，填 id 列表组成 DAG），主流程失败即停；steps[].when 控制条件（on_success 默认 / on_failure / always，可写失败补偿步骤），steps[].if 是数据条件（true/false 或单个 {{ steps.<id>.<字段> }} 引用，只能引用上游；为 false 时该步跳过并在运行视图写明原因），steps[].retry 指定失败重试次数（0-5）。整条流程只需一次界面确认；写类工具与非 GET 的 api 步骤必须在 allowWrite 里显式授权。执行状态写入 pipeline_runs；返回结果含最后一步的 output（可用 returnStep 指定别的步骤，超长会截断）。传 jobId 可把本次执行同时写入该任务的运行历史（不读取任务 Definition）",
 		Params: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -491,12 +496,16 @@ func pipelineTool() aiTool {
 								"enum":        []string{"on_success", "on_failure", "always"},
 								"description": "执行条件：默认 on_success（无失败才跑），on_failure 用于失败补偿，always 总是执行",
 							},
+							"if": map[string]any{
+								"type":        "string",
+								"description": "数据条件（与 when 正交）：true/false 或单个 {{ steps.<id>.<字段> }} 引用，只能引用 needs 上游；为 false 时该步跳过（skipped，运行视图带原因），写错或引用未产出按步失败",
+							},
 							"retry": map[string]any{
 								"type":        "integer",
 								"description": "失败重试次数 0-5，按 200ms×次数退避",
 							},
-							"uses": map[string]any{"type": "string", "description": "tool/<工具名> | api/<站内 api 路径，如 ai/reindex/status> | llm"},
-							"with": map[string]any{"type": "object", "description": "步骤参数；llm 用 prompt，可选 tools 传工具名白名单让该步自主调工具（轮数用 maxRounds 调整，默认 5、上限 20）；不带 tools 时传 reasoning:true 走多轮自省（默认 3 轮，同样用 maxRounds 调整）；api 可用 method/body，字符串值支持 {{ steps.<id>.output }}"},
+							"uses": map[string]any{"type": "string", "description": "tool/<工具名> | api/<站内 api 路径，如 ai/reindex/status> | llm | condition/eval（内置谓词求值，不调模型）| condition/llm（AI 布尔判定）| transform/map（结构化参数映射）"},
+							"with": map[string]any{"type": "object", "description": "步骤参数；llm 用 prompt，可选 tools 传工具名白名单让该步自主调工具（轮数用 maxRounds 调整，默认 5、上限 20）；不带 tools 时传 reasoning:true 走多轮自省（默认 3 轮，同样用 maxRounds 调整）；api 可用 method/body，字符串值支持 {{ steps.<id>.output }}；condition/eval 用 expr，如 {{ run.date }} eq '2026-12-18'（操作符 eq/neq/in/gte/lte/contains/regex/and/or/not，产出 {pass, reason}）；condition/llm 用 prompt，强制输出 {pass:boolean, reason:string}，不合 schema 该步失败（可配 retry）；transform/map 的字段原样输出为结构化字典（pass 归一布尔、cc 归一地址列表，供 send_email 的 cc 插值）"},
 						},
 						"required": []string{"id", "uses"},
 					},
@@ -669,37 +678,90 @@ func (s *Server) execAITool(ctx iris.Context, call aiToolCall) (result any) {
 
 // degradeToolResult 工具结果超限时的降级：结果是「map 里一个大数组」时只回
 // 前 N 条（二分出能装下的条数），并带 total/returned，让模型知道还有多少没取到、
-// 据此收窄查询；其它形状退回「错误 + 前 4KB 原文 + 未返回字节数」。
-// 直接硬报错会让调用方在同一处反复重试（见 list_jobs 的踩坑）。
+// 据此收窄查询；正文在单个字符串字段（MCP 的 {"result": ...}）时截出能装下的
+// 前缀并保留原字段，让模型先用部分结果；其它形状退回「错误 + 原文前缀 + 未返回字节数」。
+// 直接硬报错会让调用方在同一处反复重试（见 list_jobs / MCP 搜索的踩坑）。
 func degradeToolResult(result any, total int) any {
 	m, ok := result.(map[string]any)
 	if !ok {
 		return toolResultTooLarge(result, total)
 	}
 	key, arr, count := largestSliceField(m)
-	if count == 0 {
-		return toolResultTooLarge(m, total)
+	if count > 0 {
+		// 二分找能装下的最大条数：数组元素大小不均（长 prompt、长日志），
+		// 按平均数估不靠谱，直接按序列化后的实际大小二分
+		lo, hi, best := 0, count, 0
+		for lo <= hi {
+			mid := (lo + hi) / 2
+			if toolResultSize(withSlicedField(m, key, arr, mid)) <= aiToolMaxResult {
+				best, lo = mid, mid+1
+			} else {
+				hi = mid - 1
+			}
+		}
+		if best > 0 {
+			out := withSlicedField(m, key, arr, best)
+			out["truncated"] = true
+			out["total"] = count
+			out["returned"] = best
+			out["bytes"] = total
+			return out
+		}
 	}
-	// 二分找能装下的最大条数：数组元素大小不均（长 prompt、长日志），
-	// 按平均数估不靠谱，直接按序列化后的实际大小二分
-	lo, hi, best := 0, count, 0
+	if skey, sval, ok := largestStringField(m); ok {
+		if out, ok := clipStringResult(m, skey, sval, total); ok {
+			return out
+		}
+	}
+	return toolResultTooLarge(m, total)
+}
+
+// clipStringResult 单字段超长字符串：按 rune 二分出能装进预算的前缀，
+// 保留原字段名并带 truncated/bytes/note，模型据此知道结果被截断。
+func clipStringResult(m map[string]any, key, val string, total int) (map[string]any, bool) {
+	runes := []rune(val)
+	build := func(n int) map[string]any {
+		out := withStringField(m, key, string(runes[:n]))
+		out["truncated"] = true
+		out["bytes"] = total
+		out["note"] = "结果已截断，只返回前一部分；需要更多请缩小查询范围或改用更精确的参数"
+		return out
+	}
+	lo, hi, best := 0, len(runes), -1
 	for lo <= hi {
 		mid := (lo + hi) / 2
-		if toolResultSize(withSlicedField(m, key, arr, mid)) <= aiToolMaxResult {
+		if toolResultSize(build(mid)) <= aiToolMaxResult {
 			best, lo = mid, mid+1
 		} else {
 			hi = mid - 1
 		}
 	}
-	if best == 0 {
-		// 单条都装不下（元素本身巨大）：没有可用的"部分结果"，退回原文前缀
-		return toolResultTooLarge(m, total)
+	if best <= 0 {
+		return nil, false
 	}
-	out := withSlicedField(m, key, arr, best)
-	out["truncated"] = true
-	out["total"] = count
-	out["returned"] = best
-	out["bytes"] = total
+	return build(best), true
+}
+
+// largestStringField 找 map 中最长的字符串字段（无字符串时 ok=false）。
+func largestStringField(m map[string]any) (key, val string, ok bool) {
+	size := -1
+	for k, v := range m {
+		s, isStr := v.(string)
+		if !isStr || len(s) <= size {
+			continue
+		}
+		key, val, size, ok = k, s, len(s), true
+	}
+	return key, val, ok
+}
+
+// withStringField 复制 map 并替换指定字符串字段（不改动原 map）。
+func withStringField(m map[string]any, key, val string) map[string]any {
+	out := make(map[string]any, len(m)+3)
+	for k, v := range m {
+		out[k] = v
+	}
+	out[key] = val
 	return out
 }
 
@@ -1335,6 +1397,17 @@ func execCreateTask(s *Server, ctx iris.Context, args map[string]any) any {
 	default:
 		priority = "medium"
 	}
+	// 状态：默认待办；done 同时把进度置满（与 update_task 改 done 的语义一致），
+	// 这样「已做完」的事一次调用就落成 done，不用再补一次审批过的 update_task。
+	status, _ := args["status"].(string)
+	status = strings.ToLower(strings.TrimSpace(status))
+	switch status {
+	case "":
+		status = "todo"
+	case "todo", "progress", "done":
+	default:
+		return map[string]any{"error": "status must be todo|progress|done"}
+	}
 	due, _ := args["due"].(string)
 	scheduled, _ := args["scheduled"].(string)
 	dueTime, _ := args["dueTime"].(string)
@@ -1376,17 +1449,21 @@ func execCreateTask(s *Server, ctx iris.Context, args map[string]any) any {
 	if err := s.validateTaskCC(aiToolRunCtx(ctx), currentOrgID(ctx), currentUserID(ctx), ccIDs); err != nil {
 		return map[string]any{"error": err.Error()}
 	}
+	progress := 0
+	if status == "done" {
+		progress = 100
+	}
 	task := db.TaskItem{
 		ID:            db.FlexString("ai-" + newAITaskID()),
 		Title:         title,
 		Content:       content,
-		Status:        "todo",
+		Status:        status,
 		Priority:      priority,
 		Scheduled:     scheduled,
 		Due:           due,
 		DueTime:       dueTime,
 		ScheduledTime: scheduledTime,
-		Progress:      0,
+		Progress:      progress,
 		Repeat:        repeat,
 		CC:            ccIDs,
 		Assignee:      db.FlexString(strconv.FormatInt(currentUserID(ctx), 10)),
@@ -1398,7 +1475,8 @@ func execCreateTask(s *Server, ctx iris.Context, args map[string]any) any {
 	if err != nil {
 		return map[string]any{"error": "create task failed"}
 	}
-	out := map[string]any{"ok": true, "taskId": string(task.ID), "title": title, "priority": priority,
+	out := map[string]any{"ok": true, "taskId": string(task.ID), "title": title,
+		"status": status, "priority": priority,
 		"scheduled": scheduled, "scheduledTime": scheduledTime,
 		"due": due, "dueTime": dueTime, "revision": rev}
 	if len(task.CC) > 0 {
@@ -1892,6 +1970,9 @@ func execNotifyUser(s *Server, ctx iris.Context, args map[string]any) any {
 		})
 	}
 	recipient, _, err := s.sendEmail(ctx, subject, body, "", nil, "notify_user")
+	if errors.Is(err, errTaskEmailDisabled) {
+		return map[string]any{"ok": true, "channels": "inbox", "note": "已写站内信（任务邮件提醒已关闭，跳过邮件）"}
+	}
 	if errors.Is(err, errNoUserEmail) {
 		return map[string]any{"ok": true, "channels": "inbox", "note": "已写站内信（用户未配置邮箱，跳过邮件）"}
 	}
@@ -1919,6 +2000,9 @@ func execSendEmail(s *Server, ctx iris.Context, args map[string]any) any {
 	}
 	to, _ := args["to"].(string)
 	recipient, ccSent, err := s.sendEmail(ctx, subject, body, to, emailCCArgs(args["cc"]), "send_email")
+	if errors.Is(err, errTaskEmailDisabled) {
+		return map[string]any{"ok": true, "skipped": true, "note": "任务邮件提醒已关闭，未发送邮件"}
+	}
 	if err != nil {
 		return map[string]any{"error": err.Error()}
 	}
@@ -1932,6 +2016,9 @@ func execSendEmail(s *Server, ctx iris.Context, args map[string]any) any {
 // errNoUserEmail 当前用户未配置邮箱且未指定收件人
 var errNoUserEmail = errors.New("当前用户未配置邮箱，无法发送邮件")
 
+// errTaskEmailDisabled 当前用户在所属组织未开启「任务邮件提醒」功能开关（task_email）
+var errTaskEmailDisabled = errors.New("任务邮件提醒未开启")
+
 // sendEmailMaxCC 单封邮件抄送上限（与任务抄送 tasks.cc 同口径，避免变成群发通道）
 const sendEmailMaxCC = 10
 
@@ -1944,6 +2031,9 @@ func (s *Server) sendEmail(ctx iris.Context, subject, body, to string, cc []stri
 		return "", nil, errors.New("database not available")
 	}
 	uid, oid := currentUserID(ctx), currentOrgID(ctx)
+	if !s.userFeatureEnabled(ctx, uid, oid, db.FeatureTaskEmail) {
+		return "", nil, errTaskEmailDisabled
+	}
 	own, err := s.db.GetUserEmail(ctx, uid)
 	if err != nil {
 		return "", nil, fmt.Errorf("get user email failed: %w", err)
@@ -2039,6 +2129,15 @@ func emailCCArgs(v any) []string {
 		}
 		return out
 	case string:
+		s := strings.TrimSpace(val)
+		// 插值后的 cc 可能是一段 JSON 数组文本（{{ steps.route.cc }} → ["a@x","b@y"]），
+		// 先按 JSON 解析，失败再退回分隔符切分
+		if strings.HasPrefix(s, "[") {
+			var list []string
+			if err := json.Unmarshal([]byte(s), &list); err == nil {
+				return list
+			}
+		}
 		return strings.FieldsFunc(val, func(r rune) bool {
 			return r == ',' || r == ';' || r == '，' || r == '；' || r == '\n'
 		})

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/kataras/iris/v12"
+	"github.com/yiiewang/workbench/internal/procdata"
 )
 
 const (
@@ -44,7 +45,7 @@ func activityTool() aiTool {
 	return aiTool{
 		Name: "query_activity",
 		Desc: "查看你最近的动静，用于「没人指定任务时自己判断该做什么」。scope 选一类：" +
-			"files（文件改动，按修改时间倒序）、tasks（任务状态变化）、jobs（定时任务与最近执行）、" +
+			"files（文件改动，按修改时间倒序；/workbench 过程数据载荷不计入，只留 memory.md）、tasks（任务状态变化）、jobs（定时任务与最近执行）、" +
 			"chats（你最近提的问题）、inbox（最近站内信与是否已读）、audit（最近的写操作 / 工具调用 / 任务执行记录）。" +
 			"只返回摘要（一行一条），要细节再用 read_file / list_tasks 去看",
 		Params: map[string]any{
@@ -203,7 +204,13 @@ func recentFiles(root string, since time.Time, limit int) ([]string, error) {
 		if rerr != nil {
 			return nil
 		}
-		out = append(out, entry{rel: "/" + filepath.ToSlash(rel), mod: info.ModTime(), size: info.Size()})
+		relPath := "/" + filepath.ToSlash(rel)
+		// 过程数据载荷（/workbench/... 与 /runs/_pipeline/...）不算"我的文件改动"，
+		// 只保留 memory.md——与 RAG 索引同一套口径
+		if !procdata.IndexableRel(relPath) {
+			return nil
+		}
+		out = append(out, entry{rel: relPath, mod: info.ModTime(), size: info.Size()})
 		return nil
 	})
 	if err != nil {

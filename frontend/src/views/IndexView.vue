@@ -2,6 +2,7 @@
 import { computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import TabBar from '../components/tab/TabBar.vue'
+import Tag from '../components/ui/Tag.vue'
 import EditorArea from '../components/editor/EditorArea.vue'
 import { dsMode, shareMeta } from '../stores/indexStore'
 import { authToken as storeAuthToken } from '../stores/auth'
@@ -62,8 +63,8 @@ const accessLabel = computed(() => {
       <div class="s">{{ shareMeta.isDir ? `${shareMeta.itemCount} 个文件` : '单文件' }} · 只读</div>
     </div>
     <span class="spacer"></span>
-    <span v-if="shareMeta.hasPassword" class="pill cool">密码已验证</span>
-    <span class="pill">无需登录</span>
+    <Tag v-if="shareMeta.hasPassword" tone="info">密码已验证</Tag>
+    <Tag>无需登录</Tag>
   </div>
   <div v-if="shareMeta" class="share-banner">
     <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">

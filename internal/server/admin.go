@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"errors"
+	"log/slog"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -431,12 +433,28 @@ func (s *Server) handleAdminListUserFeatures(ctx iris.Context) {
 		return
 	}
 
-	features, err := s.db.ListUserOrgFeaturesWithState(rctx, userID, orgID)
+	states, err := s.db.ListUserOrgFeaturesWithState(rctx, userID, orgID)
 	if err != nil {
 		serverError(ctx, "list user org features failed", err, "user", userID, "org", orgID)
 		return
 	}
-	writeOK(ctx, userFeaturesStateData{Features: features})
+	enabled := make(map[string]bool, len(states))
+	for _, st := range states {
+		enabled[st.FeatureCode] = st.Enabled
+	}
+	items := make([]userFeatureItem, 0, len(db.FeatureDefs))
+	for _, def := range db.FeatureDefs {
+		items = append(items, userFeatureItem{
+			Code:        def.Code,
+			Label:       def.Label,
+			Description: def.Description,
+			Icon:        def.Icon,
+			Group:       def.Group,
+			Order:       def.Order,
+			Enabled:     enabled[def.Code],
+		})
+	}
+	writeOK(ctx, userFeaturesStateData{Features: items, Groups: db.FeatureGroups})
 }
 
 // PATCH /api/admin/users/{id}/features/{code} — 更新某成员在当前组织的某功能启用状态
@@ -483,4 +501,18 @@ func isValidFeature(code string) bool {
 		}
 	}
 	return false
+}
+
+// userFeatureEnabled 用户在某组织是否启用指定功能（user_org_feature）。
+// 关系非 active 一律不可用；查询失败按不可用处理（发信调用宁可不发）。
+func (s *Server) userFeatureEnabled(ctx context.Context, userID, orgID int64, code string) bool {
+	if s.db == nil {
+		return true
+	}
+	ok, err := s.db.UserHasFeature(ctx, userID, orgID, code)
+	if err != nil {
+		slog.Warn("check user feature failed", "user", userID, "org", orgID, "feature", code, "err", err)
+		return false
+	}
+	return ok
 }

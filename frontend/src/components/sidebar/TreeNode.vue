@@ -5,11 +5,9 @@ import { dsMode, updateHash, openTabFn } from '../../stores/indexStore'
 import { treeStore } from '../../composables/useTreeStore'
 import { openFileContextMenu } from '../../composables/useContextMenu'
 import type { TreeItem } from '../../composables/useTreeStore'
+import Spinner from '../ui/Spinner.vue'
 
 const props = defineProps<{ path: string; depth: number }>()
-
-const expIcon = `<svg viewBox="0 0 16 16"><path d="M5.7 13.7L4.3 12.3 8.6 8 4.3 3.7 5.7 2.3l6 6-6 6z"/></svg>`
-const spHtml = '<span class="spinner"></span>'
 
 const items = computed<TreeItem[]>(() => treeStore.allChildren(props.path))
 
@@ -93,8 +91,10 @@ function onContextmenu(path: string, item: TreeItem, e: MouseEvent) {
         v-if="item.isDir"
         class="tw"
         :class="{ open: isExpanded(childPath(item.name)) }"
-        v-html="treeStore.loading.has(childPath(item.name)) ? spHtml : expIcon"
-      ></span>
+      >
+        <Spinner v-if="treeStore.loading.has(childPath(item.name))" size="sm" />
+        <svg v-else viewBox="0 0 16 16"><path d="M5.7 13.7L4.3 12.3 8.6 8 4.3 3.7 5.7 2.3l6 6-6 6z"/></svg>
+      </span>
       <span v-else class="tw"></span>
       <span class="ftype" :class="item.isDir ? 'ft-dir ft-folder' : ftypeClass(item.name)">
         <template v-if="!item.isDir">{{ badge(item.name) }}</template>

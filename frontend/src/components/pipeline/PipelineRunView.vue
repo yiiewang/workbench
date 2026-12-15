@@ -10,8 +10,11 @@ import {
 } from '../../api/pipelines'
 import { copyToClipboard, formatDuration, formatElapsed, prettyJson, showToast } from '../../lib/common'
 import { renderMarkdown } from '../../lib/markdownRenderer'
+import { conditionVerdict, filePathOf, fileToolName } from '../../lib/pipelineView'
 import { useNow } from '../../composables/useNow'
 import PipelineBoard from './PipelineBoard.vue'
+import Tag from '../ui/Tag.vue'
+import Button from '../ui/Button.vue'
 
 const props = defineProps<{
   runId: string
@@ -35,10 +38,13 @@ const streaming = ref(false)
 const jsonView = ref(false)
 
 const totalSteps = computed(() => runSteps.value.length)
+/** 真正跑完的步骤：跳过（if/when/上游失败）不算完成，单独由 skippedCount 展示 */
 const doneSteps = computed(() =>
-  runSteps.value.filter(s => s.status !== 'pending' && s.status !== 'running').length)
+  runSteps.value.filter(s => s.status === 'ok' || s.status === 'failed').length)
 const failedStep = computed(() => runSteps.value.find(s => s.status === 'failed'))
 const failedCount = computed(() => runSteps.value.filter(s => s.status === 'failed').length)
+/** 被 if / when / 上游失败关掉的步骤数：顶栏与总览都要能一眼看到分支被关掉 */
+const skippedCount = computed(() => runSteps.value.filter(s => s.status === 'skipped').length)
 /** 摘要用总耗时：每步耗时之和（步骤串并行不细分，够表达「这次跑了多久」） */
 const runDurationMs = computed(() =>
   runSteps.value.reduce((sum, s) => sum + (s.durationMs || 0), 0))
@@ -67,6 +73,7 @@ const parsedSteps = computed<PipelineGraphStep[]>(() => {
       uses: String(s?.uses || ''),
       needs: Array.isArray(s?.needs) ? s.needs.map(String) : undefined,
       when: String(s?.when || ''),
+      if: String(s?.if || ''),
       retry: Number(s?.retry) || 0,
       with: s?.with,
     }))
@@ -101,6 +108,25 @@ const needsText = computed(() => {
   if (n === undefined) return '默认：依赖前一步'
   if (!n.length) return '[]（无依赖，可并行）'
   return n.join('、')
+})
+
+// ---------- 分支与文件证据：Inspector 要能自解释「为什么跳过 / 落到哪 / 判定读什么」 ----------
+
+/** condition/* 的 {pass, reason}：判定值 + 原因，直接展示，不用点开输出 JSON */
+const inspectedVerdict = computed(() => {
+  if (!inspected.value?.step.uses.startsWith('condition/')) return null
+  return conditionVerdict(inspected.value.result?.output)
+})
+const inspectedSkip = computed(() => {
+  const r = inspected.value?.result
+  if (!r || r.status !== 'skipped') return null
+  return { by: r.skippedBy || '', reason: r.skipReason || '' }
+})
+/** 文件步骤的落盘/读取路径：运行后是展开 run.* 的真实路径，未运行回退 with.path */
+const inspectedPath = computed(() => {
+  const step = inspected.value?.step
+  if (!step || !fileToolName(step.uses)) return ''
+  return filePathOf(step.with, inspected.value?.result?.output)
 })
 
 function selectNode(id: string) {
@@ -162,13 +188,18 @@ onActivated(() => {
 })
 
 function applyRun(run: PipelineRun) {
-  runName.value = run.name || ''
+  // SSE 运行中快照只有 status/steps（name / definition / startedAt / error 为空），
+  // 不能整体覆盖——否则一进运行中，流程图拿到的定义被冲成 {}，直接「没有可渲染的步骤」。
+  // 有值才覆盖；终态后端会推归档整行（带 definition 与 error）。
   runStatus.value = run.status
-  runError.value = run.error || ''
-  startedAt.value = run.startedAt || ''
+  if (run.name) runName.value = run.name
+  if (run.error) runError.value = run.error
+  if (run.startedAt) startedAt.value = run.startedAt
   runSteps.value = run.steps || []
-  const def = run.definition
-  definition.value = typeof def === 'string' ? def : JSON.stringify(def ?? {}, null, 2)
+  if (run.definition !== undefined && run.definition !== null) {
+    const def = run.definition
+    definition.value = typeof def === 'string' ? def : JSON.stringify(def ?? {}, null, 2)
+  }
   pushMeta()
 }
 
@@ -185,6 +216,16 @@ function selectDefaultStep() {
 
 async function load(runId: string, retry = 0) {
   stopStream()
+  if (retry === 0) {
+    // 切到另一次运行：先清掉上一次的名称 / 定义 / 错误，避免残留在界面上
+    runName.value = ''
+    definition.value = ''
+    runStatus.value = ''
+    runError.value = ''
+    startedAt.value = ''
+    runSteps.value = []
+    runLog.value = []
+  }
   loading.value = true
   loadError.value = ''
   try {
@@ -421,9 +462,10 @@ function startResize(e: MouseEvent) {
         :selected="node || ''" readonly @update:selected="selectNode"
       >
         <template #tools>
-          <span v-if="streaming" class="pill cool"><span class="dot"></span>运行中</span>
-          <span v-if="totalSteps" class="pill">{{ doneSteps }} / {{ totalSteps }} 步完成</span>
-          <span v-if="runStatusLabel" class="pill" :class="runStatus === 'failed' ? 'hot' : ''">{{ runStatusLabel }}</span>
+          <Tag v-if="streaming" tone="info" dot>运行中</Tag>
+          <Tag v-if="totalSteps">{{ doneSteps }} / {{ totalSteps }} 步完成</Tag>
+          <Tag v-if="skippedCount" :title="`${skippedCount} 个步骤被 if / when / 上游失败关掉`">跳过 {{ skippedCount }} 步</Tag>
+          <Tag v-if="runStatusLabel" :tone="runStatus === 'failed' ? 'err' : 'neutral'">{{ runStatusLabel }}</Tag>
         </template>
       </PipelineBoard>
 
@@ -452,6 +494,28 @@ function startResize(e: MouseEvent) {
               <dd>{{ inspected.step.retry || 0 }}</dd>
               <dt>依赖</dt>
               <dd class="span3">{{ needsText }}</dd>
+              <template v-if="inspected.step.if">
+                <dt>数据 if</dt>
+                <dd class="span3">{{ inspected.step.if }}</dd>
+              </template>
+              <template v-if="inspectedVerdict">
+                <dt>判定</dt>
+                <dd class="span3">
+                  pass = {{ inspectedVerdict.pass ? 'true' : 'false' }}
+                  <span v-if="inspectedVerdict.reason" class="pi-dim">· {{ inspectedVerdict.reason }}</span>
+                </dd>
+              </template>
+              <template v-if="inspectedSkip">
+                <dt>跳过</dt>
+                <dd class="span3">
+                  <span class="pi-dim">{{ inspectedSkip.by || 'skipped' }}</span>
+                  <span v-if="inspectedSkip.reason"> · {{ inspectedSkip.reason }}</span>
+                </dd>
+              </template>
+              <template v-if="inspectedPath">
+                <dt>文件</dt>
+                <dd class="span3 pi-path" :title="inspectedPath">{{ inspectedPath }}</dd>
+              </template>
             </dl>
 
             <!-- 参数默认折叠：长 prompt 展开会吃掉半屏 -->
@@ -489,8 +553,9 @@ function startResize(e: MouseEvent) {
              提示语与配色图例是原型占位，状态/步数顶栏已有，不再重复 -->
         <div v-else class="pi-empty">
           <div class="pi-run-meta">
-            <span class="pill" :class="runStatus === 'failed' ? 'hot' : runStatus === 'done' ? 'ok' : ''">{{ runStatusLabel || '—' }}</span>
+            <Tag :tone="runStatus === 'failed' ? 'err' : runStatus === 'done' ? 'ok' : 'neutral'">{{ runStatusLabel || '—' }}</Tag>
             <span>{{ doneSteps }} / {{ totalSteps }} 步</span>
+            <span v-if="skippedCount" class="pi-dim">{{ skippedCount }} 步跳过</span>
             <span v-if="failedCount" class="err">{{ failedCount }} 步失败</span>
             <span v-if="runDurationMs">{{ formatDuration(runDurationMs) }}</span>
           </div>
@@ -524,9 +589,9 @@ function startResize(e: MouseEvent) {
             <option value="">全部步骤</option>
             <option v-for="id in logStepIds" :key="id" :value="id">{{ id }}</option>
           </select>
-          <button v-if="inspected" class="pc-btn" @click="logFilter = inspected.step.id">只看 {{ inspected.step.id }}</button>
+          <Button v-if="inspected" size="sm" variant="secondary" @click="logFilter = inspected.step.id">只看 {{ inspected.step.id }}</Button>
         </template>
-        <button class="pc-btn" :disabled="!logBlocks.length" @click="copyRunLog">复制</button>
+        <Button size="sm" variant="secondary" :disabled="!logBlocks.length" @click="copyRunLog">复制</Button>
       </div>
       <div v-show="!consoleCollapsed" ref="consoleEl" class="pipe-console-body" @scroll="onConsoleScroll">
         <div v-for="(b, i) in logBlocks" :key="`${b.step}-${i}`" class="pc-block">
@@ -552,7 +617,7 @@ function startResize(e: MouseEvent) {
   /* 中间 12px 是拖拽条，占掉原来的行间距 */
   grid-template-rows: minmax(0, 1fr) 12px var(--log-h, 226px);
   grid-template-areas: "flow insp" "split insp" "log insp";
-  column-gap: 14px;
+  column-gap: var(--sp-3);
 }
 /* 拖拽条：整行可抓，中线做视觉提示 */
 .rv-split {
@@ -564,13 +629,13 @@ function startResize(e: MouseEvent) {
 .rv-split::after {
   content: "";
   position: absolute; left: 0; right: 0; top: 50%; height: 1px;
-  background: var(--border);
+  background: var(--c-border);
   transition: background .15s ease;
 }
-.rv-split:hover::after { background: var(--accent); box-shadow: 0 0 0 2px rgba(124, 92, 255, .12); }
+.rv-split:hover::after { background: var(--c-accent); box-shadow: 0 0 0 2px var(--c-accent-bg); }
 .rv-error {
-  padding: 14px; border: 1px solid var(--border); border-radius: 12px;
-  background: var(--code-bg); color: var(--dw-err); font-size: 12px;
+  padding: var(--sp-3); border: 1px solid var(--c-border); border-radius: var(--r-xl);
+  background: var(--skin-code-bg); color: var(--c-err); font-size: var(--fs-2);
 }
 
 /* 拆掉中间层：board / inspector / console 直接成为上面网格的项目 */
@@ -581,7 +646,7 @@ function startResize(e: MouseEvent) {
 .run-view .pipe-console-body { flex: 1; min-height: 0; height: auto; }
 
 @media (max-width: 1100px) {
-  .run-view { height: auto; display: flex; flex-direction: column; gap: 12px; }
+  .run-view { height: auto; display: flex; flex-direction: column; gap: var(--sp-3); }
   .run-view .pipe-board { height: 320px; }
   .run-view .pipe-console-body { height: 240px; flex: none; }
   /* 窄屏纵向堆叠，没有可拖的边界 */
@@ -590,159 +655,156 @@ function startResize(e: MouseEvent) {
 
 /* 运行控制台：与流程图同宽，日志按步骤分块、按到达顺序排列 */
 .pipe-console {
-  border: 1px solid var(--border); border-radius: 12px; background: var(--bg);
+  border: 1px solid var(--c-border); border-radius: var(--r-xl); background: var(--c-bg-screen);
   display: flex; flex-direction: column; overflow: hidden;
 }
 .pipe-console-head {
-  display: flex; align-items: center; gap: 8px; padding: 8px 12px;
-  border-bottom: 1px solid var(--border); background: var(--code-bg);
+  display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--c-border); background: var(--skin-code-bg);
 }
 .pc-toggle {
-  border: none; background: none; color: var(--text-dim); font-size: 11px;
-  cursor: pointer; padding: 0 2px; line-height: 1;
+  border: none; background: none; color: var(--c-text-dim); font-size: var(--fs-1);
+  cursor: pointer; padding: 0 var(--sp-1); line-height: 1;
 }
 .pc-title {
   border: none; background: none; padding: 0; cursor: pointer;
-  font-size: 11px; font-weight: 600; letter-spacing: .8px;
-  color: var(--text-dim); text-transform: uppercase;
+  font-size: var(--fs-1); font-weight: var(--fw-semibold); letter-spacing: .8px;
+  color: var(--c-text-dim); text-transform: uppercase;
 }
-.pc-toggle:hover, .pc-title:hover { color: var(--accent); }
+.pc-toggle:hover, .pc-title:hover { color: var(--c-accent); }
 .pipe-console.is-collapsed .pipe-console-head { border-bottom: none; }
 .pc-status {
-  margin-right: auto; font-size: 10px; padding: 1px 7px; border-radius: 8px;
-  border: 1px solid var(--border); color: var(--text-dim);
+  margin-right: auto; font-size: var(--fs-code); padding: var(--sp-1) var(--sp-2); border-radius: var(--r-md);
+  border: 1px solid var(--c-border); color: var(--c-text-dim);
 }
-.pc-status.running { color: var(--accent); border-color: var(--accent); }
-.pc-status.done { color: var(--dw-ok); }
-.pc-status.failed { color: var(--dw-err); }
+.pc-status.running { color: var(--c-accent); border-color: var(--c-accent); }
+.pc-status.done { color: var(--c-ok); }
+.pc-status.failed { color: var(--c-err); }
 .pc-filter {
-  font-size: 11px; border: 1px solid var(--border); border-radius: 8px;
-  background: var(--bg); color: var(--text); padding: 2px 6px;
+  font-size: var(--fs-1); border: 1px solid var(--c-border); border-radius: var(--r-md);
+  background: var(--c-bg-screen); color: var(--c-text); padding: var(--sp-1) var(--sp-2);
 }
-.pc-btn {
-  border: 1px solid var(--border); background: var(--bg); color: var(--text-dim);
-  border-radius: 8px; padding: 2px 8px; font-size: 11px; cursor: pointer; white-space: nowrap;
-}
-.pc-btn:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
-.pc-btn:disabled { opacity: 0.5; cursor: default; }
-.pipe-console-body { height: 240px; overflow: auto; background: var(--code-bg); padding: 8px 12px; }
-.pc-block + .pc-block { margin-top: 6px; }
-.pc-step { font-family: var(--mono, monospace); font-size: 10px; color: var(--text-dim); margin-bottom: 2px; }
+.pipe-console-body { height: 240px; overflow: auto; background: var(--skin-code-bg); padding: var(--sp-2) var(--sp-3); }
+.pc-block + .pc-block { margin-top: var(--sp-2); }
+.pc-step { font-family: var(--font-mono); font-size: var(--fs-code); color: var(--c-text-dim); margin-bottom: var(--sp-1); }
 .pc-block pre {
-  margin: 0; font-family: var(--mono, monospace); font-size: 11px; line-height: 1.55;
-  white-space: pre-wrap; word-break: break-word; color: var(--text);
+  margin: 0; font-family: var(--font-mono); font-size: var(--fs-1); line-height: 1.55;
+  white-space: pre-wrap; word-break: break-word; color: var(--c-text);
 }
-.pc-empty { font-size: 11px; color: var(--text-dim); padding: 6px 0; }
+.pc-empty { font-size: var(--fs-1); color: var(--c-text-dim); padding: var(--sp-2) 0; }
 
 .pipe-inspector {
   position: relative;
-  border: 1px solid var(--border); border-radius: 12px; background: var(--bg);
-  padding: 12px 14px;
+  border: 1px solid var(--c-border); border-radius: var(--r-xl); background: var(--c-bg-screen);
+  padding: var(--sp-3) var(--sp-3);
   display: flex; flex-direction: column; min-height: 0; overflow: hidden;
 }
 /* 右栏左边缘拖拽条：贴在内边距里（aside 有 overflow:hidden，放到盒子外会被裁掉） */
-.pi-resize { position: absolute; left: 0; top: 0; bottom: 0; width: 7px; cursor: col-resize; z-index: 2; }
+.pi-resize { position: absolute; left: 0; top: 0; bottom: 0; width: 7px; cursor: col-resize; z-index: var(--z-local-2); }
 .pi-resize::after {
   content: ""; position: absolute; left: 2px; top: 50%; transform: translateY(-50%);
-  width: 1px; height: 36px; border-radius: 1px; background: var(--border); transition: background .15s ease;
+  width: 1px; height: 36px; border-radius: var(--r-sm); background: var(--c-border); transition: background .15s ease;
 }
-.pi-resize:hover::after { background: var(--accent); }
+.pi-resize:hover::after { background: var(--c-accent); }
 
 .aijobs-card-title {
   flex: none;
-  font-size: 11px; font-weight: 600; letter-spacing: .8px;
-  color: var(--text-dim); text-transform: uppercase;
+  font-size: var(--fs-1); font-weight: var(--fw-semibold); letter-spacing: .8px;
+  color: var(--c-text-dim); text-transform: uppercase;
 }
-.pi-head { flex: none; display: flex; align-items: center; gap: 8px; margin: 10px 0 12px; }
-.pi-head code { font-size: 14px; font-weight: 650; color: var(--text); }
-.pi-close { margin-left: auto; border: none; background: none; color: var(--text-dim); font-size: 18px; cursor: pointer; line-height: 1; }
+.pi-head { flex: none; display: flex; align-items: center; gap: var(--sp-2); margin: var(--sp-2) 0 var(--sp-3); }
+.pi-head code { font-size: var(--fs-4); font-weight: var(--fw-semibold); color: var(--c-text); }
+.pi-close { margin-left: auto; border: none; background: none; color: var(--c-text-dim); font-size: var(--fs-6); cursor: pointer; line-height: 1; }
 
 /* 详情主体：字段与参数定高，输出区吃掉剩余高度 */
-.pi-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
+.pi-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--sp-3); }
 /* 两列网格：能力|状态 / 条件|重试 / 依赖（跨列）。压行不等于压呼吸感：
    行距 9px、字号回到 11/11.5，比原来 5 行的 8px 间距还松一点 */
 .pi-kv {
   display: grid; grid-template-columns: 48px minmax(0, 1fr) 48px minmax(0, 1fr);
-  gap: 9px 10px; margin: 0; flex: none; align-items: baseline;
+  gap: var(--sp-2) var(--sp-2); margin: 0; flex: none; align-items: baseline;
 }
-.pi-kv dt { color: var(--text-dim); font-size: 10.5px; }
-.pi-kv dd { margin: 0; color: var(--text); word-break: break-word; font-family: var(--mono, monospace); font-size: 11px; line-height: 1.5; }
+.pi-kv dt { color: var(--c-text-dim); font-size: var(--fs-code); }
+.pi-kv dd { margin: 0; color: var(--c-text); word-break: break-word; font-family: var(--font-mono); font-size: var(--fs-1); line-height: 1.5; }
 .pi-kv .span3 { grid-column: 2 / -1; }
-.pi-dash { color: var(--text-dim); }
+.pi-dash { color: var(--c-text-dim); }
+.pi-dim { color: var(--c-text-mute); }
+.pi-path { font-family: var(--font-mono); word-break: break-all; }
 
 /* 参数 with：默认折叠成一行 */
-.pi-acc { flex: none; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+.pi-acc { flex: none; border: 1px solid var(--c-border); border-radius: var(--r-lg); overflow: hidden; }
 .pi-acc-head {
-  display: flex; align-items: center; gap: 8px; width: 100%;
-  padding: 9px 10px; border: none; background: rgba(16, 24, 45, .02);
-  font: inherit; font-size: 11px; color: var(--text-dim); cursor: pointer; text-align: left;
+  display: flex; align-items: center; gap: var(--sp-2); width: 100%;
+  padding: var(--sp-2) var(--sp-2); border: none; background: color-mix(in srgb, var(--c-text) 2%, transparent);
+  font: inherit; font-size: var(--fs-1); color: var(--c-text-dim); cursor: pointer; text-align: left;
 }
 .pi-acc-sum {
-  margin-left: auto; font-size: 10px; color: var(--text-muted, #888);
+  margin-left: auto; font-size: var(--fs-code); color: var(--c-text-mute);
   max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.pi-chev { font-size: 9px; color: var(--text-muted, #888); transition: transform .15s ease; }
+.pi-chev { font-size: var(--fs-code); color: var(--c-text-mute); transition: transform .15s ease; }
 .pi-chev.open { transform: rotate(90deg); }
 .pi-acc-body {
-  margin: 0; padding: 8px 10px; border-top: 1px dashed var(--border);
-  font-size: 10px; line-height: 1.6; white-space: pre-wrap; word-break: break-word;
-  max-height: 240px; overflow: auto; color: var(--text-dim);
+  margin: 0; padding: var(--sp-2) var(--sp-2); border-top: 1px dashed var(--c-border);
+  font-size: var(--fs-code); line-height: 1.6; white-space: pre-wrap; word-break: break-word;
+  max-height: 240px; overflow: auto; color: var(--c-text-dim);
 }
 
 /* 输出 / 日志：占满剩余高度，内容各自滚动 */
 .pi-out { flex: 1; min-height: 180px; display: flex; flex-direction: column; min-width: 0; }
-.pi-tabs { flex: none; display: flex; align-items: center; gap: 4px; margin-bottom: 6px; }
+.pi-tabs { flex: none; display: flex; align-items: center; gap: var(--sp-1); margin-bottom: var(--sp-2); }
 .pi-tab {
-  border: 1px solid var(--border); background: none; color: var(--text-dim);
-  font-size: 10px; padding: 2px 8px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--c-border); background: none; color: var(--c-text-dim);
+  font-size: var(--fs-code); padding: var(--sp-1) var(--sp-2); border-radius: var(--r-md); cursor: pointer;
 }
-.pi-tab.on { color: var(--text); border-color: var(--text-dim); }
-.pi-tab-mark { display: inline-block; width: 4px; height: 4px; margin-left: 4px; border-radius: 50%; background: #10a37f; vertical-align: middle; }
-.pi-copy { margin-left: auto; border: none; background: none; color: var(--text-dim); font-size: 10px; cursor: pointer; }
-.pi-copy:hover { color: var(--text); }
+.pi-tab.on { color: var(--c-text); border-color: var(--c-text-dim); }
+.pi-tab-mark { display: inline-block; width: 4px; height: 4px; margin-left: var(--sp-1); border-radius: 50%; background: var(--c-ok); vertical-align: middle; }
+.pi-copy { margin-left: auto; border: none; background: none; color: var(--c-text-dim); font-size: var(--fs-code); cursor: pointer; }
+.pi-copy:hover { color: var(--c-text); }
 /* 输出框：与「参数 with」同一种带边框的卡片，输出与日志两个页签共用一套外框 */
 .pi-out-scroll {
   flex: 1; min-height: 0; overflow: auto;
-  border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
-  padding: 10px 12px;
+  border: 1px solid var(--c-border); border-radius: var(--r-lg); background: var(--c-bg-screen);
+  padding: var(--sp-2) var(--sp-3);
 }
-.pi-out-scroll.is-error { border-color: rgba(255, 77, 157, .35); background: rgba(255, 77, 157, .04); }
+.pi-out-scroll.is-error { border-color: color-mix(in srgb, var(--c-err) 35%, transparent); background: color-mix(in srgb, var(--c-err) 4%, transparent); }
 .pi-plain {
   margin: 0;
-  font-size: 10.5px; line-height: 1.7; white-space: pre-wrap; word-break: break-word;
+  font-size: var(--fs-code); line-height: 1.7; white-space: pre-wrap; word-break: break-word;
 }
-.pi-plain.err { color: var(--dw-err, #b3245c); }
+.pi-plain.err { color: var(--c-err); }
 /* 模型输出按 markdown 排版（全局 .ai-md 提供标题/列表/代码块样式），这里只收紧字号 */
-.pi-md { font-size: 11.5px; line-height: 1.8; color: var(--text); padding: 2px; }
-.pi-md :deep(h1), .pi-md :deep(h2), .pi-md :deep(h3), .pi-md :deep(h4) { font-size: 12.5px; }
-.pi-md :deep(p) { margin: 0 0 8px; }
-.pi-md :deep(ul), .pi-md :deep(ol) { padding-left: 18px; }
-.pi-md :deep(a) { color: var(--accent); word-break: break-all; }
-.pi-log { margin: 0; font-size: 10px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+.pi-md { font-size: var(--fs-1); line-height: 1.8; color: var(--c-text); padding: var(--sp-1); }
+.pi-md :deep(h1), .pi-md :deep(h2), .pi-md :deep(h3), .pi-md :deep(h4) { font-size: var(--fs-2); }
+.pi-md :deep(p) { margin: 0 0 var(--sp-2); }
+.pi-md :deep(ul), .pi-md :deep(ol) { padding-left: var(--sp-4); }
+.pi-md :deep(a) { color: var(--c-accent); word-break: break-all; }
+.pi-log { margin: 0; font-size: var(--fs-code); line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
 .pi-empty {
   flex: 1; min-height: 0; overflow: auto;
-  display: flex; flex-direction: column; gap: 10px; margin-top: 10px;
+  display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-2);
 }
 /* 本次运行总览：一行 meta（状态 / 进度 / 失败 / 耗时）压在清单上方 */
 .pi-run-meta {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
-  font-size: 11px; color: var(--text-muted, #888);
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2);
+  font-size: var(--fs-1); color: var(--c-text-mute);
 }
-.pi-run-meta .err { color: var(--dw-err, #b3245c); }
-.pi-empty-note { font-size: 11px; color: var(--text-dim); padding: 6px 0; }
+.pi-run-meta .err { color: var(--c-err); }
+.pi-empty-note { font-size: var(--fs-1); color: var(--c-text-dim); padding: var(--sp-2) 0; }
 /* 步骤清单：点一行等于选中该节点（同时过滤下方日志） */
-.pi-step-list { display: flex; flex-direction: column; gap: 1px; }
+.pi-step-list { display: flex; flex-direction: column; gap: var(--sp-1); }
 .pi-step {
-  display: flex; align-items: center; gap: 8px; width: 100%;
-  padding: 6px 8px; border: none; border-radius: 8px; background: none;
-  font-size: 11.5px; color: var(--text); cursor: pointer; text-align: left;
+  display: flex; align-items: center; gap: var(--sp-2); width: 100%;
+  padding: var(--sp-2) var(--sp-2); border: none; border-radius: var(--r-md); background: none;
+  font-size: var(--fs-1); color: var(--c-text); cursor: pointer; text-align: left;
 }
-.pi-step:hover { background: var(--code-bg); }
-.pi-step code { font-family: var(--mono, monospace); }
-.pi-step-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--border); }
-.pi-step-dot.ok { background: var(--dw-ok); }
-.pi-step-dot.failed { background: var(--dw-err); }
-.pi-step-dot.running { background: var(--accent); }
-.pi-step-uses { flex: 1; min-width: 0; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pi-step-dur { color: var(--text-muted, #888); font-family: var(--mono, monospace); }
+.pi-step:hover { background: var(--skin-code-bg); }
+.pi-step code { font-family: var(--font-mono); }
+.pi-step-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--c-border); }
+.pi-step-dot.ok { background: var(--c-ok); }
+.pi-step-dot.failed { background: var(--c-err); }
+.pi-step-dot.running { background: var(--c-accent); }
+.pi-step-dot.skipped { background: var(--c-text-mute); }
+.pi-step-uses { flex: 1; min-width: 0; color: var(--c-text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-step-dur { color: var(--c-text-mute); font-family: var(--font-mono); }
 </style>

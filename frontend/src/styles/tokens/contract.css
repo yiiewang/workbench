@@ -1,0 +1,39 @@
+/* ============================================================
+   L1 语义颜色令牌契约（docs/11-ui-design-system.md §3.2 / §3.3）
+   - 本文件只声明「必须存在哪些令牌名」，不赋值；值由主题文件提供。
+   - styles/themes/<theme>/light.css 与 dark.css 必须覆盖下方全部 --c-* 名称。
+   - 文档域 --md-* 与语法高亮 --hl-* 随主题目录交付，不属于 L1 换肤语义。
+   ============================================================ */
+
+/* --c-bg-page       最外层页面底色 */
+/* --c-bg-screen     工作区 / 主内容区底色 */
+/* --c-bg-raised     卡片、弹窗、浮层表面 */
+/* --c-bg-panel      侧栏 / 面板 */
+/* --c-bg-sunken     输入槽、代码块、次级凹陷区 */
+/* --c-bg-hover      悬停叠色 */
+/* --c-bg-active     选中 / 激活底色 */
+/* --c-text          正文 / 标题 */
+/* --c-text-dim      次级文本、说明 */
+/* --c-text-mute     弱化文本、占位、元信息 */
+/* --c-text-on-accent 强调色底上的文本 */
+/* --c-border        普通描边、分割线 */
+/* --c-border-soft   弱描边、卡片内分隔 */
+/* --c-border-strong 强调 / 聚焦描边 */
+/* --c-accent        主强调色 */
+/* --c-accent-text   可读的强调文本色 */
+/* --c-accent-bg     强调色浅底 */
+/* --c-accent-alt    第二强调色 */
+/* --c-accent-hot    高亮 / 通知色 */
+/* --c-accent-warm   暖色强调 */
+/* --c-ok            成功前景 */
+/* --c-ok-bg         成功浅底 */
+/* --c-warn          提醒前景 */
+/* --c-warn-bg       提醒浅底 */
+/* --c-err           错误前景 */
+/* --c-err-bg        错误浅底 */
+/* --c-info          信息前景 */
+/* --c-info-bg       信息浅底 */
+/* --c-overlay       弹窗遮罩、蒙层 */
+/* --c-focus-ring    键盘焦点环 */
+/* --c-code-text     行内代码前景 */
+/* --c-code-body     代码正文 */

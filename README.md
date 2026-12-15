@@ -4,9 +4,9 @@ Personal dev platform — file browser, markdown viewer, todo board, and API too
 
 ## Screenshots
 
-> 截图取自仓库内的静态原型（`frontend/prototype/desktop-ui-light.html`、`mobile-ui-light.html`，示例数据），用于展示版式与信息密度；运行时界面由同一套组件渲染。
+> 截图取自仓库内的静态原型（`frontend/prototype/desktop-ui-light.html`、`mobile-ui.html`，示例数据），用于展示版式与信息密度；运行时界面由同一套组件渲染。
 >
-> 全部原型已合并成一页：`frontend/prototype/index.html`（10 套并排成节、顶部可跳转，样式按作用域隔离，不影响原始单文件）。
+> 原型统一存放在 `frontend/prototype/`，总览入口为 `frontend/prototype/index.html`（按主题分组列出全部独立原型）。
 
 **Desktop**
 
@@ -97,6 +97,9 @@ server:
   hidden:                     # Hide files from directory tree listing
     - "index.html"
     - ".*"
+  process_data:               # Retention for process-data run dirs (see docs/02 §7)
+    keep_runs: 50             # Keep the newest N run dirs per user per root
+    max_age_days: 30          # Purge run dirs older than N days
 
 database:
   path: ./data/workbench.db   # SQLite file path

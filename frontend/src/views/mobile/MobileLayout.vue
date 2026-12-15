@@ -139,14 +139,14 @@ function doLogout() {
   /* 顶部留出状态栏高度：有刘海/灵动岛时取系统安全区；
      桌面预览与安卓（env=0）兜底 12px——此前兜底 24px，加上页面自身内边距，
      内容离屏幕顶边太远（无刘海设备上那 24px 是纯空白）。 */
-  padding-top: max(env(safe-area-inset-top, 0px), 12px);
+  padding-top: max(env(safe-area-inset-top, 0), var(--sp-3));
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  background: var(--c-bg-screen);
 }
 .m-main {
   position: relative;
-  z-index: 1;
+  z-index: var(--z-local-1);
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -160,17 +160,17 @@ function doLogout() {
 /* 底部导航：平铺 5 项，细分隔线 + 安全区 */
 .m-tabbar {
   position: relative;
-  z-index: 2;
+  z-index: var(--z-local-2);
   flex-shrink: 0;
   display: flex;
   align-items: stretch;
   height: calc(50px + env(safe-area-inset-bottom, 0px));
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  background: var(--glass);
-  border-top: 1px solid var(--border);
+  padding-bottom: env(safe-area-inset-bottom, 0);
+  background: var(--skin-glass);
+  border-top: 1px solid var(--c-border);
 }
 .m-tabbar.solo { justify-content: center; }
-.m-tabbar.solo .m-tab { flex: none; padding: 0 24px; }
+.m-tabbar.solo .m-tab { flex: none; padding: 0 var(--sp-6); }
 .m-tab {
   flex: 1;
   min-width: 0;
@@ -178,22 +178,22 @@ function doLogout() {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  color: var(--text-muted);
+  gap: var(--sp-1);
+  color: var(--c-text-mute);
   text-decoration: none;
-  font-size: 10px;
+  font-size: var(--fs-code);
   border: none;
   background: none;
   cursor: pointer;
-  padding: 4px 0 0;
+  padding: var(--sp-1) 0 0;
 }
 .m-tab svg { width: 24px; height: 24px; }
-.m-tab.active { color: var(--accent); }
+.m-tab.active { color: var(--c-accent); }
 .m-tab { position: relative; }
 .m-tab-badge {
-  position: absolute; top: 2px; left: 50%; margin-left: 4px;
-  min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px;
-  background: #ff4d9d; color: #fff; font-size: 9px; line-height: 15px; text-align: center;
+  position: absolute; top: 2px; left: 50%; margin-left: var(--sp-1);
+  min-width: 15px; height: 15px; padding: 0 var(--sp-1); border-radius: var(--r-md);
+  background: var(--c-accent-hot); color: var(--c-text-on-accent); font-size: var(--fs-code); line-height: 15px; text-align: center;
 }
 
 /* 悬浮按钮区：fixed 右下角，纵向堆叠，压在底部导航 / 预览页底部状态条之上 */
@@ -201,11 +201,11 @@ function doLogout() {
   position: fixed;
   right: 16px;
   bottom: calc(64px + env(safe-area-inset-bottom, 0px));
-  z-index: 10;
+  z-index: var(--z-local-10);
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 12px;
+  gap: var(--sp-3);
   pointer-events: none; /* 容器不拦截点击，条目恢复 pointer-events */
 }
 .fab-dock > :deep(*) { pointer-events: auto; }

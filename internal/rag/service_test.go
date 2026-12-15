@@ -170,3 +170,79 @@ func TestRRFFusePerFileCap(t *testing.T) {
 		t.Fatalf("out = %d, want 3", len(out))
 	}
 }
+
+// 索引分级：过程数据载荷（/workbench/... 与 /runs/_pipeline/...）不进索引，
+// 全量重建连收集都不收（否则步骤 JSON / 日志会在检索里挤掉真正要看的成品）。
+func TestReindexTreeSkipsPayloadSubtree(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	payload := filepath.Join(root, "workbench", "pipelines", "run-1")
+	if err := os.MkdirAll(payload, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"steps.json", "collect.log"} {
+		if err := os.WriteFile(filepath.Join(payload, name), []byte(`{"x":1}`), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs := filepath.Join(root, "runs", "_pipeline", "run-2")
+	if err := os.MkdirAll(runs, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runs, "steps.json"), []byte(`{}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// 系统元数据（.agent 会话镜像）仍按点开头规则隐藏，不因载荷分级而放开
+	meta := filepath.Join(root, ".agent", "sessions")
+	if err := os.MkdirAll(meta, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(meta, "qa-1.md"), []byte("镜像"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	d := openTestDB(t)
+	s := &Service{db: d}
+	// 升级前已经进过索引的载荷文件：文件还在磁盘上，不能被 orphan 规则漏掉
+	if err := d.SetFileIndexError(ctx, 1, 10, "/workbench/pipelines/run-1/steps.json", "h", "old"); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := s.ReindexTree(ctx, 1, 10, root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Indexed != 0 || stats.Failed != 0 {
+		t.Fatalf("payload files must not be indexed: %+v", stats)
+	}
+	if stats.Pruned != 1 {
+		t.Fatalf("legacy payload index should be pruned: %+v", stats)
+	}
+	if p := s.ProgressOf(1, 10); p == nil || p.Total != 0 {
+		t.Fatalf("payload files must not be collected: %+v", p)
+	}
+	if left, err := d.ListIndexedPaths(ctx, 1, 10); err != nil || len(left) != 0 {
+		t.Fatalf("payload index should be gone: %v %v", left, err)
+	}
+}
+
+// 写入钩子同样跳过载荷：连文件是否存在都不用看（判定在 stat 之前），历史索引顺手清掉
+func TestIndexFileSkipsPayload(t *testing.T) {
+	d := openTestDB(t)
+	s := &Service{db: d}
+	const org, user int64 = 1, 10
+	if err := d.SetFileIndexError(context.Background(), org, user,
+		"/workbench/pipelines/run-1/steps.json", "h", "old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.IndexFile(context.Background(), org, user,
+		"/does-not-exist", "/workbench/pipelines/run-1/steps.json"); err != nil {
+		t.Fatalf("payload path should be ignored without stat: %v", err)
+	}
+	paths, err := d.ListIndexedPaths(context.Background(), org, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 0 {
+		t.Fatalf("payload index should be deleted, got %v", paths)
+	}
+}

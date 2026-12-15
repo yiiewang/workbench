@@ -1,0 +1,914 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 定时任务 · 任务列表页重设计原型</title>
+<!--
+  静态原型（不参与构建、不被页面引用）。
+  目的：任务列表页重设计：Activity Bar + 紧凑 AI JOBS 侧栏 + 两栏列表 / 右栏。
+  对照实现：frontend/src/views/AiJobsView.vue、frontend/src/components/sidebar/AiJobsSidebar.vue
+-->
+<style>
+:root{
+  --bg:#f1f5f2; --panel:#ffffff; --ink:#122a26; --muted:#5a7169; --faint:#7d9189;
+  --line:#d9e3dd; --line2:#eaf0ec; --accent:#0f6b55; --accent2:#126451; --accent-soft:#e7f3ed;
+  --danger:#b3373f; --danger-soft:#fdecec; --warn:#8a5a10; --warn-soft:#fff3df;
+  --dark:#112b27; --dark2:#1c3a35; --lime:#cdf29b;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --shadow:0 1px 2px rgba(16,43,39,.05),0 4px 14px rgba(16,43,39,.05);
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:13px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+[hidden]{display:none!important}
+code,.mono{font-family:var(--mono)}
+.ic{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.45;stroke-linecap:round;stroke-linejoin:round;flex:none;vertical-align:-2px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.spacer{flex:1}
+
+/* ============ 应用外壳 ============ */
+.app-shell{
+  --act:56px; --side:204px;
+  display:grid;grid-template-columns:var(--act) var(--side) minmax(0,1fr);
+  height:100vh;overflow:hidden;position:relative;transition:grid-template-columns .16s;
+}
+.app-shell.collapsed{--side:0px}
+.app-shell.collapsed .jobs-side{display:none}
+
+/* 全局导航 Activity Bar（深色图标栏：模块入口 + 账号） */
+.activity-bar{
+  grid-column:1;background:var(--dark);color:#a9c6bb;display:flex;flex-direction:column;align-items:center;
+  gap:2px;padding:8px 0 10px;min-height:0;height:100vh;position:sticky;top:0;overflow:hidden;z-index:12;
+}
+.act-logo{width:28px;height:28px;border-radius:8px;background:var(--lime);color:#173a30;display:grid;place-items:center;font-weight:800;font-size:14px;margin-bottom:7px;flex:none;border:0;cursor:pointer}
+.act-item{
+  width:48px;border:0;background:transparent;color:#a9c6bb;display:flex;flex-direction:column;align-items:center;
+  gap:2px;padding:5px 0 4px;border-radius:8px;font-size:9.5px;font-weight:550;position:relative;flex:none;text-decoration:none;
+}
+.act-item .ic{width:16px;height:16px;stroke-width:1.5}
+.act-item:hover{background:rgba(255,255,255,.07);color:#e8f1ec}
+.act-item.on{background:rgba(205,242,155,.14);color:var(--lime)}
+.act-item.on::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:2px;border-radius:2px;background:var(--lime)}
+.act-badge{position:absolute;top:2px;right:4px;min-width:13px;height:13px;border-radius:7px;background:#c85858;color:#fff;font:650 8px var(--mono);display:grid;place-items:center;padding:0 3px}
+.act-spacer{flex:1}
+.act-avatar{width:26px;height:26px;border-radius:50%;background:#dbe8e1;color:#173a30;display:grid;place-items:center;font-size:10.5px;font-weight:700;border:0;flex:none}
+
+/* 侧栏折叠把手（浮在侧栏右缘 / 收起后贴在 Activity Bar 右缘） */
+.side-toggle{
+  position:absolute;top:50%;left:calc(var(--act) + var(--side) - 1px);transform:translateY(-50%);
+  width:13px;height:46px;border:1px solid var(--line);border-left:0;border-radius:0 8px 8px 0;
+  background:#fff;color:var(--faint);display:grid;place-items:center;z-index:20;padding:0;
+  box-shadow:1px 0 4px rgba(16,43,39,.08);transition:left .16s,color .12s;
+}
+.side-toggle:hover{color:var(--accent)}
+.side-toggle .ic{width:10px;height:10px;transition:transform .16s}
+.app-shell.collapsed .side-toggle .ic{transform:rotate(180deg)}
+
+/* 单条自适应侧栏（宽屏紧凑任务列表 / 窄屏或手动收起为图标列） */
+.jobs-side{grid-column:2;background:#f7faf8;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.side-wide{display:flex;flex-direction:column;min-height:0;height:100%}
+.side-mini{display:none;flex-direction:column;align-items:center;gap:6px;padding:9px 0 10px;height:100%;min-height:0}
+.side-head{display:flex;align-items:center;gap:7px;padding:11px 11px 9px;flex:none}
+.side-title{font:700 10px var(--mono);letter-spacing:.12em;color:var(--ink)}
+.side-badge{font:650 9.5px var(--mono);color:var(--muted);background:#e6eee9;border-radius:8px;padding:1px 6px}
+.side-head .spacer{flex:1}
+.side-head-note{font-size:9.5px;color:var(--faint)}
+.side-new{
+  margin:0 9px 7px;height:28px;border:1px solid var(--accent);border-radius:7px;background:var(--accent);
+  color:#fff;font-size:11.5px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:4px;flex:none;
+}
+.side-new:hover{background:#0b5a47;border-color:#0b5a47}
+.side-new .ic{width:12px;height:12px}
+/* 侧栏主导航分组 */
+.side-nav{display:grid;grid-template-columns:1fr 1fr;gap:3px;margin:0 9px 7px;padding:2px;background:#e9f0eb;border-radius:8px;flex:none}
+.side-nav button{border:0;background:transparent;border-radius:6px;height:24px;font-size:10.5px;color:var(--muted);font-weight:550;display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:0 4px;min-width:0}
+.side-nav button:hover{color:var(--ink)}
+.side-nav button.on{background:#fff;color:var(--accent);box-shadow:0 1px 2px rgba(15,43,35,.1)}
+.side-nav .nv-cnt{font:9px var(--mono);color:var(--faint);background:#dde8e1;border-radius:6px;padding:0 3px}
+.side-nav button.on .nv-cnt{background:var(--accent-soft);color:var(--accent)}
+/* 侧栏内筛选 */
+.side-search{position:relative;display:flex;align-items:center;margin:0 9px 7px;flex:none}
+.side-search .ic{position:absolute;left:7px;width:12px;height:12px;color:var(--faint);pointer-events:none}
+.side-search input{width:100%;height:26px;border:1px solid var(--line);border-radius:7px;background:#fff;padding:3px 7px 3px 23px;font-size:10.5px;outline:none}
+.side-search input:focus{border-color:var(--accent)}
+.side-sec-label{display:flex;align-items:center;justify-content:space-between;padding:2px 12px 4px;font:700 9px var(--mono);letter-spacing:.1em;color:var(--faint);flex:none}
+.sd-list{flex:1;min-height:0;overflow-y:auto;padding:0 7px 6px;display:flex;flex-direction:column;gap:1px}
+.sd-list::-webkit-scrollbar{width:7px}
+.sd-list::-webkit-scrollbar-thumb{background:#d3e0d9;border-radius:6px;border:2px solid #f7faf8}
+.sd-item{display:flex;flex-direction:column;gap:1px;width:100%;border:0;background:transparent;text-align:left;border-radius:7px;padding:5px 7px 5px 8px;color:var(--ink);min-width:0;position:relative}
+.sd-item:hover{background:#edf4ef}
+.sd-item.on{background:var(--accent-soft)}
+.sd-item.on::before{content:"";position:absolute;left:0;top:6px;bottom:6px;width:2px;border-radius:2px;background:var(--accent)}
+.sd-l1{display:flex;align-items:center;gap:5px;min-width:0}
+.sd-dot{width:6px;height:6px;border-radius:50%;background:#2b9672;flex:none}
+.sd-dot.off{background:#b7c5be}
+.sd-dot.err{background:#c8575d}
+.sd-name{font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+.sd-public{font:600 8px var(--mono);color:var(--accent);border:1px solid #b9d6c8;border-radius:4px;padding:0 3px;flex:none}
+.sd-cron{font-size:9.5px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:11px}
+.sd-item.dim .sd-name{color:var(--muted);font-weight:550}
+.sd-item.dim{opacity:.72}
+.sd-foot{flex:none;border-top:1px solid var(--line);padding:9px 11px 11px;display:flex;flex-direction:column;gap:7px}
+.sd-progress{display:flex;flex-direction:column;gap:4px;padding:0 2px}
+.sd-progress-top{display:flex;align-items:baseline;justify-content:space-between;font-size:9.5px;color:var(--faint)}
+.sd-progress-top b{color:var(--ink);font-weight:650;font-size:10.5px}
+.sd-bar{height:4px;border-radius:4px;background:#e6eee9;overflow:hidden}
+.sd-bar i{display:block;height:100%;border-radius:4px;background:var(--accent)}
+.side-avatar{width:22px;height:22px;border-radius:50%;background:#dbe8e1;color:#326054;display:grid;place-items:center;font-size:9.5px;flex:none;font-weight:650}
+
+/* 图标列（窄屏 / 手动收起） */
+.side-mini .side-brand{padding:0}
+.side-mini .side-brand-mark{width:28px;height:28px}
+.mini-btn{width:34px;height:34px;border:0;border-radius:8px;background:transparent;color:var(--muted);display:grid;place-items:center;position:relative}
+.mini-btn:hover{background:#edf4ef;color:var(--ink)}
+.mini-btn.on{background:var(--accent-soft);color:var(--accent)}
+.mini-btn .ic{width:16px;height:16px}
+.mini-btn .mini-cnt{position:absolute;right:4px;bottom:4px;font:8px var(--mono);background:#e3ece7;border-radius:6px;padding:0 2px;color:#466257}
+
+/* 主列 */
+.main-col{grid-column:3;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--bg)}
+.topbar{flex:none;background:var(--dark);color:#e8f1ec;display:flex;align-items:center;gap:10px;padding:8px 20px;min-height:38px}
+.top-page{font-size:12px;font-weight:600;color:#e8f1ec}
+.badge-local{font:9.5px var(--mono);letter-spacing:.08em;color:#cfe6d5;border:1px solid #3d5d53;border-radius:6px;padding:2px 7px}
+.top-link{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.16);color:#dcebe4;border-radius:7px;padding:4px 9px;font-size:11px;text-decoration:none}
+.top-link:hover{background:rgba(255,255,255,.12)}
+.main-scroll{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding:12px 20px 14px}
+.crumb{flex:none;display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--faint);margin-bottom:4px}
+
+.hero{flex:none;display:flex;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:10px}
+.hero-main{min-width:0;flex:1}
+.hero h1{margin:0;font-size:20px;line-height:1.3;font-weight:650;letter-spacing:-.02em;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.hero .sub{color:var(--muted);font-size:12px;margin-top:3px;line-height:1.5}
+.hero-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.search{position:relative;display:flex;align-items:center}
+.search .ic{position:absolute;left:8px;width:13px;height:13px;color:var(--faint);pointer-events:none}
+.search input{width:178px;height:30px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:4px 9px 4px 26px;font-size:11.5px;outline:none}
+.search input:focus{border-color:var(--accent)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;border:1px solid var(--line);background:#fff;border-radius:8px;padding:5px 10px;font-size:11.5px;font-weight:550;white-space:nowrap;text-decoration:none;color:var(--ink);height:30px}
+.btn:hover{border-color:#a9bdb5;background:#f7faf8}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{background:#0b5946}
+.btn.small{height:26px;padding:3px 8px;font-size:11px}
+.pill{display:inline-flex;align-items:center;gap:4px;border-radius:20px;padding:1px 8px;font-size:10.5px;font-weight:600;white-space:nowrap}
+.pill.ok{background:#e1f2e8;color:#146245}
+.pill.warn{background:var(--warn-soft);color:var(--warn)}
+.pill.bad{background:var(--danger-soft);color:var(--danger)}
+.pill.muted{background:#e9efeb;color:var(--muted)}
+.pill.accent{background:var(--accent-soft);color:var(--accent)}
+
+/* ============ 主工作区：任务列表 + 右栏 ============ */
+#work{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 338px;gap:12px;grid-template-rows:minmax(0,1fr)}
+#work > *{min-width:0;min-height:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);display:flex;flex-direction:column;min-height:0;overflow:hidden}
+
+/* 列表卡 */
+.list-card-head{flex:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--code-bg, #fafcfa)}
+.eyebrow{font:650 9.5px var(--mono);letter-spacing:.09em;color:var(--faint);text-transform:uppercase}
+.list-count{font:10.5px var(--mono);color:var(--faint)}
+.filter-tabs{display:inline-flex;gap:2px;background:#e7eee9;border-radius:8px;padding:2px;margin-left:4px}
+.ftab{border:0;background:transparent;border-radius:6px;padding:3px 8px;font-size:11px;color:var(--muted);font-weight:550;display:inline-flex;align-items:center;gap:4px}
+.ftab.on{background:#fff;color:var(--accent);box-shadow:0 1px 2px rgba(15,43,35,.1)}
+.ftab .cnt{font:9.5px var(--mono);background:#dbe6df;border-radius:7px;padding:0 4px;color:#3d564d}
+.ftab.on .cnt{background:var(--accent-soft);color:var(--accent)}
+.list-sort{font-size:10.5px;color:var(--faint);margin-left:auto;display:inline-flex;align-items:center;gap:4px}
+
+.trow-cols{
+  flex:none;display:grid;grid-template-columns:26px minmax(0,1fr) 116px 104px 106px 32px;gap:8px;align-items:center;
+  padding:5px 12px;border-bottom:1px solid var(--line2);background:#fbfdfc;
+  font:650 9.5px var(--mono);letter-spacing:.05em;color:var(--faint);
+}
+.list-body{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden}
+.list-body::-webkit-scrollbar{width:8px}
+.list-body::-webkit-scrollbar-thumb{background:#cfded6;border-radius:8px;border:2px solid #fff}
+.trow{
+  display:grid;grid-template-columns:26px minmax(0,1fr) 116px 104px 106px 32px;gap:8px;align-items:center;
+  padding:8px 12px;border-bottom:1px solid var(--line2);cursor:pointer;position:relative;
+}
+.trow:hover{background:#f8fbf9}
+.trow.on{background:var(--accent-soft)}
+.trow.on::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:2px;border-radius:2px;background:var(--accent)}
+.trow.dim{opacity:.62}
+.t-ic{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;background:#e8f2ed;color:var(--accent)}
+.t-ic svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.t-ic.spark{background:#efeafb;color:#6246a8}
+.t-name{min-width:0;display:flex;flex-direction:column;gap:1px}
+.t-name b{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:5px}
+.t-public{font:600 8px var(--mono);color:var(--accent);border:1px solid #b9d6c8;border-radius:4px;padding:0 3px;flex:none}
+.t-sub{font-size:10px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t-freq{min-width:0;display:flex;flex-direction:column;gap:1px}
+.t-freq b{font-size:10.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t-freq code{font-size:9.5px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t-next{min-width:0;display:flex;flex-direction:column;gap:1px}
+.t-next b{font-size:10.5px;font-weight:600;white-space:nowrap}
+.t-next small{font-size:9.5px;color:var(--faint)}
+.t-status{min-width:0;display:flex;flex-direction:column;gap:2px;align-items:flex-start}
+.t-status small{font-size:9px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.trow .switch-ctl{justify-self:center}
+.list-empty{padding:34px 16px;text-align:center;color:var(--faint);font-size:12px}
+.list-foot{flex:none;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:7px 12px;border-top:1px solid var(--line);background:#fbfdfc;font-size:10.5px;color:var(--faint)}
+.list-foot code{font-family:var(--mono)}
+
+/* 开关 */
+.switch-ctl{position:relative;display:inline-flex;align-items:center;cursor:pointer;padding:0;border:0;background:transparent}
+.switch-ctl input{position:absolute;opacity:0;width:0;height:0}
+.switch-track{width:30px;height:17px;border-radius:999px;background:#cbd8d1;position:relative;transition:background .15s}
+.switch-thumb{position:absolute;left:2px;top:2px;width:13px;height:13px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2);transition:transform .15s}
+.switch-ctl input:checked + .switch-track{background:var(--accent)}
+.switch-ctl input:checked + .switch-track .switch-thumb{transform:translateX(13px)}
+
+/* 右栏 */
+.right-panel{display:flex;flex-direction:column;min-height:0}
+.rp-head{flex:none;padding:9px 12px 8px;border-bottom:1px solid var(--line2);background:#fafcfa}
+.rp-task{display:flex;align-items:flex-start;gap:8px}
+.rp-ic{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:#e8f2ed;color:var(--accent);flex:none}
+.rp-ic svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.rp-ic.spark{background:#efeafb;color:#6246a8}
+.rp-title{min-width:0;flex:1}
+.rp-title b{display:block;font-size:12.5px;font-weight:650;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rp-meta{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:3px}
+.rp-meta .pill{padding:1px 7px;font-size:10px}
+.rp-meta code{font:10px var(--mono);color:var(--muted);background:#eff5f1;border-radius:5px;padding:1px 5px}
+.panel-tabs{flex:none;display:flex;align-items:center;gap:2px;padding:5px 8px;border-bottom:1px solid var(--line2);background:#fafcfa}
+.ptab{border:0;background:none;border-radius:7px;padding:4px 10px;font-size:11.5px;color:var(--muted);font-weight:550;display:inline-flex;align-items:center;gap:4px}
+.ptab:hover{color:var(--ink);background:#eef3ef}
+.ptab.on{background:#fff;color:var(--accent);box-shadow:0 1px 3px rgba(15,43,35,.12)}
+.ptab .cnt{font:9.5px var(--mono);background:#e2ece6;color:#456154;border-radius:8px;padding:0 4px}
+.ptab.on .cnt{background:var(--accent-soft);color:var(--accent)}
+.rp-body{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+.rp-body::-webkit-scrollbar{width:8px}
+.rp-body::-webkit-scrollbar-thumb{background:#cfded6;border-radius:8px;border:2px solid #fff}
+.rp-foot{flex:none;display:flex;align-items:center;gap:6px;padding:8px 10px;border-top:1px solid var(--line);background:#fafcfa}
+.rp-foot .btn{flex:1}
+.rp-foot .open-link{width:30px;height:30px;padding:0;flex:none}
+.rp-foot .open-link .ic{width:14px;height:14px}
+
+.stat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.stat{border:1px solid var(--line2);background:#fbfdfb;border-radius:9px;padding:7px 8px;min-width:0}
+.stat b{display:block;font-size:14px;font-weight:650;line-height:1.25;white-space:nowrap}
+.stat small{display:block;font-size:9.5px;color:var(--faint);margin-top:2px}
+.sec{padding:9px 12px;border-top:1px solid var(--line)}
+.sec:first-child{border-top:0}
+.sec h4{margin:0 0 6px;font-size:10px;font-weight:650;letter-spacing:.03em;color:var(--muted);display:flex;align-items:center;gap:6px}
+.sec h4 .hint{font:400 9.5px var(--muted);letter-spacing:0;margin-left:auto}
+.tl{display:flex;flex-direction:column;gap:5px}
+.tl-item{display:flex;align-items:flex-start;gap:7px;border:1px solid var(--line2);background:#fbfdfb;border-radius:8px;padding:5px 7px}
+.tl-dot{width:7px;height:7px;border-radius:50%;margin-top:4px;flex:none;background:#2b9672}
+.tl-dot.skip{background:#b7c5be}
+.tl-dot.fail{background:#c8575d}
+.tl-main{min-width:0;flex:1;display:flex;flex-direction:column;line-height:1.35}
+.tl-main b{font:600 11px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tl-main small{font-size:9.5px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tl-dur{font:9.5px var(--mono);color:var(--faint);flex:none;margin-top:2px}
+.run-note{border-radius:9px;background:#f1f8f4;border:1px solid #d6e8de;color:#315d50;font-size:10.5px;line-height:1.55;padding:7px 9px}
+.prompt-box{border:1px solid var(--line2);background:#fbfdfb;border-radius:9px;padding:8px 9px;font-size:10.5px;line-height:1.65;color:var(--muted);white-space:pre-wrap;max-height:180px;overflow:auto}
+.kv{display:grid;grid-template-columns:66px minmax(0,1fr);gap:4px 8px;margin:0;font-size:10.5px}
+.kv dt{color:var(--faint)}
+.kv dd{margin:0;color:var(--ink);overflow-wrap:anywhere}
+.tags{display:flex;flex-wrap:wrap;gap:4px}
+.tag{border:1px solid var(--line);background:#fff;border-radius:999px;padding:1px 7px;font:10px var(--mono);color:var(--muted)}
+.tag.muted{border-style:dashed;color:var(--faint)}
+.runlist{display:flex;flex-direction:column;gap:4px}
+.runitem{display:flex;align-items:center;gap:7px;width:100%;text-align:left;border:1px solid var(--line2);background:#fff;border-radius:8px;padding:5px 7px;cursor:pointer;min-width:0;overflow:hidden}
+.runitem:hover{border-color:#b7d2c6;background:#f9fcfa}
+.runitem .ri-dot{width:6px;height:6px;border-radius:50%;flex:none;background:#2b9672}
+.runitem .ri-dot.fail{background:#c8575d}
+.runitem .ri-main{min-width:0;flex:1;display:flex;flex-direction:column;line-height:1.35}
+.runitem .ri-main b{font-size:10.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.runitem .ri-main small{font-size:9.5px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.runitem .pill{font-size:9.5px;padding:1px 6px;flex:none}
+.mini-link{border:0;background:none;color:var(--accent);font-size:10.5px;cursor:pointer;padding:0;text-decoration:none}
+.mini-link:hover{text-decoration:underline}
+
+.toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--dark);color:#eef6f1;font-size:11.5px;padding:8px 13px;border-radius:9px;box-shadow:0 8px 24px rgba(0,0,0,.25);z-index:60}
+.empty{padding:28px 14px;text-align:center;color:var(--faint);font-size:11.5px;line-height:1.7}
+
+@media (max-width:1180px){
+  /* 保留 AI JOBS 侧栏列表（204px）；右栏移到列表下方，避免挤压列表内容 */
+  .main-scroll{display:block;overflow-y:auto;padding:12px 16px 18px}
+  #work{display:flex;flex-direction:column;height:auto}
+  .list-card{flex:none}
+  .list-body{overflow:visible}
+  .right-panel{flex:none;min-height:420px;max-height:none}
+}
+@media (max-width:900px){
+  .app-shell{--side:52px}
+  .side-wide{display:none}
+  .side-mini{display:flex}
+}
+@media (max-width:720px){
+  .main-scroll{padding:10px 12px 18px}
+  .trow-cols{display:none}
+  .trow{grid-template-columns:26px minmax(0,1fr) 88px 32px;row-gap:4px;padding:7px 10px}
+  .t-freq,.t-next{display:none}
+  .t-status{align-items:flex-end}
+  .hero h1{font-size:18px}
+}
+@media (max-width:640px){
+  .app-shell{--act:0px;--side:48px}
+  .activity-bar{display:none}
+  .side-toggle{left:calc(var(--side) - 1px)}
+  .topbar{padding:7px 10px}
+  .topbar .badge-local,.topbar .top-link{display:none}
+  .search input{width:132px}
+  .trow{grid-template-columns:24px minmax(0,1fr) auto 30px}
+  .trow .switch-ctl{justify-self:end}
+  .t-status small{display:none}
+}
+</style>
+</head>
+<body>
+<div class="app-shell" id="appShell">
+  <!-- 全局导航 Activity Bar（系统现有：首页 / 文件 / Todo / 定时 / 收件箱 / 管理 / 头像） -->
+  <nav class="activity-bar" aria-label="全局导航">
+    <button type="button" class="act-logo" data-act="toast" data-msg="Workbench · 原型" title="Workbench">W</button>
+    <button type="button" class="act-item" data-act="toast" data-msg="原型：首页" title="首页">
+      <svg class="ic" viewBox="0 0 16 16"><path d="M2.5 7.5L8 2.5l5.5 5V13a1 1 0 01-1 1H4a1 1 0 01-1-1z M6.5 14V9.5h3V14"/></svg>首页
+    </button>
+    <button type="button" class="act-item" data-act="toast" data-msg="原型：文件" title="文件">
+      <svg class="ic" viewBox="0 0 16 16"><path d="M2 4.5A1.5 1.5 0 013.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0114 6v5.5A1.5 1.5 0 0112.5 13h-9A1.5 1.5 0 012 11.5z"/></svg>文件
+    </button>
+    <button type="button" class="act-item" data-act="toast" data-msg="原型：Todo 看板" title="Todo">
+      <svg class="ic" viewBox="0 0 16 16"><path d="M3 8l3 3 7-7 M13 10v3a1 1 0 01-1 1H4a1 1 0 01-1-1V4a1 1 0 011-1h6"/></svg>Todo
+    </button>
+    <button type="button" class="act-item on" data-act="act-jobs" title="定时任务">
+      <svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 2"/></svg>定时
+    </button>
+    <button type="button" class="act-item" data-act="toast" data-msg="原型：收件箱" title="收件箱">
+      <svg class="ic" viewBox="0 0 16 16"><path d="M2 9h3.5l1 1.5h3L10.5 9H14 M3 3.5h10l1 5.5v3a1 1 0 01-1 1H3a1 1 0 01-1-1V9z"/></svg>收件箱
+      <span class="act-badge">2</span>
+    </button>
+    <button type="button" class="act-item" data-act="toast" data-msg="原型：用户管理" title="管理">
+      <svg class="ic" viewBox="0 0 16 16"><circle cx="6" cy="5.5" r="2.2"/><path d="M2 13a4 4 0 018 0"/><path d="M11 4a2 2 0 010 3.8 M12 10.5a3.2 3.2 0 012 2.5"/></svg>管理
+    </button>
+    <span class="act-spacer"></span>
+    <button type="button" class="act-avatar" data-act="toast" data-msg="本地用户 · 原型" title="我的">Y</button>
+  </nav>
+
+  <!-- 侧栏：AI JOBS 任务侧栏（紧凑设计 / 窄屏收成图标列 / 可收起） -->
+  <aside class="jobs-side" aria-label="AI JOBS 侧栏">
+    <div class="side-wide">
+      <div class="side-head">
+        <span class="side-title">AI JOBS</span>
+        <span class="side-badge" id="sideTitleCount">8</span>
+        <span class="spacer"></span>
+        <span class="side-head-note">任务</span>
+      </div>
+      <button type="button" class="side-new" data-act="new-job">
+        <svg class="ic" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>新建任务
+      </button>
+      <div class="side-nav" role="tablist" aria-label="侧栏导航">
+        <button type="button" class="on" role="tab" aria-selected="true" data-act="side-nav" data-nav="tasks">任务 <span class="nv-cnt" id="sideTaskCnt"></span></button>
+        <button type="button" role="tab" aria-selected="false" data-act="toast" data-msg="原型：打开运行记录页（见 pipeline-studio-redesign）">运行 <span class="nv-cnt">12</span></button>
+      </div>
+      <label class="side-search">
+        <svg class="ic" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+        <input id="sideSearch" type="search" placeholder="筛选任务…" aria-label="筛选任务">
+      </label>
+      <div class="side-sec-label"><span>任务列表</span><span id="sideCount"></span></div>
+      <div class="sd-list" id="sideList"></div>
+      <div class="sd-foot">
+        <div class="sd-progress">
+          <div class="sd-progress-top"><span>启用进度</span><b id="sideEnableText"></b></div>
+          <div class="sd-bar"><i id="sideEnableBar"></i></div>
+        </div>
+      </div>
+    </div>
+    <div class="side-mini">
+      <button type="button" class="mini-btn on" data-act="toast" data-msg="AI JOBS 任务列表" title="AI JOBS 任务列表">
+        <svg class="ic" viewBox="0 0 16 16"><path d="M8 2l6 3-6 3-6-3z M2 8l6 3 6-3 M2 11l6 3 6-3"/></svg>
+        <span class="mini-cnt" id="miniCount">8</span>
+      </button>
+      <button type="button" class="mini-btn" data-act="new-job" title="新建任务">
+        <svg class="ic" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>
+      </button>
+      <button type="button" class="mini-btn" data-act="toast" data-msg="原型：打开运行记录页" title="运行记录">
+        <svg class="ic" viewBox="0 0 16 16"><path d="M4 3l9 5-9 5z"/></svg>
+      </button>
+    </div>
+  </aside>
+
+  <!-- 侧栏折叠把手 -->
+  <button type="button" class="side-toggle" data-act="side-toggle" title="展开 / 收起 AI JOBS 侧栏" aria-label="展开或收起侧栏">
+    <svg class="ic" viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg>
+  </button>
+
+  <div class="main-col">
+    <header class="topbar">
+      <span class="top-page">AI 定时任务 · 任务列表</span>
+      <span class="spacer"></span>
+      <span class="badge-local">LOCAL PROTOTYPE</span>
+      <a class="top-link" href="./index.html">原型总览</a>
+      <a class="top-link" href="./pipeline-studio-redesign.html">任务工作台原型 ↗</a>
+    </header>
+
+    <main class="main-scroll">
+      <div class="crumb"><span>AI 定时任务</span><span>/</span><span>任务列表</span></div>
+      <div class="hero">
+        <div class="hero-main">
+          <h1>
+            AI 定时任务
+            <span class="pill ok"><span class="dot" style="width:5px;height:5px;border-radius:50%;background:currentColor"></span>调度器正常</span>
+            <span class="pill accent" id="heroCount"></span>
+          </h1>
+          <div class="sub">到点自动执行 pipeline · 结果按配置投递站内信 / 邮件 · cron 按服务器时区（UTC+8）</div>
+        </div>
+        <div class="hero-actions">
+          <label class="search">
+            <svg class="ic" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+            <input id="searchInput" type="search" placeholder="搜索任务名称 / 指令…">
+          </label>
+          <button type="button" class="btn" data-act="toast" data-msg="原型：打开运行记录页（见 pipeline-studio-redesign）">
+            <svg class="ic" viewBox="0 0 16 16" style="width:13px;height:13px"><path d="M4 3l9 5-9 5z"/></svg>运行记录
+          </button>
+          <button type="button" class="btn primary" data-act="new-job">
+            <svg class="ic" viewBox="0 0 16 16" style="width:13px;height:13px"><path d="M8 3v10M3 8h10"/></svg>新建任务
+          </button>
+        </div>
+      </div>
+
+      <div id="work">
+        <section class="card list-card">
+          <div class="list-card-head">
+            <span class="eyebrow">任务列表</span>
+            <span class="list-count" id="listCount"></span>
+            <div class="filter-tabs" role="tablist" aria-label="任务筛选">
+              <button type="button" class="ftab on" data-act="filter" data-filter="all">全部 <span class="cnt" id="cntAll"></span></button>
+              <button type="button" class="ftab" data-act="filter" data-filter="on">已启用 <span class="cnt" id="cntOn"></span></button>
+              <button type="button" class="ftab" data-act="filter" data-filter="off">已停用 <span class="cnt" id="cntOff"></span></button>
+            </div>
+            <span class="list-sort">
+              <svg class="ic" viewBox="0 0 16 16" style="width:12px;height:12px"><path d="M4 2v12 M4 14l-2-2 M4 14l2-2 M12 14V2 M12 2l-2 2 M12 2l2 2"/></svg>
+              按下次执行
+            </span>
+          </div>
+          <div class="trow-cols">
+            <span></span><span>任务</span><span>频率</span><span>下次执行</span><span>最近状态</span><span></span>
+          </div>
+          <div class="list-body" id="listBody"></div>
+          <div class="list-foot">
+            <span id="listFoot"></span>
+            <span style="margin-left:auto">cron 表达式按服务器时区（UTC+8）</span>
+          </div>
+        </section>
+
+        <aside class="card right-panel" id="rightPanel"></aside>
+      </div>
+    </main>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+/* ============ 图标 ============ */
+const ICONS = {
+  plus:'M8 3v10M3 8h10',
+  flow:'M3 3h4v4H3z M9 9h4v4H9z M7 5h2.2A1.8 1.8 0 0111 6.8V9',
+  spark:'M8 2l1.4 3.6L13 7l-3.6 1.4L8 12l-1.4-3.6L3 7l3.6-1.4z',
+  play:'M4 3l9 5-9 5z',
+  search:'M7 2a5 5 0 100 10A5 5 0 007 2zm4 9l3 3',
+  run:'M4 3l9 5-9 5z',
+  mail:'M2 4h12v8H2z M2 5l6 4 6-4',
+  history:'M3 8a5 5 0 105-5 M3 3v3h3',
+  edit:'M3 11l6.5-6.5 2 2L5 13H3z M9 5.5l1.5-1.5 2 2L11 7.5',
+  arrow:'M4 12L12 4 M6 4h6v6',
+  check:'M3 8l3 3 7-7',
+  chevron:'M10 3L5 8l5 5',
+}
+function ic(name, cls=''){ return `<svg class="ic ${cls}" viewBox="0 0 16 16" aria-hidden="true"><path d="${ICONS[name]||ICONS.flow}"/></svg>` }
+function esc(s){ return String(s??'').replace(/[&<>"']/g, m=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m])) }
+
+/* ============ 数据 ============ */
+const TASKS = [
+  {
+    id:1, name:'每日工作总结', isGlobal:true, icon:'flow', enabled:true, public:true,
+    cron:'0 18 * * *', freqLabel:'每天 18:00', next:'今天 18:00', nextNote:'已启用',
+    lastStatus:'ok', lastAt:'2026-12-14 18:00', lastLabel:'✓ 成功', duration:'34s', steps:'2 步',
+    target:'pipeline', allowWrite:['notify_user','tool/llm','tool/send_email'],
+    prompt:'先用 query_activity (scope=tasks, since=7d) 获取近 7 天待办；再用 list_tasks (status=open) 获取未完成任务；基于今日任务变动总结今天完成的工作和进展。单子未完成的任务给出明天或近期的推进建议。不要包含今天之前的旧任务。',
+    retry:0,
+    timeline:[
+      { id:'run_llm', uses:'llm', status:'ok', dur:'0.8s', note:'生成今日总结' },
+      { id:'send', uses:'tool/send_email', status:'ok', dur:'0.4s', note:'投递到站内信 + 邮件' },
+    ],
+    runs:[
+      { at:'2026-12-14 18:00', status:'ok', label:'成功', sub:'成功 2 · 跳过 0 · 34s' },
+      { at:'2026-12-13 18:00', status:'ok', label:'成功', sub:'成功 2 · 跳过 0 · 31s' },
+      { at:'2026-12-12 18:00', status:'fail', label:'失败', sub:'run_llm 超时 · 12s' },
+    ],
+  },
+  {
+    id:2, name:'A股收盘总结（每交易日 15:30）', icon:'flow', enabled:true,
+    cron:'30 15 * * 1-5', freqLabel:'每交易日 15:30', next:'今天 15:30', nextNote:'已启用',
+    lastStatus:'ok', lastAt:'2026-12-14 17:00', lastLabel:'✓ 成功', duration:'41s', steps:'3 步',
+    target:'pipeline', allowWrite:['notify_user','tool/llm','tool/send_email'],
+    prompt:'你是 A 股收盘复盘助手，每个交易日收盘后生成一句不超过 60 字的市场收盘总结，包含主线板块与情绪判断，并用 send_email 投递给订阅的收件人。',
+    retry:1,
+    timeline:[
+      { id:'fetch_market', uses:'api/market/close', status:'ok', dur:'1.2s', note:'拉取收盘行情' },
+      { id:'analyze', uses:'llm', status:'ok', dur:'1.8s', note:'生成收盘总结' },
+      { id:'send_summary', uses:'tool/send_email', status:'ok', dur:'0.5s', note:'投递邮件' },
+    ],
+    runs:[
+      { at:'2026-12-14 15:30', status:'ok', label:'成功', sub:'成功 3 · 跳过 0 · 41s' },
+      { at:'2026-12-11 15:30', status:'ok', label:'成功', sub:'成功 3 · 跳过 0 · 39s' },
+    ],
+  },
+  {
+    id:3, name:'每日午间索引重建与结果邮件', icon:'flow', enabled:true,
+    cron:'0 0 * * *', freqLabel:'每天 00:00', next:'明天 00:00', nextNote:'已启用',
+    lastStatus:'ok', lastAt:'2026-12-14 00:00', lastLabel:'✓ 成功', duration:'2.1s', steps:'4 步',
+    target:'pipeline', allowWrite:['write_file','notify_user'],
+    prompt:'每日零点重建站内索引并检查异常文档；若发现异常条目，邮件告知管理员，否则只投站内信。',
+    retry:0,
+    timeline:[
+      { id:'collect_docs', uses:'tool/search_files', status:'ok', dur:'0.4s', note:'扫描文档' },
+      { id:'rebuild_index', uses:'api/index/rebuild', status:'ok', dur:'1.3s', note:'重建索引' },
+      { id:'check_diff', uses:'condition/eval', status:'ok', dur:'5ms', note:'判断是否有异常' },
+      { id:'notify', uses:'tool/notify_user', status:'ok', dur:'0.1s', note:'发送结果' },
+    ],
+    runs:[
+      { at:'2026-12-14 00:00', status:'ok', label:'成功', sub:'成功 4 · 跳过 0 · 2.1s' },
+      { at:'2026-12-13 00:00', status:'ok', label:'成功', sub:'成功 4 · 跳过 0 · 2.0s' },
+    ],
+  },
+  {
+    id:4, name:'A股盘前情报汇总（每交易日 8:30）', icon:'flow', enabled:true,
+    cron:'30 8 * * 1-5', freqLabel:'每交易日 08:30', next:'明天 08:30', nextNote:'已启用',
+    lastStatus:'ok', lastAt:'2026-12-14 08:30', lastLabel:'✓ 成功', duration:'28s', steps:'3 步',
+    target:'pipeline', allowWrite:['notify_user','tool/llm'],
+    prompt:'盘前汇总隔夜外盘、重要公告与板块消息，给出一份不超过 5 条的盘前情报，供开盘前阅读。',
+    retry:0,
+    timeline:[
+      { id:'fetch_news', uses:'api/news/overnight', status:'ok', dur:'0.9s', note:'抓取隔夜消息' },
+      { id:'summarize', uses:'llm', status:'ok', dur:'1.4s', note:'提炼 5 条情报' },
+      { id:'notify', uses:'tool/notify_user', status:'ok', dur:'0.1s', note:'投递站内信' },
+    ],
+    runs:[
+      { at:'2026-12-14 08:30', status:'ok', label:'成功', sub:'成功 3 · 跳过 0 · 28s' },
+      { at:'2026-12-11 08:30', status:'ok', label:'成功', sub:'成功 3 · 跳过 0 · 30s' },
+    ],
+  },
+  {
+    id:5, name:'每周五个人周报与下周规划', icon:'flow', enabled:true,
+    cron:'0 20 * * 5', freqLabel:'每周五 20:00', next:'周五 20:00', nextNote:'已启用',
+    lastStatus:'ok', lastAt:'2026-12-12 20:00', lastLabel:'✓ 成功', duration:'3.6s', steps:'7 步',
+    target:'pipeline', allowWrite:['read_file','write_file','send_email','email:owner@example.test','email:team@example.test'],
+    prompt:'汇总本周变更、待办与会议记录，生成个人周报和下周规划；先归档到文件，再在周五投递邮件，非周五只归档不发送。',
+    retry:0,
+    timeline:[
+      { id:'collect_changes', uses:'tool/read_file', status:'ok', dur:'0.4s', note:'读取本周变更' },
+      { id:'digest', uses:'llm', status:'ok', dur:'2.1s', note:'生成周报正文' },
+      { id:'archive', uses:'tool/write_file', status:'ok', dur:'0.2s', note:'归档到文件' },
+      { id:'send_digest', uses:'tool/send_email', status:'skip', dur:'1ms', note:'if is_friday.pass → false，跳过' },
+    ],
+    runs:[
+      { at:'2026-12-12 20:00', status:'ok', label:'成功', sub:'成功 6 · 跳过 1 · 3.6s' },
+      { at:'2026-12-05 20:00', status:'ok', label:'成功', sub:'成功 7 · 跳过 0 · 3.9s' },
+    ],
+  },
+  {
+    id:6, name:'每日观察', icon:'spark', enabled:true,
+    cron:'0 */2 * * *', freqLabel:'每 2 小时', next:'今天 12:00', nextNote:'已启用',
+    lastStatus:'ok', lastAt:'2026-12-14 10:00', lastLabel:'✓ 成功', duration:'52s', steps:'2 步',
+    target:'pipeline', allowWrite:['files','web_search','sandbox'],
+    prompt:'你是用户的私人助理，每 2 小时看一遍最近的动静；没有值得说的只输出 SKIP；有则记下结论并发一条不超过 4 行的消息。',
+    retry:0,
+    timeline:[
+      { id:'observe', uses:'llm', status:'ok', dur:'3.2s', note:'观察近 2 小时动静' },
+      { id:'notify', uses:'tool/notify_user', status:'ok', dur:'0.1s', note:'发现值得说的内容' },
+    ],
+    runs:[
+      { at:'2026-12-14 10:00', status:'ok', label:'成功', sub:'成功 2 · 跳过 0 · 52s' },
+      { at:'2026-12-14 08:00', status:'ok', label:'成功', sub:'成功 1 · 跳过 1 · 48s' },
+    ],
+  },
+  {
+    id:7, name:'记忆整理', icon:'spark', enabled:true,
+    cron:'0 3 * * *', freqLabel:'每天 03:00', next:'明天 03:00', nextNote:'已启用',
+    lastStatus:'ok', lastAt:'2026-12-14 03:00', lastLabel:'✓ 成功', duration:'18s', steps:'2 步',
+    target:'pipeline', allowWrite:['remember'],
+    prompt:'负责维护长期记忆库的整洁：合并重复记忆、删除过期条目，并输出本次整理摘要。',
+    retry:0,
+    timeline:[
+      { id:'scan_memory', uses:'llm', status:'ok', dur:'1.1s', note:'扫描记忆库' },
+      { id:'compact', uses:'tool/remember', status:'ok', dur:'0.4s', note:'合并重复记忆' },
+    ],
+    runs:[
+      { at:'2026-12-14 03:00', status:'ok', label:'成功', sub:'成功 2 · 跳过 0 · 18s' },
+      { at:'2026-12-13 03:00', status:'ok', label:'成功', sub:'成功 2 · 跳过 0 · 16s' },
+    ],
+  },
+  {
+    id:8, name:'字节FORCE大会三日推送（12/16–12/18）', icon:'flow', enabled:false,
+    cron:'0 14 16-18 12 *', freqLabel:'12/16–18 每天 14:00', next:'今天 14:00', nextNote:'已停用',
+    lastStatus:'none', lastAt:'', lastLabel:'未执行', duration:'—', steps:'—',
+    target:'pipeline', allowWrite:['notify_user'],
+    prompt:'大会期间每天 14:00 推送当天议程提醒与重点场次；活动结束后自动停用。',
+    retry:0,
+    timeline:[],
+    runs:[],
+  },
+]
+
+const state = {
+  selectedId: 1,
+  filter: 'all',
+  query: '',
+  rightTab: 'runs',
+  collapsed: false,
+}
+
+/* ============ 工具 ============ */
+function toast(msg){
+  const el = document.getElementById('toast')
+  el.textContent = msg
+  el.hidden = false
+  clearTimeout(toast._t)
+  toast._t = setTimeout(()=>{ el.hidden = true }, 1900)
+}
+function taskById(id){ return TASKS.find(t => t.id === id) || null }
+function selected(){ return taskById(state.selectedId) || TASKS[0] }
+function statusInfo(t){
+  if (!t.enabled) return { label:'已停用', cls:'muted', dot:'off' }
+  if (t.lastStatus === 'running') return { label:'运行中', cls:'accent', dot:'' }
+  if (t.lastStatus === 'error') return { label:'✕ 失败', cls:'bad', dot:'err' }
+  if (t.lastStatus === 'ok') return { label:'✓ 成功', cls:'ok', dot:'' }
+  return { label:'未执行', cls:'muted', dot:'off' }
+}
+function visibleTasks(){
+  const q = state.query.trim().toLowerCase()
+  return TASKS.filter(t => {
+    if (state.filter === 'on' && !t.enabled) return false
+    if (state.filter === 'off' && t.enabled) return false
+    if (!q) return true
+    return t.name.toLowerCase().includes(q) || t.prompt.toLowerCase().includes(q) || t.cron.toLowerCase().includes(q)
+  })
+}
+
+/* ============ 渲染：侧栏 ============ */
+function renderSidebar(){
+  const on = TASKS.filter(t=>t.enabled).length
+  const q = state.query.trim().toLowerCase()
+  const shown = q ? TASKS.filter(t => t.name.toLowerCase().includes(q) || t.prompt.toLowerCase().includes(q) || t.cron.toLowerCase().includes(q)) : TASKS
+  document.getElementById('sideCount').textContent = `${shown.length} / ${TASKS.length}`
+  document.getElementById('sideTitleCount').textContent = TASKS.length
+  document.getElementById('sideTaskCnt').textContent = TASKS.length
+  document.getElementById('miniCount').textContent = TASKS.length
+  document.getElementById('sideEnableText').textContent = `${on} / ${TASKS.length} 启用`
+  document.getElementById('sideEnableBar').style.width = `${TASKS.length ? Math.round(on / TASKS.length * 100) : 0}%`
+  const list = document.getElementById('sideList')
+  if (!shown.length){
+    list.innerHTML = `<div class="empty" style="padding:18px 8px">没有匹配的任务</div>`
+    return
+  }
+  list.innerHTML = shown.map(t=>{
+    const st = statusInfo(t)
+    return `<button type="button" class="sd-item ${t.id===state.selectedId?'on':''} ${t.enabled?'':'dim'}" data-act="select" data-id="${t.id}" title="${esc(t.name)} · ${esc(t.cron)}">
+      <span class="sd-l1">
+        <i class="sd-dot ${st.dot}"></i>
+        <span class="sd-name">${esc(t.name)}</span>
+        ${t.public?'<span class="sd-public">公共</span>':''}
+      </span>
+      <span class="sd-cron">${esc(t.freqLabel)} · ${t.enabled?'启用':'停用'}</span>
+    </button>`
+  }).join('')
+}
+
+/* ============ 渲染：列表 ============ */
+function renderList(){
+  const list = visibleTasks()
+  const all = TASKS.length, on = TASKS.filter(t=>t.enabled).length, off = all - on
+  document.getElementById('heroCount').textContent = `${all} 个任务 · ${on} 个启用`
+  document.getElementById('cntAll').textContent = all
+  document.getElementById('cntOn').textContent = on
+  document.getElementById('cntOff').textContent = off
+  document.getElementById('listCount').textContent = `${list.length} / ${all}`
+  document.getElementById('listFoot').innerHTML = `共 <b>${all}</b> 个任务 · <b>${on}</b> 个启用`
+  document.querySelectorAll('.ftab').forEach(b=>b.classList.toggle('on', b.dataset.filter === state.filter))
+
+  const body = document.getElementById('listBody')
+  if (!list.length){
+    body.innerHTML = `<div class="list-empty">${state.query.trim() ? `没有匹配「${esc(state.query.trim())}」的任务` : '这个筛选下暂无任务'}</div>`
+    return
+  }
+  body.innerHTML = list.map(t=>{
+    const st = statusInfo(t)
+    return `<div class="trow ${t.id===state.selectedId?'on':''} ${t.enabled?'':'dim'}" role="button" tabindex="0" data-act="select" data-id="${t.id}" aria-pressed="${t.id===state.selectedId}">
+      <span class="t-ic ${t.icon==='spark'?'spark':''}">${ic(t.icon)}</span>
+      <span class="t-name">
+        <b><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.name)}</span>${t.public?'<span class="t-public">公共</span>':''}</b>
+        <span class="t-sub">${esc(t.prompt)}</span>
+      </span>
+      <span class="t-freq">
+        <b>${esc(t.freqLabel)}</b>
+        <code>${esc(t.cron)}</code>
+      </span>
+      <span class="t-next">
+        <b>${esc(t.enabled ? t.next : '—')}</b>
+        <small>${esc(t.nextNote)}</small>
+      </span>
+      <span class="t-status">
+        <span class="pill ${st.cls}">${st.label}</span>
+        <small>${t.lastAt ? '最近 ' + esc(t.lastAt) : '尚未执行'}</small>
+      </span>
+      <button type="button" class="switch-ctl" data-act="toggle" data-id="${t.id}" aria-label="${t.enabled?'停用':'启用'} ${esc(t.name)}" aria-pressed="${t.enabled}">
+        <input type="checkbox" ${t.enabled?'checked':''} tabindex="-1">
+        <span class="switch-track"><span class="switch-thumb"></span></span>
+      </button>
+    </div>`
+  }).join('')
+}
+
+/* ============ 渲染：右栏 ============ */
+function renderRight(){
+  const t = selected()
+  const st = statusInfo(t)
+  const panel = document.getElementById('rightPanel')
+  const head = `<div class="rp-head">
+    <div class="rp-task">
+      <span class="rp-ic ${t.icon==='spark'?'spark':''}">${ic(t.icon)}</span>
+      <div class="rp-title">
+        <b title="${esc(t.name)}">${esc(t.name)}</b>
+        <div class="rp-meta">
+          <span class="pill ${t.enabled?'ok':'muted'}">${t.enabled?'已启用':'已停用'}</span>
+          <span class="pill muted">target · ${esc(t.target)}</span>
+          <code>${esc(t.cron)}</code>
+        </div>
+      </div>
+    </div>
+  </div>`
+
+  const tabs = `<div class="panel-tabs" role="tablist" aria-label="任务信息">
+    <button type="button" class="ptab ${state.rightTab==='runs'?'on':''}" role="tab" aria-selected="${state.rightTab==='runs'}" data-act="rtab" data-tab="runs">最近运行 <span class="cnt">${t.runs.length}</span></button>
+    <button type="button" class="ptab ${state.rightTab==='overview'?'on':''}" role="tab" aria-selected="${state.rightTab==='overview'}" data-act="rtab" data-tab="overview">概览</button>
+  </div>`
+
+  let body = ''
+  if (state.rightTab === 'runs'){
+    if (!t.timeline.length && !t.runs.length){
+      body = `<div class="empty">还没有运行记录<br>任务启用后到点执行会出现在这里</div>`
+    } else {
+      const tl = t.timeline.map(s=>{
+        const dot = s.status==='fail' ? 'fail' : s.status==='skip' ? 'skip' : ''
+        return `<div class="tl-item">
+          <i class="tl-dot ${dot}"></i>
+          <span class="tl-main"><b>${esc(s.id)}</b><small>${esc(s.uses)} · ${esc(s.note)}</small></span>
+          <span class="tl-dur">${esc(s.dur)}</span>
+        </div>`
+      }).join('')
+      const runs = t.runs.map((r,i)=>`<button type="button" class="runitem" data-act="run-detail" data-run="${i}">
+        <i class="ri-dot ${r.status==='fail'?'fail':''}"></i>
+        <span class="ri-main"><b>${esc(r.at)}</b><small>${esc(r.sub)}</small></span>
+        <span class="pill ${r.status==='fail'?'bad':'ok'}">${esc(r.label)}</span>
+      </button>`).join('')
+      body = `<div class="sec"><div class="stat-grid">
+          <div class="stat"><b>${esc(t.duration)}</b><small>本次耗时</small></div>
+          <div class="stat"><b>${esc(t.steps)}</b><small>步骤进度</small></div>
+          <div class="stat"><b>${t.lastStatus==='ok'?'✓':t.lastStatus==='error'?'✕':'—'}</b><small>结果</small></div>
+        </div></div>
+        <div class="sec"><h4>最近一次运行<span class="hint">${esc(t.lastAt || '尚未执行')}</span></h4>
+          <div class="tl">${tl || '<div class="empty">暂无步骤记录</div>'}</div>
+        </div>
+        <div class="sec"><div class="run-note">执行结果写入「执行记录」，可在工作台的运行 Tab 展开查看每步输出与日志；失败时自动重试 ${t.retry} 次（仅无写操作步骤生效）。</div></div>
+        <div class="sec"><h4>历史运行<span class="hint">共 ${t.runs.length} 次</span></h4>
+          <div class="runlist">${runs || '<div class="empty">暂无历史运行</div>'}</div>
+        </div>`
+    }
+  } else {
+    const tags = [`target · ${t.target}`, ...t.allowWrite].map(x=>`<span class="tag">${esc(x)}</span>`).join('')
+    body = `<div class="sec"><h4>任务指令<span class="hint">Prompt</span></h4><div class="prompt-box">${esc(t.prompt)}</div></div>
+      <div class="sec"><h4>调度</h4><dl class="kv">
+        <dt>频率</dt><dd>${esc(t.freqLabel)} · <code>${esc(t.cron)}</code></dd>
+        <dt>下次执行</dt><dd>${esc(t.enabled ? t.next : '—')}（${esc(t.nextNote)}）</dd>
+        <dt>失败重试</dt><dd>${t.retry} 次（仅无写操作步骤生效）</dd>
+        <dt>最近执行</dt><dd>${t.lastAt ? esc(t.lastAt) + ' · ' + esc(t.lastLabel) : '尚未执行'}</dd>
+      </dl></div>
+      <div class="sec"><h4>投递与预授权</h4>
+        <div class="tags"><span class="tag">站内信</span><span class="tag">邮件${t.allowWrite.some(x=>/send_email|email:/i.test(x))?' ✓':' —'}</span>${tags}</div>
+        <p style="margin:7px 0 0;font-size:10.5px;line-height:1.55;color:var(--faint)">未列出的写操作步骤会失败；未授权的邮件收件人运行到该步整封拒绝。</p>
+      </div>
+      <div class="sec"><h4>说明</h4><p style="margin:0;font-size:10.5px;line-height:1.55;color:var(--muted)">${t.isGlobal ? '公共任务：所有有邮箱的用户各自执行并投递，不可删除。' : '增删改下一分钟生效，无需重启；删除任务需二次确认。'}</p></div>`
+  }
+
+  const foot = `<div class="rp-foot">
+    <a class="btn" href="./pipeline-studio-redesign.html">${ic('edit')}编排工作台</a>
+    <button type="button" class="btn primary" data-act="run-now">${state.rightTab==='runs'?'立即执行':'立即执行'}</button>
+    <a class="btn open-link" href="./pipeline-studio-redesign.html" title="打开任务工作台原型" aria-label="打开任务工作台原型">${ic('arrow')}</a>
+  </div>`
+
+  panel.innerHTML = head + tabs + `<div class="rp-body" id="rpBody">${body}</div>` + foot
+}
+
+function renderAll(){
+  document.getElementById('appShell').classList.toggle('collapsed', state.collapsed)
+  renderSidebar()
+  renderList()
+  renderRight()
+}
+
+/* ============ 交互 ============ */
+document.addEventListener('click', e=>{
+  const t = e.target instanceof Element ? e.target : null
+  if (!t) return
+  const actEl = t.closest('[data-act]')
+  if (!actEl) return
+  const act = actEl.dataset.act
+  if (act === 'select'){
+    const id = Number(actEl.dataset.id)
+    if (taskById(id)){
+      state.selectedId = id
+      renderSidebar(); renderList(); renderRight()
+    }
+    return
+  }
+  if (act === 'toggle'){
+    e.stopPropagation()
+    const id = Number(actEl.dataset.id)
+    const job = taskById(id); if (!job) return
+    job.enabled = !job.enabled
+    job.nextNote = job.enabled ? '已启用' : '已停用'
+    if (!job.enabled) job.lastStatus = job.lastStatus === 'ok' ? 'ok' : job.lastStatus
+    renderAll()
+    toast(job.enabled ? `已启用「${job.name}」（原型示意）` : `已停用「${job.name}」（原型示意）`)
+    return
+  }
+  if (act === 'filter'){
+    state.filter = actEl.dataset.filter || 'all'
+    renderList()
+    return
+  }
+  if (act === 'rtab'){
+    state.rightTab = actEl.dataset.tab === 'overview' ? 'overview' : 'runs'
+    renderRight()
+    const body = document.getElementById('rpBody'); if (body) body.scrollTop = 0
+    return
+  }
+  if (act === 'side-collapse'){
+    state.collapsed = true
+    renderAll()
+    return
+  }
+  if (act === 'side-toggle'){
+    state.collapsed = !state.collapsed
+    renderAll()
+    return
+  }
+  if (act === 'act-jobs'){
+    if (state.collapsed){ state.collapsed = false; renderAll() }
+    else toast('AI JOBS · 当前页')
+    return
+  }
+  if (act === 'side-nav'){
+    toast('已在任务列表（原型）')
+    return
+  }
+  if (act === 'new-job'){
+    toast('原型：进入新建任务工作台（见 pipeline-studio-redesign）')
+    return
+  }
+  if (act === 'run-now'){
+    toast(`已触发「${selected().name}」立即执行（原型示意）`)
+    return
+  }
+  if (act === 'run-detail'){
+    toast('原型：打开这条运行的回放详情（见运行记录页原型）')
+    return
+  }
+  if (act === 'toast'){
+    toast(actEl.dataset.msg || '')
+    return
+  }
+})
+
+/* 行键盘：Enter / Space 选中 */
+document.addEventListener('keydown', e=>{
+  if (e.key !== 'Enter' && e.key !== ' ') return
+  const t = e.target instanceof Element ? e.target : null
+  const row = t?.closest?.('.trow[data-act="select"]')
+  if (!row) return
+  e.preventDefault()
+  const id = Number(row.dataset.id)
+  if (taskById(id)){ state.selectedId = id; renderSidebar(); renderList(); renderRight() }
+})
+
+const searchInput = document.getElementById('searchInput')
+const sideSearch = document.getElementById('sideSearch')
+searchInput.addEventListener('input', e=>{
+  state.query = e.target.value || ''
+  if (sideSearch.value !== state.query) sideSearch.value = state.query
+  renderList(); renderSidebar()
+})
+sideSearch.addEventListener('input', e=>{
+  state.query = e.target.value || ''
+  if (searchInput.value !== state.query) searchInput.value = state.query
+  renderList(); renderSidebar()
+})
+
+/* 初始化 */
+renderAll()
+</script>
+</body>
+</html>

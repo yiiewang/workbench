@@ -133,6 +133,8 @@ export interface ChatMessage {
   usage?: TokenUsage
   /** 本条回复的调用轨迹（每轮耗时/消耗，仅前端 UI 展示用） */
   trace?: TraceStep[]
+  /** 运行失败原因（仅前端 UI 展示用；轮询/断流收尾时写在消息末尾） */
+  error?: string
 }
 
 // 发送给后端的上游消息（OpenAI chat 完整格式，含 Agent 工具消息）。
@@ -168,6 +170,10 @@ export interface AISessionSummary {
   title: string
   createdAt: string
   updatedAt: string
+  /** 该会话最近仍在后台运行的 run（空 = 无）：列表接口按运行表填充 */
+  runningRunId?: string
+  /** 待确认的工具审批数：会话列表显示「待确认」徽标 */
+  pendingApprovals?: number
 }
 
 // 会话详情（含消息快照）
@@ -209,13 +215,20 @@ export interface AIRun {
   delta?: string
   /** 下次请求应带的游标（rune 数，由服务端返回，前端无需换算） */
   offset?: number
+  /** 本次返回事件在全量事件中的位置：下次用 events 参数只取后续事件 */
+  eventsOffset?: number
 }
 
-// 单条运行详情 — GET /api/ai/runs/{id}[?offset=<rune 数>]
-// 传 offset：服务端只回增量 delta（result 为空）；不传：返回全量快照
-export async function getAIRun(id: string, offset?: number): Promise<AIRun> {
-  const q = offset === undefined ? '' : `?offset=${offset}`
-  return apiCall(`/api/ai/runs/${id}${q}`)
+// 单条运行详情 — GET /api/ai/runs/{id}[?offset=<rune 数>&events=<事件数>]
+// 传 offset：服务端只回增量 delta（result 为空）；不传：返回全量快照。
+// events 为已消费的事件条数：断连恢复时只回新事件（工具结果/审批），
+// 避免每 300ms 轮询重复传输历史事件。
+export async function getAIRun(id: string, offset?: number, eventsOffset?: number): Promise<AIRun> {
+  const params = new URLSearchParams()
+  if (offset !== undefined) params.set('offset', String(offset))
+  if (eventsOffset !== undefined) params.set('events', String(eventsOffset))
+  const q = params.toString()
+  return apiCall(`/api/ai/runs/${id}${q ? `?${q}` : ''}`)
 }
 
 // 最近会话列表 — GET /api/ai/sessions
@@ -309,6 +322,9 @@ export async function chatStream(
     signal?: AbortSignal
     qaId?: string
     sessionId?: string
+    /** 所属数据库会话（ai_sessions.id）：后端据此把 run 挂到会话上，
+     *  换设备/刷新后可从会话列表恢复轮询与待确认徽标 */
+    dbSessionId?: number
     /** 输出上限（0/undefined = 网关默认） */
     maxTokens?: number
     /** 推理强度 low/medium/high/max；空 = 不传 */
@@ -334,6 +350,7 @@ export async function chatStream(
         messages,
         qaId: opts.qaId || undefined,
         sessionId: opts.sessionId || undefined,
+        dbSessionId: opts.dbSessionId || undefined,
         maxTokens: opts.maxTokens || undefined,
         reasoningEffort: opts.reasoningEffort || undefined,
         reasoning: opts.reasoning || undefined,

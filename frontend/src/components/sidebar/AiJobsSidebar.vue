@@ -1,44 +1,86 @@
 <script setup lang="ts">
-// 定时任务侧栏：任务列表（名称 + cron + 启用状态点），点击在主区域打开。
+// AI JOBS 侧栏（按新版原型紧凑设计）：
+// 新建任务 → 任务/运行记录分段导航 → 侧栏筛选（与主区搜索联动）→ 紧凑任务列表（状态点/名称/公共标 + 频率与启停）
+// → 底部启用进度条。列表页点任务为“预览选中”（联动主区与右栏），详情/运行页点任务跳转详情。
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { listAIJobs, type AIJob } from '../../api/aiJobs'
+import { listPipelineRuns } from '../../api/pipelines'
 import { injectSidebarHeader } from '../../composables/useSidebarHeader'
+import { aiJobsQuery, aiJobsPreviewId } from '../../composables/useAiJobsUi'
 
 const route = useRoute()
 const router = useRouter()
 
 const jobs = ref<AIJob[]>([])
 const loading = ref(false)
+const runsCount = ref<number | null>(null)
 
 // 侧栏标题（AI JOBS）由 layout 统一渲染，这里只注入任务总数徽标
 const header = injectSidebarHeader()
 watch(jobs, (v) => { if (header) header.badge = v.length ? String(v.length) : '' }, { immediate: true })
 onUnmounted(() => { if (header) header.badge = '' })
 
-// 运行概览只用列表里已有的字段，不冒充原型示例里的「今日执行 / 成功率」
-const enabledCount = computed(() => jobs.value.filter(j => j.enabled).length)
-const okCount = computed(() => jobs.value.filter(j => j.lastStatus === 'ok').length)
-
-const activeId = ref<number | 'new' | null>(null)
-function syncFromRoute() {
-  const q = route.query.id
-  if (q === 'new') activeId.value = 'new'
-  else if (q) activeId.value = Number(q)
-  else activeId.value = null
+const CRON_LABELS: Record<string, string> = {
+  '0 18 * * *': '每天 18:00',
+  '0 9 * * *': '每天 09:00',
+  '0 9 * * 1': '每周一 09:00',
+  '0 18 * * 5': '每周五 18:00',
+  '0 * * * *': '每小时整点',
+  '0 */2 * * *': '每 2 小时',
+  '0 3 * * *': '每天 03:00',
+  '0 0 * * *': '每天 00:00',
 }
+function freqText(expr: string): string {
+  return CRON_LABELS[expr] || expr || '未设置触发'
+}
+function isErrStatus(s?: string): boolean {
+  return s === 'failed' || !!s?.startsWith('error')
+}
+
+const isListMode = computed(() => route.path === '/jobs' && !route.query.id)
+const isRunsMode = computed(() => route.path === '/runs' || route.path.startsWith('/runs/'))
+const detailId = computed<number | 'new' | null>(() => {
+  const q = route.query.id
+  if (q === 'new') return 'new'
+  const n = Number(q)
+  return q && Number.isFinite(n) && n > 0 ? n : null
+})
+const activeJobId = computed<number | 'new' | null>(() => {
+  if (isListMode.value) return aiJobsPreviewId.value
+  if (isRunsMode.value) return null
+  return detailId.value
+})
+
+const enabledCount = computed(() => jobs.value.filter(j => j.enabled).length)
+const enabledPct = computed(() => jobs.value.length ? Math.round(enabledCount.value / jobs.value.length * 100) : 0)
+
+const filteredJobs = computed(() => {
+  const q = aiJobsQuery.value.trim().toLowerCase()
+  if (!q) return jobs.value
+  return jobs.value.filter(j =>
+    j.name.toLowerCase().includes(q)
+    || (j.prompt || '').toLowerCase().includes(q)
+    || j.cronExpr.toLowerCase().includes(q)
+  )
+})
 
 function open(id: number | 'new') {
+  // 列表页：点侧栏任务 = 切换预览选中（不跳详情，与原型一致）
+  if (isListMode.value && typeof id === 'number') {
+    aiJobsPreviewId.value = id
+    window.dispatchEvent(new CustomEvent('aijobs:select', { detail: { id } }))
+    return
+  }
   const query = { id: id === 'new' ? 'new' : String(id) }
-  // 运行证据页（/runs/:id）共用这份侧栏：跨页跳必须带回 /jobs，只改 query 会留在运行页
-  if (route.path.startsWith('/runs/')) router.push({ path: '/jobs', query })
+  if (isRunsMode.value) router.push({ path: '/jobs', query })
   else router.push({ query })
 }
-
-// 主区域列表的选中行同步到侧栏高亮（列表是预览选择，不改路由）
-function onSelectFromList(ev: Event) {
-  const id = (ev as CustomEvent).detail?.id
-  if (typeof id === 'number') activeId.value = id
+function goTasks() {
+  if (route.path !== '/jobs') router.push('/jobs')
+}
+function goRuns() {
+  if (!isRunsMode.value) router.push('/runs')
 }
 
 async function load() {
@@ -46,106 +88,146 @@ async function load() {
   try {
     const data = await listAIJobs()
     jobs.value = data?.jobs || []
+    if (isListMode.value && aiJobsPreviewId.value == null && jobs.value.length) {
+      aiJobsPreviewId.value = jobs.value[0].id
+    }
   } catch { /* 静默 */ } finally {
     loading.value = false
   }
+}
+async function loadRunsCount() {
+  try {
+    const list = await listPipelineRuns(50)
+    runsCount.value = Array.isArray(list) ? list.length : null
+  } catch { runsCount.value = null }
 }
 
 // 主区域增删改后刷新列表
 function onChanged() { load() }
 
-// 路由 query 变化时同步高亮（点击列表项只改 query，不重新挂载组件）
-watch(() => route.query.id, syncFromRoute, { immediate: true })
-// 监听与加载成对出现在挂载/卸载里，避免顶层注册后忘了清理
 onMounted(() => {
-  window.addEventListener('aijobs:select', onSelectFromList)
   window.addEventListener('aijobs:changed', onChanged)
   load()
+  loadRunsCount()
 })
 onUnmounted(() => {
-  window.removeEventListener('aijobs:select', onSelectFromList)
   window.removeEventListener('aijobs:changed', onChanged)
 })
 </script>
 
 <template>
-  <div class="aijobs-sidebar">
-    <div v-if="loading && !jobs.length" class="aijobs-s-empty">加载中…</div>
-    <div v-else-if="!jobs.length" class="aijobs-s-empty">暂无任务</div>
-    <div
-      v-for="j in jobs"
-      :key="j.id"
-      class="aijobs-s-item"
-      :class="{ active: activeId === j.id, off: !j.enabled }"
-      @click="open(j.id)"
-    >
-      <span class="aijobs-s-dot" :class="j.enabled ? 'on' : 'off'"></span>
-      <div class="aijobs-s-main">
-        <div class="aijobs-s-name">
-          {{ j.name }}
-          <span v-if="j.isGlobal" class="aijobs-s-tag">公共</span>
-        </div>
-        <code class="aijobs-s-cron">{{ j.cronExpr }}</code>
+  <div class="aijobs-sidebar ajs-side">
+    <div class="ajs-top">
+      <button type="button" class="ajs-new" @click="open('new')">
+        <svg class="ajs-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>新建任务
+      </button>
+      <div class="ajs-nav" role="tablist" aria-label="侧栏导航">
+        <button type="button" role="tab" :class="{ on: !isRunsMode }" :aria-selected="!isRunsMode" @click="goTasks">
+          任务 <span class="cnt">{{ jobs.length }}</span>
+        </button>
+        <button type="button" role="tab" :class="{ on: isRunsMode }" :aria-selected="isRunsMode" @click="goRuns">
+          运行 <span v-if="runsCount !== null" class="cnt">{{ runsCount }}</span>
+        </button>
       </div>
-      <span v-if="j.lastStatus === 'running'" class="aijobs-s-live">运行中</span>
+      <label class="ajs-search">
+        <svg class="ajs-ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></svg>
+        <input v-model="aiJobsQuery" type="search" placeholder="筛选任务…" aria-label="筛选任务">
+      </label>
+      <div class="ajs-sec"><span>任务列表</span><span>{{ filteredJobs.length }} / {{ jobs.length }}</span></div>
     </div>
 
-    <div class="aijobs-s-section">运行概览</div>
-    <div class="aijobs-s-stat">
-      <div class="cell"><b>{{ enabledCount }}</b><span>启用任务</span></div>
-      <div class="cell"><b>{{ okCount }}</b><span>最近成功</span></div>
+    <div class="ajs-list">
+      <div v-if="loading && !jobs.length" class="ajs-empty">加载中…</div>
+      <div v-else-if="!jobs.length" class="ajs-empty">暂无任务</div>
+      <div v-else-if="!filteredJobs.length" class="ajs-empty">没有匹配的任务</div>
+      <button
+        v-for="j in filteredJobs"
+        :key="j.id"
+        type="button"
+        class="ajs-item"
+        :class="{ on: activeJobId === j.id, dim: !j.enabled }"
+        :title="`${j.name} · ${j.cronExpr}`"
+        @click="open(j.id)"
+      >
+        <span class="ajs-l1">
+          <i class="ajs-dot" :class="{ off: !j.enabled, err: isErrStatus(j.lastStatus) }" />
+          <span class="ajs-name">{{ j.name }}</span>
+          <span v-if="j.isGlobal" class="ajs-pub">公共</span>
+          <span v-if="j.lastStatus === 'running'" class="ajs-live">运行中</span>
+        </span>
+        <span class="ajs-sub">{{ freqText(j.cronExpr) }} · {{ j.enabled ? '启用' : '停用' }}</span>
+      </button>
     </div>
 
-    <button class="aijobs-new aijobs-s-foot" @click="open('new')">＋ 新建任务</button>
+    <div class="ajs-foot">
+      <div class="ajs-prog-top"><span>启用进度</span><b>{{ enabledCount }} / {{ jobs.length }} 启用</b></div>
+      <div class="ajs-prog"><i :style="{ width: enabledPct + '%' }" /></div>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.aijobs-sidebar { padding: 12px; display: flex; flex-direction: column; gap: 4px; }
-.aijobs-new {
-  border: 1px dashed var(--border); background: none; color: var(--accent);
-  border-radius: 8px; padding: 8px; font-size: 12px; cursor: pointer; margin-bottom: 6px;
+.aijobs-sidebar.ajs-side {
+  padding: 0; height: 100%; display: flex; flex-direction: column; min-height: 0; overflow: hidden; gap: 0;
 }
-.aijobs-new:hover { border-color: var(--accent); }
-/* 底部 CTA：内容不足一屏时推到底（原型 side-foot） */
-.aijobs-s-foot { margin-top: auto; }
-.aijobs-s-live {
-  flex-shrink: 0; margin-top: 3px; font-size: 9px; color: var(--accent);
-  border: 1px solid var(--accent); border-radius: 8px; padding: 0 5px;
+.ajs-ic { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.ajs-top { flex: none; display: flex; flex-direction: column; min-width: 0; }
+.ajs-new {
+  margin: var(--sp-2) var(--sp-2) var(--sp-2); height: 28px; border: 1px solid var(--c-accent); border-radius: var(--r-md);
+  background: var(--c-accent); color: var(--c-text-on-accent); font-size: var(--fs-1); font-weight: var(--fw-semibold);
+  display: flex; align-items: center; justify-content: center; gap: var(--sp-1); cursor: pointer;
 }
-.aijobs-s-section {
-  margin-top: 8px; padding: 12px 4px 6px; border-top: 1px solid var(--border);
-  font-size: 9px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-dim);
+.ajs-new:hover { filter: brightness(.94); }
+.ajs-nav {
+  display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-1); margin: 0 var(--sp-2) var(--sp-2); padding: var(--sp-1);
+  background: var(--skin-code-bg); border: 1px solid var(--c-border); border-radius: var(--r-md);
 }
-.aijobs-s-stat { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0 2px; }
-.aijobs-s-stat .cell {
-  padding: 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--code-bg);
+.ajs-nav button {
+  border: 0; background: transparent; border-radius: var(--r-sm); height: 24px; font-size: var(--fs-code);
+  color: var(--c-text-dim); font-weight: var(--fw-semibold); display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-1); padding: 0 var(--sp-1); cursor: pointer; min-width: 0;
 }
-.aijobs-s-stat b { display: block; font-size: 14px; font-weight: 650; color: var(--text); }
-.aijobs-s-stat span { font-size: 9px; color: var(--text-dim); }
-.aijobs-s-empty { font-size: 12px; color: var(--text-dim); text-align: center; padding: 20px 0; }
-.aijobs-s-item {
-  display: flex; align-items: flex-start; gap: 8px; padding: 8px;
-  border-radius: 8px; cursor: pointer;
-  transition: background .15s, box-shadow .15s;
+.ajs-nav button:hover { color: var(--c-text); }
+.ajs-nav button.on {
+  background: var(--c-bg-screen); color: var(--c-accent);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--c-text) 10%, transparent);
 }
-.aijobs-s-item:hover { background: var(--code-bg); }
-/* 选中态与 AI 会话列表（.ai-session-item.current）保持一致：
-   浅底 + 1px accent 描边；用 inset 阴影画描边，避免加 border 造成尺寸抖动 */
-.aijobs-s-item.active { background: var(--active, #e4e6f1); box-shadow: inset 0 0 0 1px var(--accent); }
-.aijobs-s-item.off { opacity: .5; }
-.aijobs-s-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex-shrink: 0; }
-.aijobs-s-dot.on { background: var(--dw-ok); }
-.aijobs-s-dot.off { background: var(--border); }
-.aijobs-s-main { min-width: 0; flex: 1; }
-.aijobs-s-name {
-  font-size: 13px; color: var(--text); font-weight: 500;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  display: flex; align-items: center; gap: 4px;
+.ajs-nav .cnt { font: var(--fs-code) var(--font-mono); color: var(--c-text-mute); background: var(--c-border); border-radius: var(--r-sm); padding: 0 var(--sp-1); }
+.ajs-nav button.on .cnt { background: var(--c-bg-active); color: var(--c-accent); }
+.ajs-search { position: relative; display: flex; align-items: center; margin: 0 var(--sp-2) var(--sp-2); }
+.ajs-search .ajs-ic { position: absolute; left: 7px; width: 12px; height: 12px; color: var(--c-text-mute); pointer-events: none; }
+.ajs-search input {
+  width: 100%; height: 26px; border: 1px solid var(--c-border); border-radius: var(--r-md); background: var(--c-bg-screen);
+  padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-6); font-size: var(--fs-code); color: var(--c-text); outline: none;
 }
-.aijobs-s-tag {
-  font-size: 9px; color: var(--accent); border: 1px solid var(--accent);
-  border-radius: 6px; padding: 0 4px; flex-shrink: 0;
+.ajs-search input:focus { border-color: var(--c-accent); }
+.ajs-sec {
+  display: flex; align-items: center; justify-content: space-between; padding: var(--sp-1) var(--sp-3) var(--sp-1);
+  font: var(--fw-bold) var(--fs-code) var(--font-mono); letter-spacing: .1em; color: var(--c-text-mute); text-transform: uppercase;
 }
-.aijobs-s-cron { font-size: 10px; color: var(--text-dim); font-family: var(--mono, monospace); }
+.ajs-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--sp-2) var(--sp-2); display: flex; flex-direction: column; gap: var(--sp-1); }
+.ajs-list::-webkit-scrollbar { width: 7px; }
+.ajs-list::-webkit-scrollbar-thumb { background: var(--c-border); border-radius: var(--r-sm); }
+.ajs-empty { font-size: var(--fs-1); color: var(--c-text-mute); text-align: center; padding: var(--sp-5) var(--sp-2); }
+.ajs-item {
+  display: flex; flex-direction: column; gap: var(--sp-1); width: 100%; border: 0; background: transparent;
+  text-align: left; border-radius: var(--r-md); padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-2); color: var(--c-text); min-width: 0; position: relative; cursor: pointer;
+}
+.ajs-item:hover { background: var(--skin-code-bg); }
+.ajs-item.on { background: var(--c-bg-active); }
+.ajs-item.on::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px; border-radius: var(--r-sm); background: var(--c-accent); }
+.ajs-item.dim { opacity: .72; }
+.ajs-item.dim .ajs-name { color: var(--c-text-dim); font-weight: var(--fw-semibold); }
+.ajs-l1 { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
+.ajs-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c-ok); flex: none; }
+.ajs-dot.off { background: var(--c-border); }
+.ajs-dot.err { background: var(--c-err); }
+.ajs-name { font-size: var(--fs-1); font-weight: var(--fw-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+.ajs-pub { font: var(--fw-semibold) var(--fs-code) var(--font-mono); color: var(--c-accent); border: 1px solid var(--c-accent); border-radius: var(--r-sm); padding: 0 var(--sp-1); flex: none; opacity: .8; }
+.ajs-live { font-size: var(--fs-code); color: var(--c-accent); border: 1px solid var(--c-accent); border-radius: var(--r-sm); padding: 0 var(--sp-1); flex: none; }
+.ajs-sub { font-size: var(--fs-code); color: var(--c-text-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: var(--sp-3); }
+.ajs-foot { flex: none; border-top: 1px solid var(--c-border); padding: var(--sp-2) var(--sp-3) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2); }
+.ajs-prog-top { display: flex; align-items: baseline; justify-content: space-between; font-size: var(--fs-code); color: var(--c-text-mute); }
+.ajs-prog-top b { color: var(--c-text); font-weight: var(--fw-semibold); font-size: var(--fs-code); }
+.ajs-prog { height: 4px; border-radius: var(--r-sm); background: var(--c-border); overflow: hidden; }
+.ajs-prog i { display: block; height: 100%; border-radius: var(--r-sm); background: var(--c-accent); transition: width .2s; }
 </style>

@@ -195,3 +195,38 @@ func TestActivityTasks(t *testing.T) {
 		t.Fatalf("future since should return nothing: %v %v", items, err)
 	}
 }
+
+// 过程数据载荷不进「最近文件改动」：只留 memory.md，隐藏目录（.agent）照旧跳过
+func TestRecentFilesSkipsPayload(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, body string) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("notes/a.md", "成品")
+	write("workbench/pipelines/run-1/steps.json", "{}")
+	write("workbench/pipelines/run-1/memory.md", "结论")
+	write("runs/_pipeline/run-2/steps.json", "{}")
+	write(".agent/session.md", "镜像")
+
+	items, err := recentFiles(root, time.Now().Add(-time.Hour), 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(items, "\n")
+	for _, want := range []string{"/notes/a.md", "/workbench/pipelines/run-1/memory.md"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing %q in %v", want, items)
+		}
+	}
+	for _, bad := range []string{"steps.json", ".agent"} {
+		if strings.Contains(joined, bad) {
+			t.Fatalf("payload/hidden %q should be skipped: %v", bad, items)
+		}
+	}
+}

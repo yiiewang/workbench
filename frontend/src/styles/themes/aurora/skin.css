@@ -1,0 +1,200 @@
+/* ============================================================
+   主题 aurora（Aurora Glass）· 皮肤装饰层（--skin-*）
+   - 只放装饰性 / 表面性且与换肤语义无关的令牌：外壳渐变、玻璃表面、
+     Hero / 浮层 / AI 输入卡、页头 / 预览 / 代码块底色等。
+   - 取值承接原 desktop.css 的 --dw-grad / --dw-rail / --dw-side /
+     --dw-topbar / --dw-hero* / --dw-prompt / --dw-float / --dw-ai-input-*、
+     原桌面旧变量 --header-bg / --preview-bg / --code-bg / --tab-active-bg，
+     以及原 mobile.css 的 --grad / --glass* / --ring。
+   - 换肤允许整体替换本层；旧名（--dw-hero 等）由 legacy/aliases.css 映射。
+   ============================================================ */
+
+/* ---- 桌面浅色 ---- */
+:root {
+  --skin-header-bg: #f7f8fd;
+  --skin-preview-bg: #f7f8fd;
+  --skin-code-bg: rgba(16, 24, 45, .05);
+  --skin-tab-active-bg: #ffffff;
+  --skin-tab-inactive-bg: transparent;
+  --skin-grad: linear-gradient(135deg, #7c5cff, #22d3ee);
+
+  --skin-rail: linear-gradient(180deg, #ffffff, #f5f7fd);
+  --skin-side: rgba(255, 255, 255, .6);
+  --skin-topbar: rgba(247, 248, 253, .72);
+
+  --skin-hero: linear-gradient(150deg, #ece6ff, #e4f6fd 58%, #ffffff);
+  --skin-hero-border: rgba(124, 92, 255, .2);
+  --skin-hero-shadow: 0 20px 44px rgba(76, 52, 180, .1);
+  --skin-prompt: rgba(255, 255, 255, .78);
+  --skin-float: rgba(255, 255, 255, .88);
+  --skin-ai-input-bg: rgba(255, 255, 255, .96);
+  --skin-ai-input-shadow: 0 14px 34px rgba(16, 24, 45, .08);
+
+  /* 用户头像装饰（原 DefaultLayout .acc-avatar 内联值） */
+  --skin-avatar-fg: #0d0f18;
+  --skin-avatar-grad: linear-gradient(145deg, #c9bcff, #22d3ee);
+  --skin-avatar-shadow: 0 8px 20px rgba(124, 92, 255, .35);
+
+  /* AI 对话主按钮 / 品牌渐变（原 AiChat / AiComposer 内联值） */
+  --skin-ai-grad: linear-gradient(135deg, #6f5fd3, #4d8de0);
+
+  /* 媒体预览舞台底色（原 FileViewer .media-stage 内联值） */
+  --skin-media-bg: #000000;
+}
+
+/* ---- 通知中心玻璃表面令牌（原 NotificationCenter 组件内局部令牌，随主题交付） ---- */
+:root {
+  --ntf-card-bg: rgba(255, 255, 255, .92);
+  --ntf-card-bg-hover: rgba(255, 255, 255, .99);
+  --ntf-line: rgba(16, 24, 45, .10);
+  --ntf-shadow: 0 14px 36px rgba(15, 20, 40, .16);
+  --ntf-title: #101528;
+  --ntf-body: rgba(16, 21, 40, .62);
+  --ntf-meta: rgba(16, 21, 40, .45);
+  --ntf-chip-job-fg: #5b46c9;
+  --ntf-chip-job-bg: rgba(124, 92, 255, .10);
+  --ntf-chip-job-bd: rgba(124, 92, 255, .30);
+  --ntf-chip-notify-fg: #0d6b78;
+  --ntf-chip-notify-bg: rgba(34, 211, 238, .12);
+  --ntf-chip-notify-bd: rgba(34, 211, 238, .38);
+  --ntf-chip-fail-fg: #b3245c;
+  --ntf-chip-fail-bg: rgba(255, 77, 157, .10);
+  --ntf-chip-fail-bd: rgba(255, 77, 157, .35);
+  --ntf-x-bg: rgba(16, 24, 45, .10);
+  --ntf-x-fg: rgba(16, 21, 40, .75);
+  --ntf-x-bg-hover: rgba(16, 24, 45, .18);
+  --ntf-pill-bg: rgba(255, 255, 255, .92);
+  --ntf-pill-fg: rgba(16, 21, 40, .66);
+  --ntf-pill-shadow: 0 6px 18px rgba(15, 20, 40, .12);
+  --ntf-foot-shadow: 0 6px 18px rgba(15, 20, 40, .10);
+}
+
+/* ---- 桌面深色（显式 dark / auto 跟随系统） ---- */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-color-scheme="light"]) {
+    --skin-header-bg: #0a0b13;
+    --skin-preview-bg: #0a0b13;
+    --skin-code-bg: rgba(0, 0, 0, .35);
+    --skin-tab-active-bg: rgba(255, 255, 255, .04);
+
+    --skin-rail: linear-gradient(180deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, .008));
+    --skin-side: rgba(255, 255, 255, .016);
+    --skin-topbar: rgba(10, 11, 19, .5);
+
+    --skin-hero: linear-gradient(150deg, rgba(124, 92, 255, .32), rgba(34, 211, 238, .12) 58%, rgba(255, 255, 255, .04));
+    --skin-hero-border: rgba(255, 255, 255, .16);
+    --skin-hero-shadow: 0 22px 50px rgba(76, 52, 180, .32);
+    --skin-prompt: rgba(7, 8, 15, .46);
+    --skin-float: rgba(9, 10, 18, .7);
+    --skin-ai-input-bg: rgba(9, 11, 19, .9);
+    --skin-ai-input-shadow: 0 14px 34px rgba(0, 0, 0, .4);
+  }
+  :root:not([data-color-scheme="light"]) {
+    --ntf-card-bg: rgba(28, 30, 44, .9);
+    --ntf-card-bg-hover: rgba(34, 37, 54, .96);
+    --ntf-line: rgba(255, 255, 255, .12);
+    --ntf-shadow: 0 14px 36px rgba(0, 0, 0, .5);
+    --ntf-title: #f2f4fa;
+    --ntf-body: rgba(230, 233, 242, .72);
+    --ntf-meta: rgba(230, 233, 242, .45);
+    --ntf-chip-job-fg: #cabfff;
+    --ntf-chip-job-bg: rgba(124, 92, 255, .16);
+    --ntf-chip-job-bd: rgba(124, 92, 255, .30);
+    --ntf-chip-notify-fg: #a9ecf7;
+    --ntf-chip-notify-bg: rgba(34, 211, 238, .12);
+    --ntf-chip-notify-bd: rgba(34, 211, 238, .28);
+    --ntf-chip-fail-fg: #ffb3c8;
+    --ntf-chip-fail-bg: rgba(255, 77, 157, .14);
+    --ntf-chip-fail-bd: rgba(255, 77, 157, .32);
+    --ntf-x-bg: rgba(255, 255, 255, .14);
+    --ntf-x-fg: rgba(255, 255, 255, .85);
+    --ntf-x-bg-hover: rgba(255, 255, 255, .26);
+    --ntf-pill-bg: rgba(20, 22, 34, .9);
+    --ntf-pill-fg: rgba(230, 233, 242, .7);
+  }
+}
+
+:root[data-color-scheme="dark"] {
+    --skin-header-bg: #0a0b13;
+    --skin-preview-bg: #0a0b13;
+    --skin-code-bg: rgba(0, 0, 0, .35);
+    --skin-tab-active-bg: rgba(255, 255, 255, .04);
+
+    --skin-rail: linear-gradient(180deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, .008));
+    --skin-side: rgba(255, 255, 255, .016);
+    --skin-topbar: rgba(10, 11, 19, .5);
+
+    --skin-hero: linear-gradient(150deg, rgba(124, 92, 255, .32), rgba(34, 211, 238, .12) 58%, rgba(255, 255, 255, .04));
+    --skin-hero-border: rgba(255, 255, 255, .16);
+    --skin-hero-shadow: 0 22px 50px rgba(76, 52, 180, .32);
+    --skin-prompt: rgba(7, 8, 15, .46);
+    --skin-float: rgba(9, 10, 18, .7);
+    --skin-ai-input-bg: rgba(9, 11, 19, .9);
+    --skin-ai-input-shadow: 0 14px 34px rgba(0, 0, 0, .4);
+}
+
+:root[data-color-scheme="dark"] {
+    --ntf-card-bg: rgba(28, 30, 44, .9);
+    --ntf-card-bg-hover: rgba(34, 37, 54, .96);
+    --ntf-line: rgba(255, 255, 255, .12);
+    --ntf-shadow: 0 14px 36px rgba(0, 0, 0, .5);
+    --ntf-title: #f2f4fa;
+    --ntf-body: rgba(230, 233, 242, .72);
+    --ntf-meta: rgba(230, 233, 242, .45);
+    --ntf-chip-job-fg: #cabfff;
+    --ntf-chip-job-bg: rgba(124, 92, 255, .16);
+    --ntf-chip-job-bd: rgba(124, 92, 255, .30);
+    --ntf-chip-notify-fg: #a9ecf7;
+    --ntf-chip-notify-bg: rgba(34, 211, 238, .12);
+    --ntf-chip-notify-bd: rgba(34, 211, 238, .28);
+    --ntf-chip-fail-fg: #ffb3c8;
+    --ntf-chip-fail-bg: rgba(255, 77, 157, .14);
+    --ntf-chip-fail-bd: rgba(255, 77, 157, .32);
+    --ntf-x-bg: rgba(255, 255, 255, .14);
+    --ntf-x-fg: rgba(255, 255, 255, .85);
+    --ntf-x-bg-hover: rgba(255, 255, 255, .26);
+    --ntf-pill-bg: rgba(20, 22, 34, .9);
+    --ntf-pill-fg: rgba(230, 233, 242, .7);
+}
+
+/* ---- 移动端浅色（仅 aurora 主题；Teleport 弹层 .aurora-theme） ---- */
+:root[data-theme="aurora"] .m-app,
+:root[data-theme="aurora"] .aurora-theme {
+  --skin-header-bg: #f3f4f7;
+  --skin-preview-bg: #ffffff;
+  --skin-code-bg: #f6f7fa;
+  --skin-grad: linear-gradient(135deg, #55708f, #4f7f78);
+  --skin-glass: #ffffff;
+  --skin-glass-panel: rgba(255, 255, 255, .88);
+  --skin-glass-hl: rgba(255, 255, 255, .9);
+  --skin-ring: rgba(255, 255, 255, .92);
+}
+
+/* ---- 移动端深色 ---- */
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="aurora"]:not([data-color-scheme="light"]) .m-app,
+  :root[data-theme="aurora"]:not([data-color-scheme="light"]) .aurora-theme {
+      --skin-header-bg: #000000;
+      --skin-preview-bg: #12151d;
+      --skin-code-bg: rgba(255, 255, 255, .05);
+      --skin-grad: linear-gradient(135deg, #6d87a8, #67958d);
+      --skin-glass: #1c1c1e;
+      --skin-glass-panel: rgba(28, 28, 30, .92);
+      --skin-glass-hl: rgba(255, 255, 255, .08);
+      --skin-ring: rgba(11, 14, 20, .9);
+    
+  }
+}
+
+:root[data-theme="aurora"][data-color-scheme="dark"] .m-app,
+:root[data-theme="aurora"][data-color-scheme="dark"] .aurora-theme {
+    --skin-header-bg: #000000;
+    --skin-preview-bg: #12151d;
+    --skin-code-bg: rgba(255, 255, 255, .05);
+    --skin-grad: linear-gradient(135deg, #6d87a8, #67958d);
+    --skin-glass: #1c1c1e;
+    --skin-glass-panel: rgba(28, 28, 30, .92);
+    --skin-glass-hl: rgba(255, 255, 255, .08);
+    --skin-ring: rgba(11, 14, 20, .9);
+  
+}

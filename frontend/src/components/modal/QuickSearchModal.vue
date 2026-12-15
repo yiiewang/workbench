@@ -185,8 +185,10 @@ function onKeydown(e: KeyboardEvent) {
 .qs-mask {
   position: fixed;
   inset: 0;
-  z-index: 1000;
-  background: rgba(0, 0, 0, 0.45);
+  z-index: var(--z-modal);
+  background: var(--c-overlay);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -198,19 +200,19 @@ function onKeydown(e: KeyboardEvent) {
   max-height: 70vh;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.4);
+  background: var(--c-bg-panel);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-panel);
   overflow: hidden;
 }
 .qs-input-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--border);
-  color: var(--text-dim);
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-3);
+  border-bottom: 1px solid var(--c-border);
+  color: var(--c-text-dim);
 }
 .qs-input-row svg { width: 15px; height: 15px; flex-shrink: 0; }
 .qs-input {
@@ -218,73 +220,82 @@ function onKeydown(e: KeyboardEvent) {
   border: none;
   outline: none;
   background: transparent;
-  font-size: 13.5px;
-  color: var(--text);
+  font-size: var(--fs-3);
+  color: var(--c-text);
 }
-.qs-input::placeholder { color: var(--text-muted); }
+.qs-input::placeholder { color: var(--c-text-mute); }
 .qs-input-row kbd {
-  font-size: 10px;
-  color: var(--text-muted);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 1px 5px;
+  font-size: var(--fs-code);
+  color: var(--c-text-mute);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  padding: var(--sp-1) var(--sp-1);
 }
-.qs-body { flex: 1; overflow: auto; padding: 6px 8px 10px; }
+.qs-body { flex: 1; overflow: auto; padding: var(--sp-2) var(--sp-2) var(--sp-2); }
 .qs-group-label {
-  font-size: 9.5px;
+  font-size: var(--fs-code);
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--text-muted);
-  padding: 8px 8px 4px;
+  color: var(--c-text-mute);
+  padding: var(--sp-2) var(--sp-2) var(--sp-1);
 }
 .qs-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   width: 100%;
   border: none;
   background: transparent;
   text-align: left;
-  padding: 7px 8px;
-  border-radius: 6px;
+  padding: var(--sp-2) var(--sp-2);
+  border-radius: var(--r-sm);
   cursor: pointer;
   min-width: 0;
 }
-.qs-item.active { background: var(--code-bg); }
+.qs-item.active { background: var(--skin-code-bg); }
 .qs-kind {
   flex-shrink: 0;
-  font-size: 9.5px;
-  padding: 1px 5px;
-  border-radius: 3px;
-  border: 1px solid var(--border);
-  color: var(--text-dim);
+  font-size: var(--fs-code);
+  padding: var(--sp-1) var(--sp-1);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--c-border);
+  color: var(--c-text-dim);
 }
-.qs-kind.file { color: var(--dw-code); border-color: rgba(34, 211, 238, 0.35); }
-.qs-kind.task { color: var(--dw-accent-text); border-color: rgba(124, 92, 255, 0.35); }
-.qs-kind.session { color: var(--dw-err); border-color: rgba(255, 77, 157, 0.35); }
+.qs-kind.file {
+  color: var(--c-code-text);
+  border-color: color-mix(in srgb, var(--c-accent-alt) 35%, transparent);
+}
+.qs-kind.task {
+  color: var(--c-accent-text);
+  border-color: color-mix(in srgb, var(--c-accent) 35%, transparent);
+}
+.qs-kind.session {
+  color: var(--c-err);
+  border-color: color-mix(in srgb, var(--c-err) 35%, transparent);
+}
 .qs-title {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
-  color: var(--text);
+  font-size: var(--fs-2);
+  color: var(--c-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .qs-sub {
   flex-shrink: 0;
-  font-size: 10.5px;
-  color: var(--text-muted);
+  font-size: var(--fs-code);
+  color: var(--c-text-mute);
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.qs-empty { padding: 28px 0; text-align: center; font-size: 12px; color: var(--text-muted); }
+.qs-empty { padding: var(--sp-6) 0; text-align: center; font-size: var(--fs-2); color: var(--c-text-mute); }
 .qs-foot {
-  padding: 8px 14px;
-  border-top: 1px solid var(--border);
-  font-size: 10.5px;
-  color: var(--text-muted);
+  padding: var(--sp-2) var(--sp-3);
+  border-top: 1px solid var(--c-border);
+  font-size: var(--fs-code);
+  color: var(--c-text-mute);
 }
 </style>

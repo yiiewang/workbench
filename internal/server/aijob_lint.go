@@ -31,10 +31,123 @@ func expandablePlaceholder(name string) bool {
 		strings.HasPrefix(name, "steps.")
 }
 
-// definitionWarnings 汇总一个 Definition 的保存期提示（纯函数，便于单测）
+// definitionWarnings 汇总一个 Definition 的保存期提示（纯函数，便于单测）。
+// 调用方需保证 def.AllowWrite 是任务级授权清单（cc 预授权提示按它比对）。
 func definitionWarnings(def pipeline.Definition) []string {
 	out := append([]string{}, duplicateSendEmailWarnings(def)...)
 	out = append(out, promptPlaceholderWarnings(def)...)
+	out = append(out, ifRefWarnings(def)...)
+	out = append(out, ccAllowWriteWarnings(def)...)
+	out = append(out, pathEscapeWarnings(def)...)
+	return out
+}
+
+// ifRefWarnings 步骤级 if 引用了未来 / 不存在 / 自身的步骤：
+// Validate 会拒绝这类定义，但 AI 工具保存路径不跑预检（避免包初始化环），
+// 模型只能靠这条提示自己改回来。
+func ifRefWarnings(def pipeline.Definition) []string {
+	ids := make(map[string]bool, len(def.Steps))
+	for _, s := range def.Steps {
+		ids[s.ID] = true
+	}
+	var out []string
+	for _, step := range def.Steps {
+		if strings.TrimSpace(step.If) == "" {
+			continue
+		}
+		id, ok := pipeline.StepRefID(step.If)
+		if !ok {
+			continue // 语法问题由 Validate 报，这里只提示引用边界
+		}
+		switch {
+		case id == step.ID:
+			out = append(out, fmt.Sprintf(
+				"步骤 %s 的 if 引用了自己：运行时会拒绝该定义，改成引用上游步骤的产出", step.ID))
+		case !ids[id]:
+			out = append(out, fmt.Sprintf(
+				"步骤 %s 的 if 引用了不存在的步骤 %s：运行时会拒绝该定义，改成已存在的上游步骤 id", step.ID, id))
+		case !def.NeedsClosure(step.ID)[id]:
+			out = append(out, fmt.Sprintf(
+				"步骤 %s 的 if 引用了未来步骤 %s（不在它的 needs 上游）：运行时会拒绝该定义，把 %s 加进 needs 或改引用已完成步骤",
+				step.ID, id, id))
+		}
+	}
+	return out
+}
+
+// ccAllowWriteWarnings send_email 的 cc 预授权提示：
+// 静态地址逐个比对 allowWrite 的 email:<地址>；插值写法无法静态判定，只提示运行期规则。
+func ccAllowWriteWarnings(def pipeline.Definition) []string {
+	allowed := make(map[string]bool, len(def.AllowWrite))
+	for _, w := range def.AllowWrite {
+		w = strings.TrimSpace(w)
+		if len(w) > len("email:") && strings.EqualFold(w[:len("email:")], "email:") {
+			allowed[strings.ToLower(strings.TrimSpace(w[len("email:"):]))] = true
+		}
+	}
+	var out []string
+	for _, step := range def.Steps {
+		if step.Uses != "tool/send_email" {
+			continue
+		}
+		raw, ok := step.With["cc"]
+		if !ok || raw == nil {
+			continue
+		}
+		addrs := emailCCArgs(raw)
+		if containsDynamicAddr(addrs) {
+			out = append(out, fmt.Sprintf(
+				"步骤 %s 的 cc 使用插值：运行期只投递 allowWrite 里 email:<地址> 的子集，任一地址未预授权该步会失败（不会静默丢弃），请把可能出现的地址都列进预授权",
+				step.ID))
+			continue
+		}
+		var missing []string
+		for _, addr := range addrs {
+			addr = strings.TrimSpace(addr)
+			if addr == "" || allowed[strings.ToLower(addr)] {
+				continue
+			}
+			missing = append(missing, addr)
+		}
+		if len(missing) > 0 {
+			out = append(out, fmt.Sprintf(
+				"步骤 %s 的 cc 有 %d 个地址不在 allowWrite 预授权里（%s）：运行期该步会失败，请补 email:<地址> 或去掉这些收件人",
+				step.ID, len(missing), strings.Join(missing, "、")))
+		}
+	}
+	return out
+}
+
+// containsDynamicAddr cc 列表里是否有运行期才确定的地址（插值占位符）
+func containsDynamicAddr(addrs []string) bool {
+	for _, a := range addrs {
+		if strings.Contains(a, "{{") {
+			return true
+		}
+	}
+	return false
+}
+
+// pathEscapeWarnings 文件步骤的 path 含 `..` / `://` / 空白字符：执行期沙箱会直接拒绝。
+// 先把 {{ ... }} 占位符剥掉再判断——占位符里面的空格是语法，不是路径内容。
+func pathEscapeWarnings(def pipeline.Definition) []string {
+	var out []string
+	for _, step := range def.Steps {
+		kind, name, ok := pipeline.ParseUses(step.Uses)
+		if !ok || kind != "tool" || !pipelineFileTools[name] {
+			continue
+		}
+		p, _ := step.With["path"].(string)
+		if p == "" {
+			continue
+		}
+		literal := promptPlaceholderRE.ReplaceAllString(p, "")
+		if strings.Contains(literal, "..") || strings.Contains(literal, "://") || strings.ContainsAny(literal, " \t\r\n") {
+			out = append(out, fmt.Sprintf(
+				"步骤 %s 的 path %q 含 \"..\"、\"://\" 或空白字符：执行期路径沙箱会直接拒绝，该步必然失败",
+				step.ID, p))
+		}
+	}
 	return out
 }
 

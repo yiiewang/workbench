@@ -70,12 +70,12 @@ const isCollapsible = computed(() => Array.isArray(props.value) || (props.value 
 
 <style scoped>
 .json-node { line-height: 1.6; }
-.json-toggle { cursor: pointer; margin-right: 4px; font-size: 10px; user-select: none; }
-.json-key { color: var(--text-dim, #888); }
-.json-null { color: var(--dw-mute); }
-.json-bool { color: var(--dw-hl-key); }
-.json-num { color: var(--dw-hl-num); }
-.json-str { color: var(--dw-hl-str); }
-.json-bracket { color: var(--text-dim); }
-.json-count { color: var(--dw-mute); font-size: 11px; margin-left: 8px; }
+.json-toggle { cursor: pointer; margin-right: var(--sp-1); font-size: var(--fs-code); user-select: none; }
+.json-key { color: var(--c-text-dim); }
+.json-null { color: var(--c-text-mute); }
+.json-bool { color: var(--hl-key); }
+.json-num { color: var(--hl-num); }
+.json-str { color: var(--hl-str); }
+.json-bracket { color: var(--c-text-dim); }
+.json-count { color: var(--c-text-mute); font-size: var(--fs-1); margin-left: var(--sp-2); }
 </style>

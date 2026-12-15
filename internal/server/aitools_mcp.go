@@ -1,7 +1,7 @@
 package server
 
 // MCP 外部工具桥接：启动时把各服务的 tools/list 转成与内置 aiTools 同构的
-// 静态表，调用时经同一 execAITool 链路直接执行（不设审批，与内置读类工具一致）。
+// 静态表，调用时经同一 execAITool 链路执行；审批策略见 mcpToolNeedsApproval。
 // 不维护会话状态（每次 tools/call 独立 POST）。
 
 import (
@@ -25,6 +25,13 @@ var mcpInvalidName = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 func mcpToolName(server, tool string) string {
 	clean := func(s string) string { return mcpInvalidName.ReplaceAllString(s, "_") }
 	return "mcp_" + clean(server) + "_" + clean(tool)
+}
+
+// mcpToolNeedsApproval 外部工具审批策略：配置声明整服务只读，或工具在
+// tools/list 里自带 readOnlyHint=true 时免逐次确认；其余一律先问用户
+// （MCP 服务可能有副作用，不能凭工具名猜）。
+func mcpToolNeedsApproval(readOnly bool, ann mcpclient.ToolAnnotations) bool {
+	return !readOnly && !ann.ReadOnlyHint
 }
 
 // allTools 内置 + 运行时合成的编排/触发工具 + 条件注册的 run_code + MCP 工具（顺序稳定）
@@ -71,12 +78,11 @@ func (s *Server) initMCPTools() error {
 				params = map[string]any{"type": "object", "properties": map[string]any{}}
 			}
 			s.mcpTools = append(s.mcpTools, aiTool{
-				Name:   mcpToolName(cfg.Name, t.Name),
-				Desc:   "[MCP: " + cfg.Name + "] " + t.Description,
-				Params: params,
-				Exec:   mcpToolExec(c, t.Name),
-				// 外部系统操作一律先确认
-				NeedApproval: true,
+				Name:         mcpToolName(cfg.Name, t.Name),
+				Desc:         "[MCP: " + cfg.Name + "] " + t.Description,
+				Params:       params,
+				Exec:         mcpToolExec(c, t.Name),
+				NeedApproval: mcpToolNeedsApproval(cfg.ReadOnly, t.Annotations),
 			})
 		}
 		slog.Info("mcp server tools loaded", "name", cfg.Name, "tools", len(tools))

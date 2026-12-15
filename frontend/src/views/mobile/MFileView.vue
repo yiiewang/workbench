@@ -5,6 +5,7 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { baseName, extFromPath, formatSize, copyToClipboard, showToast } from '../../lib/common'
 import FileViewer from '../../components/editor/FileViewer.vue'
+import IconButton from '../../components/ui/IconButton.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -70,9 +71,9 @@ function onContentClick(e: MouseEvent) {
 <template>
 <div class="m-page wide">
   <header class="m-page-header">
-    <button class="m-back-btn" title="返回" @click="router.back()">
+    <IconButton plain label="返回" @click="router.back()">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
-    </button>
+    </IconButton>
     <div class="m-page-title sm" :title="filePath">{{ fileName }}</div>
     <span class="mv-ro">只读</span>
   </header>
@@ -99,30 +100,30 @@ function onContentClick(e: MouseEvent) {
 
 /* 顶栏：更窄的一条（36px），返回 + 居中文件名 + 只读徽标 */
 .m-page-header {
-  padding: 0 10px; height: 36px;
+  padding: 0 var(--sp-2); height: 36px;
   display: grid; grid-template-columns: 32px 1fr 56px; align-items: center;
 }
-.m-back-btn { width: 28px; height: 28px; border: 0; background: none; border-radius: 50%; color: var(--accent); }
-.m-back-btn svg { width: 20px; height: 20px; }
-.m-page-title { text-align: center; font-size: 14.5px; font-weight: 600; }
-.mv-ro { justify-self: end; font-size: 10.5px; padding: 1px 6px; border-radius: 5px; background: var(--hover); color: var(--text-dim); }
+.m-page-header :deep(.ui-icon-btn) { color: var(--c-accent); }
+.m-page-header :deep(.ui-icon-btn svg) { width: 20px; height: 20px; }
+.m-page-title { text-align: center; font-size: var(--fs-4); font-weight: var(--fw-semibold); }
+.mv-ro { justify-self: end; font-size: var(--fs-code); padding: var(--sp-1) var(--sp-2); border-radius: var(--r-sm); background: var(--c-bg-hover); color: var(--c-text-dim); }
 
 .mv-body {
   flex: 1;
   min-height: 0;
   overflow: hidden; /* FileViewer 内部自行滚动 */
-  background: var(--glass);
+  background: var(--skin-glass);
 }
 
 /* 底部状态条：与桌面状态栏同口径 */
 .mv-bar {
-  flex: none; display: flex; align-items: center; gap: 6px;
-  padding: 6px 16px calc(6px + env(safe-area-inset-bottom, 0px));
-  font-size: 11px; color: var(--text-muted);
-  background: var(--bg); border-top: .5px solid var(--border);
+  flex: none; display: flex; align-items: center; gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4) calc(var(--sp-2) + env(safe-area-inset-bottom, 0));
+  font-size: var(--fs-1); color: var(--c-text-mute);
+  background: var(--c-bg-screen); border-top: .5px solid var(--c-border);
 }
-.mv-sep { color: var(--text-muted); opacity: .5; }
-.mv-copy { margin-left: auto; border: 0; background: none; padding: 0; font-size: 12px; color: var(--accent); font-weight: 500; }
+.mv-sep { color: var(--c-text-mute); opacity: .5; }
+.mv-copy { margin-left: auto; border: 0; background: none; padding: 0; font-size: var(--fs-2); color: var(--c-accent); font-weight: var(--fw-medium); }
 
 /* 预览页不显示桌面端那排 pv-actions（Copy/Wrap 已在底栏） */
 .mv-body :deep(.pv-actions) { display: none; }

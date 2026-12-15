@@ -135,7 +135,8 @@ func (s *Server) runAIJobOnce(ctx context.Context, job db.AIJobWithOwner, trigge
 			}
 		}
 	}
-	if !noop && jobEmailNotifyEnabled(job.Notify) && s.bus != nil {
+	if !noop && jobEmailNotifyEnabled(job.Notify) && s.bus != nil &&
+		s.userFeatureEnabled(ctx, job.UserID, job.OrgID, db.FeatureTaskEmail) {
 		channels = "inbox,email"
 		userName := ""
 		if s.db != nil {

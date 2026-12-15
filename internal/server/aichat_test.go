@@ -33,6 +33,8 @@ func TestAISystemPromptProtocol(t *testing.T) {
 		"read_file 只用于两种情况",
 		"一次只安排一个写操作",
 		"非必要不要把已完成任务拉进上下文",
+		"创建任务直接传 status=done",
+		"不要先建待办再 update_task",
 	} {
 		if !strings.Contains(p, want) {
 			t.Fatalf("system prompt missing %q:\n%s", want, p)
@@ -243,6 +245,37 @@ func TestHandleAIChat_ToolRound(t *testing.T) {
 	}
 }
 
+// 上游 500：开流前失败走标准信封，run 快照记录具体原因而不是通用兜底
+func TestHandleAIChat_UpstreamErrorReason(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		io.WriteString(w, `{"error":"boom"}`)
+	}))
+	defer upstream.Close()
+
+	e, d, secret, _ := setupTestServerWith(t, func(cfg *config.Config) {
+		cfg.AI.Chat.Gateways = []config.ChatGateway{{ID: "g1", BaseURL: upstream.URL, APIKey: "k", Model: "m1"}}
+	})
+	orgID, userID := createTestOrgUser(t, d)
+	auth := authHeader(GenerateToken(userID, secret, 30))
+
+	resp := e.POST("/api/ai/chat").WithHeader("Authorization", auth).
+		WithJSON(map[string]any{
+			"messages": []map[string]any{{"role": "user", "content": "hi"}},
+		}).Expect().Status(http.StatusBadGateway).Raw()
+	if body := readTestBody(t, resp); !strings.Contains(body, "upstream 500") {
+		t.Fatalf("error envelope must carry upstream detail: %s", body)
+	}
+
+	runs, err := d.ListAIRuns(context.Background(), orgID, userID, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 || runs[0].Status != "failed" || !strings.Contains(runs[0].Error, "上游返回 500") {
+		t.Fatalf("run must record the specific failure reason: %+v", runs)
+	}
+}
+
 // 上下文构成估算口径：ASCII 约 4 字符 / token，中文约 1 字符 / token
 func TestAIEstimateTokens(t *testing.T) {
 	for _, c := range []struct {
@@ -346,4 +379,63 @@ func TestHandleAIChat_Refine(t *testing.T) {
 	if runs[0].Result != "最终稿" {
 		t.Fatalf("run result = %q, want only the final draft", runs[0].Result)
 	}
+}
+
+// 历史里被截断的工具调用参数：入站时降级成 {}，不再把上游整轮打成 400。
+// 复现自真实会话：write_file 的 arguments 在 11694 字节处被 max_tokens 截断，
+// 下次重放时上游报 "unexpected end of data: line 1 column 11695"。
+func TestHandleAIChat_SanitizesTruncatedToolCallHistory(t *testing.T) {
+	var payloads []map[string]any
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&p)
+		payloads = append(payloads, p)
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, sseLines(
+			`data: {"choices":[{"delta":{"content":"好的"},"finish_reason":"stop"}]}`,
+			`data: [DONE]`,
+		))
+	}))
+	defer upstream.Close()
+
+	e, d, secret, _ := setupTestServerWith(t, func(cfg *config.Config) {
+		cfg.AI.Chat.Gateways = []config.ChatGateway{{ID: "g1", BaseURL: upstream.URL, APIKey: "k", Model: "m1"}}
+	})
+	_, userID := createTestOrgUser(t, d)
+	auth := authHeader(GenerateToken(userID, secret, 30))
+
+	truncated := `{"path": "/notes/x.md", "content": "# 报告` // 半截 JSON
+	resp := e.POST("/api/ai/chat").WithHeader("Authorization", auth).
+		WithJSON(map[string]any{
+			"messages": []map[string]any{
+				{"role": "user", "content": "继续"},
+				{"role": "assistant", "content": "", "tool_calls": []map[string]any{{
+					"id": "call_1", "type": "function",
+					"function": map[string]any{"name": "write_file", "arguments": truncated},
+				}}},
+				{"role": "tool", "tool_call_id": "call_1", "content": `{"error":"invalid arguments JSON"}`},
+			},
+		}).Expect().Status(http.StatusOK).Raw()
+	_ = readTestBody(t, resp)
+
+	if len(payloads) != 1 {
+		t.Fatalf("upstream called %d times, want 1", len(payloads))
+	}
+	msgs, _ := payloads[0]["messages"].([]any)
+	for _, raw := range msgs {
+		m, _ := raw.(map[string]any)
+		if m["role"] != "assistant" {
+			continue
+		}
+		tcs, _ := m["tool_calls"].([]any)
+		if len(tcs) != 1 {
+			t.Fatalf("tool_calls = %v", m["tool_calls"])
+		}
+		fn, _ := tcs[0].(map[string]any)["function"].(map[string]any)
+		if fn["arguments"] != "{}" {
+			t.Fatalf("arguments = %v, want {}（半截 JSON 必须降级）", fn["arguments"])
+		}
+		return
+	}
+	t.Fatal("assistant message missing in upstream payload")
 }

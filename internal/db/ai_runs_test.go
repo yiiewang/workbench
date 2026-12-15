@@ -11,14 +11,14 @@ func TestAIRunCRUD(t *testing.T) {
 	d := newTestDB(t)
 	ctx := ctx()
 
-	if err := d.CreateAIRun(ctx, 1, 2, "run-1", "qa-1", "sess-1"); err != nil {
+	if err := d.CreateAIRun(ctx, 1, 2, "run-1", "qa-1", "sess-1", 7); err != nil {
 		t.Fatal(err)
 	}
 	r, ok, err := d.GetAIRun(ctx, 1, 2, "run-1")
 	if err != nil || !ok {
 		t.Fatalf("get run = (%+v, %v, %v)", r, ok, err)
 	}
-	if r.Status != "running" || r.QAId != "qa-1" || r.SessionId != "sess-1" || string(r.Events) != "[]" {
+	if r.Status != "running" || r.QAId != "qa-1" || r.SessionId != "sess-1" || r.DBSessionID != 7 || string(r.Events) != "[]" {
 		t.Fatalf("unexpected initial run: %+v", r)
 	}
 

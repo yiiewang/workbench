@@ -9,6 +9,8 @@ export interface PipelineGraphStep {
   uses: string
   needs?: string[]
   when?: string
+  /** 步骤级数据条件：布尔字面量或单个 {{ steps.<id>.<字段> }} 引用 */
+  if?: string
   retry?: number
   with?: unknown
 }
@@ -20,6 +22,10 @@ export interface PipelineStepResult {
   status: 'pending' | 'running' | 'ok' | 'failed' | 'skipped'
   output?: unknown
   error?: string
+  /** 谁关掉了这一步：if（数据条件为假）/ when（状态补偿不满足）/ upstream（上游失败即停） */
+  skippedBy?: string
+  /** 跳过原因，原型 `{{ steps.gate.pass }} → false` */
+  skipReason?: string
   /** llm 步的思考过程（非流式 Agent 一轮或多轮拼接） */
   reasoning?: string
   durationMs?: number
@@ -50,6 +56,12 @@ export interface PipelineRun {
   error?: string
   startedAt: string
   updatedAt: string
+  /** 前端本地模拟产生的运行（不落库；仅运行记录页当次会话可见） */
+  simulated?: boolean
+  simDate?: string
+  simWeekday?: string
+  simTotalMs?: number
+  simCounts?: { ok: number; skipped: number; failed: number }
 }
 
 /** 运行视图头部用的元信息（由 PipelineRunView 向上抛出，避免页面重复取数） */
@@ -72,6 +84,12 @@ export async function runPipeline(definition: unknown): Promise<{ runId: string;
 
 export async function getPipelineRun(id: string): Promise<PipelineRun> {
   return apiCall(`/api/pipeline/runs/${id}`)
+}
+
+/** 最近运行列表（不含 definition / steps；列表页选中后再按 id 查详情） */
+export async function listPipelineRuns(limit = 50): Promise<PipelineRun[]> {
+  const data = await apiCall(`/api/pipeline/runs?limit=${limit}`)
+  return Array.isArray(data?.runs) ? data.runs as PipelineRun[] : []
 }
 
 /**

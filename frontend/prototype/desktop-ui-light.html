@@ -2,7 +2,14 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Workbench 桌面端原型 · Aurora Glass · 白天色</title>
+<!--
+  静态原型（不参与构建、不被页面引用）。
+  目的：桌面端全站视觉基线（Aurora Glass 白天色）。
+  范围：只维护基础视觉与通用页面；12-10 后的专题改版以独立专题原型为准，不回写到本文件。
+  对照实现：frontend/src/views/、frontend/src/styles/
+-->
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   :root {
@@ -1305,6 +1312,7 @@
 </style>
 </head>
 <body>
+<a href="./index.html" aria-label="返回原型总览" style="position:fixed;right:14px;bottom:14px;z-index:999;display:inline-flex;align-items:center;gap:5px;padding:6px 10px;border-radius:8px;border:1px solid rgba(120,130,150,.35);background:rgba(20,24,36,.82);color:#e6e9f2;font:11px/1.2 -apple-system,'PingFang SC',system-ui,sans-serif;text-decoration:none;backdrop-filter:blur(8px);box-shadow:0 4px 14px rgba(0,0,0,.25)">← 原型总览</a>
 <div class="canvas-head">
   <h1>Workbench 桌面端 · <span>Aurora Glass</span> 视觉原型 · 白天色</h1>
   <p>沿用移动端的深色极光底、玻璃拟态层级与紫青渐变强调色，按桌面工作台的宽度重排信息密度：左侧竖向 Activity Bar、可折叠侧栏、主工作区与右侧 AI 常驻栏。以下为静态原型，不涉及真实交互。共 <b>6 组 21 屏</b>：入口与账户、文件与分享、Todo 三视图（日历含日/周/月/列表）、AI 对话、定时任务编排与审计、用户管理。</p>

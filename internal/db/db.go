@@ -181,6 +181,15 @@ func (d *DB) markInterruptedRuns() error {
 		 WHERE status = 'running'`, now); err != nil {
 		return err
 	}
+	// AI 对话的 run 同样只在进程内推进（后台 goroutine）：进程没了就不会再更新，
+	// 会话列表会一直显示「待确认」、前端也会对着死 run 轮询。标失败并写明原因，
+	// 恢复轮询时消息末尾会显示这行原因。
+	if _, err := d.conn.Exec(
+		`UPDATE ai_runs
+		 SET status = 'failed', err_msg = '服务重启，运行已中断', updated_at = ?
+		 WHERE status = 'running'`, now); err != nil {
+		return err
+	}
 	_, err := d.conn.Exec(
 		`UPDATE schedule_triggers
 		 SET last_status = 'error: interrupted', lease_until = ''

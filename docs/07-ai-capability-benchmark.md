@@ -21,7 +21,7 @@
 | 上下文压缩 | 超预算时先调 `POST /api/ai/sessions/{id}/compact` 摘要旧轮次（`ai_sessions.summary` / `summary_upto`），前端按「摘要 + 水位之后原文」组装；仍有硬上限 | `frontend/src/composables/useAIChat.ts`、`internal/server/aicompact.go` | **已实施（P1）** |
 | 会话轨迹 | 每轮发 `trace` 事件（ttft / 耗时 / usage / 工具名与失败数）并入 `ai_runs.events`，前端消息卡片里的「调用轨迹」表格展示 | `internal/server/aichat.go`、`frontend/src/components/ai/AiMessage.vue` | **已实施（P0）** |
 | 上下文用量分项 | `trace` 每轮附 `context`：`aiContextBreakdown` 估算系统提示词 / 检索片段 / 工具定义 / 历史四段 token | `internal/server/aichat.go` 的 `aiContextBreakdown` | **已实施（P0）** |
-| 对话级权限 | 写类工具逐次审批，5 分钟超时视为拒绝；批准时可勾「本会话内允许」（`allowSession`，12 小时未使用失效），`AlwaysConfirm` 的删除类与 MCP 工具不参与放行 | `internal/server/aiapproval.go`、`internal/server/ai.go` 的 `handleAIApproval` | **已实施（P2-1）** |
+| 对话级权限 | 写类工具逐次审批，5 分钟超时视为拒绝；批准时可勾「本会话内允许」（`allowSession`，12 小时未使用失效）；只读 MCP（`read_only` / `readOnlyHint`）免审批，其余 MCP 需审批且同样可放行 | `internal/server/aiapproval.go`、`internal/server/ai.go` 的 `handleAIApproval` | **已实施（P2-1）** |
 | Fork 会话 | 无 | `internal/db/ai_sessions.go` | 无法从某条回复派生方案对比 |
 | 历史提问检索 | 会话列表按标题查找 | `internal/db/ai_sessions.go` | 记不住标题就找不回；`sqlite_fts5` 已编译但只有 RAG 在用 |
 | 会话过程折叠 | 连续思考/工具步骤归为一个可折叠过程块 | `frontend/src/composables/useAIChat.ts` 的消息分段 | **已有，无需再学** |

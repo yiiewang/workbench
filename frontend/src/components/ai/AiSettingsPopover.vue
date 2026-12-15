@@ -88,18 +88,18 @@ const ROUNDS_OPTIONS = [
 
 <style scoped>
 /* 弹层容器 .ai-settings 的定位样式留在 AiChat.vue（根元素共享作用域） */
-.ai-settings-group + .ai-settings-group { margin-top: 10px; }
-.ai-settings-label { font-size: 11px; color: var(--text-muted); margin-bottom: 4px; }
-.ai-settings-options { display: flex; flex-wrap: wrap; gap: 4px; }
+.ai-settings-group + .ai-settings-group { margin-top: var(--sp-2); }
+.ai-settings-label { font-size: var(--fs-1); color: var(--c-text-mute); margin-bottom: var(--sp-1); }
+.ai-settings-options { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
 .ai-settings-option {
-  font-size: 12px;
-  padding: 2px 8px;
-  border-radius: 6px;
+  font-size: var(--fs-2);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-sm);
   border: 1px solid transparent;
   background: transparent;
-  color: var(--text);
+  color: var(--c-text);
   cursor: pointer;
 }
-.ai-settings-option:hover { background: var(--hover-bg, rgba(127, 127, 127, .12)); }
-.ai-settings-option.active { background: var(--accent); color: #fff; }
+.ai-settings-option:hover { background: var(--c-bg-hover); }
+.ai-settings-option.active { background: var(--c-accent); color: var(--c-text-on-accent); }
 </style>

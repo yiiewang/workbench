@@ -172,6 +172,53 @@ func TestPipelineRunStreamLive(t *testing.T) {
 	}
 }
 
+// 被 if 关掉的步骤：除 progress 快照外再推一次 skip 事件（带 skippedBy / reason）；
+// 同一步骤在后续快照里不重复推，终态仍是 progress(done) + end。
+func TestPipelineRunStreamSkipEvent(t *testing.T) {
+	srv, baseURL, _, _, tok := newPipelineTestServer(t)
+	const runID = "run-skip"
+	steps := []pipeline.StepResult{{
+		ID: "route", Uses: "llm", Status: "skipped",
+		SkippedBy: "if", SkipReason: "{{ steps.gate.pass }} → false",
+	}}
+	srv.pipelineLive.start(runID)
+	srv.pipelineLive.update(runID, steps)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/pipeline/runs/"+runID+"/stream", nil)
+	req.Header.Set("Authorization", authHeader(tok))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("stream request failed: %v", err)
+	}
+	defer resp.Body.Close()
+	reader := bufio.NewReader(resp.Body)
+
+	// 订阅即推带 skippedBy 的快照，紧接着补一条 skip 事件
+	if name, data := readSSEEvent(t, reader); name != "progress" || !strings.Contains(data, `"skippedBy":"if"`) {
+		t.Fatalf("first event = %q %s", name, data)
+	}
+	name, data := readSSEEvent(t, reader)
+	if name != "skip" || !strings.Contains(data, `"step":"route"`) ||
+		!strings.Contains(data, `"skippedBy":"if"`) || !strings.Contains(data, `steps.gate.pass`) {
+		t.Fatalf("skip event = %q %s", name, data)
+	}
+
+	// 同一批 skipped 步骤再次出现在快照里：只推 progress，skip 不重复
+	srv.pipelineLive.update(runID, steps)
+	if name, _ := readSSEEvent(t, reader); name != "progress" {
+		t.Fatalf("event = %q, want progress (skip must be deduped)", name)
+	}
+	srv.pipelineLive.finish(runID, "done", steps)
+	if name, _ := readSSEEvent(t, reader); name != "progress" {
+		t.Fatalf("terminal event = %q, want progress", name)
+	}
+	if name, _ := readSSEEvent(t, reader); name != "end" {
+		t.Fatalf("event = %q, want end", name)
+	}
+}
+
 // 查详情：运行中覆盖内存里的步骤，结束后回落到库里的归档结果。
 func TestPipelineRunGetOverlaysLive(t *testing.T) {
 	srv, baseURL, orgID, userID, tok := newPipelineTestServer(t)
@@ -307,4 +354,58 @@ func TestPipelineLiveLogs(t *testing.T) {
 
 	h.finish("r1", "done", steps)
 	cancel()
+}
+
+// 终态快照带归档字段：运行中的内存快照只有 status/steps，前端收到后不能
+// 把 definition / name 冲掉；结束那一刻后端改推库里的完整终态行（含 definition
+// 与 error），这样失败原因与流程图定义都能留住。
+func TestPipelineRunStreamTerminalCarriesArchive(t *testing.T) {
+	srv, baseURL, orgID, userID, tok := newPipelineTestServer(t)
+	const runID = "run-term"
+	ctx := context.Background()
+	def := `{"name":"FORCE","steps":[{"id":"a","uses":"llm"},{"id":"b","uses":"tool/send_email"}]}`
+	if err := srv.db.CreatePipelineRun(ctx, orgID, userID, runID, "FORCE 推送", def); err != nil {
+		t.Fatal(err)
+	}
+	steps := []pipeline.StepResult{{ID: "a", Uses: "llm", Status: "ok"}}
+	srv.pipelineLive.start(runID)
+	srv.pipelineLive.update(runID, steps)
+
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(reqCtx, http.MethodGet, baseURL+"/api/pipeline/runs/"+runID+"/stream", nil)
+	req.Header.Set("Authorization", authHeader(tok))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("stream request failed: %v", err)
+	}
+	defer resp.Body.Close()
+	reader := bufio.NewReader(resp.Body)
+
+	// 运行中快照只带 status/steps
+	if name, data := readSSEEvent(t, reader); name != "progress" || strings.Contains(data, `"definition"`) {
+		t.Fatalf("running progress = %q %s", name, data)
+	}
+
+	// 模拟 runPipeline：save() 先归档，finish() 再广播终态
+	stepsJSON, _ := json.Marshal(steps)
+	if err := srv.db.SavePipelineRun(ctx, orgID, userID, db.PipelineRun{
+		ID: runID, Status: "failed", Steps: stepsJSON, Error: "boom",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv.pipelineLive.finish(runID, "failed", steps)
+
+	name, data := readSSEEvent(t, reader)
+	if name != "progress" {
+		t.Fatalf("terminal event = %q %s", name, data)
+	}
+	for _, want := range []string{`"name":"FORCE 推送"`, `"definition"`, `"status":"failed"`, `"error":"boom"`} {
+		if !strings.Contains(data, want) {
+			t.Errorf("terminal progress missing %q: %s", want, data)
+		}
+	}
+	if name, data := readSSEEvent(t, reader); name != "end" || !strings.Contains(data, `"status":"failed"`) {
+		t.Fatalf("end event = %q %s", name, data)
+	}
 }

@@ -109,13 +109,19 @@ func TestHandler_AdminUserFeatures(t *testing.T) {
 		WithHeader("Authorization", authHeader(aliceTok)).
 		Expect().Status(http.StatusForbidden)
 
-	// 列出 alice 全部功能（含未启用的），返回 AllFeatures 数量
-	arr := e.GET("/api/admin/users/"+strconv.FormatInt(aliceID, 10)+"/features").
+	// 列出 alice 全部功能（含未启用的），返回全部分组与功能元数据
+	data := e.GET("/api/admin/users/"+strconv.FormatInt(aliceID, 10)+"/features").
 		WithHeader("Authorization", authHeader(adminTok)).
-		Expect().Status(http.StatusOK).JSON().Object().Value("data").Object().Value("features").Array()
+		Expect().Status(http.StatusOK).JSON().Object().Value("data").Object()
+	arr := data.Value("features").Array()
 	arr.Length().Equal(len(db.AllFeatures))
-	arr.First().Object().Value("featureCode").Equal(db.FeatureFile)
+	arr.First().Object().Value("code").Equal(db.FeatureFile)
+	arr.First().Object().Value("label").Equal("File Browser")
+	arr.First().Object().Value("group").Equal("workspace")
 	arr.First().Object().Value("enabled").Equal(true)
+	groups := data.Value("groups").Array()
+	groups.Length().Equal(len(db.FeatureGroups))
+	groups.First().Object().Value("key").Equal("workspace")
 
 	// 关闭 alice 的 share 功能
 	e.PATCH("/api/admin/users/"+strconv.FormatInt(aliceID, 10)+"/features/share").
@@ -129,7 +135,7 @@ func TestHandler_AdminUserFeatures(t *testing.T) {
 		Expect().Status(http.StatusOK).JSON().Object().Value("data").Object().Value("features").Array()
 	shareState := false
 	for _, item := range arr2.Iter() {
-		if item.Object().Value("featureCode").Raw() == db.FeatureShare {
+		if item.Object().Value("code").Raw() == db.FeatureShare {
 			shareState = item.Object().Value("enabled").Raw() == true
 		}
 	}

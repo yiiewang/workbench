@@ -153,3 +153,78 @@ func TestSaveAIJobReturnsWarnings(t *testing.T) {
 		t.Fatalf("job not saved: %v", err)
 	}
 }
+
+// if 引用未来 / 不存在 / 自身步骤：AI 工具保存路径不跑预检，只能靠这条提示兜底
+func TestDefinitionWarningsIfRef(t *testing.T) {
+	def := pipeline.Definition{Steps: []pipeline.Step{
+		{ID: "a", Uses: "llm", If: "{{ steps.b.pass }}"},
+		{ID: "b", Uses: "llm"},
+		{ID: "self", Uses: "llm", If: "{{ steps.self.pass }}"},
+		{ID: "ghost", Uses: "llm", If: "{{ steps.nope.pass }}"},
+	}}
+	w := definitionWarnings(def)
+	if len(w) != 3 {
+		t.Fatalf("warnings = %v, want 3", w)
+	}
+	joined := strings.Join(w, "\n")
+	for _, want := range []string{"未来步骤 b", "引用了自己", "不存在的步骤 nope"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("warnings 缺 %q: %v", want, w)
+		}
+	}
+
+	// 合法引用不提示
+	ok := pipeline.Definition{Steps: []pipeline.Step{
+		{ID: "gate", Uses: "condition/eval", With: map[string]any{"expr": "true"}},
+		{ID: "send", Uses: "tool/notify_user", If: "{{ steps.gate.pass }}"},
+	}}
+	if w := definitionWarnings(ok); len(w) != 0 {
+		t.Fatalf("valid if should not warn: %v", w)
+	}
+}
+
+// cc 预授权：静态地址逐个比对 email:<地址>；插值写法只提示运行期规则
+func TestDefinitionWarningsCCAllowWrite(t *testing.T) {
+	base := pipeline.Definition{AllowWrite: []string{"send_email", "email:bob@x.test"}}
+	static := base
+	static.Steps = []pipeline.Step{{ID: "send", Uses: "tool/send_email", With: map[string]any{
+		"subject": "s", "body": "b", "cc": []any{"bob@x.test", "evil@x.test"},
+	}}}
+	w := definitionWarnings(static)
+	if len(w) != 1 || !strings.Contains(w[0], "evil@x.test") {
+		t.Fatalf("warnings = %v", w)
+	}
+
+	dynamic := base
+	dynamic.Steps = []pipeline.Step{{ID: "send", Uses: "tool/send_email", With: map[string]any{
+		"subject": "s", "body": "b", "cc": "{{ steps.route.cc }}",
+	}}}
+	if w := definitionWarnings(dynamic); len(w) != 1 || !strings.Contains(w[0], "插值") {
+		t.Fatalf("interpolated cc warnings = %v", w)
+	}
+
+	allowed := base
+	allowed.Steps = []pipeline.Step{{ID: "send", Uses: "tool/send_email", With: map[string]any{
+		"subject": "s", "body": "b", "cc": []any{"bob@x.test"},
+	}}}
+	if w := definitionWarnings(allowed); len(w) != 0 {
+		t.Fatalf("authorized cc should not warn: %v", w)
+	}
+}
+
+// 路径逃逸：执行期沙箱必拒的写法在保存期就提示
+func TestDefinitionWarningsPathEscape(t *testing.T) {
+	for _, bad := range []string{"/notes/../x.md", "http://evil.example/x.md", "/notes/a b.md"} {
+		def := pipeline.Definition{Steps: []pipeline.Step{{ID: "w", Uses: "tool/write_file",
+			With: map[string]any{"path": bad, "content": "x"}}}}
+		w := definitionWarnings(def)
+		if len(w) != 1 || !strings.Contains(w[0], "沙箱") {
+			t.Fatalf("%q: warnings = %v", bad, w)
+		}
+	}
+	def := pipeline.Definition{Steps: []pipeline.Step{{ID: "w", Uses: "tool/write_file",
+		With: map[string]any{"path": "/notes/{{ run.date }}/a.md", "content": "x"}}}}
+	if w := definitionWarnings(def); len(w) != 0 {
+		t.Fatalf("interpolated readable path should not warn: %v", w)
+	}
+}

@@ -4,9 +4,13 @@
 import { ref, computed, watch } from 'vue'
 import { showToast, errMsg } from '../lib/common'
 import * as adminApi from '../api/admin'
-import type { UserOrgFeature } from '../api/admin'
+import type { FeatureGroup, UserFeature } from '../api/admin'
 import PageTopbar from '../components/shell/PageTopbar.vue'
 import ModalShell from '../components/ui/ModalShell.vue'
+import Button from '../components/ui/Button.vue'
+import Input from '../components/ui/Input.vue'
+import Select from '../components/ui/Select.vue'
+import Switch from '../components/ui/Switch.vue'
 import {
   roles,
   users,
@@ -24,35 +28,77 @@ import { isAdmin, currentUser, refreshFeatures } from '../stores/auth'
 import { confirmAction } from '../lib/confirm'
 
 // ============ 成员功能配置（per-user-per-org） ============
-// 功能标识 → 展示名（UI 全英文）
-const featureLabels: Record<string, string> = {
-  file: 'File Browser',
-  share: 'Share',
-  todo: 'Todo Board',
-  admin: 'User Management',
-}
-
-// 功能行图标（同原型 16 ufeatures）：彩色圆角块 + 白描线图标
-const featureIcons: Record<string, { bg: string; color: string; svg: string }> = {
+// 分组 / 名称 / 描述 / 图标 / 分组 / 顺序全部由后端元数据下发（GET .../features），
+// 前端只保留图标库（icon key → 样式 + svg），未知 icon 回退默认图标。
+const featureIconLib: Record<string, { bg: string; color: string; svg: string }> = {
   file: {
-    bg: 'rgba(34,211,238,.16)', color: 'var(--dw-c)',
+    bg: 'color-mix(in srgb, var(--c-accent-alt) 16%, transparent)', color: 'var(--c-accent-alt)',
     svg: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
   },
   share: {
-    bg: 'rgba(255,77,157,.14)', color: 'var(--dw-p)',
+    bg: 'color-mix(in srgb, var(--c-err) 14%, transparent)', color: 'var(--c-err)',
     svg: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/>',
   },
   todo: {
-    bg: 'rgba(124,92,255,.16)', color: 'var(--dw-v)',
+    bg: 'color-mix(in srgb, var(--c-accent) 16%, transparent)', color: 'var(--c-accent)',
     svg: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
   },
-  admin: {
-    bg: 'rgba(255,176,32,.14)', color: 'var(--dw-y)',
+  users: {
+    bg: 'color-mix(in srgb, var(--c-warn) 14%, transparent)', color: 'var(--c-warn)',
     svg: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   },
+  mail: {
+    bg: 'color-mix(in srgb, var(--c-ok) 14%, transparent)', color: 'var(--c-ok)',
+    svg: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 7l-10 6L2 7"/>',
+  },
+  bell: {
+    bg: 'color-mix(in srgb, var(--c-accent-warm) 14%, transparent)', color: 'var(--c-accent-warm)',
+    svg: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>',
+  },
+  grid: {
+    bg: 'color-mix(in srgb, var(--c-text) 16%, transparent)', color: 'var(--c-text-mute)',
+    svg: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+  },
 }
-const userFeatures = ref<UserOrgFeature[]>([])
+const defaultFeatureIcon = featureIconLib.grid
+function featureIcon(icon?: string) {
+  return (icon && featureIconLib[icon]) || defaultFeatureIcon
+}
+
+const userFeatures = ref<UserFeature[]>([])
+const featureGroups = ref<FeatureGroup[]>([])
+const activeFeatureGroup = ref('')
 const featuresLoading = ref(false)
+
+// 分组导航：后端 groups 决定顺序与名称；未声明的 group 自动成组（标题用 key 兜底）
+const featureNav = computed(() => {
+  const map = new Map<string, { key: string; label: string; order: number }>()
+  for (const g of featureGroups.value) {
+    map.set(g.key, { key: g.key, label: g.label || g.key, order: g.order ?? 999 })
+  }
+  for (const f of userFeatures.value) {
+    const key = f.group || 'general'
+    if (!map.has(key)) map.set(key, { key, label: key, order: 1000 + map.size })
+  }
+  return [...map.values()]
+    .sort((a, b) => a.order - b.order)
+    .map((g) => {
+      const own = userFeatures.value.filter((f) => (f.group || 'general') === g.key)
+      return { ...g, total: own.length, on: own.filter((f) => f.enabled).length }
+    })
+    .filter((g) => g.total > 0)
+})
+
+const currentFeatureGroup = computed(
+  () => featureNav.value.find((g) => g.key === activeFeatureGroup.value) || featureNav.value[0] || null,
+)
+const currentGroupFeatures = computed(() => {
+  const key = currentFeatureGroup.value?.key
+  if (!key) return []
+  return userFeatures.value
+    .filter((f) => (f.group || 'general') === key)
+    .sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
+})
 
 // 选中用户变化时，加载该用户在当前组织的功能配置
 watch(selectedUser, (u) => {
@@ -60,6 +106,7 @@ watch(selectedUser, (u) => {
     loadUserFeatures(u.id)
   } else {
     userFeatures.value = []
+    featureGroups.value = []
   }
 })
 
@@ -68,8 +115,13 @@ async function loadUserFeatures(userId: number) {
   try {
     const data = await adminApi.listUserFeatures(userId)
     userFeatures.value = data.features || []
+    featureGroups.value = data.groups || []
+    if (!featureNav.value.some((g) => g.key === activeFeatureGroup.value)) {
+      activeFeatureGroup.value = featureNav.value[0]?.key || ''
+    }
   } catch {
     userFeatures.value = []
+    featureGroups.value = []
   } finally {
     featuresLoading.value = false
   }
@@ -78,17 +130,21 @@ async function loadUserFeatures(userId: number) {
 async function toggleFeature(code: string, enabled: boolean) {
   const u = selectedUser.value
   if (!u) return
+  const f = userFeatures.value.find((x) => x.code === code)
+  if (!f) return
+  const prev = f.enabled
+  f.enabled = enabled // 乐观更新：只改当前条目，不重建列表
+  const label = f.label || f.code
   try {
     await adminApi.updateUserFeature(u.id, code, enabled)
-    showToast(`${featureLabels[code] || code} ${enabled ? 'enabled' : 'disabled'}`)
-    await loadUserFeatures(u.id)
+    showToast(`${label} ${enabled ? 'enabled' : 'disabled'}`)
     // 仅当配置的是当前登录用户自己时，才刷新全局功能集合（动态菜单即时生效）
     if (u.id === currentUser.value?.userId) {
       await refreshFeatures()
     }
   } catch (err: any) {
+    f.enabled = prev
     showToast('Update failed: ' + errMsg(err))
-    await loadUserFeatures(u.id) // 回滚本地状态
   }
 }
 
@@ -112,6 +168,9 @@ const activateForm = ref({ name: '', password: '' })
 const selectableRoles = computed(() =>
   roles.value.filter((r) => isAdmin.value || r.id !== 1),
 )
+const roleOptions = computed(() =>
+  selectableRoles.value.map((r) => ({ label: r.name, value: r.id })),
+)
 
 // 完成率（百分比，避免除零）
 const doneRate = computed(() => {
@@ -122,10 +181,10 @@ const doneRate = computed(() => {
 // ============ 右栏三卡（对齐原型 16，desktop-ui.html:3463-3483） ============
 // 最近活动：无后端活动流数据源，写死四条假数据（同原型文案），占位待接入
 const recentActivities = [
-  { color: 'var(--dw-ok)', text: '完成「分享密码访问链路自测」', time: '今天 11:20' },
-  { color: 'var(--dw-c)', text: '创建分享链接 /internal/pipeline', time: '今天 09:42' },
-  { color: 'var(--dw-v)', text: '更新任务「定时任务失败重试策略梳理」', time: '昨天 18:40' },
-  { color: 'rgba(255,255,255,.3)', text: '登录设备：Chrome · 上海', time: '2 小时前' },
+  { color: 'var(--c-ok)', text: '完成「分享密码访问链路自测」', time: '今天 11:20' },
+  { color: 'var(--c-accent-alt)', text: '创建分享链接 /internal/pipeline', time: '今天 09:42' },
+  { color: 'var(--c-accent)', text: '更新任务「定时任务失败重试策略梳理」', time: '昨天 18:40' },
+  { color: 'color-mix(in srgb, var(--c-text-on-accent) 30%, transparent)', text: '登录设备：Chrome · 上海', time: '2 小时前' },
 ]
 
 // 账号状态：通知邮箱为真实数据；「状态」「待处理邀请」无数据源，占位写死
@@ -309,7 +368,7 @@ async function onDelete() {
   <div class="admin-board">
     <!-- 顶栏（原型 topbar） -->
     <PageTopbar title="用户管理" :subtitle="`${currentUser?.orgName || '组织'} · ${users.length} 名成员`">
-      <button class="btn btn-primary" @click="openCreate">＋ New User</button>
+      <Button variant="primary" @click="openCreate">＋ New User</Button>
     </PageTopbar>
 
     <!-- 空状态（原型 17 主区：组织概览统计 + 占位提示卡） -->
@@ -321,7 +380,7 @@ async function onDelete() {
         </div>
       </div>
       <div class="empty-card">Select a member or create a new user</div>
-      <button class="btn btn-primary" @click="openCreate">+ New User</button>
+      <Button variant="primary" @click="openCreate">+ New User</Button>
     </div>
 
     <!-- 用户看板（原型 16）：左主卡（横排头部 + 统计 + 详情 + 功能开关）+ 右三卡列 -->
@@ -342,10 +401,10 @@ async function onDelete() {
           </div>
           <span class="spacer"></span>
           <div class="ub-actions">
-            <button v-if="selectedUser.disabled" class="btn btn-primary" @click="openActivate">启用</button>
-            <button class="btn" @click="openEdit">编辑</button>
-            <button class="btn" @click="openPwd">重置密码</button>
-            <button class="btn btn-danger" :disabled="deleting" @click="onDelete">删除</button>
+            <Button v-if="selectedUser.disabled" variant="primary" @click="openActivate">启用</Button>
+            <Button @click="openEdit">编辑</Button>
+            <Button @click="openPwd">重置密码</Button>
+            <Button variant="danger" :disabled="deleting" @click="onDelete">删除</Button>
           </div>
         </div>
 
@@ -376,34 +435,55 @@ async function onDelete() {
           <div class="field-row"><span class="field-label">Created</span><span class="field-value">{{ selectedUser.createdAt }}</span></div>
         </div>
 
-        <!-- 成员功能配置：当前选中用户在当前组织的功能开关（owner/admin 与平台 admin 可操作） -->
+        <!-- 成员功能配置：后端下发分组与功能元数据；左侧分组导航，右侧只渲染当前分组 -->
         <div class="features-panel">
           <div class="features-header">
             <span class="features-title">Member Features</span>
             <span class="features-sub">当前组织内的功能开关 · 仅 owner / admin 可操作</span>
           </div>
           <div v-if="featuresLoading" class="features-empty">Loading…</div>
-          <div v-else class="features-list">
-            <div v-for="f in userFeatures" :key="f.featureCode" class="feature-item">
-              <span
-                class="feature-icon"
-                :style="{ background: featureIcons[f.featureCode]?.bg, color: featureIcons[f.featureCode]?.color }"
+          <div v-else-if="featureNav.length === 0" class="features-empty">暂无功能项</div>
+          <div v-else class="features-layout">
+            <nav class="features-nav" aria-label="Feature groups">
+              <button
+                v-for="g in featureNav"
+                :key="g.key"
+                type="button"
+                class="features-nav-item"
+                :class="{ 'is-active': g.key === currentFeatureGroup?.key }"
+                @click="activeFeatureGroup = g.key"
               >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="featureIcons[f.featureCode]?.svg" />
-              </span>
-              <div class="feature-info">
-                <div class="feature-name">{{ featureLabels[f.featureCode] || f.featureCode }}</div>
-                <div class="feature-code">{{ f.featureCode }}</div>
+                <span class="fn-dot" :class="{ 'has-on': g.on > 0 }"></span>
+                <span class="fn-label">{{ g.label }}</span>
+                <span class="fn-count">{{ g.on }}/{{ g.total }}</span>
+              </button>
+            </nav>
+            <section class="features-content">
+              <div class="features-content-head">
+                <span class="fc-title">{{ currentFeatureGroup?.label }}</span>
+                <span class="fc-count">{{ currentFeatureGroup?.on }} / {{ currentFeatureGroup?.total }} enabled</span>
               </div>
-              <label class="switch">
-                <input
-                  type="checkbox"
-                  :checked="f.enabled"
-                  @change="toggleFeature(f.featureCode, ($event.target as HTMLInputElement).checked)"
-                />
-                <span class="slider"></span>
-              </label>
-            </div>
+              <div class="features-list">
+                <div v-for="f in currentGroupFeatures" :key="f.code" class="feature-item" :class="{ 'is-off': !f.enabled }">
+                  <span
+                    class="feature-icon"
+                    :style="{ background: featureIcon(f.icon).bg, color: featureIcon(f.icon).color }"
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="featureIcon(f.icon).svg" />
+                  </span>
+                  <div class="feature-info">
+                    <div class="feature-name">{{ f.label || f.code }}</div>
+                    <div class="feature-code">{{ f.code }}</div>
+                    <div v-if="f.description" class="feature-desc">{{ f.description }}</div>
+                  </div>
+                  <Switch
+                    :model-value="f.enabled"
+                    :label="f.label || f.code"
+                    @update:model-value="toggleFeature(f.code, $event)"
+                  />
+                </div>
+              </div>
+            </section>
           </div>
         </div>
       </div>
@@ -437,37 +517,35 @@ async function onDelete() {
     <ModalShell v-if="createVisible" title="新建用户" width="400px" @close="closeCreate()">
           <div class="form-row">
             <label class="form-label">组织</label>
-            <input v-model="createForm.org" class="form-input" :readonly="!isAdmin" placeholder="组织名" />
+            <Input v-model="createForm.org" :readonly="!isAdmin" placeholder="组织名" />
           </div>
           <div class="form-row">
             <label class="form-label">姓名</label>
-            <input v-model="createForm.name" class="form-input" placeholder="登录名（全局唯一）" />
+            <Input v-model="createForm.name" placeholder="登录名（全局唯一）" />
           </div>
           <div class="form-row">
             <label class="form-label">昵称</label>
-            <input v-model="createForm.nickname" class="form-input" placeholder="可选，显示用，留空则显示姓名" maxlength="24" />
+            <Input v-model="createForm.nickname" placeholder="可选，显示用，留空则显示姓名" maxlength="24" />
           </div>
           <div class="form-row">
             <label class="form-label">初始密码</label>
-            <input v-model="createForm.password" type="password" class="form-input" />
+            <Input v-model="createForm.password" type="password" />
           </div>
           <div class="form-row">
             <label class="form-label">角色</label>
-            <select v-model="createForm.roleId" class="form-input">
-              <option v-for="r in selectableRoles" :key="r.id" :value="r.id">{{ r.name }}</option>
-            </select>
+            <Select v-model="createForm.roleId" :options="roleOptions" />
           </div>
           <div class="form-row">
             <label class="form-label">手机号</label>
-            <input v-model="createForm.mobile" class="form-input" placeholder="可选" />
+            <Input v-model="createForm.mobile" placeholder="可选" />
           </div>
           <div class="form-row">
             <label class="form-label">通知邮箱</label>
-            <input v-model="createForm.email" class="form-input" placeholder="接收任务提醒" />
+            <Input v-model="createForm.email" placeholder="接收任务提醒" />
           </div>
       <template #actions>
-        <button class="btn" @click="closeCreate()">取消</button>
-        <button class="btn btn-primary" :disabled="saving" @click="submitCreate">创建用户</button>
+        <Button @click="closeCreate()">取消</Button>
+        <Button variant="primary" :disabled="saving" @click="submitCreate">创建用户</Button>
       </template>
     </ModalShell>
 
@@ -475,15 +553,15 @@ async function onDelete() {
     <ModalShell v-if="activateVisible" :title="`启用用户：${selectedUser?.nickname || selectedUser?.name || ''}`" width="400px" @close="activateVisible = false">
           <div class="form-row">
             <label class="form-label">姓名</label>
-            <input v-model="activateForm.name" class="form-input" placeholder="登录名（默认沿用邮箱前缀）" />
+            <Input v-model="activateForm.name" placeholder="登录名（默认沿用邮箱前缀）" />
           </div>
           <div class="form-row">
             <label class="form-label">初始密码</label>
-            <input v-model="activateForm.password" type="password" class="form-input" placeholder="必填，启用后可登录" />
+            <Input v-model="activateForm.password" type="password" placeholder="必填，启用后可登录" />
           </div>
       <template #actions>
-        <button class="btn" @click="activateVisible = false">取消</button>
-        <button class="btn btn-primary" :disabled="saving" @click="submitActivate">启用</button>
+        <Button @click="activateVisible = false">取消</Button>
+        <Button variant="primary" :disabled="saving" @click="submitActivate">启用</Button>
       </template>
     </ModalShell>
 
@@ -491,29 +569,27 @@ async function onDelete() {
     <ModalShell v-if="editVisible" :title="`编辑用户：${selectedUser?.nickname || selectedUser?.name || ''}`" width="400px" @close="editVisible = false">
           <div class="form-row">
             <label class="form-label">姓名</label>
-            <input v-model="editForm.name" class="form-input" placeholder="登录名（全局唯一）" />
+            <Input v-model="editForm.name" placeholder="登录名（全局唯一）" />
           </div>
           <div class="form-row">
             <label class="form-label">昵称</label>
-            <input v-model="editForm.nickname" class="form-input" placeholder="可选，留空则显示姓名" maxlength="24" />
+            <Input v-model="editForm.nickname" placeholder="可选，留空则显示姓名" maxlength="24" />
           </div>
           <div class="form-row">
             <label class="form-label">手机号</label>
-            <input v-model="editForm.mobile" class="form-input" placeholder="可选" />
+            <Input v-model="editForm.mobile" placeholder="可选" />
           </div>
           <div class="form-row">
             <label class="form-label">通知邮箱</label>
-            <input v-model="editForm.email" class="form-input" placeholder="接收任务提醒" />
+            <Input v-model="editForm.email" placeholder="接收任务提醒" />
           </div>
           <div class="form-row">
             <label class="form-label">角色</label>
-            <select v-model="editForm.roleId" class="form-input">
-              <option v-for="r in selectableRoles" :key="r.id" :value="r.id">{{ r.name }}</option>
-            </select>
+            <Select v-model="editForm.roleId" :options="roleOptions" />
           </div>
       <template #actions>
-        <button class="btn" @click="editVisible = false">取消</button>
-        <button class="btn btn-primary" :disabled="saving" @click="submitEdit">保存</button>
+        <Button @click="editVisible = false">取消</Button>
+        <Button variant="primary" :disabled="saving" @click="submitEdit">保存</Button>
       </template>
     </ModalShell>
 
@@ -521,11 +597,11 @@ async function onDelete() {
     <ModalShell v-if="pwdVisible" :title="`Reset Password — ${selectedUser?.name || ''}`" width="400px" @close="pwdVisible = false">
           <div class="form-row">
             <label class="form-label">新密码</label>
-            <input v-model="pwdForm" type="password" class="form-input" />
+            <Input v-model="pwdForm" type="password" />
           </div>
       <template #actions>
-        <button class="btn" @click="pwdVisible = false">取消</button>
-        <button class="btn btn-primary" :disabled="saving" @click="submitPwd">重置</button>
+        <Button @click="pwdVisible = false">取消</Button>
+        <Button variant="primary" :disabled="saving" @click="submitPwd">重置</Button>
       </template>
     </ModalShell>
   </div>
@@ -536,48 +612,127 @@ async function onDelete() {
 
 /* 成员功能配置面板 */
 .features-panel {
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  padding: 12px 16px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  background: var(--c-bg-screen);
+  padding: var(--sp-3) var(--sp-4);
 }
 .features-header {
   display: flex;
   align-items: baseline;
-  gap: 8px;
-  margin-bottom: 10px;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
 }
 .features-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
+  font-size: var(--fs-3);
+  font-weight: var(--fw-semibold);
+  color: var(--c-text);
 }
 .features-sub {
-  font-size: 11px;
-  color: var(--text-dim);
+  font-size: var(--fs-1);
+  color: var(--c-text-dim);
 }
 .features-empty {
-  font-size: 12px;
-  color: var(--text-muted);
-  padding: 4px 0;
+  font-size: var(--fs-2);
+  color: var(--c-text-mute);
+  padding: var(--sp-1) 0;
+}
+.features-layout {
+  display: flex;
+  gap: var(--sp-4);
+  align-items: flex-start;
+}
+.features-nav {
+  flex: none;
+  width: 156px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.features-nav-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  padding: var(--sp-2) var(--sp-2);
+  border-radius: var(--r-lg);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--c-text-dim);
+  font: inherit;
+  font-size: var(--fs-2);
+  text-align: left;
+  cursor: pointer;
+  transition: background .15s ease, color .15s ease;
+}
+.features-nav-item:hover { background: color-mix(in srgb, var(--c-text) 5%, transparent); color: var(--c-text); }
+.features-nav-item.is-active {
+  background: color-mix(in srgb, var(--c-accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--c-accent) 35%, transparent);
+  color: var(--c-text);
+  font-weight: var(--fw-semibold);
+}
+.fn-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--c-text) 22%, transparent);
+}
+.fn-dot.has-on { background: var(--c-ok); }
+.fn-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fn-count {
+  flex: none;
+  font-size: var(--fs-code);
+  font-weight: var(--fw-regular);
+  color: var(--c-text-mute);
+  font-variant-numeric: tabular-nums;
+}
+.features-nav-item.is-active .fn-count { color: var(--c-accent-text); }
+.features-content { flex: 1; min-width: 0; }
+.features-content-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-2);
+}
+.fc-title { font-size: var(--fs-2); font-weight: var(--fw-semibold); color: var(--c-text); }
+.fc-count {
+  margin-left: auto;
+  font-size: var(--fs-1);
+  color: var(--c-text-mute);
+  font-variant-numeric: tabular-nums;
 }
 .features-list {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 10px;
+  gap: var(--sp-2);
+  max-height: 420px;
+  overflow-y: auto;
+}
+.feature-item.is-off { opacity: .78; }
+.feature-desc {
+  font-size: var(--fs-1);
+  color: var(--c-text-dim);
+  margin-top: var(--sp-1);
+}
+@media (max-width: 720px) {
+  .features-layout { flex-direction: column; }
+  .features-nav { width: 100%; flex-direction: row; overflow-x: auto; }
+  .features-nav-item { width: auto; flex: none; }
 }
 .feature-item {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-lg);
 }
 .feature-icon {
   width: 32px;
   height: 32px;
-  border-radius: 9px;
+  border-radius: var(--r-lg);
   flex: none;
   display: flex;
   align-items: center;
@@ -586,57 +741,15 @@ async function onDelete() {
 .feature-icon svg { width: 16px; height: 16px; }
 .feature-info { flex: 1; min-width: 0; }
 .feature-name {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text);
+  font-size: var(--fs-2);
+  font-weight: var(--fw-medium);
+  color: var(--c-text);
 }
 .feature-code {
-  font-size: 10px;
-  color: var(--text-muted);
-  font-family: var(--mono, monospace);
-  margin-top: 1px;
-}
-
-/* 开关 */
-.switch {
-  position: relative;
-  display: inline-block;
-  width: 34px;
-  height: 18px;
-  flex-shrink: 0;
-}
-.switch input {
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-.slider {
-  position: absolute;
-  cursor: pointer;
-  inset: 0;
-  background: var(--code-bg);
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  transition: 0.2s;
-}
-.slider::before {
-  content: '';
-  position: absolute;
-  height: 12px;
-  width: 12px;
-  left: 2px;
-  bottom: 2px;
-  background: #fff;
-  border-radius: 50%;
-  transition: 0.2s;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
-}
-.switch input:checked + .slider {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.switch input:checked + .slider::before {
-  transform: translateX(16px);
+  font-size: var(--fs-code);
+  color: var(--c-text-mute);
+  font-family: var(--font-mono);
+  margin-top: var(--sp-1);
 }
 
 /* 空状态 */
@@ -646,12 +759,12 @@ async function onDelete() {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  color: var(--text-muted);
+  gap: var(--sp-2);
+  color: var(--c-text-mute);
 }
-.empty-icon { font-size: 32px; opacity: 0.4; }
-.empty-title { font-size: 14px; font-weight: 500; color: var(--text-dim); }
-.empty-hint { font-size: 12px; margin-bottom: 8px; }
+.empty-icon { font-size: var(--fs-display-md); opacity: 0.4; }
+.empty-title { font-size: var(--fs-4); font-weight: var(--fw-medium); color: var(--c-text-dim); }
+.empty-hint { font-size: var(--fs-2); margin-bottom: var(--sp-2); }
 
 /* 看板（原型 16）：左主卡 uboard + 右三卡列，gap:0 用 padding+border 分隔 */
 .board {
@@ -666,200 +779,200 @@ async function onDelete() {
 .uboard {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--sp-3);
   min-height: 0;
   min-width: 0;
-  padding-right: 18px;
-  border-right: 1px solid var(--border);
+  padding-right: var(--sp-4);
+  border-right: 1px solid var(--c-border);
 }
 .uboard-top {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 2px 0 4px;
+  gap: var(--sp-3);
+  padding: var(--sp-1) 0 var(--sp-1);
 }
 .av {
   width: 56px;
   height: 56px;
-  border-radius: 18px;
+  border-radius: var(--r-xl);
   flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 22px;
-  font-weight: 700;
-  color: #0d0f18;
-  background: linear-gradient(145deg, #c9bcff, var(--dw-c));
-  box-shadow: 0 10px 26px rgba(124, 92, 255, 0.35);
+  font-size: var(--fs-7);
+  font-weight: var(--fw-bold);
+  color: var(--skin-avatar-fg);
+  background: var(--skin-avatar-grad);
+  box-shadow: 0 10px 26px color-mix(in srgb, var(--c-accent) 35%, transparent);
 }
 .ub-meta { min-width: 0; }
 .ub-name {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--text);
+  font-size: var(--fs-6);
+  font-weight: var(--fw-bold);
+  color: var(--c-text);
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 .you-tag {
-  font-size: 10px;
-  color: var(--text-muted);
+  font-size: var(--fs-code);
+  color: var(--c-text-mute);
   font-style: italic;
-  font-weight: 400;
+  font-weight: var(--fw-regular);
 }
 .ub-org {
-  font-size: 11px;
-  color: var(--text-dim);
-  margin-top: 3px;
+  font-size: var(--fs-1);
+  color: var(--c-text-dim);
+  margin-top: var(--sp-1);
 }
 .ub-tags {
   display: flex;
-  gap: 6px;
-  margin-top: 7px;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
 }
 .ub-actions {
   display: flex;
-  gap: 6px;
+  gap: var(--sp-2);
   flex-shrink: 0;
 }
 
 /* 角色标签 */
 .role-tag {
   display: inline-block;
-  padding: 1px 8px;
-  border-radius: 3px;
-  font-size: 11px;
-  font-weight: 500;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-1);
+  font-weight: var(--fw-medium);
 }
-.role-tag.admin { background: rgba(255, 77, 157, .12); color: var(--dw-err); }
-.role-tag.org_admin { background: rgba(255, 176, 32, .14); color: var(--dw-warn); }
-.role-tag.user { background: var(--code-bg); color: var(--text-dim); }
+.role-tag.admin { background: color-mix(in srgb, var(--c-err) 12%, transparent); color: var(--c-err); }
+.role-tag.org_admin { background: color-mix(in srgb, var(--c-warn) 14%, transparent); color: var(--c-warn); }
+.role-tag.user { background: var(--skin-code-bg); color: var(--c-text-dim); }
 
 /* 统计卡片 */
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 12px;
+  gap: var(--sp-3);
 }
 .stat-card {
-  padding: 16px 18px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg);
+  padding: var(--sp-4) var(--sp-4);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-lg);
+  background: var(--c-bg-screen);
   text-align: left;
 }
 .stat-num {
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--text);
+  font-size: var(--fs-7);
+  font-weight: var(--fw-bold);
+  color: var(--c-text);
   line-height: 1.2;
 }
 .stat-label {
-  font-size: 10.5px;
-  color: var(--text-dim);
-  margin-top: 6px;
+  font-size: var(--fs-code);
+  color: var(--c-text-dim);
+  margin-top: var(--sp-2);
 }
 
 /* 详细信息 */
 .detail-card {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg);
-  padding: 6px 18px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-lg);
+  background: var(--c-bg-screen);
+  padding: var(--sp-2) var(--sp-4);
 }
 
 /* 右栏三卡（最近活动 / 账号状态 / 权限提示） */
 .board-aside {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--sp-3);
   min-width: 0;
-  padding-left: 18px;
+  padding-left: var(--sp-4);
 }
 .aside-card {
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  padding: 12px 14px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  background: var(--c-bg-screen);
+  padding: var(--sp-3) var(--sp-3);
 }
 .aside-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text);
-  margin-bottom: 8px;
+  font-size: var(--fs-2);
+  font-weight: var(--fw-semibold);
+  color: var(--c-text);
+  margin-bottom: var(--sp-2);
 }
-.aside-more { font-size: 11px; font-weight: 400; color: var(--text-muted); }
+.aside-more { font-size: var(--fs-1); font-weight: var(--fw-regular); color: var(--c-text-mute); }
 .ua-item {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 5px 0;
+  gap: var(--sp-2);
+  padding: var(--sp-1) 0;
 }
 .ua-item i {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  margin-top: 5px;
+  margin-top: var(--sp-1);
   flex-shrink: 0;
 }
-.ua-text { font-size: 11.5px; color: var(--text-dim); line-height: 1.4; }
-.ua-time { font-size: 10px; font-weight: 400; color: var(--text-muted); margin-top: 1px; }
+.ua-text { font-size: var(--fs-1); color: var(--c-text-dim); line-height: 1.4; }
+.ua-time { font-size: var(--fs-code); font-weight: var(--fw-regular); color: var(--c-text-mute); margin-top: var(--sp-1); }
 .aside-label {
-  font-size: 9px;
+  font-size: var(--fs-code);
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--text-muted);
-  margin-bottom: 6px;
+  color: var(--c-text-mute);
+  margin-bottom: var(--sp-2);
 }
 .aside-row {
   display: flex;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 11.5px;
-  padding: 4px 0;
+  gap: var(--sp-2);
+  font-size: var(--fs-1);
+  padding: var(--sp-1) 0;
 }
-.aside-row span { color: var(--text-dim); flex-shrink: 0; }
-.aside-row b { color: var(--text); font-weight: 500; min-width: 0; }
-.aside-active { color: var(--dw-ok); }
+.aside-row span { color: var(--c-text-dim); flex-shrink: 0; }
+.aside-row b { color: var(--c-text); font-weight: var(--fw-medium); min-width: 0; }
+.aside-active { color: var(--c-ok); }
 .aside-email { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.aside-note { font-size: 11px; color: var(--text-muted); line-height: 1.5; }
+.aside-note { font-size: var(--fs-1); color: var(--c-text-mute); line-height: 1.5; }
 
 /* 空状态（组织概览统计 + 占位卡） */
 .org-stats {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 10px;
+  gap: var(--sp-2);
   width: min(560px, 100%);
 }
-.stat-fake { color: var(--text-muted); font-size: 9px; margin-left: 2px; }
+.stat-fake { color: var(--c-text-mute); font-size: var(--fs-code); margin-left: var(--sp-1); }
 .empty-card {
   width: min(560px, 100%);
   height: 120px;
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px dashed var(--border);
-  border-radius: 6px;
-  color: var(--text-muted);
-  font-size: 11.5px;
+  border: 1px dashed var(--c-border);
+  border-radius: var(--r-sm);
+  color: var(--c-text-mute);
+  font-size: var(--fs-1);
 }
 .field-row {
   display: flex;
   justify-content: space-between;
-  padding: 9px 0;
-  font-size: 12px;
-  border-bottom: 1px solid var(--border);
+  padding: var(--sp-2) 0;
+  font-size: var(--fs-2);
+  border-bottom: 1px solid var(--c-border);
 }
 .field-row:last-child { border-bottom: none; }
-.field-label { color: var(--text-dim); }
-.field-value { color: var(--text); font-family: var(--mono, monospace); }
+.field-label { color: var(--c-text-dim); }
+.field-value { color: var(--c-text); font-family: var(--font-mono); }
 
 /* ===== 移动端（≤900px，与全局断点同步）：看板纵向堆叠，触屏友好 ===== */
 @media (max-width: 900px) {
-  .admin-board { padding: 8px; }
+  .admin-board { padding: var(--sp-2); }
   .board { grid-template-columns: 1fr; }
   /* 主卡边界取消，右栏改上下排 */
   .uboard { padding-right: 0; border-right: none; }
@@ -867,31 +980,32 @@ async function onDelete() {
   /* 头部横排可换行：头像 + 信息 + 操作按钮 */
   .uboard-top { flex-wrap: wrap; }
   .ub-actions { margin-left: auto; }
-  .ub-actions .btn { padding: 5px 12px; font-size: 12px; }
+  .ub-actions .ui-btn { padding: var(--sp-1) var(--sp-3); font-size: var(--fs-2); }
   /* 统计 4 → 2 列，功能配置 2 → 1 列 */
-  .stats-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
-  .stat-num { font-size: 18px; }
+  .stats-grid { grid-template-columns: repeat(2, 1fr); gap: var(--sp-2); }
+  .stat-num { font-size: var(--fs-6); }
   .features-list { grid-template-columns: 1fr; }
   .org-stats { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 540px) {
   /* 窄屏：操作按钮占满整行 */
   .ub-actions { width: 100%; margin-left: 0; }
-  .ub-actions .btn { flex: 1; }
+  .ub-actions .ui-btn { flex: 1; }
 }
 .form-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
 }
 .form-label {
   flex: 0 0 80px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-dim);
+  font-size: var(--fs-2);
+  font-weight: var(--fw-semibold);
+  color: var(--c-text-dim);
   text-align: right;
 }
-/* .form-input 外观由 styles/desktop.css 统一提供，这里只补本页的弹性宽度 */
-.form-row .form-input { flex: 1; min-width: 0; }
+/* 控件外观由基础组件提供，这里只补本页的弹性宽度 */
+.form-row .ui-input,
+.form-row .ui-select-wrap { flex: 1; min-width: 0; }
 </style>

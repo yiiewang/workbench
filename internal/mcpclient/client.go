@@ -25,11 +25,18 @@ const (
 	requestTimeout   = 30 * time.Second
 )
 
+// ToolAnnotations MCP 工具注解（可选提示）：按规范 readOnlyHint=true
+// 表示该工具只读取数据、无副作用。
+type ToolAnnotations struct {
+	ReadOnlyHint bool `json:"readOnlyHint"`
+}
+
 // Tool MCP 工具描述（tools/list 返回项）
 type Tool struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	InputSchema map[string]any `json:"inputSchema"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	InputSchema map[string]any  `json:"inputSchema"`
+	Annotations ToolAnnotations `json:"annotations"`
 }
 
 type rpcRequest struct {

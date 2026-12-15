@@ -1,0 +1,77 @@
+/* ============================================================
+   主题 slate（Slate）· 浅色桌面色板
+   - 极简纸感：暖灰底 + 墨绿强调 + 实色表面（无玻璃 / 光晕渐变）。
+   - 必须覆盖 tokens/contract.css 全部 --c-* 名称（主题完整性门禁校验）。
+   - 作用域固定 :root[data-theme="slate"]；data-color-scheme=auto 时深色见 dark.css。
+   ============================================================ */
+:root[data-theme="slate"] {
+  color-scheme: light;
+
+  /* ---- L1 语义颜色（浅色） ---- */
+  --c-bg-page: #e9e7e2;
+  --c-bg-screen: #f4f3ef;
+  --c-bg-raised: #ffffff;
+  --c-bg-panel: #ffffff;
+  --c-bg-sunken: rgba(27, 34, 32, .05);
+  --c-bg-hover: rgba(27, 34, 32, .05);
+  --c-bg-active: rgba(15, 118, 110, .12);
+  --c-text: #1b2220;
+  --c-text-dim: rgba(27, 34, 32, .68);
+  --c-text-mute: rgba(27, 34, 32, .46);
+  --c-text-on-accent: #ffffff;
+  --c-border: rgba(27, 34, 32, .12);
+  --c-border-soft: rgba(27, 34, 32, .07);
+  --c-border-strong: rgba(15, 118, 110, .45);
+  --c-accent: #0f766e;
+  --c-accent-text: #0b5c55;
+  --c-accent-bg: rgba(15, 118, 110, .12);
+  --c-accent-alt: #b45309;
+  --c-accent-hot: #be123c;
+  --c-accent-warm: #b45309;
+  --c-ok: #15803d;
+  --c-ok-bg: rgba(21, 128, 61, .13);
+  --c-warn: #a16207;
+  --c-warn-bg: rgba(161, 98, 7, .13);
+  --c-err: #be123c;
+  --c-err-bg: rgba(190, 18, 60, .12);
+  --c-info: #0369a1;
+  --c-info-bg: rgba(3, 105, 161, .12);
+  --c-overlay: rgba(236, 234, 228, .72);
+  --c-focus-ring: rgba(15, 118, 110, .45);
+  --c-code-text: #0b5c55;
+  --c-code-body: #33413e;
+
+  /* ---- 文档域令牌 ---- */
+  --md-text: rgba(27, 34, 32, .68);
+  --md-head: #1b2220;
+  --md-code: #0b5c55;
+  --md-code-bg: rgba(15, 118, 110, .08);
+  --md-code-line: rgba(15, 118, 110, .14);
+  --md-pre-bg: rgba(27, 34, 32, .05);
+
+  /* ---- 语法高亮色板 ---- */
+  --hl-key: #0b5c55;
+  --hl-fn: #0369a1;
+  --hl-str: #92400e;
+  --hl-num: #9f1239;
+  --hl-com: rgba(27, 34, 32, .38);
+  --hl-type: #15803d;
+
+  /* ---- 阴影（纸感更克制） ---- */
+  --sh-card: 0 1px 2px rgba(20, 24, 22, .05), 0 6px 18px rgba(20, 24, 22, .06);
+  --sh-panel: 0 20px 48px rgba(20, 24, 22, .16);
+
+  /* ---- Todo 月视图事件配色 ---- */
+  --td-ev-text: #3a423f;
+  --td-ev-bg: rgba(100, 116, 110, .18);
+  --td-ev-dot: #64748b;
+  --td-ev-progress-text: #0b5c55;
+  --td-ev-progress-bg: rgba(15, 118, 110, .14);
+  --td-ev-progress-dot: #14b8a6;
+  --td-ev-done-text: #166534;
+  --td-ev-done-bg: rgba(21, 128, 61, .14);
+  --td-ev-done-dot: #16a34a;
+  --td-ev-overdue-text: #9f1239;
+  --td-ev-overdue-bg: rgba(190, 18, 60, .12);
+  --td-ev-overdue-dot: #e11d48;
+}

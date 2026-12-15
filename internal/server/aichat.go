@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -19,6 +20,18 @@ import (
 	"github.com/yiiewang/workbench/internal/config"
 	"github.com/yiiewang/workbench/internal/rag"
 )
+
+// aiUpstreamFailMsg 上游失败的用户可见原因：写入 run.err_msg，轮询恢复时
+// 展示在消息末尾。只给阶段判断，上游 body 细节留在 error 事件与日志里。
+func aiUpstreamFailMsg(runCtx context.Context, err error) string {
+	if runCtx.Err() != nil {
+		return "对话运行超时"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "上游响应超时"
+	}
+	return "上游请求失败"
+}
 
 func (s *Server) handleAIChat(ctx iris.Context) {
 	if !s.cfg.AI.Enabled() {
@@ -34,6 +47,11 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 	if err := validateAIMessages(req.Messages); err != "" {
 		writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, err)
 		return
+	}
+	// 历史容错：前端重放的 assistant 消息可能带被截断的工具调用参数（max_tokens 截断），
+	// 上游校验 arguments 是合法 JSON，不修就整轮 400。降级成 {} 后序列仍自洽。
+	if n := sanitizeHistoryToolCalls(req.Messages); n > 0 {
+		slog.Warn("ai history tool_call arguments sanitized", "count", n, "dbSession", req.DBSessionID)
 	}
 	gw, ok := s.cfg.AI.Chat.Gateway(req.Gateway)
 	if !ok {
@@ -55,7 +73,7 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 	orgID, userID := currentOrgID(ctx), currentUserID(ctx)
 	run := &aiRunState{id: uuid.NewString(), orgID: orgID, userID: userID, sessionID: req.SessionId, events: []any{}}
 	ctx.Values().Set(aiRunStateKey, run)
-	if err := s.db.CreateAIRun(runCtx, orgID, userID, run.id, req.QAId, req.SessionId); err != nil {
+	if err := s.db.CreateAIRun(runCtx, orgID, userID, run.id, req.QAId, req.SessionId, req.DBSessionID); err != nil {
 		serverError(ctx, "create ai run failed", err)
 		return
 	}
@@ -77,12 +95,10 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 
 	prep := s.prepareAIChat(ctx, runCtx, &req, gw)
 
-	// 上游请求绑定后台 run 上下文：客户端断开不再取消上游流
-	upCtx, cancel := context.WithTimeout(runCtx, aiStreamTimeout)
-	defer cancel()
-
-	// SSE 仅为镜像输出：断连后 writer 静默吞掉写入，循环继续跑完并落库
-	w := newSSEStreamWriter(ctx.ResponseWriter(), run)
+	// SSE 仅为镜像输出：断连后 writer 静默吞掉写入，循环继续跑完并落库。
+	// 心跳在首次建流（响应头已发出）后启动，退出前必须停止。
+	w := newSSEStreamWriter(ctx.ResponseWriter())
+	defer w.stopHeartbeat()
 	wroteHeader := false
 	usageSum := aiUsage{} // Agent 多轮 token 消耗累加
 	toolCallsUsed := 0    // 已执行的工具调用数（用于每轮预算提示）
@@ -91,29 +107,50 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 
 	// 自省模式（"深度思考"，仅无工具时）：初稿与修订稿走过程块，最终稿才作为正文
 	if req.Reasoning && !prep.toolsOn {
+		upCtx, cancel := context.WithTimeout(runCtx, aiStreamTimeout)
+		defer cancel()
 		opened, aerr := s.streamAIChatRefine(ctx, w, run, &prep, &req, gw, upCtx, &trace)
 		if aerr != nil {
+			runErrMsg = aiUpstreamFailMsg(runCtx, aerr)
 			if opened {
-				sseWriteEvent(w, "error", map[string]string{"msg": aerr.Error()})
+				s.emitRunEvent(w, run, "error", map[string]string{"msg": aerr.Error()})
 				return
 			}
-			serverError(ctx, "ai upstream request failed", aerr, "model", gw.Model)
+			slog.Error("ai upstream request failed", "err", aerr, "model", gw.Model)
+			writeFailMsg(ctx, iris.StatusBadGateway, CodeInternalError, runErrMsg)
 			return
 		}
 		runStatus = "done"
 		return
 	}
 
+	// 每轮上游请求各配一份流式预算：审批等待可能长达数分钟（aiApprovalTimeout），
+	// 若整次运行共用一个 10 分钟窗口，两次未确认的审批就会把后续轮次直接判死。
+	var roundCancel context.CancelFunc
+	defer func() {
+		if roundCancel != nil {
+			roundCancel()
+		}
+	}()
+
 	for round := 0; ; round++ {
+		if roundCancel != nil {
+			roundCancel()
+		}
+		upCtx, cancel := context.WithTimeout(runCtx, aiStreamTimeout)
+		roundCancel = cancel
+
 		payload, forceAnswer, ctxParts := s.buildAIChatPayload(prep, &req, gw, round, toolCallsUsed, maxRounds)
 		body, err := json.Marshal(payload)
 		if err != nil {
+			runErrMsg = "请求组装失败"
 			serverError(ctx, "marshal ai payload failed", err)
 			return
 		}
 
 		upReq, err := newAIUpstreamRequest(upCtx, prep.upstreamURL, gw.APIKey, &req, body)
 		if err != nil {
+			runErrMsg = "请求组装失败"
 			serverError(ctx, "build ai upstream request failed", err)
 			return
 		}
@@ -121,13 +158,15 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 		reqStart := time.Now()
 		resp, err := aiClient.Do(upReq)
 		if err != nil {
+			runErrMsg = aiUpstreamFailMsg(runCtx, err)
 			// 流已开（Agent 前几轮已推给前端）时只能走 SSE 错误事件，
 			// HTTP 状态码已发出无法再改
 			if wroteHeader {
-				sseWriteEvent(w, "error", map[string]string{"msg": "ai upstream request failed"})
+				s.emitRunEvent(w, run, "error", map[string]string{"msg": runErrMsg})
 				return
 			}
-			serverError(ctx, "ai upstream request failed", err, "model", gw.Model)
+			slog.Error("ai upstream request failed", "err", err, "model", gw.Model)
+			writeFailMsg(ctx, iris.StatusBadGateway, CodeInternalError, runErrMsg)
 			return
 		}
 
@@ -136,9 +175,10 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 			snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 			resp.Body.Close()
 			msg := fmt.Sprintf("upstream %s: %s", resp.Status, strings.TrimSpace(string(snippet)))
+			runErrMsg = "上游返回 " + resp.Status
 			slog.Error("ai upstream error", "status", resp.StatusCode, "model", gw.Model)
 			if wroteHeader {
-				sseWriteEvent(w, "error", map[string]string{"msg": msg})
+				s.emitRunEvent(w, run, "error", map[string]string{"msg": msg})
 				return
 			}
 			writeFailMsg(ctx, iris.StatusBadGateway, CodeInternalError, msg)
@@ -146,7 +186,7 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 		}
 
 		if !wroteHeader {
-			openAIChatStream(ctx, w, run, &prep)
+			openAIChatStream(ctx, s, w, run, &prep)
 			wroteHeader = true
 		}
 
@@ -432,17 +472,19 @@ func newAIUpstreamRequest(ctx context.Context, endpoint, apiKey string, req *aiC
 // openAIChatStream 首次建流时写 SSE 响应头，并推送 run_id 与 RAG 命中：
 // runId 供断连/刷新后轮询 /api/ai/runs/{id} 恢复；RAG 引用卡片数据一次性下发
 // （编号/路径/起始行/原文，前端挂在当前回答气泡上）。
-func openAIChatStream(ctx iris.Context, w aiStreamWriter, run *aiRunState, prep *aiChatPrep) {
+func openAIChatStream(ctx iris.Context, s *Server, w aiStreamWriter, run *aiRunState, prep *aiChatPrep) {
 	ctx.ContentType("text/event-stream; charset=utf-8")
 	ctx.Header("Cache-Control", "no-cache")
 	ctx.Header("X-Accel-Buffering", "no")
 	ctx.StatusCode(iris.StatusOK)
-	sseWriteEvent(w, "run_id", map[string]string{"id": run.id})
-	run.addEvent("run_id", map[string]string{"id": run.id})
+	// 头部已发出，可以安全写注释帧：审批等待/长工具执行期间靠它保活
+	if hb, ok := w.(*sseStreamWriter); ok {
+		hb.startHeartbeat()
+	}
+	s.emitRunEvent(w, run, "run_id", map[string]string{"id": run.id})
 	if prep.ragHits != nil {
 		data := map[string]any{"hits": prep.ragHits}
-		sseWriteEvent(w, "rag_hits", data)
-		run.addEvent("rag_hits", data)
+		s.emitRunEvent(w, run, "rag_hits", data)
 		prep.ragHits = nil
 	}
 }
@@ -454,8 +496,7 @@ func (s *Server) runAIChatToolRound(ctx iris.Context, w aiStreamWriter, run *aiR
 	msgs = append(msgs, aiMessage{Role: "assistant", Content: res.Content, ToolCalls: sanitizeToolCalls(res.ToolCalls)})
 	failures := 0
 	for _, call := range res.ToolCalls {
-		sseWriteEvent(w, "tool_call", call)
-		run.addEvent("tool_call", call)
+		s.emitRunEvent(w, run, "tool_call", call)
 		result := s.runToolWithApproval(ctx, w, call)
 		// 工具失败的统一约定：返回带 error 字段的对象（见 execAITool）
 		if m, ok := result.(map[string]any); ok && m["error"] != nil {
@@ -466,8 +507,7 @@ func (s *Server) runAIChatToolRound(ctx iris.Context, w aiStreamWriter, run *aiR
 			"name":   call.Function.Name,
 			"result": result,
 		}
-		sseWriteEvent(w, "tool_result", data)
-		run.addEvent("tool_result", data)
+		s.emitRunEvent(w, run, "tool_result", data)
 		resultJSON, _ := json.Marshal(result)
 		msgs = append(msgs, aiMessage{Role: "tool", ToolCallID: call.ID, Content: string(resultJSON)})
 	}
@@ -527,7 +567,7 @@ func (s *Server) streamAIChatRefine(ctx iris.Context, w aiStreamWriter, run *aiR
 			return opened, fmt.Errorf("upstream %s: %s", resp.Status, strings.TrimSpace(string(snippet)))
 		}
 		if !opened {
-			openAIChatStream(ctx, w, run, prep)
+			openAIChatStream(ctx, s, w, run, prep)
 			opened = true
 		}
 		stage := map[string]any{"round": round, "total": total, "phase": "revise"}

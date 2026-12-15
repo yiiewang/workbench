@@ -29,7 +29,7 @@
 | `logging` | `dir` / `level` | `~/.local/state/workbench` / `info` | `logs` / `info` |
 | `ai.chat` | `default` / `gateways[]`（`id`/`name`/`base_url`/`api_key`/`model`，可选 `tools`/`thinking` 按网关覆盖）/ `tools` / `thinking` | `""`（取第一个可用网关）/ 空 / `false` / `false` | `llm-gateway` / 两个网关（chat-model、DeepSeek-V4-Pro）/ `true` / `true` |
 | `ai.embedding` | `base_url` / `api_key` / `model` / `dim` / `max_distance` / `judge_model` / `digest_model` | `""`/`""`/`""`/`1024`/`0.9`/`""`/`""` | 模型网关 / `Qwen3-Embedding-8B` / `1024` / `0.9` / `deepseek-flash` ×2 |
-| `ai.mcp.servers` | `name` / `url` / `headers` | 无（关闭） | 两个 `exa-websearch`、`tavily` 服务 |
+| `ai.mcp.servers` | `name` / `url` / `headers` / `read_only` | 无（关闭） | 两个 `exa-websearch`、`tavily` 服务，均标 `read_only: true`（免审批） |
 | `schedule` | `enabled` / `timezone` / `todo_due_cron` | `false` / `Asia/Shanghai` / `*/5 * * * *` | `true` / 同 / 同 |
 | `notify.email` | `enabled` / `host` / `port` / `user` / `password` / `from` / `from_name` | `false` / `smtp.qq.com` / `587` / `""` / 回退环境变量 `EMAIL_PASS` / 回退 `user` / 运行回退 `Workbench` | `true` / 同 / `587` / `${EMAIL_USER}` / `${EMAIL_PASS}` / — / `Workbench Robot` |
 | `notify.email.ai_advice` | 邮件「AI 建议」：`enabled` / `web_search` / `thinking` / `max_rounds` / `timeout_seconds` | 全开 / 3 / 90（三个开关用指针，缺省 true，显式 `false` 才关） | `true` / `true` / `true` / `3` / `90` |
@@ -197,7 +197,7 @@ HTTP 与 Agent 共用同一套「RAG 可用性检查 → org:user 防重 → 后
 
 ## 7. 升级与迁移
 
-`internal/db/migrations/` 用 golang-migrate 管理，`//go:embed` 内嵌；当前共 **29 个版本 / 58 个脚本**（每个版本一对 `.up.sql` / `.down.sql`），最高版本 `000029_inbox_outcome`。`000001`–`000006` 为按域合并的 baseline（`baselineVersion = 6`）：`000001_core`（组织/用户/角色/成员/分享/限流/密钥/通知）、`000002_tasks`、`000003_files_rag`（文件索引 + FTS5；向量表由启动时 `EnsureVecIndex` 创建）、`000004_ai_sessions`、`000005_pipeline_runs`、`000006_jobs`（`jobs` / `job_runs` / `schedule_triggers`）；其后 22 个增量：
+`internal/db/migrations/` 用 golang-migrate 管理，`//go:embed` 内嵌；当前共 **30 个版本 / 60 个脚本**（每个版本一对 `.up.sql` / `.down.sql`），最高版本 `000030_ai_runs_session`。`000001`–`000006` 为按域合并的 baseline（`baselineVersion = 6`）：`000001_core`（组织/用户/角色/成员/分享/限流/密钥/通知）、`000002_tasks`、`000003_files_rag`（文件索引 + FTS5；向量表由启动时 `EnsureVecIndex` 创建）、`000004_ai_sessions`、`000005_pipeline_runs`、`000006_jobs`（`jobs` / `job_runs` / `schedule_triggers`）；其后 23 个增量：
 
 | 版本 | 主题 | 是否影响存量数据 |
 |---|---|---|
@@ -209,6 +209,7 @@ HTTP 与 Agent 共用同一套「RAG 可用性检查 → org:user 防重 → 后
 | `000020`–`000027` | 运行明细外置 / 任务产物 / 会话与记忆 / 邮箱唯一键 / 抄送昵称 / 邮件记录（逐条见 `03-design.md` §6.1） | 见该表「是否影响存量数据」列 |
 | `000028` | `inbox_messages.archived_at`（站内信归档，见 `10` §5） | 只加列加索引 |
 | `000029` | `inbox_messages` 的 `status` / `summary` / `entity_*` / `anchor`（结果与证据指向，见 `10` §5.1） | 只加列加索引 |
+| `000030` | `ai_runs.db_session_id` + `(org_id, user_id, db_session_id, status)` 索引（会话列表「待确认」徽标与换设备恢复，见 `03` §5.4） | 只加列加索引 |
 
 squash 前的历史迁移已合并为这 6 组最终 schema。
 

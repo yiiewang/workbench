@@ -532,3 +532,60 @@ func TestExecListTasksFilterAndPage(t *testing.T) {
 		t.Fatalf("invalid status should fail: %+v", got)
 	}
 }
+
+// create_task 的 status：默认待办；done 一次落成并置进度 100（与 update_task 改 done 同语义），
+// 非法取值直接报错，不静默降级成待办。
+func TestExecCreateTaskStatus(t *testing.T) {
+	srv, d := newAIJobSaveTestServer(t)
+	ctx := context.Background()
+	orgID, err := d.EnsureOrg(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, err := d.UpsertUser(ctx, orgID, "alice", "hash", db.RoleIDUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	create := func(args map[string]any) (map[string]any, *db.TaskItem) {
+		if args == nil {
+			args = map[string]any{}
+		}
+		args["title"] = "写周报"
+		out := srv.withToolContext(ctx, orgID, uid, func(ictx iris.Context) any {
+			return execCreateTask(srv, ictx, args)
+		})
+		m, ok := out.(map[string]any)
+		if !ok {
+			t.Fatalf("unexpected result: %+v", out)
+		}
+		if m["error"] != nil {
+			return m, nil
+		}
+		taskID, _ := m["taskId"].(string)
+		task, exists, err := d.GetTaskByID(ctx, orgID, uid, taskID)
+		if err != nil || !exists {
+			t.Fatalf("get task %s: exists=%v err=%v", taskID, exists, err)
+		}
+		return m, &task
+	}
+
+	// 已完成：一次调用落地，进度置 100，回显 status
+	if m, task := create(map[string]any{"status": "done"}); task == nil ||
+		task.Status != "done" || task.Progress != 100 || m["status"] != "done" {
+		t.Fatalf("status=done: m=%+v task=%+v", m, task)
+	}
+	// 不传：仍是待办
+	if _, task := create(nil); task == nil || task.Status != "todo" || task.Progress != 0 {
+		t.Fatalf("default status: %+v", task)
+	}
+	// 进行中
+	if _, task := create(map[string]any{"status": "progress"}); task == nil || task.Status != "progress" {
+		t.Fatalf("status=progress: %+v", task)
+	}
+	// 非法取值显式报错
+	if m, task := create(map[string]any{"status": "finished"}); task != nil ||
+		!strings.Contains(fmt.Sprint(m["error"]), "todo|progress|done") {
+		t.Fatalf("invalid status should fail: %+v", m)
+	}
+}

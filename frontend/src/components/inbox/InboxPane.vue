@@ -7,6 +7,9 @@ import { useInboxList } from '../../composables/useInboxList'
 import { getPipelineRun, type PipelineRun } from '../../api/pipelines'
 import { renderMarkdown } from '../../lib/markdownRenderer'
 import DrawerShell from '../ui/DrawerShell.vue'
+import Button from '../ui/Button.vue'
+import Select from '../ui/Select.vue'
+import DataTable from '../ui/DataTable.vue'
 import type { InboxFilter, InboxMessage } from '../../api/inbox'
 
 const route = useRoute()
@@ -47,9 +50,8 @@ const filterOptions: { key: InboxFilter; label: string }[] = [
   { key: 'failed', label: '失败' },
   { key: 'archived', label: '已归档' },
 ]
-function onFilterChange(e: Event) {
-  const v = (e.target as HTMLSelectElement).value as InboxFilter
-  setFilter(v)
+function onFilterChange(v: string | number) {
+  setFilter(String(v) as InboxFilter)
 }
 
 // ---------- 详情抽屉 ----------
@@ -96,6 +98,28 @@ function pick(m: InboxMessage) {
   select(m)
   router.replace({ query: { ...route.query, m: String(m.id) } })
 }
+const inboxColumns = [
+  { key: 'status', label: '状态', width: '72px' },
+  { key: 'subject', label: '标题', width: '220px' },
+  { key: 'summary', label: '摘要' },
+  { key: 'source', label: '来源', width: '96px' },
+  { key: 'createdAt', label: '时间', width: '132px' },
+]
+function onRowClick(row: Record<string, any>) {
+  pick(row as InboxMessage)
+}
+function statusClassRow(row: Record<string, any>) {
+  return statusClass(row as InboxMessage)
+}
+function statusLabelRow(row: Record<string, any>) {
+  return statusLabel(row as InboxMessage)
+}
+function summaryRow(row: Record<string, any>) {
+  return summaryText(row as InboxMessage)
+}
+function srcNameRow(row: Record<string, any>) {
+  return srcName(row as InboxMessage)
+}
 function closeDetail() {
   selectedId.value = 0
   router.replace({ query: { ...route.query, m: undefined } })
@@ -119,9 +143,9 @@ onMounted(async () => {
 <div class="inbox-pane">
   <!-- 工具条：与审计 / 邮件记录同一套形状（筛选 + 计数） -->
   <div class="inb-filters">
-    <select class="form-input inb-select" :value="filter" @change="onFilterChange">
+    <Select class="inb-select" :model-value="filter" @update:model-value="onFilterChange">
       <option v-for="o in filterOptions" :key="o.key" :value="o.key">{{ o.label }}</option>
-    </select>
+    </Select>
     <span class="inb-hint">点行看正文与运行证据，关掉抽屉消息仍在</span>
     <span class="spacer"></span>
     <span class="inb-count">
@@ -129,47 +153,40 @@ onMounted(async () => {
     </span>
   </div>
 
-  <div class="data-card">
-    <table class="data-table">
-      <thead>
-        <tr>
-          <th class="c-state">状态</th>
-          <th class="c-subject">标题</th>
-          <th>摘要</th>
-          <th class="c-src">来源</th>
-          <th class="c-time">时间</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr
-          v-for="m in messages" :key="m.id"
-          class="data-row" :class="{ unread: !m.readAt }"
-          @click="pick(m)"
-        >
-          <td>
-            <span class="inb-status" :class="statusClass(m)">{{ statusLabel(m) }}</span>
-          </td>
-          <td class="c-subject" :title="m.subject">
-            <span v-if="!m.readAt" class="inb-dot" aria-hidden="true"></span>{{ m.subject }}
-          </td>
-          <td class="inb-sum" :title="summaryText(m)">{{ summaryText(m) || '—' }}</td>
-          <td><span class="inb-cat">{{ srcName(m) }}</span></td>
-          <td class="inb-time">{{ m.createdAt }}</td>
-        </tr>
-        <tr v-if="!messages.length && !loading">
-          <td colspan="5" class="data-empty">
-            {{ filter === 'archived' ? '还没有归档的消息' : filter === 'unread' ? '没有未读消息' : '收件箱是空的' }}
-            <br /><span>任务执行结果与提醒会写入这里</span>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
+  <DataTable
+    :columns="inboxColumns"
+    :rows="messages"
+    row-key="id"
+    clickable
+    :loading="loading && !messages.length"
+    :row-class="(row) => (!row.readAt ? 'unread' : '')"
+    :empty-text="filter === 'archived' ? '还没有归档的消息' : filter === 'unread' ? '没有未读消息' : '收件箱是空的'"
+    empty-hint="任务执行结果与提醒会写入这里"
+    @row-click="onRowClick"
+  >
+    <template #cell-status="{ row }">
+      <span class="inb-status" :class="statusClassRow(row)">{{ statusLabelRow(row) }}</span>
+    </template>
+    <template #cell-subject="{ row }">
+      <span class="inb-subject" :title="row.subject">
+        <span v-if="!row.readAt" class="inb-dot" aria-hidden="true"></span>{{ row.subject }}
+      </span>
+    </template>
+    <template #cell-summary="{ row }">
+      <span class="inb-sum" :title="summaryRow(row)">{{ summaryRow(row) || '—' }}</span>
+    </template>
+    <template #cell-source="{ row }">
+      <span class="inb-cat">{{ srcNameRow(row) }}</span>
+    </template>
+    <template #cell-createdAt="{ row }">
+      <span class="inb-time">{{ row.createdAt }}</span>
+    </template>
+  </DataTable>
 
   <div v-if="hasMore" class="inb-pager">
-    <button class="btn" type="button" :disabled="loading" @click="load(false)">
+    <Button :disabled="loading" @click="load(false)">
       {{ loading ? '加载中…' : '加载更多' }}
-    </button>
+    </Button>
   </div>
 
   <!-- 详情抽屉：正文 + 证据 + 动作，关掉不影响列表 -->
@@ -207,12 +224,12 @@ onMounted(async () => {
     <div v-else class="inb-body inb-body-empty">（这条消息没有正文）</div>
 
     <template #actions>
-      <button class="btn" @click="reply(selected)">回复</button>
-      <button v-if="canRerun(selected)" class="btn" @click="rerun(selected)">重跑</button>
-      <button v-if="selected.link" class="btn" @click="openLink(selected)">{{ linkLabel(selected) }}</button>
-      <button class="btn" @click="toggleArchive(selected)">
+      <Button @click="reply(selected)">回复</Button>
+      <Button v-if="canRerun(selected)" @click="rerun(selected)">重跑</Button>
+      <Button v-if="selected.link" @click="openLink(selected)">{{ linkLabel(selected) }}</Button>
+      <Button @click="toggleArchive(selected)">
         {{ selected.archivedAt ? '放回收件箱' : '归档' }}
-      </button>
+      </Button>
     </template>
   </DrawerShell>
 </div>
@@ -220,76 +237,73 @@ onMounted(async () => {
 
 <style scoped>
 /* 面板骨架与 .audit-body 对齐：工具条 + 可滚动表格卡片 + 分页行 */
-.inbox-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: var(--dw-page-y) var(--dw-page-x); }
+.inbox-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--page-y) var(--page-x); }
 
-.inb-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.inb-filters { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
 .inb-filters .spacer { flex: 1; }
-.inb-select { height: 30px; padding: 0 9px; font-size: 11px; }
-.inb-hint { font-size: 10.5px; color: var(--dw-mute); }
-.inb-count { font-size: 10px; color: var(--dw-mute); }
+.inb-select :deep(.ui-select) { height: 30px; padding: 0 var(--sp-6) 0 var(--sp-2); font-size: var(--fs-1); }
+.inb-hint { font-size: var(--fs-code); color: var(--c-text-mute); }
+.inb-count { font-size: var(--fs-code); color: var(--c-text-mute); }
 
-/* 骨架（卡片 / 表头 / 行 hover）走全局 .data-card / .data-table，这里只定列宽 */
-.data-table .c-state { width: 72px; }
-.data-table .c-subject { width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.data-table .c-src { width: 96px; }
-.data-table .c-time { width: 132px; }
-.data-row.unread .c-subject { font-weight: 650; }
+/* 表格骨架走 DataTable，这里只补单元格内排版 */
+.ui-data-row.unread .inb-subject { font-weight: var(--fw-semibold); }
+.inb-subject { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inb-dot {
   display: inline-block; width: 5px; height: 5px; border-radius: 50%;
-  background: var(--dw-accent-text, #7c5cff); margin-right: 6px; vertical-align: 2px;
+  background: var(--c-accent-text); margin-right: var(--sp-2); vertical-align: 2px;
 }
-.inb-sum { color: var(--dw-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inb-time { font-family: var(--dw-mono); font-size: 10px; color: var(--dw-dim); }
+.inb-sum { display: block; color: var(--c-text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inb-time { font-family: var(--font-mono); font-size: var(--fs-code); color: var(--c-text-dim); }
 
 .inb-status {
-  display: inline-block; padding: 1px 7px; border-radius: 8px;
-  border: 1px solid var(--dw-line); font-size: 9.5px; color: var(--dw-mute);
+  display: inline-block; padding: var(--sp-1) var(--sp-2); border-radius: var(--r-md);
+  border: 1px solid var(--c-border); font-size: var(--fs-code); color: var(--c-text-mute);
   white-space: nowrap;
 }
-.inb-status.ok { color: var(--dw-ok); border-color: rgba(52, 211, 153, .35); }
-.inb-status.err { color: var(--dw-p); border-color: rgba(255, 77, 157, .35); }
+.inb-status.ok { color: var(--c-ok); border-color: color-mix(in srgb, var(--c-ok) 35%, transparent); }
+.inb-status.err { color: var(--c-err); border-color: color-mix(in srgb, var(--c-err) 35%, transparent); }
 .inb-cat {
-  display: inline-block; padding: 1px 7px; border-radius: 8px; font-size: 9.5px;
-  border: 1px solid rgba(var(--dw-w), .14); color: var(--dw-dim);
+  display: inline-block; padding: var(--sp-1) var(--sp-2); border-radius: var(--r-md); font-size: var(--fs-code);
+  border: 1px solid color-mix(in srgb, var(--c-text) 14%, transparent); color: var(--c-text-dim);
   white-space: nowrap;
 }
-.inb-cat.arch { color: var(--dw-mute); }
+.inb-cat.arch { color: var(--c-text-mute); }
 
 .inb-pager { flex: none; display: flex; justify-content: flex-end; }
 
 /* ---- 抽屉内容 ---- */
 .inb-meta {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  font-size: 10.5px; color: var(--dw-mute); padding-bottom: 12px;
-  border-bottom: 1px solid var(--dw-line-soft);
+  display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+  font-size: var(--fs-code); color: var(--c-text-mute); padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--c-border-soft);
 }
 .inb-evi {
-  margin-top: 14px; padding: 10px 12px; border-radius: 10px;
-  background: rgba(var(--dw-w), .03); border: 1px solid var(--dw-line);
+  margin-top: var(--sp-3); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--c-text) 3%, transparent); border: 1px solid var(--c-border);
   max-height: 32vh; overflow-y: auto;
 }
 .inb-evi-head {
-  display: flex; align-items: center; gap: 8px;
-  font: 10.5px/1.6 var(--dw-mono); color: var(--dw-mute);
+  display: flex; align-items: center; gap: var(--sp-2);
+  font: var(--fs-code)/1.6 var(--font-mono); color: var(--c-text-mute);
 }
 .inb-evi-head .inb-status { margin-left: auto; }
-.inb-steps { margin: 8px 0 0; padding: 0; list-style: none; }
+.inb-steps { margin: var(--sp-2) 0 0; padding: 0; list-style: none; }
 .inb-steps li {
-  display: grid; grid-template-columns: 78px 46px minmax(0, 1fr); gap: 10px;
-  padding: 5px 0; font-size: 11px; color: var(--dw-dim);
+  display: grid; grid-template-columns: 78px 46px minmax(0, 1fr); gap: var(--sp-2);
+  padding: var(--sp-1) 0; font-size: var(--fs-1); color: var(--c-text-dim);
 }
-.inb-steps li + li { border-top: 1px dashed var(--dw-line-soft); }
-.inb-steps code { font-family: var(--dw-mono); color: var(--dw-text); }
-.inb-steps .st { color: var(--dw-mute); }
-.inb-steps li.ok .st { color: var(--dw-ok); }
-.inb-steps li.failed .st { color: var(--dw-p); }
-.inb-steps .err { color: var(--dw-p); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inb-evi-loading { margin-top: 14px; font-size: 10.5px; color: var(--dw-mute); }
-.inb-body { margin-top: 16px; font-size: 12.5px; line-height: 1.85; color: var(--dw-dim); word-break: break-word; }
-.inb-body :deep(ul), .inb-body :deep(ol) { margin: 6px 0; padding-left: 20px; }
-.inb-body :deep(li) { margin: 3px 0; }
-.inb-body :deep(p) { margin: 0 0 8px; }
+.inb-steps li + li { border-top: 1px dashed var(--c-border-soft); }
+.inb-steps code { font-family: var(--font-mono); color: var(--c-text); }
+.inb-steps .st { color: var(--c-text-mute); }
+.inb-steps li.ok .st { color: var(--c-ok); }
+.inb-steps li.failed .st { color: var(--c-accent-hot); }
+.inb-steps .err { color: var(--c-accent-hot); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inb-evi-loading { margin-top: var(--sp-3); font-size: var(--fs-code); color: var(--c-text-mute); }
+.inb-body { margin-top: var(--sp-4); font-size: var(--fs-2); line-height: 1.85; color: var(--c-text-dim); word-break: break-word; }
+.inb-body :deep(ul), .inb-body :deep(ol) { margin: var(--sp-2) 0; padding-left: var(--sp-5); }
+.inb-body :deep(li) { margin: var(--sp-1) 0; }
+.inb-body :deep(p) { margin: 0 0 var(--sp-2); }
 .inb-body :deep(p:last-child) { margin-bottom: 0; }
-.inb-body :deep(a) { color: var(--dw-c, #7c5cff); word-break: break-all; }
-.inb-body-empty { color: var(--dw-mute); }
+.inb-body :deep(a) { color: var(--c-accent-alt); word-break: break-all; }
+.inb-body-empty { color: var(--c-text-mute); }
 </style>

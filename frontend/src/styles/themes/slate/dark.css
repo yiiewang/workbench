@@ -1,0 +1,147 @@
+/* ============================================================
+   主题 slate（Slate）· 深色桌面色板
+   - 两种深色触发：
+     1) data-color-scheme="dark"：用户显式选择深色（与系统无关）；
+     2) auto（默认）：@media (prefers-color-scheme: dark) 跟随系统。
+   - 显式 light 时媒体查询不生效；配色覆盖 contract.css 全部 --c-* 名称。
+   ============================================================ */
+:root[data-theme="slate"][data-color-scheme="dark"] {
+  color-scheme: dark;
+
+  /* ---- L1 语义颜色（深色） ---- */
+  --c-bg-page: #0c1110;
+  --c-bg-screen: #121816;
+  --c-bg-raised: #1a221f;
+  --c-bg-panel: #151c19;
+  --c-bg-sunken: rgba(0, 0, 0, .3);
+  --c-bg-hover: rgba(231, 240, 236, .06);
+  --c-bg-active: rgba(20, 184, 166, .16);
+  --c-text: #dfe9e5;
+  --c-text-dim: rgba(223, 233, 229, .65);
+  --c-text-mute: rgba(223, 233, 229, .42);
+  --c-text-on-accent: #06100e;
+  --c-border: rgba(223, 233, 229, .12);
+  --c-border-soft: rgba(223, 233, 229, .07);
+  --c-border-strong: rgba(45, 212, 191, .45);
+  --c-accent: #2dd4bf;
+  --c-accent-text: #7eeadf;
+  --c-accent-bg: rgba(45, 212, 191, .16);
+  --c-accent-alt: #fbbf24;
+  --c-accent-hot: #fb7185;
+  --c-accent-warm: #f59e0b;
+  --c-ok: #86efac;
+  --c-ok-bg: rgba(34, 197, 94, .15);
+  --c-warn: #fde68a;
+  --c-warn-bg: rgba(245, 158, 11, .16);
+  --c-err: #fda4af;
+  --c-err-bg: rgba(244, 63, 94, .16);
+  --c-info: #7dd3fc;
+  --c-info-bg: rgba(14, 165, 233, .14);
+  --c-overlay: rgba(6, 10, 9, .68);
+  --c-focus-ring: rgba(45, 212, 191, .55);
+  --c-code-text: #99f6e4;
+  --c-code-body: #cfd8d4;
+
+  /* ---- 文档域令牌 ---- */
+  --md-text: rgba(223, 233, 229, .72);
+  --md-head: #e7efec;
+  --md-code: #99f6e4;
+  --md-code-bg: rgba(45, 212, 191, .10);
+  --md-code-line: rgba(45, 212, 191, .16);
+  --md-pre-bg: #0f1513;
+
+  /* ---- 语法高亮色板 ---- */
+  --hl-key: #7dd3fc;
+  --hl-fn: #fde68a;
+  --hl-str: #fdba74;
+  --hl-num: #86efac;
+  --hl-com: #6b7f79;
+  --hl-type: #5eead4;
+
+  /* ---- 阴影 ---- */
+  --sh-card: 0 8px 22px rgba(0, 0, 0, .30);
+  --sh-panel: 0 32px 72px rgba(0, 0, 0, .65);
+
+  /* ---- Todo 月视图事件配色 ---- */
+  --td-ev-text: rgba(223, 233, 229, .86);
+  --td-ev-bg: rgba(140, 160, 152, .20);
+  --td-ev-dot: #9ca3af;
+  --td-ev-progress-text: #7eeadf;
+  --td-ev-progress-bg: rgba(45, 212, 191, .20);
+  --td-ev-progress-dot: #2dd4bf;
+  --td-ev-done-text: #a7f3d0;
+  --td-ev-done-bg: rgba(34, 197, 94, .16);
+  --td-ev-done-dot: #4ade80;
+  --td-ev-overdue-text: #fecdd3;
+  --td-ev-overdue-bg: rgba(244, 63, 94, .18);
+  --td-ev-overdue-dot: #fb7185;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="slate"]:not([data-color-scheme="light"]):not([data-color-scheme="dark"]) {
+    color-scheme: dark;
+
+    --c-bg-page: #0c1110;
+    --c-bg-screen: #121816;
+    --c-bg-raised: #1a221f;
+    --c-bg-panel: #151c19;
+    --c-bg-sunken: rgba(0, 0, 0, .3);
+    --c-bg-hover: rgba(231, 240, 236, .06);
+    --c-bg-active: rgba(20, 184, 166, .16);
+    --c-text: #dfe9e5;
+    --c-text-dim: rgba(223, 233, 229, .65);
+    --c-text-mute: rgba(223, 233, 229, .42);
+    --c-text-on-accent: #06100e;
+    --c-border: rgba(223, 233, 229, .12);
+    --c-border-soft: rgba(223, 233, 229, .07);
+    --c-border-strong: rgba(45, 212, 191, .45);
+    --c-accent: #2dd4bf;
+    --c-accent-text: #7eeadf;
+    --c-accent-bg: rgba(45, 212, 191, .16);
+    --c-accent-alt: #fbbf24;
+    --c-accent-hot: #fb7185;
+    --c-accent-warm: #f59e0b;
+    --c-ok: #86efac;
+    --c-ok-bg: rgba(34, 197, 94, .15);
+    --c-warn: #fde68a;
+    --c-warn-bg: rgba(245, 158, 11, .16);
+    --c-err: #fda4af;
+    --c-err-bg: rgba(244, 63, 94, .16);
+    --c-info: #7dd3fc;
+    --c-info-bg: rgba(14, 165, 233, .14);
+    --c-overlay: rgba(6, 10, 9, .68);
+    --c-focus-ring: rgba(45, 212, 191, .55);
+    --c-code-text: #99f6e4;
+    --c-code-body: #cfd8d4;
+
+    --md-text: rgba(223, 233, 229, .72);
+    --md-head: #e7efec;
+    --md-code: #99f6e4;
+    --md-code-bg: rgba(45, 212, 191, .10);
+    --md-code-line: rgba(45, 212, 191, .16);
+    --md-pre-bg: #0f1513;
+
+    --hl-key: #7dd3fc;
+    --hl-fn: #fde68a;
+    --hl-str: #fdba74;
+    --hl-num: #86efac;
+    --hl-com: #6b7f79;
+    --hl-type: #5eead4;
+
+    --sh-card: 0 8px 22px rgba(0, 0, 0, .30);
+    --sh-panel: 0 32px 72px rgba(0, 0, 0, .65);
+
+    --td-ev-text: rgba(223, 233, 229, .86);
+    --td-ev-bg: rgba(140, 160, 152, .20);
+    --td-ev-dot: #9ca3af;
+    --td-ev-progress-text: #7eeadf;
+    --td-ev-progress-bg: rgba(45, 212, 191, .20);
+    --td-ev-progress-dot: #2dd4bf;
+    --td-ev-done-text: #a7f3d0;
+    --td-ev-done-bg: rgba(34, 197, 94, .16);
+    --td-ev-done-dot: #4ade80;
+    --td-ev-overdue-text: #fecdd3;
+    --td-ev-overdue-bg: rgba(244, 63, 94, .18);
+    --td-ev-overdue-dot: #fb7185;
+  }
+}

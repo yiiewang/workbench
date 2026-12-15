@@ -1,0 +1,7 @@
+/* Element Plus 主题映射（Slate）：语义色 / 圆角仍由 --el-* 统一映射到 L1 令牌
+   （基础映射见 themes/aurora/element.css，对所有主题生效）；
+   本主题只额外收紧弹层圆角以贴合纸感外观。 */
+:root[data-theme="slate"] {
+  --el-border-radius-base: var(--r-md);
+  --el-border-radius-small: var(--r-sm);
+}

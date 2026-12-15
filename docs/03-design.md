@@ -12,7 +12,7 @@
 | 阅读路径 | §2 架构 → §4 启动装配 → §6 数据模型 / §7 接口 → §5 流程 → §9 扩展点 |
 | 引用约定 | 「文件路径 + 函数/类型/常量名」，不写行号 |
 
-2026-08-21 的 RBAC / 迁移方案设计稿与旧邮件模板预览已从 `docs/` 移除（现行原型稿为 `docs/notify-email-prototype.html`）；其中的 `CGO_ENABLED=0` + modernc、`org_features`、自愈式迁移等结论早已被取代，本文件只描述现行实现，历史决策见根 `CHANGELOG.md`。
+2026-08-21 的 RBAC / 迁移方案设计稿与旧邮件模板预览已从 `docs/` 移除（现行原型稿为 `frontend/prototype/notify-email.html`）；其中的 `CGO_ENABLED=0` + modernc、`org_features`、自愈式迁移等结论早已被取代，本文件只描述现行实现，历史决策见根 `CHANGELOG.md`。
 
 ## 2. 架构总览
 
@@ -174,7 +174,7 @@ flowchart LR
 | 4 | `schedule.enabled`：`time.LoadLocation` → `NewScheduler` → AddJob **四个** job（含 `cron_triggers_runner`）→ `Start` | 时区非法回退 UTC；cron 非法 fail fast |
 | 5 | `embedding.Enabled()`：`EnsureVecIndex(dim)` → `EnsureFTS()` → `rag.NewService` | vec 建表失败 RAG 关闭；FTS 失败降级纯向量 |
 
-`Server` 持有的跨请求状态：`aiApprovals`（审批 hub）、`scheduler`、`bus`、`rag`、`mcpTools`、`tokenSecret`。`New()` 提前创建 `iris.Application`，并把 `triggerJob` 以 `TriggerHandler` 注册进 `NewTriggersJob` 的 `target_type` 分发表，使 `schedule` 包只认通用规则行、不 import 任何业务对象类型。编排与任务触发工具**不进 `aiTools` 静态表**：`pipelineTool()`、`runJobTool()` 由 `allTools()` 在运行时合成（`allTools = aiTools + pipelineTool() + runJobTool() + mcpTools`），用于规避「`aiTools` → `execRunPipeline` → `execAITool` → `aiToolByName` → `aiTools`」的包级变量初始化环。MCP 工具在 `initMCPTools()` 里构造时固定带 `NeedApproval` + `AlwaysConfirm`：外部系统操作一律逐次确认，且不参与「本会话内允许」放行。
+`Server` 持有的跨请求状态：`aiApprovals`（审批 hub）、`scheduler`、`bus`、`rag`、`mcpTools`、`tokenSecret`。`New()` 提前创建 `iris.Application`，并把 `triggerJob` 以 `TriggerHandler` 注册进 `NewTriggersJob` 的 `target_type` 分发表，使 `schedule` 包只认通用规则行、不 import 任何业务对象类型。编排与任务触发工具**不进 `aiTools` 静态表**：`pipelineTool()`、`runJobTool()` 由 `allTools()` 在运行时合成（`allTools = aiTools + pipelineTool() + runJobTool() + mcpTools`），用于规避「`aiTools` → `execRunPipeline` → `execAITool` → `aiToolByName` → `aiTools`」的包级变量初始化环。MCP 工具在 `initMCPTools()` 里按 `mcpToolNeedsApproval` 决定审批：服务配置 `read_only: true` 或 `tools/list` 自带 `readOnlyHint=true` 时免审批（只读检索类），其余外部工具一律逐次确认；需审批的 MCP 工具与内置写类工具同样参与「本会话内允许」放行。
 
 ### 4.3 生命周期约束
 
@@ -244,9 +244,11 @@ flowchart TD
   TRACE --> OUT["usage + trace 事件 → [DONE]"]
 ```
 
-工具执行统一经 `aiToolRunCtx` 取 `runCtx`，断连后 DB/RAG 操作仍可继续。写类工具走 `runToolWithApproval`：`approval_request` → 三路 `select`（用户决定 / 5 分钟超时 / 客户端断开）→ `approval_resolved`；**断连后写类工具无人确认，直接跳过并回传说明性错误**让模型收尾。审批 ID 复用上游 `tool_call.ID`，`aiApprovalHub` 校验绑定用户、一次性、作废语义，`POST /api/ai/approval` 对不存在/已处理/非本人统一 404。
+工具执行统一经 `aiToolRunCtx` 取 `runCtx`，断连后 DB/RAG 操作仍可继续。写类工具走 `runToolWithApproval`：`approval_request` → 三路 `select`（用户决定 / 5 分钟超时 / run 结束）→ `approval_resolved`；**审批等待只受 run 上下文约束，客户端断连不中止**——前端转轮询恢复后，审批事件随 `ai_runs.events` 回放重建卡片，仍可从任意同账号连接提交。审批 ID 复用上游 `tool_call.ID`，`aiApprovalHub` 校验绑定用户、一次性、作废语义，`POST /api/ai/approval` 对不存在/已处理/非本人统一 404。
 
-会话级放行：`approval_request` 携带 `rememberable`（工具 `!AlwaysConfirm` 且有会话 ID），用户提交 `allowSession=true` 时 `resolve` 顺带把工具写进 `aiApprovalHub.allow`，键为 `aiApprovalScope(userID, req.sessionId)`；此后同会话同工具的调用跳过 `approval_request`，直接以 `approval_resolved{remembered:true}` 定格卡片后执行。放行表仅在内存（`aiApprovalHub.allow`，与待审批表共用一把互斥锁），条目 12 小时未使用即失效，条目数达 256 时顺带清理过期会话；`delete_job` 与 MCP 工具 `AlwaysConfirm=true`，勾选放行也只作本次批准。
+**历史容错（截断的工具调用参数）**：前端重放的 assistant 消息可能带被 `max_tokens` 截断的 `tool_calls[].arguments`（半截 JSON）。上游会校验该字段是合法 JSON，原样重放整轮 400（`unexpected end of data: line 1 column N`）。入站 `sanitizeHistoryToolCalls` 把非法/空参数降级成 `{}`——对应工具结果已在历史里（执行时已报 `invalid arguments JSON`），调用与结果序列仍自洽，不必删消息；本轮模型输出的同类问题仍由 `sanitizeToolCalls` 在回灌时修（`aichat.go` SSE `tool_call` 事件保留原始参数，便于看到断在哪）。
+
+会话级放行：`approval_request` 携带 `rememberable`（有会话 ID 即可），用户提交 `allowSession=true` 时 `resolve` 顺带把工具写进 `aiApprovalHub.allow`，键为 `aiApprovalScope(userID, req.sessionId)`；此后同会话同工具的调用跳过 `approval_request`，直接以 `approval_resolved{remembered:true}` 定格卡片后执行。放行表仅在内存（`aiApprovalHub.allow`，与待审批表共用一把互斥锁），条目 12 小时未使用即失效，条目数达 256 时顺带清理过期会话；`delete_job` 等需审批的写类工具同样可勾选放行。
 
 ### 5.4 前端断连恢复（1b）
 
@@ -254,16 +256,18 @@ flowchart TD
 flowchart TD
   ST["chatStream 收到 run_id<br/>useAIChat 把 PendingRun 写入 sessionStorage"] --> D1{"流怎么结束"}
   D1 -->|"收到 [DONE]"| OK["onDone → 常规收尾，清 runId"]
-  D1 -->|"静默断流（reader 结束但无 [DONE]）"| POLL["保持 streaming → pollRun<br/>每 300ms GET /api/ai/runs/{id}?offset=游标（上限 15min）<br/>splitRunResult 按 offset 切 delta 续写并推进游标<br/>工具 / 引用 / usage 按 id 补齐"]
+  D1 -->|"静默断流 / 45s 无任何分片（心跳缺失）"| POLL["保持 streaming → pollRun<br/>每 300ms GET /api/ai/runs/{id}?offset=正文游标&events=事件游标（上限 35min）<br/>splitRunResult 切 delta 续写；事件只取新增<br/>tool_call / approval_request / approval_resolved / trace / usage 按序回放"]
   D1 -->|"主动停止 / error.business"| STOP["原有收尾"]
   D1 -.->|"ReadableStream 原生异常（刷新 / 断网）"| KEEP["判为可恢复：保留 pending 记录"]
 
   RF["刷新 / 打开面板"] --> MR["maybeRestoreLastSession → resumePendingRuns"]
   MR --> R1["sessionStorage 的 PendingRun<br/>按 ChatSession 归属逐个 resumeOne<br/>含已完成遗留，30min 过期保护"]
-  MR --> R2["本地丢失 → GET /api/ai/runs<br/>找仍 running 的兜底"]
+  MR --> R2["会话列表带 runningRunId / pendingApprovals<br/>（ai_runs.db_session_id）→ loadSession 直接接管<br/>换设备、换标签页、本地记录丢失都靠这条"]
 ```
 
 PC 面板与移动端共用 `useAIChat` 与 `AiMessage.vue`（经 `aiChatKey` provide/inject 各自实例），恢复逻辑只落在 composable 里；多个会话可同时生成并各自恢复。
+
+**窄栏 markdown 排版**：`renderMarkdown`（`lib/markdownRenderer.ts`）在 marked 解析 + 消毒之后加一步 DOM 后处理 `wrapWideBlocks`（`lib/markdownBlocks.ts`）：给 `table` / `pre` 套 `.ai-md-scroll` 横向滚动容器，表格 `width:max-content; min-width:100%` 且不再 `display:block`（否则表头与内容退化成两张匿名表、列宽错位），滚动只发生在容器一层。挂载后 `enhanceMarkdownScroll` 绑定滚动并写 `data-overflow`（none/start/middle/end），驱动边缘渐隐与「左右滑动」提示、Shift+滚轮横向滚动；`AiMessage` 在 `v-html` 重建前 `captureScrollLeft`、重建后 `restoreScrollLeft`，并按 rAF 合并流式尾段的重排，宽表横向位置与图表细节在流式期间不被重置。图片 / mermaid 点击放大走 `escStack`，Esc 先关放大再收面板。
 
 ### 5.5 RAG：索引与混合检索
 
@@ -289,6 +293,10 @@ flowchart LR
     B5 --> B6["ContextPrompt 编号 1..n 注入<br/>+ rag_hits 事件"]
   end
 ```
+
+**索引分级（过程数据不进检索）**：`internal/procdata` 定义载荷子树 `/workbench/{jobs,pipelines,sessions,skills}` 与 `/runs/_pipeline/`；`IndexFile` 在 `os.Stat` 之前就按 `procdata.IndexableRel(rel)` 判定——载荷里只有 `memory.md` 进索引，其余直接清掉历史索引返回；`ReindexTree.collect` 与 `query_activity(files)` 的 `recentFiles` 用同一个谓词跳过这些文件（仍照常递归目录，不隐藏、不加 `indexable:false` 开关）。系统元数据 `.agent/` 继续走「点开头即隐藏」的既有规则。成品要进检索就显式落 `.md` 并触发 `reindex_files`。
+
+**过程数据保留**：`/workbench/pipelines/<runId>` 与 `/runs/_pipeline/<runId>` 是「跑一次产生一个」的目录，按数量 + 时间双阈值清理：每个用户每个根保留最近 `keep_runs`（默认 50）个，超过 `max_age_days`（默认 30 天）一律删；启动清一次 + 每天 04:40（`processDataRetentionCron`，与审计保留 04:30 错开）。只动这两类目录，`/workbench/{jobs,sessions,skills}` 不动；符号链接目录不跟随（`ReadDir` 的 DirEntry 不跟随链接，另有 `Lstat` 兜底）。
 
 `EnsureVecIndex(dim)` 双信号判定（meta 一致 **且** vec 表存在），否则 DROP 重建并作废 `file_index_state`；`EnsureFTS` 表缺失时重建回填。**`ReindexTree` 在收集完文件后先按 owner 清孤儿索引**：`db.ListIndexedPaths` 取该用户全部已索引路径 → `orphanPaths` 用 `os.Stat` 判「文件已不存在」 → `DeleteFileIndex` 事务清四表，计数写入 `ReindexStats.Pruned` / 进度 `pruned` / 完成日志。刻意**不用「本次遍历文件差集」**：`collect` 遇 `os.ReadDir` 失败只记 warn 并跳过子树，差集会误删整棵仍存在文件的索引；清理失败只记 warn 不中断重建。详见 [`05-operations.md`](05-operations.md#5-rag-索引运维)。
 
@@ -368,25 +376,40 @@ flowchart TD
   E3["triggerJob<br/>读 jobs.target_json → ResolveTarget 归一化"] --> CORE
 
   CORE["runPipeline（ctx, org, user, runID, def）"] --> CR["db.CreatePipelineRun（status = running）"]
-  CR --> VAL["Definition.Validate<br/>步骤非空 · ≤50 · id 唯一合法<br/>uses / when / retry 合法 · needs 存在且无环"]
+  CR --> VAL["Definition.Validate<br/>步骤非空 · ≤50 · id 唯一合法<br/>uses / when / retry 合法 · needs 存在且无环<br/>if 语法合法且只引用 needs 闭包内步骤"]
   VAL --> LAY["Definition.Layers 拓扑分层<br/>同层并行（maxParallelSteps = 4）"]
   LAY --> CTX["withToolContext 合成 iris.Context<br/>预置 userID / orgID 并反查 userName / orgName<br/>Request ctx 绑后台 run"]
-  LAY --> ITP["RunContext.Interpolate<br/>启动前替换 steps 引用"]
-  LAY --> WH["when 判定<br/>on_success（默认）/ on_failure / always"]
-  LAY --> EXE["Executor 按 uses 分派"]
+  LAY --> ITP["RunContext.Interpolate<br/>每步启动前展开 run.* 与 steps 引用"]
+  LAY --> WH["when 判定（状态补偿）<br/>on_success（默认）/ on_failure / always"]
+  WH --> IFV["if 求值（数据条件）<br/>false → skipped · skippedBy=if + skipReason"]
+  IFV --> EXE["Executor 按 uses 分派<br/>tool / api / llm（condition/eval 由 Runner 内置，不进 Executor）"]
   EXE --> T1["tool/name → execAITool<br/>复用内置 / MCP 工具"]
   EXE --> T2["api/path → 站内 /api/*<br/>自签短期 token + X-Org-Id"]
   EXE --> T3["llm → aiChatOnce 单轮<br/>有 with.tools 则 aiChatAgent<br/>最多 maxRounds 轮，默认 5"]
   EXE --> RT["execWithRetry<br/>retry ≤5 · 退避 200ms×次数 · 每步 5min 超时"]
 
-  EXE --> ST["步骤状态<br/>pending → running（attempt / attempts / startedAt）<br/>→ ok / failed；未执行回落 skipped"]
-  ST --> LIVE["onStep → 内存态 pipelineLive + SSE 广播<br/>日志经 SetLogHook 追加（单步 64KB 截断）"]
+  EXE --> ST["步骤状态<br/>pending → running（attempt / attempts / startedAt）<br/>→ ok / failed；if / when / 上游失败 → skipped<br/>（skippedBy + skipReason）"]
+  ST --> LIVE["onStep → 内存态 pipelineLive + SSE 广播<br/>skip 事件（每步一次）· 日志经 SetLogHook 追加（单步 64KB 截断）"]
   LIVE --> ARCH["Runner 返回：日志并入步骤结果<br/>终态归档一次 pipeline_runs"]
   ARCH --> OUT["工具回步骤摘要 + 指定步骤产出<br/>默认最后一步 · returnStep 取中间 · 3KB 截断<br/>直调返回 runId"]
-  LIVE --> SSE["GET /api/pipeline/runs/{id}/stream<br/>progress 整份快照 · log 200ms 合批 · end 关闭"]
+  LIVE --> SSE["GET /api/pipeline/runs/{id}/stream<br/>progress 整份快照 · skip 关路通知 · log 200ms 合批 · end 关闭"]
 ```
 
-图中两处细节：`RunContext.Interpolate` 在每个步骤的 goroutine **启动之前**替换 `{{ steps.<id>.output }}`；`withToolContext` 之所以要反查 `userName` / `orgName`，是因为真实请求由 auth 中间件写入这两个 name，而 `userRoot` 拼用户目录依赖它们（定时任务没有中间件，缺了会拼出空根目录）。前端 DAG 动效与运行控制台（呼吸环 / 流动连线 / 「第 N/M 次」/ `startedAt` 本地走秒 / 日志按到达顺序合并、可过滤可复制）都由同一个 SSE 订阅驱动。
+图中两处细节：`RunContext.Interpolate` 在每个步骤的 goroutine **启动之前**替换 `{{ run.* }}` 与 `{{ steps.<id>.<字段> }}`（`output` 取整份产出，其余取对象字段）；`withToolContext` 之所以要反查 `userName` / `orgName`，是因为真实请求由 auth 中间件写入这两个 name，而 `userRoot` 拼用户目录依赖它们（定时任务没有中间件，缺了会拼出空根目录）。前端 DAG 动效与运行控制台（呼吸环 / 流动连线 / 「第 N/M 次」/ `startedAt` 本地走秒 / 日志按到达顺序合并、可过滤可复制）都由同一个 SSE 订阅驱动。
+
+**运行上下文字段（`run.*`）**：字典固化在 `internal/pipeline` 的 `RunContext`（`RunID` / `JobID` / `StartedAt` → `runVars()`，随 `Interpolate` 递归带下去），`runPipeline` 在启动 Runner 前写入这三项——所以一次运行内所有步骤拿到的是同一组值，定时任务重叠触发也各算各的。字段与格式：`run.date`（`2006-01-02`）、`run.time`（`15:04`）、`run.weekday`（`周一`…`周日`）、`run.id`（= `pipeline_runs.id`，即 `/runs/<id>` 那一段）、`run.jobId`（所属定时任务，非任务触发为 `0`）、`run.triggeredAt`（RFC3339），另保留兼容别名 `run.datetime`（`2006-01-02 15:04`）。可用位置是全部 `with` 字符串（含 `with.path`，可按 `/notes/<场景>/{{ run.date }}/` 做 per-run 命名空间）；`{{ params.* }}` 仍在任务解析期由 `expandJobParams` 展开，参数值里的 `run.*` 留给运行期，未收录字段原样保留。`run.*` 先于 `steps` 展开，避免把上游输出里的同名文本二次展开。
+
+**步骤级 `if` 与 `skipped`**：`when` 保持纯状态补偿语义（on_success / on_failure / always），数据条件另开 `if` 字段，避免两种条件在同一字段上打架。`Validate` 三条：① `if` 只接受布尔字面量（true/false/1/0）或单个 `{{ steps.<id>.<字段> }}` 引用，其余语法直接拒绝；② 引用步骤必须在 `needs` 传递闭包内（`needClosure()`，禁止引用未来步骤 / 自身）；③ 闭包只含祖先，if 边只能指向更早的步骤，条件引用互指必然先违反 ②，因此「条件引用不成环」是 ② 的推论，不再单列环检测。`Layers()` 不变——执行层在层内先判 `when`、再对每步 `evalIf`（插值后只认 true/false/1/0），false 的步骤不进入 running，直接迁移 `skipped` 并写 `SkippedBy=if` / `SkipReason="<表达式> → <值>"`；求值失败（引用未产出、产出不是布尔）按步失败，不静默当成 false，避免「模板写错 = 静默跳过」。`when` 跳过写 `SkippedBy=when`，失败即停后的未执行步骤写 `SkippedBy=upstream`。SSE 侧：`progress` 快照本身已带 `skippedBy` / `skipReason`，另有一次性 `skip` 事件（按步骤去重，中途接入的订阅方从当前快照补齐），前端不必自己做差集。
+
+**前端分支可视化**：`PipelineGraph.vue` 把 `condition/eval`、`condition/llm` 渲染成 SVG 菱形判定节点（`viewBox` 208×76，左右顶点与 `needs` 连线锚点重合，不改 Kahn 分层与节点尺寸），节点内写 `pass → true/false`（未跑给 `uses`，运行中/失败/跳过各有文案）；`if` 引用的上游若不在 `needs` 里直连，补一条虚线「门控边」，标签 `true` / `false` 落在目标节点前的间隙（运行时 `skippedBy=if` 的一侧写 `false`，`needs` 已直连则复用原边只加标签），`with` 里引用 `steps.<id>.pass` 的边标 `pass`；`skipped` 节点整体灰化 + 虚线边框，相连边灰化虚线；`tool/write_file` / `read_file` / `list_dir` 节点第二行显示路径（运行后取 `result.output.path`，未运行回退 `with.path` 模板，超长省略）。`PipelineRunView.vue` 的 Inspector 增「数据 if」「判定（`pass` + `reason`）」「跳过（`skippedBy` + `skipReason`）」「文件」四行，顶栏与总览加「跳过 N 步」，`doneSteps` 不再把 skipped 计入完成；选中节点由 `?node=<stepId>` 驱动并把对应节点滚进画布视口。两组件共用的只读解析（`parseIfRef` / `filePathOf` / `conditionVerdict` / `conditionText` / `refsStepPass`）在 `frontend/src/lib/pipelineView.ts`。
+
+**`condition/eval` 判定器**：纯内置求值（`internal/pipeline/condition.go`），不经过 `Executor`——Runner 在步骤 goroutine 里按 `kind=condition` 直接求值，因此没有外部超时/重试语义，也不产生任何模型调用。语法：`not` > `and` > `or`（可加括号），比较符 `eq / neq / in / gte / lte / contains / regex`；操作数取 `{{ run.* }}` / `{{ steps.<id>.<字段> }}`（`{{ params.* }}` 由任务解析期替换）。操作数**在运行期按操作数边界解析**，不提前整串插值——否则上游输出里带空格/引号时会拼坏表达式边界。比较语义：两侧都是数字按数值比、否则按字符串比（ISO 日期可直接 `gte`/`lte`）；`in` 右侧必须是列表，`regex` 右侧当正则。产出固定 `{pass, reason}` 落 `steps.<id>.pass`（字段引用 `{{ steps.<id>.pass }}` 直接取布尔），`reason` 同时写步骤日志与运行视图。`Validate` 在保存期解析表达式：语法、操作数引用形态、字面量正则、`in` 的列表形态、裸操作数必须是布尔；运行期解析失败（引用未产出、裸值不是 true/false/1/0）按步失败，不静默当 false。
+
+**`condition/llm` 与 `transform/map`**：`condition/llm` 走注入的 Executor（`execPipelineCondition`）：一次 `aiChatOnce`，判定指令拼在用户 prompt 前；输出只认 JSON 对象（剥掉代码围栏/前后解释后取 `{...}`），`pass` 必须是 JSON 布尔、`reason` 必须非空字符串——`"pass":"true"` 算 schema 失败。失败按步失败，`Step.Retry` 由 `execWithRetry` 生效，错误里带上游输出前 200 字。`transform/map` 是 Runner 内置的纯映射：`with` 求值后原样输出为结构化字典，`pass` 归一布尔、`cc` 归一 `[]string`（数组 / 分隔字符串 / JSON 数组文本），其余字段透传。于是 `send_email` 的 `cc` 可以直接插值：`emailCCArgs` 认 JSON 数组文本，`normalizeEmailCC` 仍逐个过 `email:<地址>` 白名单，任一未授权整封拒绝、错误里点出地址。
+
+**文件过程数据总线**：`with.path` 由同一个插值器展开 `{{ run.* }}`（`run.id` / `run.date` 是天然命名空间），执行前在 `execPipelineTool` 里按 api 步骤同款规则拒绝 `..`、`://`、空白字符——挡住插值出的畸形/越权形态；真正的沙箱仍由工具自身的 `resolveUserPathSafe` / `fsWriteUnder` 负责（用户根、符号链接、逐级目录校验），身份由 `withToolContext` 绑定的 org/user 决定，跨用户不可达。业务过程数据用 `/notes/<场景>/{{ run.date }}/` 可读路径（目录不隐藏，RAG 只跳过 `/workbench/{jobs,pipelines,sessions,skills}` 载荷子树）；`read_file` 单次 ≤12KB，长产物按 `hasMore` / `nextOffset` 分段续读，或由下游 `search_files` 按语义取片段。
+
+**运行明细外置**：`runPipeline` 的终态 `save()` 在写完 `pipeline_runs` 后，把步骤明细再落一份 `<用户根>/runs/_pipeline/<runId>/steps.json`（`{runId,status,error,finishedAt,steps}`，`MarshalIndent`；`pipelineRunIDRe` 先挡 `..`/分隔符/超长）。目录不隐藏、属于 `procdata` 载荷子树——RAG 与 `query_activity(files)` 跳过，保留策略按「最近 N 次 + 到期」清理（`process_data.go`）。写失败只 `slog.Warn`，不能把一次成功的运行改成失败；库里仍是权威副本。
 
 **领域解耦**：编排 Definition 内联在 `jobs.target_json` 里（`000027` 删除独立模板表与版本表）；`jobs` 只存执行定义（`target_type` / `target_json` / `allow_write` / context / notify），cron / 启停 / 最近状态由 `target_type='job'` 的 `schedule_triggers` 规则提供。`db` 层不解析 Definition。`schedule.NewTriggersJob` 只按 `target_type` 分发，`supportedTriggerTargets` 白名单只登记 `job`，目标是否存在与归谁所有由 `server/schedule_triggers.go` 的 `validateTriggerTarget` 在装配层校验（创建后目标绑定不可变）；删除任务经 `DeleteCronTriggersForTarget` 清理孤儿规则。`jobs` / `pipeline_runs` / `schedule_triggers` 都按 `org_id + user_id` 隔离，跨身份读任务返回 `40401`。
 
@@ -431,6 +454,8 @@ flowchart TD
 | `000029` | 站内信结果 | `inbox_messages` 增 `status` / `summary` / `entity_type` / `entity_id` / `anchor` + `(user_id, status, id DESC)` 索引（失败筛选与结论摘要），见 `10` §5.1 |
 
 > `000015` 与 `000017` 是一对：前者建表、后者删表，历史上存在过「研究对象」这一功能模块，现已回收（见 `09-agent-capability-design.md` §9）。新建库会完整走完两条迁移，净效果是无此表。
+>
+> 编排判定/分路（`if`、`condition/*`、`transform/map`）与 P2 的前端分支可视化**不新增迁移**：`skippedBy` / `skipReason` 随 `StepResult` 序列化进 `pipeline_runs.steps` JSON，Definition 内联在 `jobs.target_json`，运行进度只在内存态流转。
 
 下方表格是 squash **前**的历史版本链，仅作决策追溯，不代表当前文件清单。
 
@@ -697,43 +722,14 @@ erDiagram
 
 ## 12. 前端样式约定（Style Guide）
 
-写新页面或改样式时按这套规则，避免再出现「同一个按钮在 A 页是圆角渐变、在 B 页是直角纯色」这类漂移。
+完整规范已独立成文：[`11-ui-design-system.md`](11-ui-design-system.md)（分层与令牌契约、基础组件清单、换肤机制、命名作用域、检查门禁、迁移路线）。本节只留速查；样式约定产生冲突时以 `11` 为准。
 
-### 12.1 分层
-
-| 层 | 位置 | 职责 |
-|---|---|---|
-| 令牌 | `styles/desktop.css` 的 `:root` | 颜色、阴影、页面骨架尺寸（`--dw-*`） |
-| 外壳 | `styles/desktop.css` 的 `.d-shell` | 窗口、左栏、侧栏头、页面骨架（`.page-head`：标题 / 副标题 / `.acts` 操作组，窄屏整组换行） |
-| 通用控件 | `styles/desktop.css` | `.btn` / `.btn-primary` / `.btn-secondary` / `.btn-danger(-ghost)` / `.pill` / `.icon-btn` / `.form-input` |
-| 页面 / 组件 | 各自 `<style scoped>` 或带前缀的全局块 | 只写本页特有布局与内容 |
-
-顺序固定为 `style.css`（旧基础）→ `todo.css` → `ai-chat.css` → `mobile.css` → `desktop.css`（最后加载，负责令牌重映射与外壳覆盖）。
-
-### 12.2 颜色
-
-- 只用令牌：`var(--dw-text/dim/mute/line/card/v/c/p/y/ok/warn/err/code/…)` 或半透明叠色 `rgba(var(--dw-w), a)`（`--dw-w` 明暗两套，写死 rgb 会在深色模式失效）。
-- 禁止硬编码 hex；语法高亮（`.hljs-*`）与第三方（`element-plus`）除外。
-- 语义固定：错误 = `--dw-err`，成功 = `--dw-ok`，提醒 = `--dw-warn`，链接/强调 = `--dw-v`。
-
-### 12.3 尺寸与形状
-
-- 页面骨架：左右留白 `--dw-page-x`（26px）、主体上下 `--dw-page-y`（22px）、右栏 `--dw-page-rail`（340px）。
-- 控件高度：标准按钮 34、紧凑控件 26、标签 21。
-- 圆角：标准按钮 10、紧凑控件 8、标签全圆（11px 或 50%）。
-- 主按钮纯色 `--dw-v`；渐变只用于装饰（品牌标、头像、进度条、环形图）。
-
-### 12.4 命名与作用域
-
-- kebab-case；页面/组件带前缀：`.aj-`（定时任务）、`.td-`（Todo 页面）、`.tdlg-`（任务弹窗内容）、`.pg-`（编排图）、`.fp-`（文件选择器）、`.inb-`（收件箱）。
-- **不要用 `.d-*` 前缀**：那是桌面外壳的命名空间（`.d-shell .d-body` / `.d-page` 等，见 `desktop.css`）。scoped 样式只加属性选择器、不隔离类名，同名规则会叠加——曾把收件箱正文的 `.d-body` 命中外壳的 `display:flex`，正文被排成三列。
-- 组件样式一律 `<style scoped>`；**禁止在页面里重定义全局控件类**（历史教训：`#todo-app .btn` 以 1,1,0 压过 `.d-shell .btn`，整页按钮被打回旧皮肤）。
-- 弹窗优先用 `components/ui/ModalShell.vue`；内容若被 teleport 到 body，样式必须用自有前缀（`.tdlg-*`）而不是页面根选择器（`#todo-app`），否则脱离作用域后静默失效。
-- 侧边详情 / 预览优先用 `components/ui/DrawerShell.vue`（贴右滑出、ESC/遮罩关闭与 `escStack` 共用；默认宽度是视口 30%（`widthRatio`），传 `storage-key` 即开启左边缘拖拽，拖过之后按像素记住）。它只提供外壳，内容与排版由使用方决定；正文是 markdown 时挂 `.ai-md` 走全局渲染层，不要再各写一套 `pre-wrap`。
-- 状态类用后缀：`on` / `active` / `done` / `is-*`；不要为同一状态新造变体类名。
-
-### 12.5 注释与清理
-
-- 每个样式文件开头一段说明职责与加载顺序；规则组用 `/* ---- 分组 ---- */`。
-- 注释写"为什么"（如某条覆盖的来源），不写"是什么"。
-- 删除历史样式时直接删，不留"已废弃"注释；构建校验（`vue-tsc` + `vite build`）必须通过。
+| 项 | 速查 |
+|---|---|
+| 分层 | 令牌（`styles/tokens/` + `styles/themes/<name>/`，目标结构）→ 基础组件（`components/ui/*`）→ 业务组件 → 页面；视觉值只允许出现在令牌 / 主题 / 皮肤层 |
+| 加载顺序 | 现行：`style.css` → `todo.css` → `ai-chat.css` → `mobile.css` → `desktop.css`（M1 后改为 tokens → themes → base → 业务域） |
+| 颜色 | 只用语义令牌；禁止 hex / 裸 rgb / 裸 `z-index` / `font-family` 字面量；语义固定：错误 `--dw-err`、成功 `--dw-ok`、提醒 `--dw-warn`、强调 `--dw-v`（新令牌名见 `11` §3.2） |
+| 布局骨架 | 左右留白 `--dw-page-x`（26px）、主体上下 `--dw-page-y`（22px）、右栏 `--dw-page-rail`（340px）；控件高度标准 34 / 紧凑 26 / 标签 21；圆角标准 10 / 紧凑 8 / 标签全圆 |
+| 弹层 | 弹窗用 `components/ui/ModalShell.vue`；抽屉用 `components/ui/DrawerShell.vue`；Teleport 内容用自有前缀（如 `.tdlg-*`） |
+| 命名与作用域 | kebab-case + 已登记的页面前缀；**禁用 `.d-*`**；组件样式一律 `<style scoped>`；禁止页面重定义全局控件类；状态类后缀 `on` / `active` / `done` / `is-*` |
+| 评审 | 新增 / 修改页面按 `11` §7.3 自检清单逐项核对 |

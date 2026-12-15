@@ -16,14 +16,12 @@ export const createVisible = ref(false)
 // 侧栏搜索关键词（按 name / orgName 过滤）
 export const searchQuery = ref('')
 
-// 过滤后的列表
+// 过滤后的列表（匹配 name / nickname / org / email）
 export const filteredUsers = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   if (!q) return users.value
-  return users.value.filter(
-    (u) =>
-      u.name.toLowerCase().includes(q) ||
-      u.orgName.toLowerCase().includes(q),
+  return users.value.filter((u) =>
+    [u.name, u.nickname, u.orgName, u.email].some((v) => (v || '').toLowerCase().includes(q)),
   )
 })
 

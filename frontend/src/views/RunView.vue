@@ -5,6 +5,7 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageTopbar from '../components/shell/PageTopbar.vue'
+import Button from '../components/ui/Button.vue'
 import PipelineRunView from '../components/pipeline/PipelineRunView.vue'
 import type { PipelineRunMeta } from '../api/pipelines'
 
@@ -53,9 +54,10 @@ function back() {
 <template>
 <div class="run-page">
   <PageTopbar title="编排运行" :subtitle="subtitle">
-    <button v-if="fromMsg" class="rv-ghost" @click="back">← 返回站内信</button>
-    <button class="btn" @click="viewRef?.followLatest()">跟随最新</button>
-    <button class="btn" @click="back">返回</button>
+    <Button v-if="fromMsg" variant="ghost" size="sm" @click="back">← 返回站内信</Button>
+    <Button @click="router.push('/runs')">运行记录</Button>
+    <Button @click="viewRef?.followLatest()">跟随最新</Button>
+    <Button @click="back">返回</Button>
   </PageTopbar>
   <div class="run-scroll">
     <PipelineRunView
@@ -71,17 +73,12 @@ function back() {
 .run-page { height: 100%; display: flex; flex-direction: column; min-height: 0; }
 /* 纵向 flex 而不是裸高度：底部 padding 才算在容器内，运行视图不会被挤出 16px */
 /* 顶部留 12px：页头自带的 padding-bottom 只是分隔，卡片直接贴上去会显得被切断 */
-.run-scroll { flex: 1; min-height: 0; padding: 12px var(--dw-page-x) 16px; display: flex; flex-direction: column; }
+.run-scroll { flex: 1; min-height: 0; padding: var(--sp-3) var(--page-x) var(--sp-4); display: flex; flex-direction: column; }
 .run-scroll > * { flex: 1; min-height: 0; }
-.rv-ghost {
-  border: 1px solid var(--border); background: none; color: var(--text-dim);
-  border-radius: 8px; padding: 5px 10px; font-size: 12px; cursor: pointer;
-}
-.rv-ghost:hover { color: var(--accent); border-color: var(--accent); }
-.rv-missing { font-size: 12px; color: var(--text-dim); padding: 24px 0; }
+.rv-missing { font-size: var(--fs-2); color: var(--c-text-dim); padding: var(--sp-6) 0; }
 
 @media (max-width: 1100px) {
-  .run-scroll { overflow-y: auto; gap: 12px; }
+  .run-scroll { overflow-y: auto; gap: var(--sp-3); }
   .run-scroll > * { flex: none; }
 }
 </style>

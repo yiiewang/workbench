@@ -4,19 +4,23 @@
 import ShareModal from './components/modal/ShareModal.vue'
 import SharePasswordModal from './components/modal/SharePasswordModal.vue'
 import ConfirmHost from './components/ui/ConfirmHost.vue'
+import Toast from './components/ui/Toast.vue'
 import NotificationCenter from './components/shell/NotificationCenter.vue'
+import PetLayer from './components/pet/PetLayer.vue'
 </script>
 
 <template>
-<div class="toast" id="toast"></div>
+<Toast />
 <RouterView />
 <ShareModal />
 <SharePasswordModal />
 <ConfirmHost />
 <!-- 全局站内信通知：任何页面右上角常驻弹出 -->
 <NotificationCenter />
+<!-- 桌面宠物：全局悬浮层（M1，默认关闭） -->
+<PetLayer />
 </template>
 
 <style>
-.form-required { color: #e53935; }
+.form-required { color: var(--c-err); }
 </style>

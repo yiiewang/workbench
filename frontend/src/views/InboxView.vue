@@ -6,6 +6,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageTopbar from '../components/shell/PageTopbar.vue'
+import Button from '../components/ui/Button.vue'
 import InboxPane from '../components/inbox/InboxPane.vue'
 import AuditPane from '../components/audit/AuditPane.vue'
 import { useInboxList } from '../composables/useInboxList'
@@ -67,11 +68,11 @@ async function exportCsv() {
 <template>
 <div class="rec-page">
   <PageTopbar title="收件箱" :subtitle="subtitle">
-    <button class="btn" :disabled="busy" @click="refresh">{{ busy ? '加载中…' : '刷新' }}</button>
-    <button v-if="tab === 'inbox'" class="btn" :disabled="!counts.unread" @click="readAll">全部已读</button>
-    <button v-else class="btn btn-primary" :disabled="exporting" @click="exportCsv">
+    <Button :disabled="busy" @click="refresh">{{ busy ? '加载中…' : '刷新' }}</Button>
+    <Button v-if="tab === 'inbox'" :disabled="!counts.unread" @click="readAll">全部已读</Button>
+    <Button v-else variant="primary" :disabled="exporting" @click="exportCsv">
       {{ exporting ? '导出中…' : '导出 CSV' }}
-    </button>
+    </Button>
   </PageTopbar>
 
   <div class="rec-tabs">
@@ -93,17 +94,17 @@ async function exportCsv() {
 <style scoped>
 .rec-page { height: 100%; display: flex; flex-direction: column; min-height: 0; }
 .rec-tabs {
-  flex: none; display: flex; align-items: center; gap: 4px;
-  padding: 0 var(--dw-page-x); border-bottom: 1px solid var(--border);
+  flex: none; display: flex; align-items: center; gap: var(--sp-1);
+  padding: 0 var(--page-x); border-bottom: 1px solid var(--c-border);
 }
 .rec-tab {
-  height: 34px; padding: 0 14px; border: none; background: transparent; cursor: pointer;
-  font-size: 11.5px; color: var(--text-muted, #888);
-  border-bottom: 2px solid transparent; margin-bottom: -1px;
+  height: 34px; padding: 0 var(--sp-3); border: none; background: transparent; cursor: pointer;
+  font-size: var(--fs-1); color: var(--c-text-mute);
+  border-bottom: 2px solid transparent; margin-bottom: calc(var(--sp-1) * -1);
 }
-.rec-tab:hover { color: var(--text); }
-.rec-tab.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
-.rec-hint { margin-left: auto; font-size: 10px; color: var(--text-muted, #888); }
+.rec-tab:hover { color: var(--c-text); }
+.rec-tab.on { color: var(--c-accent); border-bottom-color: var(--c-accent); font-weight: var(--fw-semibold); }
+.rec-hint { margin-left: auto; font-size: var(--fs-code); color: var(--c-text-mute); }
 .rec-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
 @media (max-width: 1100px) {

@@ -466,6 +466,8 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
       activate(s)
       sessionsOpen.value = false
       try { sessionStorage.removeItem(NEW_CHAT_FLAG) } catch { /* 忽略 */ }
+      // 服务端标记该会话仍有运行中的 run（换设备/本地记录丢失）：直接接管
+      resumeKnownRun(s, sessions.value.find(x => x.id === id)?.runningRunId)
       resumePendingRuns()
     } catch (e: any) {
       showToast('载入会话失败：' + (errMsg(e, '')))
@@ -503,6 +505,8 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
     } catch { /* 存储不可用时继续尝试恢复 */ }
     try {
       const data = await listAISessions()
+      // 顺手刷新会话列表：loadSession 要按 runningRunId / 待确认徽标恢复运行
+      sessions.value = data?.sessions || []
       const latest = data?.sessions?.[0]
       if (latest) {
         await loadSession(latest.id)
@@ -525,6 +529,25 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
       } else if (e.event === 'tool_result') {
         const tc = calls.find(c => c.id === d.id)
         if (tc && tc.result === undefined) tc.result = d.result
+      } else if (e.event === 'approval_request') {
+        // SSE 断连后卡片只能靠事件重建：没有这一步，待确认的工具卡片
+        // 在轮询恢复时永远是"执行中"，用户无处可点，只能等后端超时。
+        const tc = calls.find(c => c.id === d.id)
+        // 已在本机点过确认的（网络慢、事件回放顺序靠后）不退回待确认态
+        if (tc && (tc.approval === undefined || tc.approval === 'pending')) {
+          tc.approval = 'pending'
+          tc.rememberable = d.rememberable === true
+        }
+      } else if (e.event === 'approval_resolved') {
+        const tc = calls.find(c => c.id === d.id)
+        if (tc) {
+          if (d.remembered === true) {
+            tc.approval = 'approved'
+            tc.remembered = true
+          } else {
+            tc.approval = d.outcome === 'approved' ? 'approved' : (d.outcome === 'timeout' ? 'timeout' : 'declined')
+          }
+        }
       } else if (e.event === 'rag_hits') {
         if (!live.ragHits?.length && Array.isArray(d.hits)) live.ragHits = d.hits
       } else if (e.event === 'trace' && Array.isArray(d) && d.length) {
@@ -545,18 +568,21 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
 
   // 按 offset 游标持续拉增量正文：首次以服务端累积正文为准（清掉本地半截或
   // 「（已停止）」占位），之后只追加 delta，刷新后就是接着往外输出。
+  // 事件同样按条数游标增量拉取：只补新发生的工具/审批事件，不重复传输历史。
   async function pollRun(id: string, live: ChatMessage, s: ChatSession) {
     if (s.resumedRunId === id) return
     s.resumedRunId = id
     s.streaming = true
-    const deadline = Date.now() + 15 * 60 * 1000
+    // 服务端 run 总预算 30 分钟（含人工审批等待），客户端留余量跟随到底
+    const deadline = Date.now() + 35 * 60 * 1000
     let cursor = 0
+    let eventsCursor = 0
     let first = true
     try {
       for (;;) {
         if (s.resumeStopped) return
         let run: AIRun
-        try { run = await getAIRun(id, cursor) } catch { return }
+        try { run = await getAIRun(id, cursor, eventsCursor) } catch { return }
         const delta = run.delta ?? ''
         if (first) {
           live.content = delta
@@ -564,11 +590,20 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
         } else if (delta) {
           live.content += delta
         }
-        cursor = run.offset ?? cursor
         applyRunSnapshot(run, live, s)
+        // 应用成功后再推进游标：中途异常时下一轮还能重放同一批事件
+        cursor = run.offset ?? cursor
+        eventsCursor = run.eventsOffset ?? eventsCursor
         if (run.status !== 'running' || Date.now() > deadline) {
           setRunId(s, null)
-          if (!live.content) live.content = run.error || '（后台运行已结束，但无回复内容）'
+          if (run.status === 'failed') {
+            // 失败原因单独一行展示；正文为空时给占位，避免空 assistant 落库
+            const reason = run.error || '后台运行失败'
+            live.error = reason.length > 200 ? reason.slice(0, 200) + '…' : reason
+            if (!live.content) live.content = '（生成失败）'
+          } else if (!live.content) {
+            live.content = '（后台运行已结束，但无回复内容）'
+          }
           return
         }
         await new Promise(r => setTimeout(r, RESUME_POLL_MS))
@@ -579,6 +614,19 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
       if (s === current.value) scrollBottom(true)
       persistSession(s)
     }
+  }
+
+  // 按服务端会话摘要恢复仍在运行的 run：回复挂到末尾 assistant 消息（没有就新建），
+  // 并写入 pending 记录。换设备或本地记录丢失时，靠会话列表的 runningRunId 找回。
+  function resumeKnownRun(s: ChatSession, runId?: string) {
+    if (!runId || s.streaming || s.resumedRunId) return
+    let live = s.messages[s.messages.length - 1]
+    if (!live || live.role !== 'assistant') {
+      s.messages.push({ role: 'assistant', content: '', toolCalls: [], steps: [] })
+      live = s.messages[s.messages.length - 1]
+    }
+    setRunId(s, runId)
+    void pollRun(runId, live, s)
   }
 
   // 刷新后遍历所有 pending run：按 dbSessionId 重建对应会话，各自并行轮询补齐。
@@ -654,6 +702,9 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
     if (ctxFiles.length) userMsg.files = ctxFiles
     s.messages.push(userMsg)
     pendingCtxFiles.value = []
+    // 先把用户消息落库：拿到 dbSessionId 后随对话请求上报，run 才能挂到会话上，
+    // 换设备/刷新后从会话列表恢复。失败不阻断对话（该 run 只支持本机恢复）。
+    try { await persistSession(s) } catch { /* 落库失败不阻断生成 */ }
     await streamReply(userMsg, s)
   }
 
@@ -873,9 +924,17 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
       }
       return
     }
-    const msg = '⚠ ' + (errMsg(e, '请求失败'))
-    live.content = live.content || msg
-    if (!live.steps!.some(step => step.kind === 'text')) appendStep(live.steps!, 'text', msg)
+    // 运行已失败：未决审批不会再有结果，卡片定格（否则看起来还能点）
+    for (const tc of live.toolCalls || []) {
+      if (tc.approval === 'pending') tc.approval = 'declined'
+    }
+    // 失败原因单独成行，正文保留模型已经产出的内容
+    const msg = errMsg(e, '请求失败')
+    live.error = msg.length > 200 ? msg.slice(0, 200) + '…' : msg
+    if (!live.content) {
+      live.content = '（生成失败）'
+      appendStep(live.steps!, 'text', '（生成失败）')
+    }
     showToast(errMsg(e, 'AI 请求失败'))
   }
 
@@ -927,6 +986,7 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
         signal: abortCtrl.signal,
         qaId,
         sessionId: s.sessionId,
+        dbSessionId: s.dbSessionId ?? undefined,
         maxTokens: modelSettings.value.maxTokens || undefined,
         reasoningEffort: modelSettings.value.reasoningEffort || undefined,
         reasoning: modelSettings.value.deepThink || undefined,
@@ -1115,7 +1175,7 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
   // assistant 消息是否有任何产出（正文/思考/工具/时序步骤任一）：
   // 中断的消息可能只有思考与工具调用、无正文——操作行（重新生成）仍应显示
   function hasReplyContent(m: ChatMessage): boolean {
-    return !!(m.content || m.reasoning || m.toolCalls?.length || m.steps?.length)
+    return !!(m.content || m.reasoning || m.toolCalls?.length || m.steps?.length || m.error)
   }
 
   // 模型是否实际引用了检索片段：正文出现 [n]（n ≤ 命中数）才算——

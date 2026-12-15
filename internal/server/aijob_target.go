@@ -20,7 +20,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/yiiewang/workbench/internal/db"
 	"github.com/yiiewang/workbench/internal/pipeline"
@@ -217,20 +216,13 @@ func injectOutputRule(def *pipeline.Definition) {
 	}
 }
 
-// expandJobParams 把 {{run.*}} / {{params.*}} 展开到每个步骤的 with。
-// 参数值本身也可引用 {{run.date}} / {{run.datetime}}。
+// expandJobParams 把 {{params.*}} 展开到每个步骤的 with。参数值本身也可引用
+// {{run.*}}，这类占位符留给运行期插值器（RunContext.Interpolate）按实际运行
+// 时刻展开，保证 run.date 等字段的唯一事实来源在 pipeline 包。
 func expandJobParams(def pipeline.Definition, params map[string]any) pipeline.Definition {
-	repl := map[string]string{
-		"{{run.date}}":     time.Now().Format("2006-01-02"),
-		"{{run.datetime}}": time.Now().Format("2006-01-02 15:04"),
-	}
+	repl := make(map[string]string, len(params))
 	for k, v := range params {
-		val := fmt.Sprint(v)
-		for ph, pv := range repl {
-			val = strings.ReplaceAll(val, ph, pv)
-		}
-		repl["{{run."+k+"}}"] = val
-		repl["{{params."+k+"}}"] = val
+		repl["{{params."+k+"}}"] = fmt.Sprint(v)
 	}
 	for i := range def.Steps {
 		if def.Steps[i].With != nil {
@@ -476,6 +468,11 @@ func (s *Server) validateAIJobDefinition(def pipeline.Definition) error {
 			if _, _, err := resolveAPIRequest(name, step.With, def); err != nil {
 				return err
 			}
+		case "condition":
+			// condition/eval 内置求值、condition/llm 只多一次模型调用，都不碰站内能力；
+			// 表达式 / prompt / 引用形态已在 pipeline.Definition.Validate 里校验。
+		case "transform":
+			// transform/map 是纯数据形态归一（{pass, cc, subject}），不碰外部能力。
 		case "llm":
 			names, err := stepToolNames(step.With)
 			if err != nil {

@@ -149,20 +149,20 @@ onUnmounted(() => {
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  border: 1px solid var(--border, #e5e5e5);
-  background: var(--bg, #fff);
-  color: var(--text-dim, #888);
+  border: 1px solid var(--c-border);
+  background: var(--c-bg-screen);
+  color: var(--c-text-dim);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--sh-card);
 }
 
 .md-toc-fab:hover,
 .md-toc-fab.active {
-  color: var(--accent, #007acc);
-  border-color: var(--accent, #007acc);
+  color: var(--c-accent);
+  border-color: var(--c-accent);
 }
 
 .md-toc-panel {
@@ -174,33 +174,33 @@ onUnmounted(() => {
   max-height: 50vh;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border, #e5e5e5);
-  border-radius: 6px;
-  background: var(--bg, #fff);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.16);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  background: var(--c-bg-screen);
+  box-shadow: var(--sh-modal);
   overflow: hidden;
 }
 
 .md-toc-head {
-  padding: 8px 12px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-dim, #888);
-  border-bottom: 1px solid var(--border, #e5e5e5);
-  background: var(--header-bg, #f3f3f3);
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-2);
+  font-weight: var(--fw-semibold);
+  color: var(--c-text-dim);
+  border-bottom: 1px solid var(--c-border);
+  background: var(--skin-header-bg);
 }
 
 .md-toc-list {
   overflow-y: auto;
-  padding: 6px 0;
+  padding: var(--sp-2) 0;
 }
 
 .md-toc-item {
   display: block;
-  padding: 5px 12px;
-  font-size: 12px;
+  padding: var(--sp-1) var(--sp-3);
+  font-size: var(--fs-2);
   line-height: 1.5;
-  color: var(--text, #333);
+  color: var(--c-text);
   text-decoration: none;
   white-space: nowrap;
   overflow: hidden;
@@ -208,19 +208,19 @@ onUnmounted(() => {
 }
 
 .md-toc-item:hover {
-  background: var(--hover, #e8e8e8);
+  background: var(--c-bg-hover);
 }
 
 .md-toc-item.active {
-  color: var(--accent, #007acc);
-  font-weight: 600;
-  background: var(--active, #e4e6f1);
+  color: var(--c-accent);
+  font-weight: var(--fw-semibold);
+  background: var(--c-bg-active);
 }
 
-.md-toc-item.lv-1 { padding-left: 12px; }
-.md-toc-item.lv-2 { padding-left: 24px; }
-.md-toc-item.lv-3 { padding-left: 36px; }
-.md-toc-item.lv-4 { padding-left: 48px; }
-.md-toc-item.lv-5 { padding-left: 60px; }
-.md-toc-item.lv-6 { padding-left: 72px; }
+.md-toc-item.lv-1 { padding-left: var(--sp-3); }
+.md-toc-item.lv-2 { padding-left: var(--sp-6); }
+.md-toc-item.lv-3 { padding-left: var(--sp-7); }
+.md-toc-item.lv-4 { padding-left: var(--sp-lg-1); }
+.md-toc-item.lv-5 { padding-left: var(--sp-lg-3); }
+.md-toc-item.lv-6 { padding-left: var(--sp-lg-4); }
 </style>

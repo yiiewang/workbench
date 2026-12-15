@@ -248,30 +248,30 @@ function onEditorClick(e: MouseEvent) {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 6px;
-  margin: 0 -2px;
-  border-radius: 6px;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-2);
+  margin: 0 calc(var(--sp-1) * -1);
+  border-radius: var(--r-sm);
   cursor: default;
   white-space: nowrap;
 }
-.sb-related:hover { background: var(--hover, rgba(127, 127, 127, .12)); }
+.sb-related:hover { background: var(--c-bg-hover); }
 .sb-dot {
   width: 5px; height: 5px; border-radius: 50%;
-  background: var(--text-muted, #bbb); flex: none;
+  background: var(--c-text-mute); flex: none;
 }
-.sb-related.on .sb-dot { background: var(--accent, #7c5cff); }
+.sb-related.on .sb-dot { background: var(--c-accent); }
 .sb-pop {
   position: absolute;
   right: 0;
   bottom: calc(100% + 8px);
-  z-index: 40;
+  z-index: var(--z-local-40);
   width: 320px;
-  padding: 8px;
-  border-radius: 10px;
-  border: 1px solid var(--border, #e5e5e5);
-  background: var(--sidebar-bg, #fff);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, .18);
+  padding: var(--sp-2);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--c-border);
+  background: var(--c-bg-panel);
+  box-shadow: var(--sh-modal);
   cursor: default;
   white-space: normal;
 }
@@ -280,58 +280,58 @@ function onEditorClick(e: MouseEvent) {
 .sb-pop-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 2px 4px 8px;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-1) var(--sp-2);
 }
-.sb-pop-title { flex: 1; font-size: 11px; font-weight: 600; color: var(--text, #333); }
-.sb-pop-list { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; }
+.sb-pop-title { flex: 1; font-size: var(--fs-1); font-weight: var(--fw-semibold); color: var(--c-text); }
+.sb-pop-list { display: flex; flex-direction: column; gap: var(--sp-1); max-height: 260px; overflow: auto; }
 .related-task-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
-  border-radius: 6px;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-sm);
   cursor: pointer;
-  background: var(--bg);
-  border: 1px solid var(--border);
+  background: var(--c-bg-screen);
+  border: 1px solid var(--c-border);
   transition: border-color .15s;
 }
-.related-task-item:hover { border-color: var(--accent); }
+.related-task-item:hover { border-color: var(--c-accent); }
 .rt-status {
   flex-shrink: 0;
-  font-size: 10px;
-  border-radius: 3px;
-  padding: 1px 5px;
-  background: var(--code-bg);
-  color: var(--text-dim);
+  font-size: var(--fs-code);
+  border-radius: var(--r-sm);
+  padding: var(--sp-1) var(--sp-1);
+  background: var(--skin-code-bg);
+  color: var(--c-text-dim);
 }
-.related-task-item.progress .rt-status { color: var(--dw-warn); background: rgba(255, 176, 32, .14); }
-.related-task-item.done .rt-status { color: var(--dw-ok); background: rgba(52, 211, 153, .14); }
+.related-task-item.progress .rt-status { color: var(--c-warn); background: var(--c-warn-bg); }
+.related-task-item.done .rt-status { color: var(--c-ok); background: var(--c-ok-bg); }
 .rt-title {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text);
+  color: var(--c-text);
 }
-.rt-due { flex-shrink: 0; font-size: 10px; color: var(--text-dim); }
-.rt-empty { padding: 6px 8px; font-size: 11px; color: var(--text-muted); }
+.rt-due { flex-shrink: 0; font-size: var(--fs-code); color: var(--c-text-dim); }
+.rt-empty { padding: var(--sp-2) var(--sp-2); font-size: var(--fs-1); color: var(--c-text-mute); }
 
 /* AI 提炼任务按钮 */
 .rt-extract-btn {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg);
-  color: var(--accent);
-  font-size: 10px;
-  font-weight: 500;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-lg);
+  background: var(--c-bg-screen);
+  color: var(--c-accent);
+  font-size: var(--fs-code);
+  font-weight: var(--fw-medium);
   text-transform: none;
   letter-spacing: 0;
-  padding: 2px 8px;
+  padding: var(--sp-1) var(--sp-2);
   cursor: pointer;
   transition: border-color .15s;
 }
-.rt-extract-btn:hover { border-color: var(--accent); }
+.rt-extract-btn:hover { border-color: var(--c-accent); }
 .rt-extract-btn:disabled { opacity: .6; cursor: default; }
 </style>

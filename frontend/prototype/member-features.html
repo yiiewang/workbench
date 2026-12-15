@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Member Features 分组动态渲染原型</title>
+<!--
+  静态原型（不参与构建、不被页面引用）。
+  目的：成员功能开关按分组的动态渲染原型。
+  对照实现：frontend/src/views/AdminView.vue
+-->
+<style>
+  :root {
+    --bg: #141620;
+    --card: #1c1f2e;
+    --card-hover: #22263a;
+    --line: rgba(255,255,255,.08);
+    --text: #eef1ff;
+    --dim: rgba(238,241,255,.55);
+    --accent: #7c5cff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: radial-gradient(1200px 600px at 20% -10%, #23203d 0%, var(--bg) 55%);
+    color: var(--text);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    padding: 32px 16px 64px;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  .panel {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 20px;
+  }
+  .head {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+  }
+  .title { font-size: 15px; font-weight: 600; letter-spacing: .2px; }
+  .sub { font-size: 12px; color: var(--dim); }
+
+  .layout { display: flex; gap: 18px; align-items: flex-start; }
+
+  /* 左侧分组导航：只显示后端下发的 groups */
+  .nav {
+    flex: none;
+    width: 176px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .nav-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 9px 11px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--dim);
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+    transition: background .15s ease, color .15s ease;
+  }
+  .nav-item:hover { background: rgba(255,255,255,.04); color: var(--text); }
+  .nav-item.is-active {
+    background: rgba(124,92,255,.16);
+    border-color: rgba(124,92,255,.35);
+    color: #e5ddff;
+    font-weight: 600;
+  }
+  .nav-item .dot {
+    flex: none;
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: rgba(255,255,255,.18);
+  }
+  .nav-item .dot.has-on { background: #34d399; }
+  .nav-item .nav-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nav-item .nav-count {
+    flex: none;
+    font-size: 11px;
+    color: var(--dim);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+  }
+  .nav-item.is-active .nav-count { color: #b9a9ff; }
+
+  /* 右侧内容：每次只渲染当前分组 */
+  .content { flex: 1; min-width: 0; }
+  .content-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin: 2px 0 10px;
+  }
+  .content-title { font-size: 13px; font-weight: 600; }
+  .content-count { margin-left: auto; font-size: 11.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .items {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: 440px;
+    overflow-y: auto;
+    margin: 0 -4px;
+    padding: 0 4px;
+  }
+  .item {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    background: rgba(255,255,255,.025);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 12px 14px;
+    transition: background .15s ease;
+  }
+  .item:hover { background: var(--card-hover); }
+  .item.is-off { opacity: .78; }
+  .icon {
+    flex: none;
+    width: 36px; height: 36px;
+    border-radius: 10px;
+    display: grid; place-items: center;
+  }
+  .icon svg { width: 18px; height: 18px; }
+  .info { min-width: 0; flex: 1; }
+  .name { font-size: 14px; font-weight: 600; line-height: 1.35; }
+  .code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    color: var(--dim);
+    margin-top: 1px;
+  }
+  .desc { font-size: 12px; color: var(--dim); margin-top: 3px; }
+  .badge {
+    display: inline-block;
+    margin-left: 8px;
+    padding: 1px 7px;
+    border-radius: 99px;
+    background: rgba(124,92,255,.18);
+    color: #b9a9ff;
+    font-size: 10.5px;
+    vertical-align: 1px;
+  }
+
+  .switch { position: relative; flex: none; width: 42px; height: 24px; }
+  .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+  .slider {
+    position: absolute; inset: 0; cursor: pointer;
+    border-radius: 99px;
+    background: rgba(255,255,255,.14);
+    transition: background .18s ease;
+  }
+  .slider::before {
+    content: "";
+    position: absolute;
+    width: 18px; height: 18px;
+    left: 3px; top: 3px;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform .18s ease;
+    box-shadow: 0 1px 3px rgba(0,0,0,.35);
+  }
+  .switch input:checked + .slider { background: linear-gradient(135deg, #8b6bff, #6b4ce6); }
+  .switch input:checked + .slider::before { transform: translateX(18px); }
+  .switch input:focus-visible + .slider { outline: 2px solid #a793ff; outline-offset: 2px; }
+
+  @media (max-width: 620px) {
+    .layout { flex-direction: column; }
+    .nav { width: 100%; flex-direction: row; overflow-x: auto; padding-bottom: 2px; }
+    .nav-item { width: auto; flex: none; }
+    .item .desc { display: none; }
+  }
+
+  .devbar {
+    margin-top: 18px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px dashed rgba(255,255,255,.14);
+    background: rgba(255,255,255,.02);
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--dim);
+  }
+  .devbar button {
+    appearance: none;
+    background: rgba(124,92,255,.18);
+    color: #cfc4ff;
+    border: 1px solid rgba(124,92,255,.35);
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .devbar button:hover { background: rgba(124,92,255,.3); }
+  .devbar code { color: #cfc4ff; }
+
+  .toast {
+    position: fixed;
+    left: 50%; bottom: 28px;
+    transform: translate(-50%, 20px);
+    background: #272b3f;
+    border: 1px solid var(--line);
+    color: var(--text);
+    padding: 9px 16px;
+    border-radius: 10px;
+    font-size: 13px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .2s ease, transform .2s ease;
+    box-shadow: 0 8px 24px rgba(0,0,0,.4);
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .note { margin-top: 14px; font-size: 12px; color: var(--dim); }
+  .note b { color: var(--text); font-weight: 600; }
+</style>
+</head>
+<body>
+<a href="./index.html" aria-label="返回原型总览" style="position:fixed;right:14px;bottom:14px;z-index:999;display:inline-flex;align-items:center;gap:5px;padding:6px 10px;border-radius:8px;border:1px solid rgba(120,130,150,.35);background:rgba(20,24,36,.82);color:#e6e9f2;font:11px/1.2 -apple-system,'PingFang SC',system-ui,sans-serif;text-decoration:none;backdrop-filter:blur(8px);box-shadow:0 4px 14px rgba(0,0,0,.25)">← 原型总览</a>
+<div class="wrap">
+  <div class="panel">
+    <div class="head">
+      <span class="title">Member Features</span>
+      <span class="sub">当前组织内的功能开关 · 仅 owner / admin 可操作</span>
+    </div>
+
+    <div class="layout">
+      <nav class="nav" id="nav" aria-label="Feature groups"></nav>
+      <section class="content">
+        <div class="content-head">
+          <span class="content-title" id="groupTitle"></span>
+          <span class="content-count" id="groupCount"></span>
+        </div>
+        <div class="items" id="items"></div>
+      </section>
+    </div>
+  </div>
+
+  <div class="devbar">
+    <span>原型演示（正式实现时去掉）：</span>
+    <button id="btnAdd">追加 <code>audit_export</code></button>
+    <button id="btnAddUnknown">追加未知分组/图标 <code>mystery_module</code></button>
+    <button id="btnAdd100">模拟 100 项数据</button>
+  </div>
+
+  <div class="note">
+    <b>设计要点</b>：后端下发 <code>groups: [{ key, label, order }]</code> 与功能元数据
+    <code>{ code, label, description, icon, enabled, order, group }</code>；
+    左侧分组导航来自后端，未声明的 <code>group</code> 自动新增分组项。<br/>
+    <b>渲染方式</b>：只渲染当前选中分组的功能项，切换分组才重建右侧列表；
+    单个开关切换只更新该条目与计数（不重渲染整张表）。<br/>
+    <b>兜底</b>：未知 <code>icon</code> 回退默认图标，缺失 <code>label</code> 回退 <code>code</code>。
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+// 前端只保留图标库（key -> svg），不绑定具体功能
+const ICONS = {
+  file:  { bg: 'rgba(34,211,238,.16)',  color: '#22d3ee', svg: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>' },
+  share: { bg: 'rgba(255,77,157,.14)', color: '#ff4d9d', svg: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/>' },
+  todo:  { bg: 'rgba(124,92,255,.16)', color: '#9b86ff', svg: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>' },
+  users: { bg: 'rgba(255,176,32,.14)', color: '#ffb020', svg: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>' },
+  mail:  { bg: 'rgba(52,211,153,.14)', color: '#34d399', svg: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 7l-10 6L2 7"/>' },
+  bell:  { bg: 'rgba(255,120,80,.14)', color: '#ff8a5c', svg: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>' },
+  grid:  { bg: 'rgba(148,163,184,.16)', color: '#94a3b8', svg: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>' },
+};
+const DEFAULT_ICON = ICONS.grid;
+
+// 模拟 GET /api/admin/users/{id}/features 响应（后端下发元数据）
+const groups = [
+  { key: 'workspace', label: 'Workspace',      order: 1 },
+  { key: 'notify',    label: 'Notifications',  order: 2 },
+  { key: 'admin',     label: 'Administration', order: 3 },
+];
+const features = [
+  { code: 'file',       order: 1, group: 'workspace', label: 'File Browser',      description: 'Browse, preview and manage files',            icon: 'file',  enabled: true },
+  { code: 'share',      order: 2, group: 'workspace', label: 'Share',             description: 'Create public share links for files',          icon: 'share', enabled: true },
+  { code: 'todo',       order: 3, group: 'workspace', label: 'Todo Board',        description: 'Task board with due dates and reminders',      icon: 'todo',  enabled: true },
+  { code: 'task_email', order: 4, group: 'notify',    label: 'Task Email Notify', description: 'Task results & reminders by email. Off = in-app inbox only.', icon: 'mail', enabled: true },
+  { code: 'admin',      order: 5, group: 'admin',     label: 'User Management',   description: 'Manage members inside the organization',       icon: 'users', enabled: true },
+];
+
+const navEl = document.getElementById('nav');
+const itemsEl = document.getElementById('items');
+const groupTitleEl = document.getElementById('groupTitle');
+const groupCountEl = document.getElementById('groupCount');
+const toastEl = document.getElementById('toast');
+let activeGroup = null;
+let toastTimer = null;
+
+function toast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1600);
+}
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// 计算分组元数据：后端声明的 groups 排序，未声明的 group 按出现顺序追加
+function groupList() {
+  const known = [...groups].sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+  const map = new Map(known.map((g) => [g.key, { key: g.key, label: g.label || g.key, order: g.order ?? 999 }]));
+  for (const f of features) {
+    const key = f.group || 'general';
+    if (!map.has(key)) map.set(key, { key, label: key, order: 1000 + map.size });
+  }
+  return [...map.values()].sort((a, b) => a.order - b.order)
+    .map((g) => {
+      const own = features.filter((f) => (f.group || 'general') === g.key);
+      return { ...g, total: own.length, on: own.filter((f) => f.enabled).length };
+    });
+}
+
+function renderNav() {
+  const list = groupList();
+  if (!activeGroup || !list.some((g) => g.key === activeGroup)) {
+    activeGroup = list.length ? list[0].key : null;
+  }
+  navEl.innerHTML = list.map((g) => `
+    <button class="nav-item ${g.key === activeGroup ? 'is-active' : ''}" data-group="${esc(g.key)}">
+      <span class="dot ${g.on > 0 ? 'has-on' : ''}"></span>
+      <span class="nav-label">${esc(g.label)}</span>
+      <span class="nav-count">${g.on}/${g.total}</span>
+    </button>`).join('');
+}
+
+// 只渲染当前分组的条目
+function renderItems() {
+  const list = groupList();
+  const g = list.find((x) => x.key === activeGroup);
+  if (!g) { groupTitleEl.textContent = ''; groupCountEl.textContent = ''; itemsEl.innerHTML = ''; return; }
+  const own = features.filter((f) => (f.group || 'general') === g.key)
+    .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+
+  groupTitleEl.textContent = g.label;
+  groupCountEl.textContent = `${g.on} / ${g.total} enabled`;
+  itemsEl.innerHTML = own.map((f) => {
+    const ic = ICONS[f.icon] || DEFAULT_ICON;
+    const label = f.label || f.code;
+    const desc = f.description ? `<div class="desc">${esc(f.description)}</div>` : '';
+    return `
+      <div class="item ${f.enabled ? '' : 'is-off'}" data-code="${esc(f.code)}">
+        <span class="icon" style="background:${ic.bg};color:${ic.color}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round">${ic.svg}</svg>
+        </span>
+        <div class="info">
+          <div class="name">${esc(label)}${f.code === 'task_email' ? '<span class="badge">new</span>' : ''}</div>
+          <div class="code">${esc(f.code)}</div>
+          ${desc}
+        </div>
+        <label class="switch" title="${esc(label)}">
+          <input type="checkbox" ${f.enabled ? 'checked' : ''} data-toggle="${esc(f.code)}" />
+          <span class="slider"></span>
+        </label>
+      </div>`;
+  }).join('');
+}
+
+// 刷新计数（局部更新，不重建列表）
+function refreshCounts() {
+  const g = groupList().find((x) => x.key === activeGroup);
+  if (!g) return;
+  const activeBtn = navEl.querySelector('.nav-item.is-active');
+  if (activeBtn) {
+    activeBtn.querySelector('.nav-count').textContent = `${g.on}/${g.total}`;
+    activeBtn.querySelector('.dot').classList.toggle('has-on', g.on > 0);
+  }
+  groupCountEl.textContent = `${g.on} / ${g.total} enabled`;
+}
+
+// 切换分组：重建导航与当前分组列表
+function render() {
+  renderNav();
+  renderItems();
+}
+
+// 点击左侧分组
+navEl.addEventListener('click', (e) => {
+  const btn = e.target.closest('.nav-item');
+  if (!btn) return;
+  if (activeGroup === btn.dataset.group) return;
+  activeGroup = btn.dataset.group;
+  renderNav();
+  renderItems();
+});
+
+// 开关切换：只更新当前条目样式与计数
+itemsEl.addEventListener('change', (e) => {
+  const cb = e.target.closest('input[data-toggle]');
+  if (!cb) return;
+  const code = cb.dataset.toggle;
+  const f = features.find((x) => x.code === code);
+  if (!f) return;
+  f.enabled = cb.checked;
+  const row = cb.closest('.item');
+  if (row) row.classList.toggle('is-off', !f.enabled);
+  refreshCounts();
+  toast(`${f.label || f.code} ${f.enabled ? 'enabled' : 'disabled'}`);
+});
+
+// ===== 演示按钮 =====
+document.getElementById('btnAdd').addEventListener('click', () => {
+  if (features.some((f) => f.code === 'audit_export')) { toast('audit_export 已存在'); return; }
+  features.push({
+    code: 'audit_export', order: 6, group: 'admin', label: 'Audit Export',
+    description: 'Export audit logs as CSV', icon: 'grid', enabled: false,
+  });
+  render();
+  toast('已有分组内新增功能自动出现（前端未改）');
+});
+
+document.getElementById('btnAddUnknown').addEventListener('click', () => {
+  if (features.some((f) => f.code === 'mystery_module')) { toast('mystery_module 已存在'); return; }
+  features.push({
+    code: 'mystery_module', order: 7, group: 'advanced', label: '', description: '',
+    icon: 'not_registered_icon', enabled: true,
+  });
+  render();
+  toast('未声明的 group 自动生成分组导航项；未知 icon / label 走兜底');
+});
+
+document.getElementById('btnAdd100').addEventListener('click', () => {
+  if (features.length >= 100) { toast('已追加过 100 项'); return; }
+  const demoGroups = ['workspace', 'notify', 'admin', 'reports', 'integrations', 'automation'];
+  for (let i = 1; i <= 100; i++) {
+    const g = demoGroups[i % demoGroups.length];
+    features.push({
+      code: `feature_${String(i).padStart(3, '0')}`,
+      order: 100 + i,
+      group: g,
+      label: `Feature ${String(i).padStart(3, '0')}`,
+      description: `Simulated capability #${i} belonging to ${g}`,
+      icon: ['file', 'share', 'todo', 'mail', 'bell', 'grid'][i % 6],
+      enabled: i % 3 !== 0,
+    });
+  }
+  render();
+  toast('已追加 100 项：左侧自动多出分组，切换分组只渲染该组');
+});
+
+render();
+</script>
+</body>
+</html>

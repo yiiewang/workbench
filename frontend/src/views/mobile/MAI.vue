@@ -9,6 +9,7 @@ import AiMessage from '../../components/ai/AiMessage.vue'
 import AiSummary from '../../components/ai/AiSummary.vue'
 import AiSettingsPopover from '../../components/ai/AiSettingsPopover.vue'
 import RagRefTooltip from '../../components/ai/RagRefTooltip.vue'
+import IconButton from '../../components/ui/IconButton.vue'
 
 const listEl = ref<HTMLElement | null>(null)
 const { onStickScroll, scrollToBottom } = useStickyScroll(listEl)
@@ -16,7 +17,7 @@ const { onStickScroll, scrollToBottom } = useStickyScroll(listEl)
 const chat = useAIChat(scrollToBottom)
 provide(aiChatKey, chat)
 const {
-  aiEnabled, aiModel, messages, input, streaming,
+  aiEnabled, currentModel, messages, input, streaming,
   gateways, modelSettings, updateModelSettings,
   pendingCtxFiles, showFilePicker,
   dbSessionId, streamingSessions, sessions, sessionsOpen, sessionsLoading,
@@ -60,18 +61,18 @@ onMounted(() => {
     <header class="mai-header">
       <div class="mai-head-grow">
         <div class="mai-title">AI 助手</div>
-        <div v-if="aiModel" class="mai-model"><i></i>{{ aiModel }}</div>
+        <div v-if="currentModel" class="mai-model"><i></i>{{ currentModel }}</div>
       </div>
       <div class="mai-actions">
-        <button class="mai-icon-btn" :class="{ active: settingsOpen }" title="模型设置" @click="toggleSettings">
+        <IconButton plain label="模型设置" :active="settingsOpen" @click="toggleSettings">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
-        </button>
-        <button class="mai-icon-btn" :class="{ active: sessionsOpen }" title="历史会话" @click="openSessions">
+        </IconButton>
+        <IconButton plain label="历史会话" :active="sessionsOpen" @click="openSessions">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-        </button>
-        <button class="mai-icon-btn" title="新对话" @click="clearChat">
+        </IconButton>
+        <IconButton plain label="新对话" @click="clearChat">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
-        </button>
+        </IconButton>
       </div>
     </header>
 
@@ -82,12 +83,12 @@ onMounted(() => {
       <div class="mai-sessions-head">
         <span>历史会话</span>
         <div class="mai-drawer-actions">
-          <button class="mai-icon-btn" title="刷新" @click="loadSessions">
+          <IconButton plain label="刷新" @click="loadSessions">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
-          </button>
-          <button class="mai-icon-btn" title="关闭" @click="toggleSessions">
+          </IconButton>
+          <IconButton plain label="关闭" @click="toggleSessions">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
-          </button>
+          </IconButton>
         </div>
       </div>
       <div class="mai-sessions-list">
@@ -106,6 +107,7 @@ onMounted(() => {
             <span>{{ timeAgo(s.updatedAt) }}</span>
             <span v-if="s.id === dbSessionId" class="mai-session-tag">当前</span>
             <span v-if="streamingSessions.has(s.id)" class="mai-session-generating"><i></i>生成中</span>
+            <span v-if="s.pendingApprovals" class="mai-session-pending">待确认 {{ s.pendingApprovals }}</span>
             <button class="mai-session-del" title="删除会话" @click="removeSession(s.id, $event)">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></svg>
             </button>
@@ -120,9 +122,9 @@ onMounted(() => {
       <div class="mai-sheet-grabber"></div>
       <div class="mai-sessions-head">
         <span>模型设置</span>
-        <button class="mai-icon-btn" title="关闭" @click="settingsOpen = false">
+        <IconButton plain label="关闭" @click="settingsOpen = false">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
-        </button>
+        </IconButton>
       </div>
       <div class="mai-settings-body">
         <AiSettingsPopover :gateways="gateways" :settings="modelSettings" @change="updateModelSettings" />
@@ -213,78 +215,71 @@ onMounted(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  color: var(--text-muted);
+  gap: var(--sp-2);
+  color: var(--c-text-mute);
 }
-.mai-empty-icon { font-size: 36px; opacity: .5; }
-.mai-empty-title { font-size: 16px; font-weight: 600; color: var(--text-dim); }
-.mai-empty-desc { font-size: 12px; }
+.mai-empty-icon { font-size: var(--fs-display-lg); opacity: .5; }
+.mai-empty-title { font-size: var(--fs-5); font-weight: var(--fw-semibold); color: var(--c-text-dim); }
+.mai-empty-desc { font-size: var(--fs-2); }
 
 /* 顶部 */
 .mai-header {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 4px 12px 8px;
+  padding: var(--sp-1) var(--sp-3) var(--sp-2);
   flex-shrink: 0;
   position: relative;
-  z-index: 2;
+  z-index: var(--z-local-2);
 }
 .mai-head-grow { text-align: center; min-width: 0; }
-.mai-title { font-size: 17px; font-weight: 600; color: var(--text); }
+.mai-title { font-size: var(--fs-5); font-weight: var(--fw-semibold); color: var(--c-text); }
 .mai-model {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--text-muted);
+  gap: var(--sp-1);
+  margin-top: var(--sp-1);
+  font-size: var(--fs-2);
+  color: var(--c-text-mute);
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mai-model i { width: 6px; height: 6px; border-radius: 50%; background: #30d158; flex-shrink: 0; }
+.mai-model i { width: 6px; height: 6px; border-radius: 50%; background: var(--c-ok); flex-shrink: 0; }
 .mai-actions {
   position: absolute;
   right: 12px;
   top: 50%;
   transform: translateY(-50%);
   display: flex;
-  gap: 2px;
+  gap: var(--sp-1);
 }
-.mai-icon-btn {
-  border: none;
-  background: none;
-  color: var(--accent);
-  cursor: pointer;
-  padding: 6px;
-  border-radius: 50%;
-  display: flex;
-}
-.mai-icon-btn:hover, .mai-icon-btn.active { background: var(--hover); }
-.mai-icon-btn svg { width: 22px; height: 22px; }
+.mai-actions :deep(.ui-icon-btn),
+.mai-sessions-head :deep(.ui-icon-btn) { color: var(--c-accent); }
+.mai-actions :deep(.ui-icon-btn svg),
+.mai-sessions-head :deep(.ui-icon-btn svg) { width: 22px; height: 22px; }
 
 /* 历史会话：底部弹层（与待办详情、原型 v2 一致） */
 .mai-mask {
   position: absolute;
   inset: 0;
-  z-index: 8;
-  background: rgba(17, 19, 26, .38);
+  z-index: var(--z-local-8);
+  background: var(--c-overlay);
 }
 .mai-sheet {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 9;
+  z-index: var(--z-local-9);
   max-height: 72%;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
-  border-radius: 16px 16px 0 0;
-  box-shadow: 0 -12px 40px rgba(17, 19, 26, .18);
+  background: var(--c-bg-screen);
+  border-radius: var(--r-xl) var(--r-xl) 0 0;
+  box-shadow: var(--sh-sheet);
   animation: mai-sheet-in .22s ease-out;
 }
 @keyframes mai-sheet-in {
@@ -292,36 +287,36 @@ onMounted(() => {
   to { transform: none; }
 }
 .mai-sheet-grabber {
-  width: 36px; height: 5px; border-radius: 3px; background: #d3d6de;
-  margin: 8px auto 2px; flex-shrink: 0;
+  width: 36px; height: 5px; border-radius: var(--r-sm); background: var(--c-border);
+  margin: var(--sp-2) auto var(--sp-1); flex-shrink: 0;
 }
-.mai-drawer-actions { display: flex; gap: 2px; }
-.mai-settings-body { padding: 0 16px 18px; overflow-y: auto; }
+.mai-drawer-actions { display: flex; gap: var(--sp-1); }
+.mai-settings-body { padding: 0 var(--sp-4) var(--sp-4); overflow-y: auto; }
 .mai-sessions-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 16px 10px;
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--text);
+  padding: var(--sp-2) var(--sp-4) var(--sp-2);
+  font-size: var(--fs-5);
+  font-weight: var(--fw-semibold);
+  color: var(--c-text);
 }
-.mai-sessions-list { flex: 1; min-height: 0; overflow: auto; padding: 0 0 20px; }
-.mai-sessions-empty { text-align: center; color: var(--text-muted); font-size: 13px; margin: 24px 0; }
+.mai-sessions-list { flex: 1; min-height: 0; overflow: auto; padding: 0 0 var(--sp-5); }
+.mai-sessions-empty { text-align: center; color: var(--c-text-mute); font-size: var(--fs-3); margin: var(--sp-6) 0; }
 .mai-session-item {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin: 0 16px;
-  padding: 12px 4px;
+  gap: var(--sp-1);
+  margin: 0 var(--sp-4);
+  padding: var(--sp-3) var(--sp-1);
   position: relative;
   cursor: pointer;
 }
-.mai-session-item + .mai-session-item { border-top: .5px solid var(--border); }
-.mai-session-item.current .mai-session-title { color: var(--accent); }
+.mai-session-item + .mai-session-item { border-top: .5px solid var(--c-border); }
+.mai-session-item.current .mai-session-title { color: var(--c-accent); }
 .mai-session-title {
-  font-size: 15px;
-  color: var(--text);
+  font-size: var(--fs-4);
+  color: var(--c-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -329,28 +324,30 @@ onMounted(() => {
 .mai-session-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--text-muted);
+  gap: var(--sp-2);
+  font-size: var(--fs-2);
+  color: var(--c-text-mute);
 }
-.mai-session-tag { color: var(--accent); font-size: 11px; }
-.mai-session-generating { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: 11px; }
+.mai-session-tag { color: var(--c-accent); font-size: var(--fs-1); }
+.mai-session-generating { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--c-accent); font-size: var(--fs-1); }
 .mai-session-generating i {
-  width: 5px; height: 5px; border-radius: 50%; background: var(--accent);
+  width: 5px; height: 5px; border-radius: 50%; background: var(--c-accent);
   animation: mai-pulse 1.2s ease-in-out infinite;
 }
 @keyframes mai-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+/* 待确认审批：离开对话页后仍能在会话列表看到 */
+.mai-session-pending { color: var(--c-warn); font-size: var(--fs-1); }
 .mai-session-del {
   margin-left: auto;
   border: none;
   background: none;
-  color: var(--text-muted);
+  color: var(--c-text-mute);
   cursor: pointer;
-  padding: 2px;
-  border-radius: 4px;
+  padding: var(--sp-1);
+  border-radius: var(--r-sm);
   display: flex;
 }
-.mai-session-del:hover { color: #d12f2f; }
+.mai-session-del:hover { color: var(--c-err); }
 .mai-session-del svg { width: 14px; height: 14px; }
 
 .mai-list {
@@ -358,21 +355,21 @@ onMounted(() => {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden; /* 超宽代码块/表格不得横向溢出消息列 */
-  padding: 0 18px 14px;
+  padding: 0 var(--sp-4) var(--sp-3);
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  border-radius: 20px;
+  gap: var(--sp-3);
+  border-radius: var(--r-xl);
 }
 .mai-hello {
-  color: var(--text-muted);
-  font-size: 13px;
+  color: var(--c-text-mute);
+  font-size: var(--fs-3);
   text-align: center;
-  margin-top: 32px;
+  margin-top: var(--sp-7);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .mai-hello svg { width: 28px; height: 28px; opacity: .5; }
 
@@ -381,20 +378,20 @@ onMounted(() => {
 .m-ai :deep(.ai-summary) {
   position: sticky;
   top: 0;
-  z-index: 6;
+  z-index: var(--z-local-6);
   flex-shrink: 0;
   margin: 0;
-  padding: 9px 12px;
-  border: 1px solid var(--border);
-  /* border-radius: 14px; */
-  background: var(--glass);
-  font-size: 10.5px;
-  color: var(--text-dim);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--c-border);
+  /* border-radius: var(--r-xl); */
+  background: var(--skin-glass);
+  font-size: var(--fs-code);
+  color: var(--c-text-dim);
 }
 /* 展开时与下方浮层拼成一张卡：上圆角、去掉接缝，圆角交给浮层底部 */
 .m-ai :deep(.ai-summary[open]) {
   border-bottom: none;
-  /* border-radius: 14px 14px 0 0; */
+  /* border-radius: var(--r-xl) var(--r-xl) 0 0; */
 }
 /* 展开内容浮在消息之上，不占列表布局高度（不挤压聊天内容） */
 .m-ai :deep(.ai-summary-body) {
@@ -405,46 +402,46 @@ onMounted(() => {
   margin-top: 0;
   max-height: 34vh;
   overflow-y: auto;
-  padding: 10px 13px 14px;
-  border: 1px solid var(--border);
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
+  border: 1px solid var(--c-border);
   border-top: none;
-  /* border-radius: 0 0 14px 14px; */
-  background: var(--glass);
-  box-shadow: 0 18px 34px rgba(22, 25, 34, .16);
+  /* border-radius: 0 0 var(--r-xl) var(--r-xl); */
+  background: var(--skin-glass);
+  box-shadow: var(--sh-modal);
 }
 
 /* 输入区：悬浮玻璃输入框，底部渐变遮住消息滚动 */
-.mai-input-wrap { flex-shrink: 0; padding: 8px 12px 10px; }
+.mai-input-wrap { flex-shrink: 0; padding: var(--sp-2) var(--sp-3) var(--sp-2); }
 .mai-input {
-  border: .5px solid var(--border);
-  border-radius: 18px;
-  padding: 10px 12px;
-  background: var(--glass);
+  border: .5px solid var(--c-border);
+  border-radius: var(--r-xl);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--skin-glass);
   transition: border-color .15s;
 }
-.mai-input:focus-within { border-color: var(--accent); }
-.mai-input-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.mai-input:focus-within { border-color: var(--c-accent); }
+.mai-input-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); }
 .mai-chip {
-  display: inline-flex; align-items: center; gap: 4px;
+  display: inline-flex; align-items: center; gap: var(--sp-1);
   flex-shrink: 0;
-  border: 1px solid var(--border); border-radius: 12px;
-  background: transparent; color: var(--text-dim);
-  font-size: 11px; padding: 3px 9px; cursor: pointer;
+  border: 1px solid var(--c-border); border-radius: var(--r-xl);
+  background: transparent; color: var(--c-text-dim);
+  font-size: var(--fs-1); padding: var(--sp-1) var(--sp-2); cursor: pointer;
   white-space: nowrap;
 }
 .mai-chip svg { width: 12px; height: 12px; flex-shrink: 0; }
-.mai-chip:hover, .mai-chip:active { color: var(--accent); border-color: var(--accent); }
+.mai-chip:hover, .mai-chip:active { color: var(--c-accent); border-color: var(--c-accent); }
 .mai-ctx-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--sp-1);
   max-width: 100%;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--code-bg);
-  color: var(--text);
-  font-size: 11px;
-  padding: 2px 4px 2px 7px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  background: var(--skin-code-bg);
+  color: var(--c-text);
+  font-size: var(--fs-1);
+  padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-2);
 }
 .mai-ctx-name {
   overflow: hidden;
@@ -462,34 +459,34 @@ onMounted(() => {
   border: none;
   border-radius: 50%;
   background: none;
-  color: var(--text-dim);
-  font-size: 12px;
+  color: var(--c-text-dim);
+  font-size: var(--fs-2);
   line-height: 1;
   cursor: pointer;
 }
-.mai-ctx-remove:hover { background: rgba(255, 77, 157, .12); color: var(--dw-err); }
-.mai-input-row { display: flex; align-items: center; gap: 8px; }
+.mai-ctx-remove:hover { background: var(--c-err-bg); color: var(--c-err); }
+.mai-input-row { display: flex; align-items: center; gap: var(--sp-2); }
 .mai-input-row textarea {
   flex: 1;
   resize: none;
   border: none;
   /* 单行时文字与 34px 圆形按钮中线对齐（按钮高/2 - 行高/2 ≈ 6px 顶部补偿） */
-  padding: 6px 0 0;
+  padding: var(--sp-2) 0 0;
   min-height: 34px;
-  font-size: 14px;
+  font-size: var(--fs-4);
   font-family: inherit;
   line-height: 1.55;
   background: transparent;
-  color: var(--text);
+  color: var(--c-text);
   outline: none;
   max-height: 120px;
 }
-.mai-input-row textarea::placeholder { color: var(--text-muted); }
+.mai-input-row textarea::placeholder { color: var(--c-text-mute); }
 .mai-send {
   border: none;
   border-radius: 50%;
-  background: var(--accent);
-  color: #fff;
+  background: var(--c-accent);
+  color: var(--c-text-on-accent);
   cursor: pointer;
   width: 34px;
   height: 34px;
@@ -500,47 +497,49 @@ onMounted(() => {
 }
 .mai-send svg { width: 16px; height: 16px; }
 .mai-send:disabled { opacity: .35; cursor: default; }
-.mai-send.stop { background: var(--hover); color: var(--text-dim); }
+.mai-send.stop { background: var(--c-bg-hover); color: var(--c-text-dim); }
 
 /* 消息：与原型一致——不放头像；用户侧渐变胶囊，助手侧整体包一张玻璃卡，
    元信息（操作/引用/token）作为卡内页脚。样式源在全局 ai-chat.css，这里移动端覆盖。 */
 .m-ai :deep(.ai-avatar) { display: none; }
 .m-ai :deep(.ai-msg.assistant .ai-msg-col) {
   width: 100%;
-  padding: 13px 15px;
-  border-radius: 18px;
-  background: var(--glass);
-  border: 1px solid var(--border);
-  box-shadow: 0 1px 3px rgba(22, 25, 34, .05);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-xl);
+  background: var(--skin-glass);
+  border: 1px solid var(--c-border);
+  box-shadow: var(--sh-soft);
   overflow: hidden; /* 卡内滚动，超宽代码块/表格不撑破消息列 */
 }
 .m-ai :deep(.ai-msg.assistant .ai-md) { overflow-wrap: anywhere; }
-.m-ai :deep(.ai-msg.assistant .ai-md pre),
-.m-ai :deep(.ai-msg.assistant .ai-md table) { max-width: 100%; }
-/* 长代码横向滚动：细滚动条，避免默认粗条压在卡内 */
-.m-ai :deep(.ai-md pre)::-webkit-scrollbar { height: 6px; }
-.m-ai :deep(.ai-md pre)::-webkit-scrollbar-track { background: transparent; }
-.m-ai :deep(.ai-md pre)::-webkit-scrollbar-thumb {
-  background: var(--hover);
-  border-radius: 3px;
+/* 宽表 / 长代码：横向滚动交给统一容器（.ai-md-scroll）。
+   不能再给 pre / table 限 max-width:100%——那会把 max-content 的宽度压回容器宽，
+   宽表又变回挤成一团、表头与内容列错位。 */
+.m-ai :deep(.ai-md-scroll) { margin: var(--sp-2) 0; }
+/* 细滚动条，避免默认粗条压在卡内 */
+.m-ai :deep(.ai-md-scroll)::-webkit-scrollbar { height: 6px; }
+.m-ai :deep(.ai-md-scroll)::-webkit-scrollbar-track { background: transparent; }
+.m-ai :deep(.ai-md-scroll)::-webkit-scrollbar-thumb {
+  background: var(--c-bg-hover);
+  border-radius: var(--r-sm);
 }
 .m-ai :deep(.ai-msg.assistant .ai-meta) {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
+  margin-top: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--c-border);
 }
 .m-ai :deep(.ai-msg-actions) { opacity: .5; }
 .m-ai :deep(.ai-bubble.user) {
   max-width: 80%;
-  background: var(--accent);
-  color: #fff;
-  border-radius: 14px 14px 4px 14px;
-  padding: 10px 13px;
+  background: var(--c-accent);
+  color: var(--c-text-on-accent);
+  border-radius: var(--r-xl) var(--r-xl) var(--r-sm) var(--r-xl);
+  padding: var(--sp-2) var(--sp-3);
   box-shadow: none;
 }
 /* mark 高亮：浅底上用标准浅黄底 + 深色字 */
 .m-ai :deep(.ai-md mark) {
-  background: rgba(255, 214, 102, .55);
-  color: #16181f;
+  background: color-mix(in srgb, var(--c-warn) 55%, transparent);
+  color: var(--c-text);
 }
 </style>

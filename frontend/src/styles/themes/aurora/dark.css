@@ -1,0 +1,149 @@
+/* ============================================================
+   主题 aurora（Aurora Glass）· 深色桌面色板
+   - 默认跟随系统外观（prefers-color-scheme: dark），并支持 data-color-scheme 显式切换；
+     与迁移前 desktop.css 一致（:root，低于 print.ts PRINT_CSS 的覆盖优先级）。
+   - 必须覆盖 tokens/contract.css 全部 --c-* 名称（便于后续主题完整性校验）。
+   - --c-bg-raised 深色沿用原 --dw-card 的半透明叠色（M1 承接现值）；
+     弹层 / 抽屉改不透明表面属于 M2/M3 的去硬编码任务。
+   ============================================================ */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-color-scheme="light"]) {
+    color-scheme: dark;
+    /* ---- L1 语义颜色（深色） ---- */
+    --c-bg-page: #05060b;
+    --c-bg-screen: #0a0b13;
+    --c-bg-raised: rgba(255, 255, 255, .05);
+    --c-bg-panel: rgba(16, 18, 30, .97);
+    --c-bg-sunken: rgba(0, 0, 0, .34);
+    --c-bg-hover: rgba(255, 255, 255, .045);
+    --c-bg-active: rgba(124, 92, 255, .18);
+    --c-text: #d6d9e2;   /* 深色界面正文/标题：对齐 VS Code Dark+ 的 #cccccc 一档，不再接近纯白 */
+    --c-text-dim: rgba(238, 241, 255, .58);
+    --c-text-mute: rgba(238, 241, 255, .34);
+    --c-text-on-accent: #ffffff;
+    --c-border: rgba(255, 255, 255, .09);
+    --c-border-soft: rgba(255, 255, 255, .055);
+    --c-border-strong: rgba(124, 92, 255, .45);
+    --c-accent: #7c5cff;
+    --c-accent-text: #c9bcff;
+    --c-accent-bg: rgba(124, 92, 255, .18);
+    --c-accent-alt: #22d3ee;
+    --c-accent-hot: #ff4d9d;
+    --c-accent-warm: #ffb020;
+    --c-ok: #a5ffd8;
+    --c-ok-bg: rgba(52, 211, 153, .14);
+    --c-warn: #ffd894;
+    --c-warn-bg: rgba(255, 176, 32, .18);
+    --c-err: #ffb4d4;
+    --c-err-bg: rgba(255, 77, 157, .18);
+    --c-info: #8ee6ff;
+    --c-info-bg: rgba(34, 211, 238, .14);
+    --c-overlay: rgba(3, 4, 9, .66);
+    --c-focus-ring: rgba(124, 92, 255, .55);
+    --c-code-text: #b8f2ff;
+    --c-code-body: #d4d4d4;
+
+    /* ---- 代码 / 文档前景对齐 VS Code Dark+（原霓虹粉彩在纯黑上过亮） ---- */
+    --md-text: #c9c9c9;
+    --md-head: #d4d4d4;
+    --md-code: #d7ba7d;
+    --md-code-bg: rgba(255, 255, 255, .06);
+    --md-code-line: transparent;
+    --md-pre-bg: #17181c;
+
+    --hl-key: #569cd6;
+    --hl-fn: #dcdcaa;
+    --hl-str: #ce9178;
+    --hl-num: #b5cea8;
+    --hl-com: #6a9955;
+    --hl-type: #4ec9b0;
+
+    /* ---- 阴影 ---- */
+    --sh-card: 0 8px 24px rgba(0, 0, 0, .18);
+    --sh-panel: 0 40px 100px rgba(0, 0, 0, .72);
+
+    /* ---- Todo 月视图事件配色（深色） ---- */
+    --td-ev-text: rgba(238, 241, 255, .86);
+    --td-ev-bg: rgba(143, 147, 168, .2);
+    --td-ev-dot: #8f93a8;
+    --td-ev-progress-text: #cbb9ff;
+    --td-ev-progress-bg: rgba(124, 92, 255, .24);
+    --td-ev-progress-dot: #a98bff;
+    --td-ev-done-text: #9ff0cc;
+    --td-ev-done-bg: rgba(52, 211, 153, .14);
+    --td-ev-done-dot: #34d399;
+    --td-ev-overdue-text: #ffb0cf;
+    --td-ev-overdue-bg: rgba(255, 77, 157, .18);
+    --td-ev-overdue-dot: #ff4d9d;
+  }
+}
+
+:root[data-color-scheme="dark"] {
+    color-scheme: dark;
+    /* ---- L1 语义颜色（深色） ---- */
+    --c-bg-page: #05060b;
+    --c-bg-screen: #0a0b13;
+    --c-bg-raised: rgba(255, 255, 255, .05);
+    --c-bg-panel: rgba(16, 18, 30, .97);
+    --c-bg-sunken: rgba(0, 0, 0, .34);
+    --c-bg-hover: rgba(255, 255, 255, .045);
+    --c-bg-active: rgba(124, 92, 255, .18);
+    --c-text: #d6d9e2;   /* 深色界面正文/标题：对齐 VS Code Dark+ 的 #cccccc 一档，不再接近纯白 */
+    --c-text-dim: rgba(238, 241, 255, .58);
+    --c-text-mute: rgba(238, 241, 255, .34);
+    --c-text-on-accent: #ffffff;
+    --c-border: rgba(255, 255, 255, .09);
+    --c-border-soft: rgba(255, 255, 255, .055);
+    --c-border-strong: rgba(124, 92, 255, .45);
+    --c-accent: #7c5cff;
+    --c-accent-text: #c9bcff;
+    --c-accent-bg: rgba(124, 92, 255, .18);
+    --c-accent-alt: #22d3ee;
+    --c-accent-hot: #ff4d9d;
+    --c-accent-warm: #ffb020;
+    --c-ok: #a5ffd8;
+    --c-ok-bg: rgba(52, 211, 153, .14);
+    --c-warn: #ffd894;
+    --c-warn-bg: rgba(255, 176, 32, .18);
+    --c-err: #ffb4d4;
+    --c-err-bg: rgba(255, 77, 157, .18);
+    --c-info: #8ee6ff;
+    --c-info-bg: rgba(34, 211, 238, .14);
+    --c-overlay: rgba(3, 4, 9, .66);
+    --c-focus-ring: rgba(124, 92, 255, .55);
+    --c-code-text: #b8f2ff;
+    --c-code-body: #d4d4d4;
+
+    /* ---- 代码 / 文档前景对齐 VS Code Dark+（原霓虹粉彩在纯黑上过亮） ---- */
+    --md-text: #c9c9c9;
+    --md-head: #d4d4d4;
+    --md-code: #d7ba7d;
+    --md-code-bg: rgba(255, 255, 255, .06);
+    --md-code-line: transparent;
+    --md-pre-bg: #17181c;
+
+    --hl-key: #569cd6;
+    --hl-fn: #dcdcaa;
+    --hl-str: #ce9178;
+    --hl-num: #b5cea8;
+    --hl-com: #6a9955;
+    --hl-type: #4ec9b0;
+
+    /* ---- 阴影 ---- */
+    --sh-card: 0 8px 24px rgba(0, 0, 0, .18);
+    --sh-panel: 0 40px 100px rgba(0, 0, 0, .72);
+
+    /* ---- Todo 月视图事件配色（深色） ---- */
+    --td-ev-text: rgba(238, 241, 255, .86);
+    --td-ev-bg: rgba(143, 147, 168, .2);
+    --td-ev-dot: #8f93a8;
+    --td-ev-progress-text: #cbb9ff;
+    --td-ev-progress-bg: rgba(124, 92, 255, .24);
+    --td-ev-progress-dot: #a98bff;
+    --td-ev-done-text: #9ff0cc;
+    --td-ev-done-bg: rgba(52, 211, 153, .14);
+    --td-ev-done-dot: #34d399;
+    --td-ev-overdue-text: #ffb0cf;
+    --td-ev-overdue-bg: rgba(255, 77, 157, .18);
+    --td-ev-overdue-dot: #ff4d9d;
+}

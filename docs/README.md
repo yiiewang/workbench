@@ -1,6 +1,6 @@
 # Workbench 文档中心
 
-> 文档版本：`docs v2.80`｜ 更新日期：2026-12-10 ｜ 状态：现行
+> 文档版本：`docs v3.06`｜ 更新日期：2026-12-15 ｜ 状态：现行
 > 本文件是 `docs/` 的 **00 号入口**：统一组织全部文档，定义编号规则、目录结构、版本说明、更新记录与维护规范。
 
 ## 1. 文档编号规则
@@ -30,11 +30,11 @@ workbench/
     ├── 08-aijob-notify-audit-design.md # 08 定时任务结果投递与审计设计
     ├── 09-agent-capability-design.md  # 09 AI Agent 能力设计
     ├── 10-inbox-design.md          # 10 站内信：通知与收件箱设计
-    ├── inbox-prototype.html        # 附：收件箱列表与详情抽屉原型（静态，非编号）
-    ├── run-view-prototype.html     # 附：运行视图布局与节点详情原型（静态，非编号）
-    ├── notify-email-prototype.html # 附：站内通知邮件模板原型（静态，非编号）
-    └── platform-improvement-suggestions.md # 附：AI 工具层与 LLM 底座改进建议（非编号）
+    ├── 11-ui-design-system.md      # 11 UI 设计系统规范
+    └── 12-pet-design.md            # 12 桌面宠物设计
 ```
+
+> 静态原型统一存放在根目录 `frontend/prototype/`（含总览 `index.html`、各独立原型与编写规范 `README.md`），不再放入 `docs/`。
 
 | 序号 | 文档 | 读者 | 内容 | 何时读 |
 |:---:|---|---|---|---|
@@ -49,7 +49,8 @@ workbench/
 | 08 | [`08-aijob-notify-audit-design.md`](08-aijob-notify-audit-design.md) | 开发者 | 定时任务结果投递：默认站内信 + 审计日志、邮件仅在流程定义 `tool/send_email` 或任务显式开启时发送；数据模型、执行链路改动、接口、前端入口、分期与验收 | 评审通知/审计方案、实现 P0–P2 |
 | 09 | [`09-agent-capability-design.md`](09-agent-capability-design.md) | 开发者 | AI Agent 能力设计：一个执行体、四类原语（感知/计算/写/记忆）、三种使用姿势、发散性的来源与约束、设计判据（能力 vs 功能）、现状对照与已回收的功能化设计 | 评审 agent 能力、决定要不要新增工具 |
 | 10 | [`10-inbox-design.md`](10-inbox-design.md) | 开发者 | 站内信的通知面与收件箱面拆分：通知 vs 收件箱的定义、四层断层与根因（证据不可寻址）、三层连续交互、字段与 `link` 契约、`/runs/:id` 与 `/inbox` 路由、接口扩展、分期验收 | 评审站内信体验、改造收件箱或运行落地页 |
-| 附 | [`platform-improvement-suggestions.md`](platform-improvement-suggestions.md) | 开发者 | AI 工具层的实际踩坑（单条查询、编排产出回传、结果超限降级）与 LLM 底座参数（`maxRounds` / `reasoning`）的改进建议与落地记录：每条含现象、根因、修法、落点；A/B 系列优先级表 | 改造 AI 工具、模型调用或排查「取不到/改不动」类问题 |
+| 11 | [`11-ui-design-system.md`](11-ui-design-system.md) | 开发者 | UI 设计系统规范：五层结构与单一事实源、令牌契约与现状映射、基础组件清单与契约、主题/换肤机制、命名与作用域、禁止项与门禁、M0–M5 迁移路线 | 写页面样式、抽取基础组件、换皮换 UI、评审前端改动 |
+| 12 | [`12-pet-design.md`](12-pet-design.md) | 开发者 | 桌面宠物：Web 内嵌 3D、全视口漫游与交互、本地行为状态机、AI 自主思考（触发/上下文/协议/接口）、模块拆分、M0–M3 分期与待确认项 | 评审或实现桌面宠物 |
 
 | 状态 | 含义 | 处理 |
 |---|---|---|
@@ -69,7 +70,7 @@ workbench/
 
 | 项 | 值 |
 |---|---|
-| 文档版本 | `docs v2.80`（2026-12-10；抽屉默认宽度改为视口 30%） |
+| 文档版本 | `docs v3.06`（2026-12-15；M5 换皮肤验证完成，新增 slate 主题与 ThemeSwitcher） |
 | 代码基线 | `v1.4.2`（发版基线）+ 迁移 `000007`–`000013`（000007 会话摘要、000008 标签、000009 精确提醒、000010 站内信与审计、000011 重复规则、000012 审计分类/网段、000013 审计目标名） |
 | 工作树增量 | 预览面统一（行号/JSON/XML/Markdown 共用 `pv-*` 操作区，信息进状态栏，关联任务收进状态栏悬框）；SVG MIME 修复；无扩展名文件走代码预览；配置统一 `${VAR}` 引用环境变量；`notify_user` / `send_email` 共用发信核心、邮件模板统一为信件式；AI 工具层单条查询 / 三档读取 / 产出回传 / 超限降级；LLM 底座 `maxRounds` 与 `reasoning` 自省；`list_tasks` 过滤翻页；任务「全天」开关；平板顶栏操作组换行 |
 | 撰写结束后新增 | 000021 已纳入 v2.3；000022–000026 随定时任务改造纳入；000027 随 v2.4 模板移除纳入；SSE 进度流与两处修复随 v2.5 纳入；AI 提示词工具白名单与 Agent 循环随 v2.6 纳入；信件式结果邮件与 AI 排版随 v2.7 纳入；trace / 上下文分项 / 长会话压缩 / DAG 动效随 v2.8 纳入；写工具会话级放行随 v2.9 纳入；编排 llm 步流式化与步骤日志随 v2.10 纳入；站内信 / 全平台审计 / 桌面工作台随 v2.11 纳入；Todo 四类日历视图与手势、README 目标名（000013）、提醒规则统一随 v2.12 纳入；`notify_user` / `send_email` 发信路径与邮件模板统一随 v2.16 纳入；AI 工具层三档读取与编排产出回传随 v2.17 纳入；`list_tasks` 过滤翻页、全天开关与平板顶栏随 v2.18 纳入。`07` 的 3.5 Fork 会话与 3.6 历史提问全文检索仍待做 |
@@ -87,6 +88,32 @@ workbench/
 
 | 版本 | 日期 | 变更 | 对应代码基线 |
 |---|---|---|---|
+| `docs v3.06` | 2026-12-15 | **M5 落地后同步 `11-ui-design-system.md`**：头部状态改为 M1–M5 全部完成；§1 现状更新；§2.2 主题树补 `registry.ts` 与 `slate/`；§5.2 补 M5 验证落地与无头浏览器实测结果；§6.1 登记 `.theme-` 前缀；§7.2 主题完整性校验已实现；§8 M5 标为已完成。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v3.05` | 2026-12-15 | **M3 批 17 落地后同步 `11-ui-design-system.md`**：头部状态去掉 M3 剩余项；§1 现状说明补 M3/M4 完成、只剩 M5；§3.3 层级行补 L2 `--z-local-1..1600`；§8 M3 标为已完成并追加批 17（46 处裸 z-index 令牌化、业务侧 !important 清零、门禁扩展）。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v3.04` | 2026-12-15 | **M3 批 16 落地后同步 `11-ui-design-system.md`**：§4.1 `Segmented` 补 `block` / `badge` API 与已迁移 / 保留清单；§8 M3 进度追加批 16（Todo / AiJobsView / PipelineStepEditor / MInbox / MTodo 分段控件迁移），剩余裸 z-index / `!important` 清零与 M5。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v3.03` | 2026-12-15 | **新增 `12-pet-design.md`（桌面宠物设计稿，未实现）**：Web 内嵌 3D（Three.js + GLB）、全视口漫游与点击/拖拽/双击/右键交互、本地行为状态机、AI 自主思考（事件驱动 + 45–90 秒周期自省、5 分钟冷却与打扰预算、`POST /api/pet/think`、白名单 JSON 动作协议、隐私只传统计摘要）、前后端模块拆分、M0–M3 分期验收与待确认项；§2 目录树与编号表收录本文 | 同一代码基线 + 工作树 |
+| `docs v3.02` | 2026-12-15 | **M3 批 15 落地后同步 `11-ui-design-system.md`**：§3.3 间距行补 L2 大留白令牌 `--sp-lg-1..5`；§7.2 门禁口径补 padding / margin / gap 检查；§8 M3 进度追加批 15（71 个文件间距 px 归并到 `--sp-*`，负值 calc 化）与剩余 Tabs/Segmented/Chip。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v3.01` | 2026-12-15 | **M3 批 14 落地后同步 `11-ui-design-system.md`**：§3.3 字号行补 L2 展示型字号 `--fs-display-sm/md/lg`；§7.2 门禁口径补字号 / 字重 / 圆角 / `font:` 简写检查；§8 M3 进度追加批 14（63 个文件字号 / 字重 / 圆角令牌化、`--modal-sheet-r`、`print.ts` 打印样式令牌化与说明）与剩余 Tabs/Chip、padding/margin/gap 间距归并。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v3.00` | 2026-12-15 | **M3 批 13 落地后同步 `11-ui-design-system.md`**：§4.1 `IconButton` 增补 `plain` prop；§8 M3 进度追加批 13（流水线 / ToolCallList / AdminSidebar / 移动端 8 个页面按钮迁 `Button` / `IconButton`，移除 `mobile.css` 与 `ai-chat.css` 对应规则，`MHome` `.m-btn` 改名 `.m-cta`）与剩余 Tabs/Segmented/Chip、px 刻度清单。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v2.99` | 2026-12-15 | **M3 批 12 落地后同步 `11-ui-design-system.md`**：§8 M3 进度追加批 12（`.pv-btn` / `.ai-icon-btn` / `.btn-download` / `.btn-return` / `.rv-ghost` / `.mail-link` 迁移到 `Button` / `IconButton`；删除对应全局与 scoped 样式；`print.ts` 隐藏选择器改 `.ui-btn`）与剩余页面自有按钮清单。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v2.98` | 2026-12-15 | **M4 收口落地后同步 `11-ui-design-system.md`**：头部状态补 M4；§2.2 主题树补 `aurora/element.css`；§4.3 更新 `<el-*>` 仅限 `components/ui/`（新增 `DatePicker`）、EP 变量映射与 `.el-*` 覆盖迁入 `element.css`、门禁脚本 `check-ui-tokens.mjs` 接入构建；§8 M3 剩余去掉 M4、M4 标为已完成并写入判据。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v2.97` | 2026-12-15 | **M3 批 11 落地后同步 `11-ui-design-system.md`**：§4.1 `DataTable` 补 `rowClass` prop 与收件箱 / 审计 / 邮件三表已迁移；§8 M3 进度追加批 11（三表迁 `DataTable`、三处旧 `.spinner` 迁 `Spinner`、删除 `style.css` / `desktop.css` 中已无引用的 legacy 控件与表格样式）。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v2.96` | 2026-12-15 | **M3 批 10 落地后同步 `11-ui-design-system.md`**：§8 M3 进度追加批 10（`PipelineStepEditor` / `AdminView` / `AiJobsView` 迁移到基础组件；全仓 `.vue` 已无 `.btn` / `.icon-btn` / `.pill` / `.form-input` / `.switch` 全局类引用；剩余 `.data-card` / `.data-table` 迁 `DataTable`、全局 legacy 样式清理、px 刻度、M4）。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v2.95` | 2026-12-15 | **M3 批 9 落地后同步 `11-ui-design-system.md`**：§8 M3 进度追加批 9（HomeView / TodoView / AuditPane / InboxPane 迁移到 `Button` / `IconButton` / `Tag` / `Input` / `Select`；`Tag` 新增 `--tag-dot-color`；剩余 `AdminView` / `AiJobsView` / `PipelineStepEditor` 与 `DataTable` 迁移）。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v2.94` | 2026-12-15 | **M3 批 8 落地后同步 `11-ui-design-system.md`**：§8 M3 进度追加批 8（14 个文件的全局 `.btn` / `.icon-btn` / `.pill` / `.form-input` 迁移到 `Button` / `IconButton` / `Tag` / `Textarea`，移除 `PipelineRunsView` 局部 `.pill`），剩余 7 个文件清单与页面自有按钮类。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v2.93` | 2026-12-15 | **M3 批 7b 落地后同步 `11-ui-design-system.md`**：更新头部状态（M3 令牌迁移与去硬编码已落地）、§1 现状说明、§2.2 目标树（`legacy/aliases.css` 已删）、§2.3 现行加载顺序（去掉别名层）、§3.2 旧令牌映射表说明、§8 M3 进度追加批 7b（`desktop.css` 去硬编码 + 删除 `legacy/aliases.css`）。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v2.92` | 2026-12-15 | **M3 批 7a 落地后同步 `11-ui-design-system.md`**：§8 M3 进度追加批 7a（`style.css` / `mobile.css` / `todo.css` / `ai-chat.css` 去硬编码与旧令牌；新增 `--c-backdrop*` / `--c-scroll-shadow` L2 令牌）。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v2.91` | 2026-12-15 | **M3 批 6 落地后同步 `11-ui-design-system.md`**：§8 M3 进度追加批 6（移动端 8 个视图 + HomeView / LoginView / AdminView 迁移；新增 `--sh-soft`；`.vue` 内颜色字面量与旧令牌清零）。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v2.90` | 2026-12-15 | **M3 批 5 落地后同步 `11-ui-design-system.md`**：§8 M3 进度追加批 5（编辑器 7 个组件 + MarkdownToc 迁移；语法高亮改 `--hl-*`；新增皮肤令牌 `--skin-media-bg`；打印样式不纳入换肤层）。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v2.89` | 2026-12-15 | **M3 批 4 落地后同步 `11-ui-design-system.md`**：§8 M3 进度追加批 4（定时任务 / 管线编辑器 / Todo 8 个文件迁移；新增 L2 流程图类别色 `--pipe-cat-*` 与阴影 `--sh-thumb` / `--sh-drop`，步骤类别色板三处统一复用 `--pipe-kind-*`）。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v2.88` | 2026-12-15 | **M3 批 3 落地后同步 `11-ui-design-system.md`**：§8 M3 进度追加批 3（AI 域 / 收件箱 / 审计 / 运行视图 13 个文件迁移；L2 步骤类别色板 `--pipe-kind-*` 与皮肤令牌 `--skin-ai-grad` 新增）。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v2.87` | 2026-12-15 | **M3 批 2 落地后同步 `11-ui-design-system.md`**：§8 M3 进度追加批 2（`components/modal/` 五个组件去硬编码并迁移到 Button / IconButton / Input / Switch；`ShareModal` 移动端 `el-*` 留待 M4）。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v2.86` | 2026-12-15 | **M3 批 1 落地后同步 `11-ui-design-system.md`**：§4.1 `ConfirmHost` 行更新为文案色 `--c-text` + 按钮已改 `Button`（secondary / danger / primary）；§8 M3 标为进行中并记录批 1 完成范围（App / DefaultLayout / 6 个侧栏组件 / NotificationCenter / TabBar / FileContextMenu / ConfirmHost，`--ntf-*` 与头像 / 新建按钮装饰令牌迁入 `themes/aurora/skin.css`）与剩余域。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v2.85` | 2026-12-15 | **原型与已完成文档清理**：7 个原型从 `docs/` 迁至 `frontend/prototype/`（inbox / run-view / notify-email / admin-sidebar / member-features / jobs-list-redesign / pipeline-studio-redesign），删除已被取代的 `pipeline-editor-prototype.html`；删除已全部落地的 `pipeline-primitive-components-design.md` 与 `platform-improvement-suggestions.md`；同步更新 `02` / `03` / `10` / `11` 及两处代码注释中的原型路径 | 同一代码基线 + 工作树 |；同批统一原型命名（去掉 `-prototype` 后缀）、把 `frontend/prototype/index.html` 重写为分组导航页并同步根 `README.md` 原型说明；同批按 `frontend/prototype/README.md` 原型规范统一存量 18 个原型的头部注释 / viewport / 返回总览入口，并在总览页标注「现行 / 已落地」状态；移动端旧稿删除并把 `mobile-ui-v2.html` 重命名为 `mobile-ui.html`
+| `docs v2.84` | 2026-12-15 | **M2 完成，同步 `11-ui-design-system.md`**：头部状态更新为 M1 / M2 已落地；§4.1 补 P1 组件（Select / Segmented / Empty / Spinner / DataTable / Tooltip / Popover）实际 props 与实现方式，更新 `PromptModal`（已去 `<el-*>`）与 `CcTokenInput`（颜色 / 阴影 / 圆角已令牌化）；§8 M2 标为已完成并写入判据（`components/ui/` 内 hex / rgb / 旧变量为 0）。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v2.83` | 2026-12-15 | **M2 批 1 落地后同步 `11-ui-design-system.md`**：§2.2 目标树补 `tokens/components.css`；§2.3 现行加载顺序补 L2 组件令牌文件；§4.1 组件清单把 P0 全部组件（Button / IconButton / Input / Textarea / Field / Tag / Card / Toast+useToast / Switch）及 `ModalShell` / `DrawerShell` / `ConfirmHost` 色值清理标为已有并写明实际 props；§8 M2 标为进行中（P0 完成、P1 Select / Segmented / Empty / Spinner / DataTable / Tooltip 待做）。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v2.82` | 2026-12-15 | **M1 令牌收口落地后同步 `11-ui-design-system.md`**：状态更新为「M1 已落地」；§2.2 目标树补 `aurora/mobile.css`（移动端色板分支）；§2.3 现行加载顺序改为 `main.ts` 新顺序；§4.3 / §6 说明移动端色板以 `.m-app, .aurora-theme` 作用域分支承接、`ModalShell` 的 `.aurora-theme` 补丁推迟到 M3 删除；§8 M1 标为已完成并写入验收（无头 Chrome 3366 个令牌计算值 0 差异 + `npm run build` 通过）。仅文档，代码改动见根 `CHANGELOG.md` | 同一代码基线 + 工作树 |
+| `docs v2.81` | 2026-12-15 | **新增 `11-ui-design-system.md`（UI 设计系统规范）**：五层结构与单一事实源（L0 原始色板 → L1 语义令牌 → L2 组件令牌 → L3 基础组件 → L4 业务组件/页面）、现状基线（72 个 `.vue` / 58 个 scoped / 48 文件 358 处 hex / 332 处 rgba / 3514 处 px / 3 套令牌并存 / 3 个 `.vue` 直接用 Element Plus）、L1 令牌契约与 `--dw-*`/旧变量去向映射、基础组件清单与通用契约（variant/size/状态/无障碍/Element Plus 规则）、主题模型（`<html data-theme>` + `styles/themes/<name>/`）与换肤验收判据、10 条禁止项、检查脚本口径与自检清单、M0–M5 迁移路线。`03` §12 精简为速查表并链接本文；本文件 §2/§3.2/§5.2/§4 同步；仅文档，不改代码 | 同一代码基线 + 工作树 |
 | `docs v2.80` | 2026-12-10 | **`DrawerShell` 默认宽度改为视口 30%**：新增 `widthRatio`（默认 0.3），未拖拽时随窗口缩放，拖过左边缘后转成固定像素并记忆（`storage-key`，下限 320px、上限 960 且不超视口 -80px）；邮件与收件箱两处不再写死 560。同批修暗色透明度：抽屉底色 `--dw-card`（暗色下是 `rgba(255,255,255,.05)`）→ 不透明的 `--dw-screen`。`02` §10.2.1、`03` §12.4 同步 | 同一代码基线 + 工作树 |
 | `docs v2.79` | 2026-12-10 | **运行视图节点详情落地原型**：右栏与流程图按 6:4 分配且左边缘可拖（拖后转像素、记忆 `wb-run-insp-w2`，下限 320px、上界 60% 宽且给画布留 420px）；`参数 with` 折叠成一行摘要、点开才展开；字段改两列网格（能力｜状态 / 条件｜重试 / 依赖跨列）；输出按 `outputMode` 分流（字符串走 `renderMarkdown` + `.ai-md`，错误/进度/非字符串仍等宽 pre）；输出与日志改 `flex:1` 各自滚动；`.run-scroll` 补 12px 上内边距。`02` §9 运行视图行同步为已实现 | 同一代码基线 + 工作树 |
 | `docs v2.78` | 2026-12-10 | **新增原型 `docs/run-view-prototype.html`（未实现）**：针对节点详情栏过窄、输出不渲染 markdown、参数 with 吃高度三处问题给出排布——右栏 280 → 380px 且可拖（320–560，记忆 `wb-run-insp-w`）、`with` 折叠为一行、输出走 `renderMarkdown` + `.ai-md`、kv 改两列网格；含标注开关与折叠演示。`02` §9 运行视图行指到该原型并标注「尚未实现」 | 同一代码基线 + 工作树 |
@@ -200,6 +227,7 @@ workbench/
 | 新增数据库迁移 | `03` §6 → 本文件 §3.2 迁移基线 → 根 `CHANGELOG.md` |
 | 新增/调整内置工具或审批策略 | `02` §8.3 → `03` §5.3/§9/§10 → 本文件 §3.2 工具数 → 根 `CHANGELOG.md` |
 | 新增前端页面或路由 | `router/index.ts` + **`config.yaml` 的 `routes`** → `02` §12 → `03` §9 → 根 `CHANGELOG.md` |
+| 新增/修改基础组件、令牌、主题或页面样式 | [`11-ui-design-system.md`](11-ui-design-system.md) 对应章节（§3/§4/§5/§6）→ 根 `CHANGELOG.md` |
 | 新增事件 topic / 通知渠道 / 定时 job | `03` §5.8 → `02` §10 → 根 `CHANGELOG.md` |
 | 新增编排能力类别 | `internal/pipeline` + `server/pipeline.go` → `02` §9 → `03` §5.9/§9 → 根 `CHANGELOG.md` |
 | 构建链、Makefile target、打包或发布流程变化 | `04` → `01` §3 → 根 `CHANGELOG.md` |

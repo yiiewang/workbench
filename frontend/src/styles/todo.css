@@ -5,12 +5,12 @@
 
 /* ---- Root Container ---- */
 #todo-app {
-    background: var(--bg);
+    background: var(--c-bg-screen);
     flex: 1;
     width: 100%;
     min-width: 0;
-    color: var(--text);
-    font-size: 13px;
+    color: var(--c-text);
+    font-size: var(--fs-3);
     line-height: 1.5;
     display: flex;
     flex-direction: column;
@@ -31,18 +31,18 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 10px;
-    padding: 10px 20px;
-    background: var(--header-bg);
-    border-bottom: 1px solid var(--border);
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-5);
+    background: var(--skin-header-bg);
+    border-bottom: 1px solid var(--c-border);
     flex-shrink: 0;
     flex-wrap: nowrap;
 }
 #todo-app .header h1 {
-    font-size: 14px;
-    font-weight: 600;
+    font-size: var(--fs-4);
+    font-weight: var(--fw-semibold);
     margin: 0;
-    color: var(--text);
+    color: var(--c-text);
     flex-shrink: 0;
     white-space: nowrap;
 }
@@ -51,58 +51,47 @@
 #todo-app .user-badge {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 4px 10px;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    font-size: 12px;
-    color: var(--text-dim);
-    background: var(--bg);
+    gap: var(--sp-1);
+    padding: var(--sp-1) var(--sp-2);
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-sm);
+    font-size: var(--fs-2);
+    color: var(--c-text-dim);
+    background: var(--c-bg-screen);
 }
 
 /* ---- Readonly Banner ---- */
 #todo-app .readonly-banner {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 8px 20px;
-    background: rgba(124, 92, 255, .08);
-    color: var(--dw-v);
-    font-size: 12px;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-5);
+    background: color-mix(in srgb, var(--c-accent) 8%, transparent);
+    color: var(--c-accent);
+    font-size: var(--fs-2);
     flex-shrink: 0;
 }
 #todo-app .readonly-tag {
-    padding: 1px 8px;
-    border-radius: 10px;
-    font-size: 10px;
-    font-weight: 600;
-    background: rgba(124, 92, 255, .15);
+    padding: var(--sp-1) var(--sp-2);
+    border-radius: var(--r-lg);
+    font-size: var(--fs-code);
+    font-weight: var(--fw-semibold);
+    background: color-mix(in srgb, var(--c-accent) 15%, transparent);
 }
-#todo-app .readonly-banner .btn-return {
-    margin-left: auto;
-    padding: 3px 10px;
-    font-size: 11px;
-    background: transparent;
-    border: 1px solid rgba(124, 92, 255, .35);
-    border-radius: 8px;
-    color: var(--dw-v);
-    cursor: pointer;
-}
-#todo-app .readonly-banner .btn-return:hover { background: rgba(124, 92, 255, .12); }
 
 /* ---- Tabs (framework editor tab style) ---- */
 #todo-app .tabs {
     display: flex;
     gap: 0;
-    padding: 0 20px;
-    background: var(--header-bg);
-    border-bottom: 1px solid var(--border);
+    padding: 0 var(--sp-5);
+    background: var(--skin-header-bg);
+    border-bottom: 1px solid var(--c-border);
     flex-shrink: 0;
 }
 
 /* ---- Tab Content ---- */
 #todo-app .tab-content {
-    padding: 16px 20px;
+    padding: var(--sp-4) var(--sp-5);
     flex: 1;
     min-height: 0;
     display: flex;
@@ -113,14 +102,14 @@
 #todo-app .board {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 12px;
+    gap: var(--sp-3);
     flex: 1;
     min-height: 0;
 }
 #todo-app .column {
-    background: var(--code-bg);
-    border: 1px solid var(--border);
-    border-radius: 4px;
+    background: var(--skin-code-bg);
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-sm);
     display: flex;
     flex-direction: column;
     max-height: 600px;
@@ -129,70 +118,70 @@
 
 /* ---- Calendar / Gantt ---- */
 /* 甘特图空状态链接（.gantt-empty 本身已在下方定义，这里补充 link 样式） */
-#todo-app .gantt-empty-link { color: var(--accent); }
+#todo-app .gantt-empty-link { color: var(--c-accent); }
 #todo-app .calendar-header {
     display: flex; justify-content: space-between; align-items: center;
-    margin-bottom: 12px; gap: 10px;
+    margin-bottom: var(--sp-3); gap: var(--sp-2);
 }
-#todo-app .calendar-header h2 { font-size: 14px; color: var(--text); margin: 0; }
-#todo-app .cal-nav-container { display: flex; align-items: center; gap: 6px; }
+#todo-app .calendar-header h2 { font-size: var(--fs-4); color: var(--c-text); margin: 0; }
+#todo-app .cal-nav-container { display: flex; align-items: center; gap: var(--sp-2); }
 #todo-app .cal-nav {
-    background: var(--bg);
-    color: var(--text-dim);
-    border: 1px solid var(--border);
+    background: var(--c-bg-screen);
+    color: var(--c-text-dim);
+    border: 1px solid var(--c-border);
     width: 36px; height: 30px;
-    border-radius: 4px;
-    font-size: 14px;
+    border-radius: var(--r-sm);
+    font-size: var(--fs-4);
     cursor: pointer;
     display: flex; align-items: center; justify-content: center;
 }
-#todo-app .cal-nav:hover { background: var(--hover); color: var(--text); }
-#todo-app .cal-nav.today { padding: 0 12px; width: auto; font-size: 11px; }
-#todo-app .calendar-scroll-wrapper { flex: 1; min-height: 0; overflow: hidden auto; border-radius: 4px; }
-#todo-app .gantt-empty { grid-column: 1/-1; padding: 30px; text-align: center; color: var(--text-muted); font-size: 12px; }
-#todo-app .gantt-empty-link { color: var(--accent); }
+#todo-app .cal-nav:hover { background: var(--c-bg-hover); color: var(--c-text); }
+#todo-app .cal-nav.today { padding: 0 var(--sp-3); width: auto; font-size: var(--fs-1); }
+#todo-app .calendar-scroll-wrapper { flex: 1; min-height: 0; overflow: hidden auto; border-radius: var(--r-sm); }
+#todo-app .gantt-empty { grid-column: 1/-1; padding: var(--sp-7); text-align: center; color: var(--c-text-mute); font-size: var(--fs-2); }
+#todo-app .gantt-empty-link { color: var(--c-accent); }
 
 /* ---- 任务弹窗 ----
    外壳由 components/ui/ModalShell.vue 提供（遮罩 / ESC / header / actions 统一），
    这里只负责弹窗内容：壳内铺满 + 左表单栏 + 右 Markdown 编辑区。 */
 .modal-mask:has(.tdlg) .modal-shell { height: 760px; max-height: 88vh; }
 .modal-mask:has(.tdlg) .modal-shell .modal-shell-body { padding: 0; overflow: hidden; display: flex; }
-.tdlg-title .t { font-size: 15px; font-weight: 650; color: var(--text); }
-.tdlg-title .sub { margin-top: 3px; font-size: 10.5px; color: var(--text-dim); }
+.tdlg-title .t { font-size: var(--fs-4); font-weight: var(--fw-semibold); color: var(--c-text); }
+.tdlg-title .sub { margin-top: var(--sp-1); font-size: var(--fs-code); color: var(--c-text-dim); }
 .tdlg-close {
-    border: none; background: none; padding: 0 4px; line-height: 1;
-    font-size: 20px; color: var(--text-dim); cursor: pointer;
+    border: none; background: none; padding: 0 var(--sp-1); line-height: 1;
+    font-size: var(--fs-7); color: var(--c-text-dim); cursor: pointer;
 }
-.tdlg-close:hover { color: var(--text); }
+.tdlg-close:hover { color: var(--c-text); }
 
 /* ---- 任务引用（ID + 复制菜单）----
    头部的小胶囊：点开复制「标题和链接」或「ID」，省去手抄 id。 */
 .tdlg-id-wrap { position: relative; flex: none; }
 .tdlg-id {
-    display: inline-flex; align-items: center; gap: 6px;
+    display: inline-flex; align-items: center; gap: var(--sp-2);
     /* 与头部右侧的徽章 / 关闭按钮同为 26px 高，避免一行三种高度 */
-    height: 26px; padding: 0 9px; border-radius: 13px;
-    border: 1px solid var(--border); background: var(--hover, #f4f5f7);
-    color: var(--text-dim); font-size: 10.5px; font-family: var(--mono, monospace);
+    height: 26px; padding: 0 var(--sp-2); border-radius: var(--r-xl);
+    border: 1px solid var(--c-border); background: var(--c-bg-hover);
+    color: var(--c-text-dim); font-size: var(--fs-code); font-family: var(--font-mono);
     cursor: pointer;
 }
 .tdlg-id svg { width: 14px; height: 14px; }
-.tdlg-id:hover { color: var(--accent); border-color: var(--accent); }
+.tdlg-id:hover { color: var(--c-accent); border-color: var(--c-accent); }
 .tdlg-copy-menu {
-    position: absolute; top: calc(100% + 6px); right: 0; z-index: 6;
-    min-width: 186px; padding: 5px;
-    background: var(--bg, #fff); border: 1px solid var(--border); border-radius: 10px;
-    box-shadow: 0 12px 28px rgba(15, 20, 40, .16);
-    display: flex; flex-direction: column; gap: 2px;
+    position: absolute; top: calc(100% + 6px); right: 0; z-index: var(--z-local-6);
+    min-width: 186px; padding: var(--sp-1);
+    background: var(--c-bg-screen); border: 1px solid var(--c-border); border-radius: var(--r-lg);
+    box-shadow: var(--sh-modal);
+    display: flex; flex-direction: column; gap: var(--sp-1);
 }
 .tdlg-copy-menu button {
-    display: flex; align-items: center; gap: 9px;
-    padding: 8px 10px; border: none; border-radius: 7px; background: none;
-    font-size: 12px; color: var(--text); text-align: left; cursor: pointer;
+    display: flex; align-items: center; gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-2); border: none; border-radius: var(--r-md); background: none;
+    font-size: var(--fs-2); color: var(--c-text); text-align: left; cursor: pointer;
 }
-.tdlg-copy-menu button:hover { background: var(--hover, #f2f3f5); }
-.tdlg-copy-menu svg { width: 15px; height: 15px; color: var(--text-dim); flex: none; }
-.tdlg-copy-menu button:hover svg { color: var(--accent); }
+.tdlg-copy-menu button:hover { background: var(--c-bg-hover); }
+.tdlg-copy-menu svg { width: 15px; height: 15px; color: var(--c-text-dim); flex: none; }
+.tdlg-copy-menu button:hover svg { color: var(--c-accent); }
 
 .tdlg-body {
     display: flex; flex: 1; min-height: 0; overflow: hidden;
@@ -200,154 +189,149 @@
 }
 .tdlg-side {
     width: 280px; flex-shrink: 0;
-    padding: 16px 18px;
-    border-right: 1px solid var(--border);
+    padding: var(--sp-4) var(--sp-4);
+    border-right: 1px solid var(--c-border);
     overflow-y: auto;
     /* 背景与其他栏一致（白色），仅靠 border-right 视觉分栏 */
-    background: var(--bg, #fff);
+    background: var(--c-bg-screen);
 }
-.tdlg .form-field { margin-bottom: 14px; }
-.tdlg .form-field label { display: block; font-size: 11px; color: var(--text-dim); font-weight: 600; margin-bottom: 5px; text-transform: uppercase; letter-spacing: .5px; }
+.tdlg .form-field { margin-bottom: var(--sp-3); }
+.tdlg .form-field label { display: block; font-size: var(--fs-1); color: var(--c-text-dim); font-weight: var(--fw-semibold); margin-bottom: var(--sp-1); text-transform: uppercase; letter-spacing: .5px; }
 
 /* ---- 关联文件（todo ↔ file 联动）：label 行 + chips / 空态占位 ---- */
 .tdlg .task-files-label-row {
-    display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;
+    display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-2);
 }
 .tdlg .task-files-label-row label { margin-bottom: 0; }
 .tdlg .task-files-link-btn {
-    border: none; background: none; color: var(--accent); font-size: 11px;
-    cursor: pointer; padding: 0; font-weight: 500;
+    border: none; background: none; color: var(--c-accent); font-size: var(--fs-1);
+    cursor: pointer; padding: 0; font-weight: var(--fw-medium);
 }
 .tdlg .task-files-link-btn:hover { text-decoration: underline; }
 
 /* 无关联：虚线占位区（点击打开文件选择器） */
 .tdlg .task-files-empty {
     display: block; width: 100%; box-sizing: border-box;
-    border: 1px dashed var(--border); border-radius: 6px; background: transparent;
-    color: var(--text-muted); font-size: 12px; text-align: center;
-    padding: 10px 8px; cursor: pointer; transition: all .15s;
+    border: 1px dashed var(--c-border); border-radius: var(--r-sm); background: transparent;
+    color: var(--c-text-mute); font-size: var(--fs-2); text-align: center;
+    padding: var(--sp-2) var(--sp-2); cursor: pointer; transition: all .15s;
 }
-.tdlg .task-files-empty:hover { border-color: var(--accent); color: var(--accent); }
+.tdlg .task-files-empty:hover { border-color: var(--c-accent); color: var(--c-accent); }
 
 /* chips：文件图标 + 文件名 + 移除 */
-.tdlg .task-files-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tdlg .task-files-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .tdlg .task-file-chip {
-    display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
-    border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
-    color: var(--text); font-size: 12px; padding: 3px 4px 3px 8px;
+    display: inline-flex; align-items: center; gap: var(--sp-1); max-width: 100%;
+    border: 1px solid var(--c-border); border-radius: var(--r-sm); background: var(--c-bg-screen);
+    color: var(--c-text); font-size: var(--fs-2); padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-2);
     transition: border-color .15s;
 }
-.tdlg .task-file-chip:hover { border-color: var(--accent); }
+.tdlg .task-file-chip:hover { border-color: var(--c-accent); }
 .tdlg .task-file-chip .chip-icon {
-    width: 12px; height: 12px; flex-shrink: 0; color: var(--text-dim);
+    width: 12px; height: 12px; flex-shrink: 0; color: var(--c-text-dim);
 }
 .tdlg .task-file-chip .chip-name {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     cursor: pointer; max-width: 140px;
 }
-.tdlg .task-file-chip .chip-name:hover { color: var(--accent); }
+.tdlg .task-file-chip .chip-name:hover { color: var(--c-accent); }
 .tdlg .task-file-chip .chip-remove {
     display: inline-flex; align-items: center; justify-content: center;
     width: 16px; height: 16px; flex-shrink: 0;
     border: none; border-radius: 50%; background: none;
-    color: var(--text-dim); font-size: 13px; line-height: 1; cursor: pointer;
+    color: var(--c-text-dim); font-size: var(--fs-3); line-height: 1; cursor: pointer;
 }
-.tdlg .task-file-chip .chip-remove:hover { background: rgba(255, 77, 157, .12); color: var(--dw-err); }
+.tdlg .task-file-chip .chip-remove:hover { background: var(--c-err-bg); color: var(--c-err); }
 /* 原生 input/select 样式（用 :not 排除 Element Plus 组件内部的 input，
    避免 .form-field input 规则污染 el-date-picker / el-input / el-select 的内部布局） */
 .tdlg .form-field input:not(.el-input__inner):not(.el-range-input):not([class*="el-"]),
 .tdlg .form-field select {
-    width: 100%; height: 30px; padding: 0 8px;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    font-size: 13px;
+    width: 100%; height: 30px; padding: 0 var(--sp-2);
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-sm);
+    font-size: var(--fs-3);
     outline: none;
     box-sizing: border-box;
-    background: var(--bg);
-    color: var(--text);
+    background: var(--c-bg-screen);
+    color: var(--c-text);
 }
 
 .tdlg .form-field input:focus,
-.tdlg .form-field select:focus { border-color: var(--accent); }
-.tdlg .form-field input[type="text"]:disabled { background: var(--code-bg); color: var(--text-dim); }
+.tdlg .form-field select:focus { border-color: var(--c-accent); }
+.tdlg .form-field input[type="text"]:disabled { background: var(--skin-code-bg); color: var(--c-text-dim); }
 /* 进度分段控件：5 档胶囊按钮 + 可视化 bar + 状态文字（替代 el-slider，解决 thumb 0% 溢出与基线不对齐） */
-.tdlg .progress-segmented { display: flex; flex-direction: column; gap: 8px; }
+.tdlg .progress-segmented { display: flex; flex-direction: column; gap: var(--sp-2); }
 .tdlg .segmented-btns {
     display: grid;
     grid-template-columns: repeat(5, 1fr);
-    gap: 4px;
+    gap: var(--sp-1);
 }
 .tdlg .seg-btn {
-    padding: 6px 0;
-    border: 1px solid var(--border);
-    background: var(--bg);
-    color: var(--text-dim);
-    border-radius: 8px;
-    font-size: 12px;
+    padding: var(--sp-2) 0;
+    border: 1px solid var(--c-border);
+    background: var(--c-bg-screen);
+    color: var(--c-text-dim);
+    border-radius: var(--r-md);
+    font-size: var(--fs-2);
     cursor: pointer;
     transition: all .15s;
 }
-.tdlg .seg-btn:hover { border-color: var(--accent); color: var(--accent); }
+.tdlg .seg-btn:hover { border-color: var(--c-accent); color: var(--c-accent); }
 .tdlg .seg-btn.active {
-    background: var(--accent);
-    color: #fff;
-    border-color: var(--accent);
+    background: var(--c-accent);
+    color: var(--c-text-on-accent);
+    border-color: var(--c-accent);
 }
 .tdlg .seg-bar {
     height: 6px;
-    background: var(--border);
-    border-radius: 3px;
+    background: var(--c-border);
+    border-radius: var(--r-sm);
     overflow: hidden;
 }
 .tdlg .seg-bar-fill {
     height: 100%;
-    background: var(--accent);
-    border-radius: 3px;
+    background: var(--c-accent);
+    border-radius: var(--r-sm);
     transition: width .25s ease;
 }
-.tdlg .form-field .el-date-editor { width: 100% !important; }
-/* daterange 内部两列等宽会挤压 range-separator 和日期输入框，
-   给两个 input 显式 min-width: 0 + 适当宽度，强制 range-separator 占固定空间 */
-.tdlg .el-date-editor .el-range-input { min-width: 0; flex: 1 1 0; }
-.tdlg .el-date-editor .el-range-separator { flex: 0 0 24px; padding: 0 4px; }
 
 .tdlg .md-area {
     flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0;
-    padding: 10px 18px; overflow: hidden;
+    padding: var(--sp-2) var(--sp-4); overflow: hidden;
 }
 
 /* ---- Markdown Editor (toolbar / split) ---- */
 .tdlg .md-editor-wrapper { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.tdlg .md-editor-wrapper .md-toolbar { display: flex; gap: 2px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border); flex-shrink: 0; flex-wrap: wrap; }
+.tdlg .md-editor-wrapper .md-toolbar { display: flex; gap: var(--sp-1); margin-bottom: var(--sp-2); padding-bottom: var(--sp-2); border-bottom: 1px solid var(--c-border); flex-shrink: 0; flex-wrap: wrap; }
 .tdlg .md-editor-wrapper .md-toolbar button {
     width: 28px; height: 26px;
     display: inline-flex; align-items: center; justify-content: center;
-    border: 1px solid transparent; border-radius: 4px;
+    border: 1px solid transparent; border-radius: var(--r-sm);
     background: transparent; cursor: pointer;
-    font-size: 12px; color: var(--text-dim);
+    font-size: var(--fs-2); color: var(--c-text-dim);
 }
 .tdlg .md-editor-wrapper .md-toolbar button svg { width: 13px; height: 13px; }
-.tdlg .md-editor-wrapper .md-toolbar button:hover { background: var(--hover); border-color: var(--border); }
-.tdlg .md-editor-wrapper .md-toolbar .md-view-toggle { margin-left: auto; width: auto; padding: 0 10px; color: var(--text); border-color: var(--border); }
-.tdlg .md-editor-wrapper .md-split { display: flex; flex: 1; min-height: 0; gap: 10px; }
+.tdlg .md-editor-wrapper .md-toolbar button:hover { background: var(--c-bg-hover); border-color: var(--c-border); }
+.tdlg .md-editor-wrapper .md-toolbar .md-view-toggle { margin-left: auto; width: auto; padding: 0 var(--sp-2); color: var(--c-text); border-color: var(--c-border); }
+.tdlg .md-editor-wrapper .md-split { display: flex; flex: 1; min-height: 0; gap: var(--sp-2); }
 .tdlg .md-editor-wrapper .md-editor,
 .tdlg .md-editor-wrapper .md-preview { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 .tdlg .md-editor-wrapper .md-editor textarea {
     flex: 1; min-height: 0; resize: none;
-    border: 1px solid var(--border); border-radius: 4px;
-    padding: 12px 16px;
-    font-size: 13px; line-height: 1.7;
-    font-family: 'Menlo','Monaco','Consolas',monospace;
+    border: 1px solid var(--c-border); border-radius: var(--r-sm);
+    padding: var(--sp-3) var(--sp-4);
+    font-size: var(--fs-3); line-height: 1.7;
+    font-family: var(--font-mono);
     box-sizing: border-box;
-    background: var(--bg);
-    color: var(--text);
+    background: var(--c-bg-screen);
+    color: var(--c-text);
 }
-.tdlg .md-editor-wrapper .md-editor textarea:focus { border-color: var(--accent); outline: none; }
+.tdlg .md-editor-wrapper .md-editor textarea:focus { border-color: var(--c-accent); outline: none; }
 /* 预览区：统一使用 MarkdownPreview 组件（.markdown-body），这里只管容器尺寸与滚动 */
 .tdlg .md-editor-wrapper .md-preview .markdown-body {
     flex: 1; min-height: 0;
-    border: 1px solid var(--border); border-radius: 4px;
-    background: var(--code-bg);
+    border: 1px solid var(--c-border); border-radius: var(--r-sm);
+    background: var(--skin-code-bg);
     overflow-y: auto;
     box-sizing: border-box;
 }
@@ -355,39 +339,39 @@
    表头 sticky 改为相对预览框生效） */
 .tdlg .md-editor-wrapper .md-preview .markdown-body-compact .md-table-scroll { max-height: none; }
 
-.tdlg .postponed-info { margin-top: 10px; padding: 8px 10px; border-radius: 8px; font-size: 11px; background: rgba(255, 176, 32, .14); color: var(--dw-warn); }
-#todo-app .empty-state { text-align: center; padding: 24px 15px; color: var(--text-muted); font-size: 12px; }
+.tdlg .postponed-info { margin-top: var(--sp-2); padding: var(--sp-2) var(--sp-2); border-radius: var(--r-md); font-size: var(--fs-1); background: var(--c-warn-bg); color: var(--c-warn); }
+#todo-app .empty-state { text-align: center; padding: var(--sp-6) var(--sp-4); color: var(--c-text-mute); font-size: var(--fs-2); }
 
 /* ---- Responsive ---- */
 @media (max-width: 900px) {
     .modal-mask:has(.tdlg) .modal-shell { height: 95vh; max-height: 95vh; }
     .tdlg-body { flex-direction: column; }
-    .tdlg-side { width: 100%; max-height: 38vh; border-right: none; border-bottom: 1px solid var(--border); padding: 12px 14px; display: flex; flex-wrap: wrap; gap: 0 12px; align-content: flex-start; }
-    .tdlg-side .form-field { width: calc(50% - 6px); margin-bottom: 8px; }
+    .tdlg-side { width: 100%; max-height: 38vh; border-right: none; border-bottom: 1px solid var(--c-border); padding: var(--sp-3) var(--sp-3); display: flex; flex-wrap: wrap; gap: 0 var(--sp-3); align-content: flex-start; }
+    .tdlg-side .form-field { width: calc(50% - 6px); margin-bottom: var(--sp-2); }
     .tdlg-side .form-field:last-child { width: 100%; }
-    .tdlg .md-area { flex: 1; min-height: 0; padding: 8px 12px; }
+    .tdlg .md-area { flex: 1; min-height: 0; padding: var(--sp-2) var(--sp-3); }
     .tdlg .md-editor-wrapper .md-split { flex-direction: column; }
     .tdlg .md-editor-wrapper .md-editor,
     .tdlg .md-editor-wrapper .md-preview { min-height: 120px; }
 }
 @media (max-width: 900px) {
-    #todo-app .header { padding: 10px 14px; gap: 8px; }
-    #todo-app .header h1 { font-size: 14px; }
-    #todo-app .board { grid-template-columns: repeat(2, 1fr); gap: 8px; }
-    #todo-app .tab-content { padding: 12px 14px; }
-    #todo-app .tabs { padding: 0 14px; }
+    #todo-app .header { padding: var(--sp-2) var(--sp-3); gap: var(--sp-2); }
+    #todo-app .header h1 { font-size: var(--fs-4); }
+    #todo-app .board { grid-template-columns: repeat(2, 1fr); gap: var(--sp-2); }
+    #todo-app .tab-content { padding: var(--sp-3) var(--sp-3); }
+    #todo-app .tabs { padding: 0 var(--sp-3); }
 }
 @media (max-width: 540px) {
-    #todo-app .header { padding: 8px 10px; }
-    #todo-app .header h1 { font-size: 13px; }
+    #todo-app .header { padding: var(--sp-2) var(--sp-2); }
+    #todo-app .header h1 { font-size: var(--fs-3); }
     .modal-mask:has(.tdlg) .modal-shell { height: 100vh; max-height: 100vh; border-radius: 0; }
-    .tdlg-side { max-height: 32vh; padding: 8px 10px; }
+    .tdlg-side { max-height: 32vh; padding: var(--sp-2) var(--sp-2); }
     .tdlg-side .form-field { width: 100%; }
-    .tdlg .md-area { padding: 6px 8px; }
-    #todo-app .board { grid-template-columns: 1fr; gap: 8px; }
+    .tdlg .md-area { padding: var(--sp-2) var(--sp-2); }
+    #todo-app .board { grid-template-columns: 1fr; gap: var(--sp-2); }
     #todo-app .column { max-height: 400px; }
-    #todo-app .tab-content { padding: 10px 8px; }
-    #todo-app .tabs { padding: 0 8px; }
-    #todo-app .calendar-header { justify-content: center; gap: 6px; }
-    #todo-app .calendar-header h2 { order: -1; flex: 1 0 100%; text-align: center; margin-bottom: 4px; }
+    #todo-app .tab-content { padding: var(--sp-2) var(--sp-2); }
+    #todo-app .tabs { padding: 0 var(--sp-2); }
+    #todo-app .calendar-header { justify-content: center; gap: var(--sp-2); }
+    #todo-app .calendar-header h2 { order: -1; flex: 1 0 100%; text-align: center; margin-bottom: var(--sp-1); }
 }

@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Todo 月视图 · 设计原型</title>
+<!--
+  静态原型（不参与构建、不被页面引用）。
+  目的：Todo 月视图布局（周分行、顶部条带、日期基线）。
+  对照实现：frontend/src/composables/todo/calendar.ts
+-->
 <style>
   :root {
     --bg: #0e1220;
@@ -139,6 +144,7 @@
 </style>
 </head>
 <body>
+<a href="./index.html" aria-label="返回原型总览" style="position:fixed;right:14px;bottom:14px;z-index:999;display:inline-flex;align-items:center;gap:5px;padding:6px 10px;border-radius:8px;border:1px solid rgba(120,130,150,.35);background:rgba(20,24,36,.82);color:#e6e9f2;font:11px/1.2 -apple-system,'PingFang SC',system-ui,sans-serif;text-decoration:none;backdrop-filter:blur(8px);box-shadow:0 4px 14px rgba(0,0,0,.25)">← 原型总览</a>
   <p class="proto-note">
     <b>Todo 月视图 · 设计原型</b>　·　1px 细网格线 · 条带层固定在每周顶部（最多 3 道，超出显示 +N）·
     日期数字在各周同一基线 · 跨周条带只在实际首尾处圆角

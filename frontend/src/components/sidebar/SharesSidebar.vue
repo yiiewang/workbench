@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Tag from '../ui/Tag.vue'
 // Shares sidebar: reactive list of shares, no DOM manipulation
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { injectSidebarHeader } from '../../composables/useSidebarHeader'
@@ -110,11 +111,11 @@ onUnmounted(() => {
     <div class="p" :title="s.resourcePath">{{ s.resourcePath }}</div>
     <div v-if="s.remark" class="rm" :title="s.remark">{{ s.remark }}</div>
     <div class="m">
-      <span class="pill" :class="{ cool: s.hasPassword }">{{ s.hasPassword ? '密码' : '无密码' }}</span>
-      <span v-if="!exhausted(s)" class="pill">{{ expiryText(s) }}</span>
-      <span class="pill" :class="{ hot: exhausted(s) }">
+      <Tag :tone="s.hasPassword ? 'info' : 'neutral'">{{ s.hasPassword ? '密码' : '无密码' }}</Tag>
+      <Tag v-if="!exhausted(s)">{{ expiryText(s) }}</Tag>
+      <Tag :tone="exhausted(s) ? 'err' : 'neutral'">
         {{ exhausted(s) ? '次数已用尽' : accessText(s) }}
-      </span>
+      </Tag>
     </div>
     <div class="acts">
       <button class="act" type="button" @click="onCopyShare(s.token, s.remark)">复制链接</button>

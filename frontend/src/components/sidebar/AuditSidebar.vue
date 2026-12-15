@@ -27,11 +27,11 @@
 </template>
 
 <style scoped>
-.audit-sidebar { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
-.audit-side-note { margin: 0; font-size: 10.5px; line-height: 1.8; color: var(--text-dim); padding: 0 2px; }
+.audit-sidebar { padding: var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2); }
+.audit-side-note { margin: 0; font-size: var(--fs-code); line-height: 1.8; color: var(--c-text-dim); padding: 0 var(--sp-1); }
 .audit-side-section {
-  margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--border);
-  font-size: 9px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-dim);
+  margin-top: var(--sp-1); padding-top: var(--sp-2); border-top: 1px solid var(--c-border);
+  font-size: var(--fs-code); letter-spacing: .1em; text-transform: uppercase; color: var(--c-text-dim);
 }
-.audit-side-list { margin: 0; padding-left: 16px; font-size: 10.5px; line-height: 1.9; color: var(--text-dim); }
+.audit-side-list { margin: 0; padding-left: var(--sp-4); font-size: var(--fs-code); line-height: 1.9; color: var(--c-text-dim); }
 </style>

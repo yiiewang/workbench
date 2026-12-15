@@ -16,6 +16,7 @@ import (
 
 	"github.com/yiiewang/workbench/internal/config"
 	"github.com/yiiewang/workbench/internal/db"
+	"github.com/yiiewang/workbench/internal/procdata"
 )
 
 // indexTimeout 单文件索引的整体超时（含 embedding 网络调用）
@@ -113,6 +114,11 @@ func (s *Service) indexFile(orgID, userID int64, fsPath, rel string) {
 //   - content_hash 未变且上次成功：跳过（幂等，重复钩子零成本）
 //   - embedding 失败：记 error 状态行，下次钩子或全量重建时重试
 func (s *Service) IndexFile(ctx context.Context, orgID, userID int64, fsPath, rel string) error {
+	// 载荷子树（/workbench/... 与 /runs/_pipeline/...）只留 memory.md：
+	// 过程数据量大且语义弱，进索引只会挤掉真正要检索的成品；历史索引一并清掉。
+	if !procdata.IndexableRel(rel) {
+		return s.db.DeleteFileIndex(ctx, orgID, userID, rel)
+	}
 	info, err := os.Stat(fsPath)
 	if err != nil {
 		return err
@@ -275,6 +281,27 @@ func (s *Service) pruneOrphans(ctx context.Context, orgID, userID int64, root st
 	return n, nil
 }
 
+// prunePayloadIndexes 清理历史遗留的载荷索引（/workbench/... 与 /runs/_pipeline/...）：
+// 这些文件还在磁盘上，靠「文件不存在」判不掉，只能按 procdata 规则清；
+// 载荷里唯一保留的 memory.md 不在此列。返回清理条数。
+func (s *Service) prunePayloadIndexes(ctx context.Context, orgID, userID int64) (int, error) {
+	paths, err := s.db.ListIndexedPaths(ctx, orgID, userID)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, rel := range paths {
+		if procdata.IndexableRel(rel) {
+			continue
+		}
+		if err := s.db.DeleteFileIndex(ctx, orgID, userID, rel); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}
+
 // ReindexTree 全量索引（幂等：hash 未变的文件零 embed 成本）。
 // 供 POST /api/ai/reindex 后台执行。两阶段：先收集全部可索引文件
 // （得到准确的 Total 进度分母），再逐个索引并更新进度快照。
@@ -323,7 +350,7 @@ func (s *Service) ReindexTree(ctx context.Context, orgID, userID int64, root str
 					if cerr := collect(real, rel); cerr != nil {
 						return cerr
 					}
-				} else if Indexable(filepath.Base(real), info.Size()) {
+				} else if Indexable(filepath.Base(real), info.Size()) && procdata.IndexableRel(rel) {
 					entries = append(entries, reindexEntry{fsPath: real, rel: rel, info: info})
 				}
 				continue
@@ -339,7 +366,7 @@ func (s *Service) ReindexTree(ctx context.Context, orgID, userID int64, root str
 				}
 				continue
 			}
-			if Indexable(filepath.Base(fsPath), info.Size()) {
+			if Indexable(filepath.Base(fsPath), info.Size()) && procdata.IndexableRel(rel) {
 				entries = append(entries, reindexEntry{fsPath: fsPath, rel: rel, info: info})
 			}
 		}
@@ -355,6 +382,13 @@ func (s *Service) ReindexTree(ctx context.Context, orgID, userID int64, root str
 	pruned, pruneErr := s.pruneOrphans(ctx, orgID, userID, root)
 	if pruneErr != nil {
 		slog.Warn("rag: prune orphan indexes failed", "err", pruneErr, "owner", ownerKeyOf(orgID, userID))
+	}
+	// 历史遗留的载荷索引：升级前 /workbench/... 可能已经进过索引，文件仍在磁盘上，
+	// 靠「文件不存在」判不掉，这里按路径规则再清一遍（只清一次，后续写入钩子自动跳过）
+	if payloadPruned, perr := s.prunePayloadIndexes(ctx, orgID, userID); perr != nil {
+		slog.Warn("rag: prune payload indexes failed", "err", perr, "owner", ownerKeyOf(orgID, userID))
+	} else {
+		pruned += payloadPruned
 	}
 	stats.Pruned = pruned
 

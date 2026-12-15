@@ -88,16 +88,16 @@ const attrEntries = computed(() => Object.entries(tagNode.value?.attrs || {}))
 
 <style scoped>
 .xml-line { line-height: 1.5; }
-.xml-toggle { display: inline-block; width: 14px; cursor: pointer; color: var(--text-dim, #666); user-select: none; text-align: center; }
-.xml-toggle-placeholder { display: inline-block; width: 14px; color: var(--text-dim, #999); text-align: center; }
-.xml-tag { color: var(--dw-hl-key); font-weight: 500; }
+.xml-toggle { display: inline-block; width: 14px; cursor: pointer; color: var(--c-text-dim); user-select: none; text-align: center; }
+.xml-toggle-placeholder { display: inline-block; width: 14px; color: var(--c-text-dim); text-align: center; }
+.xml-tag { color: var(--hl-key); font-weight: var(--fw-medium); }
 .xml-attr { display: inline; }
-.xml-attr-name { color: var(--dw-hl-fn); }
-.xml-attr-eq { color: var(--text-dim, #666); }
-.xml-attr-value { color: var(--dw-hl-str); }
-.xml-text { color: var(--text, #333); margin: 0 4px; }
-.xml-text-line { color: var(--text, #333); }
-.xml-collapsed { color: var(--text-dim, #999); margin: 0 4px; }
-.xml-children { margin-left: 18px; border-left: 1px dashed var(--border, #e0e0e0); padding-left: 6px; }
+.xml-attr-name { color: var(--hl-fn); }
+.xml-attr-eq { color: var(--c-text-dim); }
+.xml-attr-value { color: var(--hl-str); }
+.xml-text { color: var(--c-text); margin: 0 var(--sp-1); }
+.xml-text-line { color: var(--c-text); }
+.xml-collapsed { color: var(--c-text-dim); margin: 0 var(--sp-1); }
+.xml-children { margin-left: var(--sp-4); border-left: 1px dashed var(--c-border); padding-left: var(--sp-2); }
 .xml-close { line-height: 1.5; }
 </style>

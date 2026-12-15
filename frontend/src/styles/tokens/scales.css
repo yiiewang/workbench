@@ -1,0 +1,72 @@
+/* ============================================================
+   L1 刻度令牌（docs/11-ui-design-system.md §3.3）
+   - 与颜色无关的刻度：间距 / 圆角 / 字体 / 字号 / 行高 / 字重 / 阴影 / 动效 / 层级。
+   - 全主题共用；主题可以在 dark.css / skin.css 中覆盖阴影等明暗相关值。
+   - z-index 层级表全局唯一定义（原 style.css :root 块迁入），禁止散落魔法数：
+     基准：Element Plus 弹层从 2000 起动态递增，业务弹窗必须低于 2000
+     才能让弹窗内的 EP 下拉 / 日期选择浮在遮罩之上。
+   ============================================================ */
+:root {
+  /* ---- 间距（4px 基准） ---- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-7: 32px;
+  --sp-8: 40px;
+
+  /* ---- 圆角 ---- */
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 10px;
+  --r-xl: 14px;
+  --r-pill: 999px;
+
+  /* ---- 字体族 ---- */
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: "SF Mono", "Cascadia Code", ui-monospace, Menlo, "JetBrains Mono", Consolas, monospace;
+
+  /* ---- 字号（13px 为正文基准） ---- */
+  --fs-1: 11px;
+  --fs-2: 12px;
+  --fs-3: 13px;
+  --fs-4: 14px;
+  --fs-5: 16px;
+  --fs-6: 18px;
+  --fs-7: 22px;
+  --fs-code: 10.5px;
+
+  /* ---- 行高 / 字重 ---- */
+  --lh-tight: 1.35;
+  --lh-base: 1.6;
+  --lh-relaxed: 1.85;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+
+  /* ---- 阴影（浅色默认值；深色由 themes/aurora/dark.css 覆盖） ---- */
+  --sh-card: 0 1px 2px rgba(16, 24, 45, .04), 0 10px 26px rgba(16, 24, 45, .05);
+  --sh-panel: 0 34px 80px rgba(16, 24, 45, .22);
+  --sh-modal: 0 8px 32px rgba(0, 0, 0, .2);
+  --sh-focus: 0 0 0 2px var(--c-focus-ring);
+
+  /* ---- 动效 ---- */
+  --dur-fast: 150ms;
+  --dur-base: 240ms;
+  --ease-standard: cubic-bezier(.22, .61, .36, 1);
+  --ease-out: cubic-bezier(.22, .61, .36, 1);
+
+  /* ---- z-index 层级表（全局唯一定义） ---- */
+  --z-sidebar-mask: 899;  /* 移动端抽屉侧栏遮罩 */
+  --z-sidebar: 900;       /* 移动端抽屉侧栏 */
+  --z-fab-dock: 898;      /* 悬浮按钮区（须低于抽屉遮罩，抽屉展开时被盖住） */
+  --z-modal: 1000;        /* 业务弹窗（全局 .modal-mask 及 ModalShell） */
+  --z-pet: 930;           /* 桌面宠物全局悬浮层（高于侧栏，低于通知与弹窗） */
+  --z-notify: 950;        /* 全局站内信通知层（低于弹窗、高于侧栏） */
+  --z-modal-top: 1001;    /* 叠加弹窗（如分享密码框，盖在普通弹窗上） */
+  --z-context-menu: 3000; /* 右键菜单 */
+  --z-toast: 9999;        /* Toast 提示 */
+}

@@ -10,6 +10,7 @@ import {
 } from '../../stores/indexStore'
 import { dataSource } from '../../composables/useEditor'
 import { showToast } from '../../lib/common'
+import { printElement } from '../../lib/print'
 import { openShareModal } from '../../composables/useShare'
 import { treeStore } from '../../composables/useTreeStore'
 
@@ -76,6 +77,27 @@ function onShareClick() {
   openShareModal(dirData ? 'dir' : 'file')
 }
 
+// 打印当前激活的文件预览：只打正文，不带侧栏 / tab 栏 / 按钮（见 lib/print.ts）
+function onPrintActive() {
+  const path = storeActiveTabPath.value
+  if (!path) return
+  const info = storeGetTab(path)
+  // EditorArea 只渲染当前激活 tab 的预览；查不到说明当前不是文件预览
+  const el = document.querySelector('.file-viewer') as HTMLElement | null
+  if (!el) {
+    showToast('当前页面没有可打印的预览')
+    return
+  }
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  const ok = printElement(el, {
+    title: info?.name || path.split('/').pop() || '文件预览',
+    subtitle: `${path} · 打印于 ${stamp}`,
+  })
+  if (!ok) showToast('当前浏览器不支持打印预览')
+}
+
 // 下载当前激活 tab 的文件（浏览器模式 / 分享模式均走 dataSource）
 async function onDownloadActive() {
   const path = storeActiveTabPath.value
@@ -140,6 +162,19 @@ async function onDownloadActive() {
         <span>Share</span>
       </div>
       <div
+        v-show="storeActiveTabPath && dsMode !== 'share'"
+        class="tab-print"
+        title="打印当前文件（只打正文）"
+        @click="onPrintActive"
+      >
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4.5 6V1.5h7V6" />
+          <path d="M4.5 12H3.2A1.7 1.7 0 011.5 10.3V7.7A1.7 1.7 0 013.2 6h9.6a1.7 1.7 0 011.7 1.7v2.6a1.7 1.7 0 01-1.7 1.7H11.5" />
+          <rect x="4.5" y="9.5" width="7" height="5" rx="1" />
+        </svg>
+        <span>Print</span>
+      </div>
+      <div
         v-show="storeActiveTabPath"
         class="tab-download"
         title="Download this file"
@@ -157,8 +192,8 @@ async function onDownloadActive() {
   display: flex;
   align-items: stretch;
   flex-shrink: 0;
-  background: var(--header-bg);
-  border-bottom: 1px solid var(--tab-border);
+  background: var(--skin-header-bg);
+  border-bottom: 1px solid var(--c-border-soft);
 }
 
 .tab-actions {

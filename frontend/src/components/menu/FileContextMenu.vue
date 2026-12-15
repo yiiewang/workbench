@@ -228,20 +228,20 @@ onUnmounted(() => {
   position: fixed;
   z-index: var(--z-context-menu, 3000);
   min-width: 170px;
-  padding: 4px 0;
-  background: var(--bg, #fff);
-  border: 1px solid var(--border, #ddd);
-  border-radius: 6px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, .18);
+  padding: var(--sp-1) 0;
+  background: var(--c-bg-panel);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  box-shadow: var(--sh-card);
 }
 .ctx-item {
-  padding: 6px 14px;
-  font-size: 13px;
-  color: var(--text, #333);
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-3);
+  color: var(--c-text);
   cursor: pointer;
   white-space: nowrap;
 }
-.ctx-item:hover { background: var(--hover, #f2f3f5); }
-.ctx-item.danger { color: var(--dw-err); }
-.ctx-item.danger:hover { background: #fde8ea; }
+.ctx-item:hover { background: var(--c-bg-hover); }
+.ctx-item.danger { color: var(--c-err); }
+.ctx-item.danger:hover { background: var(--c-err-bg); }
 </style>

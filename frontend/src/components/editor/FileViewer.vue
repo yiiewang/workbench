@@ -10,6 +10,9 @@ import { listShares, type ShareItem } from '../../api/share'
 import JsonViewer from './JsonViewer.vue'
 import XmlViewer from './XmlViewer.vue'
 import CodePreview, { type LocateTarget } from './CodePreview.vue'
+import Tag from '../ui/Tag.vue'
+import Spinner from '../ui/Spinner.vue'
+import Button from '../ui/Button.vue'
 import MarkdownPreview from '../markdown/MarkdownPreview.vue'
 
 // srcdoc 文档中 href="#id" 会被解析成导航到 about:srcdoc#id，触发整页重载（表现为点了没反应）。
@@ -211,7 +214,7 @@ async function loadFile() {
 <template>
   <div class="file-viewer">
     <!-- Loading -->
-    <div v-if="loading" class="viewer-loading"><span class="spinner"></span></div>
+    <div v-if="loading" class="viewer-loading"><Spinner /></div>
 
     <!-- Error -->
     <div v-else-if="error" class="viewer-error">Failed to load: {{ error }}</div>
@@ -223,7 +226,7 @@ async function loadFile() {
 
     <div v-else-if="mediaKind === 'audio' && (mediaUrl || blobUrl)" class="media-view">
       <div class="media-audio">
-        <span class="media-icon-lg"><svg viewBox="0 0 16 16"><rect x="2" y="1" width="12" height="14" rx="1" fill="currentColor"/><circle cx="8" cy="8" r="3" fill="#fff"/></svg></span>
+        <span class="media-icon-lg"><svg viewBox="0 0 16 16"><rect x="2" y="1" width="12" height="14" rx="1" fill="currentColor"/><circle cx="8" cy="8" r="3" fill="var(--c-text-on-accent)"/></svg></span>
         <div class="media-name">{{ name }}</div>
         <audio :src="mediaUrl || blobUrl" controls preload="metadata" />
       </div>
@@ -238,7 +241,7 @@ async function loadFile() {
           <tr><td>Size</td><td>{{ formatSize(fileSize || size || 0) }}</td></tr>
         </tbody>
       </table>
-      <a v-if="blobUrl" :href="blobUrl" :download="name" class="btn-download" @click.prevent="onDownload">Download</a>
+      <Button v-if="blobUrl" @click="onDownload">Download</Button>
     </div>
 
     <!-- Image -->
@@ -250,14 +253,14 @@ async function loadFile() {
       <div class="name">{{ name }}</div>
       <p>微信内置浏览器无法预览这类 HTML 文件（内嵌页面会被忽略），只显示空白。</p>
       <p>请点右上角「···」→「在浏览器打开」；或下载后用系统浏览器打开。</p>
-      <a class="btn-download" href="#" @click.prevent="onDownload">下载文件</a>
+      <Button @click="onDownload">下载文件</Button>
       <p class="hint">{{ (fileExt || 'html').toUpperCase() }} · {{ formatSize(fileSize || size || 0) }}</p>
     </div>
 
     <!-- HTML：srcdoc 内联渲染，sandbox 不含 allow-same-origin（不可访问父页面存储） -->
     <iframe v-else-if="['html','htm'].includes(fileExt) && htmlText" :srcdoc="htmlText"
       sandbox="allow-scripts allow-popups"
-      style="width:100%;height:100%;border:none;background:#fff;" />
+      style="width:100%;height:100%;border:none;background:var(--c-bg-panel);" />
 
     <!-- JSON -->
     <JsonViewer v-else-if="fileExt === 'json'" :text="jsonText" />
@@ -269,8 +272,8 @@ async function loadFile() {
     <div v-else-if="['md','markdown'].includes(fileExt)" class="md-panel">
       <Teleport :to="actionsHost ?? '#editor-actions'" :disabled="!actionsHost">
         <div class="pv-actions">
-          <span v-if="shared" class="pill cool">已分享</span>
-          <button class="pv-btn" @click="onCopyText">Copy</button>
+          <Tag v-if="shared" tone="info">已分享</Tag>
+          <Button size="sm" @click="onCopyText">Copy</Button>
         </div>
       </Teleport>
       <div class="md-panel-body">
@@ -286,17 +289,17 @@ async function loadFile() {
 
 <style scoped>
 .file-viewer { width: 100%; height: 100%; overflow: auto; }
-/* 媒体预览：顶栏 + 播放区（.btn-download 的按钮样式在全局 style.css 里） */
+/* 媒体预览：顶栏 + 播放区 */
 .media-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.media-icon { display: flex; color: var(--text-dim, #888); }
+.media-icon { display: flex; color: var(--c-text-dim); }
 .media-icon svg { width: 18px; height: 18px; }
-.media-name { font-size: 13px; font-weight: 600; color: var(--text, #333); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.media-sub { margin-top: 2px; font-size: 12px; color: var(--text-dim, #888); }
+.media-name { font-size: var(--fs-3); font-weight: var(--fw-semibold); color: var(--c-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.media-sub { margin-top: var(--sp-1); font-size: var(--fs-2); color: var(--c-text-dim); }
 /* 影院区：黑底铺满整个预览区，播放器按原始比例居中 */
-.media-stage { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: #000; }
+.media-stage { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: var(--skin-media-bg); }
 .media-stage video { display: block; max-width: 100%; max-height: 100%; }
-.media-audio { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; }
-.media-audio .media-icon-lg { display: flex; color: var(--text-muted, #bbb); }
+.media-audio { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-3); padding: var(--sp-6); }
+.media-audio .media-icon-lg { display: flex; color: var(--c-text-mute); }
 .media-audio .media-icon-lg svg { width: 56px; height: 56px; }
 .media-audio .media-name { max-width: 100%; }
 /* Markdown：工具栏固定，正文自己滚（双栏时 .md-split 内部滚动） */
@@ -305,11 +308,11 @@ async function loadFile() {
 .md-panel-body :deep(.md-split) { height: 100%; }
 .media-audio audio { width: 100%; max-width: 480px; }
 .viewer-loading { display: flex; align-items: center; justify-content: center; height: 100%; }
-.viewer-error { padding: 20px; color: var(--dw-err); }
+.viewer-error { padding: var(--sp-5); color: var(--c-err); }
 /* 微信内的 HTML 兜底提示：居中说明 + 下载 */
 .html-fallback { display: flex; flex-direction: column; align-items: center; justify-content: center;
-  height: 100%; gap: 10px; padding: 24px; text-align: center; }
-.html-fallback .name { font-size: 15px; font-weight: 600; color: var(--text, #333); word-break: break-all; }
-.html-fallback p { margin: 0; max-width: 420px; font-size: 13px; line-height: 1.7; color: var(--text-dim, #888); }
-.html-fallback .hint { font-size: 12px; color: var(--text-muted, #bbb); }
+  height: 100%; gap: var(--sp-2); padding: var(--sp-6); text-align: center; }
+.html-fallback .name { font-size: var(--fs-4); font-weight: var(--fw-semibold); color: var(--c-text); word-break: break-all; }
+.html-fallback p { margin: 0; max-width: 420px; font-size: var(--fs-3); line-height: 1.7; color: var(--c-text-dim); }
+.html-fallback .hint { font-size: var(--fs-2); color: var(--c-text-mute); }
 </style>

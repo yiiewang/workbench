@@ -9,6 +9,8 @@ import { getAIIndexStatus, type AIIndexStatus } from '../../api/ai'
 import { useAIChat, aiChatKey } from '../../composables/useAIChat'
 import { useStickyScroll } from '../../composables/useStickyScroll'
 import FilePickerModal from '../modal/FilePickerModal.vue'
+import Tag from '../ui/Tag.vue'
+import IconButton from '../ui/IconButton.vue'
 import AiMessage from './AiMessage.vue'
 import AiSummary from './AiSummary.vue'
 import AiRailPanel from './AiRailPanel.vue'
@@ -291,7 +293,7 @@ function onResizeStart(e: MouseEvent) {
     </button>
 
     <!-- 对话面板：锚定在按钮上方；剧场模式 = 视口居中大面板 -->
-    <div v-if="panelOpen" class="ai-panel" :class="{ theater }" :style="theater ? undefined : { width: panelWidth + 'px' }">
+    <div v-if="panelOpen" class="ai-panel" :class="{ theater }" :style="theater ? undefined : { '--ai-panel-w': panelWidth + 'px' }">
       <!-- 左缘拖拽调宽 -->
       <div class="ai-resizer" :class="{ active: resizing }" @mousedown="onResizeStart"></div>
 
@@ -304,22 +306,26 @@ function onResizeStart(e: MouseEvent) {
           </div>
         </div>
         <div class="ai-header-actions">
-          <span class="pill cool ai-theater-status"><span class="dot"></span>{{ streaming ? '流式生成中' : '就绪' }}</span>
-          <button v-if="!isMobile" class="ai-icon-btn" :class="{ active: theater }"
-            :title="theater ? '退出剧场模式' : '剧场模式'" @click="toggleTheater">
+          <Tag tone="info" dot class="ai-theater-status">{{ streaming ? '流式生成中' : '就绪' }}</Tag>
+          <IconButton
+            v-if="!isMobile"
+            :label="theater ? '退出剧场模式' : '剧场模式'"
+            :active="theater"
+            @click="toggleTheater"
+          >
             <svg v-if="!theater" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
               <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M16 21h3a2 2 0 0 0 2-2v-3M8 21H5a2 2 0 0 1-2-2v-3"/>
             </svg>
             <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
               <path d="M8 3v3a2 2 0 0 1-2 2H3M16 3v3a2 2 0 0 0 2 2h3M16 21v-3a2 2 0 0 1 2-2h3M8 21v-3a2 2 0 0 0-2-2H3"/>
             </svg>
-          </button>
-          <button class="ai-icon-btn" title="新对话" @click="clearChat">
+          </IconButton>
+          <IconButton label="新对话" @click="clearChat">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 5v14M5 12h14"/>
             </svg>
-          </button>
-          <button class="ai-icon-btn" title="收起" @click="panelOpen = false">
+          </IconButton>
+          <IconButton label="收起" @click="panelOpen = false">
             <svg v-if="!theater" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
               <path d="M6 9l6 6 6-6"/>
             </svg>
@@ -327,7 +333,7 @@ function onResizeStart(e: MouseEvent) {
             <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
               <path d="M6 6l12 12M18 6L6 18"/>
             </svg>
-          </button>
+          </IconButton>
         </div>
       </div>
 
@@ -417,7 +423,7 @@ function onResizeStart(e: MouseEvent) {
 .ai-stage-bg {
   position: fixed;
   inset: 0;
-  z-index: 1499;
+  z-index: var(--z-local-1499);
   display: grid;
   grid-template-columns: 76px 250px minmax(0, 1fr);
   opacity: .5;
@@ -425,28 +431,28 @@ function onResizeStart(e: MouseEvent) {
   pointer-events: none;
 }
 .ai-bg-rail {
-  border-right: 1px solid var(--border);
-  background: rgba(var(--dw-w), .02);
+  border-right: 1px solid var(--c-border);
+  background: color-mix(in srgb, var(--c-text) 2%, transparent);
 }
 .ai-bg-side {
-  border-right: 1px solid var(--border);
-  background: rgba(var(--dw-w), .012);
-  padding: 16px 12px;
+  border-right: 1px solid var(--c-border);
+  background: color-mix(in srgb, var(--c-text) 1.2%, transparent);
+  padding: var(--sp-4) var(--sp-3);
 }
 .ai-bg-side i {
   display: block;
   height: 9px;
-  border-radius: 4px;
-  background: rgba(var(--dw-w), .07);
-  margin: 11px 0;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--c-text) 7%, transparent);
+  margin: var(--sp-3) 0;
 }
-.ai-bg-main { padding: 26px; }
+.ai-bg-main { padding: var(--sp-6); }
 .ai-bg-main i {
   display: block;
   height: 11px;
-  border-radius: 5px;
-  background: rgba(var(--dw-w), .055);
-  margin: 12px 0;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--c-text) 5.5%, transparent);
+  margin: var(--sp-3) 0;
 }
 
 /* 浮动按钮（与目录按钮 .md-toc-fab 同尺寸 38px） */
@@ -455,17 +461,17 @@ function onResizeStart(e: MouseEvent) {
   height: 38px;
   border-radius: 50%;
   border: none;
-  background: var(--dw-v);
-  color: #fff;
+  background: var(--c-accent);
+  color: var(--c-text-on-accent);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, .25);
+  box-shadow: var(--sh-modal);
   transition: transform .15s, background .15s;
 }
 .ai-fab:hover { transform: scale(1.06); }
-.ai-fab.open { background: var(--text-dim); }
+.ai-fab.open { background: var(--c-text-dim); }
 .ai-fab svg { width: 18px; height: 18px; }
 
 /* 对话面板：锚定在 dock 条目（按钮）上方 */
@@ -473,14 +479,15 @@ function onResizeStart(e: MouseEvent) {
   position: absolute;
   right: 0;
   bottom: calc(100% + 10px);
+  width: var(--ai-panel-w, 440px);
   max-width: calc(100vw - 40px);
   height: min(600px, calc(100vh - 130px));
   display: flex;
   flex-direction: column;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: -8px 0 24px rgba(0, 0, 0, .08), 0 8px 32px rgba(0, 0, 0, .16);
+  background: var(--c-bg-screen);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-xl);
+  box-shadow: var(--sh-panel);
   overflow: hidden;
 }
 
@@ -494,7 +501,7 @@ function onResizeStart(e: MouseEvent) {
   margin: auto;
   width: min(1100px, calc(100vw - 80px));
   height: min(820px, calc(100vh - 60px));
-  z-index: 1500;
+  z-index: var(--z-local-1500);
 }
 .ai-panel.theater .ai-resizer { display: none; }
 
@@ -520,8 +527,8 @@ function onResizeStart(e: MouseEvent) {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  background: var(--sidebar-bg);
-  border-right: 1px solid var(--border);
+  background: var(--c-bg-panel);
+  border-right: 1px solid var(--c-border);
 }
 /* 左缘拖拽调宽：默认隐形细条，hover/拖拽时淡显居中线 */
 .ai-resizer {
@@ -531,7 +538,7 @@ function onResizeStart(e: MouseEvent) {
   bottom: 0;
   width: 8px;
   cursor: col-resize;
-  z-index: 3;
+  z-index: var(--z-local-3);
   background: transparent;
 }
 .ai-resizer::after {
@@ -541,13 +548,13 @@ function onResizeStart(e: MouseEvent) {
   top: 0;
   bottom: 0;
   width: 2px;
-  border-radius: 2px;
+  border-radius: var(--r-sm);
   background: transparent;
   transition: background .15s;
 }
 .ai-resizer:hover::after,
 .ai-resizer.active::after {
-  background: var(--accent);
+  background: var(--c-accent);
   opacity: .55;
 }
 
@@ -557,10 +564,10 @@ function onResizeStart(e: MouseEvent) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
-  background: var(--sidebar-bg);
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--c-border);
+  background: var(--c-bg-panel);
   flex-shrink: 0;
 }
 /* 输入区容器：给模型设置弹层提供定位上下文（相对输入区向上浮出） */
@@ -575,48 +582,36 @@ function onResizeStart(e: MouseEvent) {
   position: absolute;
   bottom: calc(100% + 8px);
   right: 22px;
-  z-index: 30;
+  z-index: var(--z-local-30);
   width: 260px;
-  padding: 10px;
-  border-radius: 10px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, .18);
+  padding: var(--sp-2);
+  border-radius: var(--r-lg);
+  background: var(--c-bg-screen);
+  border: 1px solid var(--c-border);
+  box-shadow: var(--sh-panel);
 }
-.ai-title-wrap { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.ai-title-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.ai-title { font-size: 13px; font-weight: 650; color: var(--text); }
+.ai-title-wrap { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.ai-title-text { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.ai-title { font-size: var(--fs-3); font-weight: var(--fw-semibold); color: var(--c-text); }
 .ai-subtitle {
-  max-width: 340px; font-size: 9px; color: var(--text-muted);
+  max-width: 340px; font-size: var(--fs-code); color: var(--c-text-mute);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .ai-orb {
   width: 28px; height: 28px; flex: none; border-radius: 50%;
-  background: linear-gradient(135deg, #6f5fd3, #4d8de0);
-  box-shadow: 0 0 0 4px rgba(124, 92, 255, .12), 0 4px 12px rgba(124, 92, 255, .3);
+  background: var(--skin-ai-grad);
+  box-shadow: 0 0 0 4px var(--c-accent-bg), 0 4px 12px color-mix(in srgb, var(--c-accent) 30%, transparent);
 }
 .ai-theater-status {
-  margin-right: 4px; height: 21px; padding: 0 9px; border-radius: 11px;
-  display: inline-flex; align-items: center; gap: 5px; font-size: 9px;
-  color: var(--text-dim); border: 1px solid var(--border);
-  background: var(--code-bg);
+  margin-right: var(--sp-1); height: 21px; padding: 0 var(--sp-2); border-radius: var(--r-lg);
+  display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-code);
+  color: var(--c-text-dim); border: 1px solid var(--c-border);
+  background: var(--skin-code-bg);
 }
-.ai-theater-status .dot {
-  width: 5px; height: 5px; border-radius: 50%; background: var(--accent);
+.ai-theater-status :deep(.ui-tag-dot) {
+  width: 5px; height: 5px; background: var(--c-accent);
 }
-.ai-header-actions { display: flex; gap: 2px; }
-.ai-icon-btn {
-  border: none;
-  background: none;
-  color: var(--text-dim);
-  cursor: pointer;
-  padding: 4px;
-  border-radius: 8px;
-  display: flex;
-}
-.ai-icon-btn:hover { background: var(--hover); color: var(--text); }
-.ai-icon-btn.active { color: var(--accent); }
-.ai-icon-btn svg { width: 15px; height: 15px; }
+.ai-header-actions { display: flex; gap: var(--sp-1); }
 
 /* 消息列表（grid 第二列） */
 .ai-list {
@@ -624,34 +619,34 @@ function onResizeStart(e: MouseEvent) {
   grid-row: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 14px;
+  padding: var(--sp-3);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-3);
 }
 .ai-empty {
-  color: var(--text-muted);
-  font-size: 12px;
+  color: var(--c-text-mute);
+  font-size: var(--fs-2);
   text-align: center;
-  margin-top: 28px;
+  margin-top: var(--sp-6);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .ai-empty svg { width: 28px; height: 28px; opacity: .5; }
 
 /* 输入区：卡片式（无边框 textarea 融入卡片，底部工具行），flex 子元素 */
 .ai-input {
-  margin: 10px 12px 12px;
-  padding: 10px 12px 8px;
-  border: 1px solid rgba(124, 92, 255, .2);
-  border-radius: 13px;
-  background: var(--bg);
+  margin: var(--sp-2) var(--sp-3) var(--sp-3);
+  padding: var(--sp-2) var(--sp-3) var(--sp-2);
+  border: 1px solid color-mix(in srgb, var(--c-accent) 20%, transparent);
+  border-radius: var(--r-xl);
+  background: var(--c-bg-screen);
   flex-shrink: 0;
   transition: border-color .15s;
 }
-.ai-input:focus-within { border-color: var(--accent); }
+.ai-input:focus-within { border-color: var(--c-accent); }
 /* 面板被拖到过窄时：侧栏退化为覆盖式抽屉，不与消息区争宽度 */
 @container (max-width: 460px) {
   .ai-rail {
@@ -659,16 +654,16 @@ function onResizeStart(e: MouseEvent) {
     left: 0;
     top: 0;
     bottom: 0;
-    z-index: 4;
+    z-index: var(--z-local-4);
     width: min(260px, 78%);
-    box-shadow: 6px 0 20px rgba(0, 0, 0, .16);
+    box-shadow: var(--sh-modal);
   }
 }
 
 /* 移动端：面板近乎占满宽度（锚定 dock 条目右缘，dock 距视口右缘 12px），禁拖拽；
    fab 按钮隐藏（底部导航已有 AI 入口），面板经 dock 条目仍可锚定显示 */
 @media (max-width: 900px) {
-  .ai-panel { width: calc(100vw - 24px) !important; }
+  .ai-panel:not(.theater) { width: calc(100vw - 24px); }
   .ai-resizer { display: none; }
   .ai-fab { display: none; }
   .ai-dock-item { width: 0; height: 0; }
@@ -677,9 +672,9 @@ function onResizeStart(e: MouseEvent) {
     left: 0;
     top: 0;
     bottom: 0;
-    z-index: 4;
+    z-index: var(--z-local-4);
     width: min(260px, 78%);
-    box-shadow: 6px 0 20px rgba(0, 0, 0, .16);
+    box-shadow: var(--sh-modal);
   }
 }
 </style>

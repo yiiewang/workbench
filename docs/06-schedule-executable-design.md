@@ -97,7 +97,7 @@ P0 全部落在编排已有能力内：站内接口链路、自签短期 token +
 { "targetType": "job", "targetId": 9, "cronExpr": "10 15 * * 1-5", "enabled": true }
 ```
 
-**上下文渲染保持不变但可配置**：`{{run.date}}`、`{{tasks}}`（≤50 条）、`{{rag.topK}}` 以及 `params`/`query`/`body` 中的同类占位符，由 prelude 在派发前展开，不塞隐藏步骤，避免污染步骤摘要。
+**上下文渲染保持不变但可配置**：`{{tasks}}`（≤50 条）、`{{rag.topK}}` 由 prelude 在派发前渲染；`{{params.*}}` 在任务解析期（`expandJobParams`）展开；`{{run.*}}`（`run.date` 等，字段见 `02` §9.1）与 `{{steps.*.output}}` 由 pipeline 插值器在每步启动前展开。都不塞隐藏步骤，避免污染步骤摘要。
 
 ## 5. `interface` target 约定
 
@@ -181,7 +181,7 @@ flowchart TD
 | 不发审批请求 | 定时入口直接调 `runPipeline`，不进入工具层的 `approval_request` 分支；无无人确认挂死问题 |
 | 非 GET 授权 | POST/PUT/PATCH/DELETE 的 `api/<path>` 必须在 `allowWrite` 显式列出，GET 免授权 |
 | 递归 / 自修改黑名单 | 拒绝 `api/ai/chat`（会再起 SSE 后台 run）、`api/jobs` 的非 GET（运行时改 cron/prompt 会绕过静态授权）、`api/pipeline/*`（触发执行），与 `tool/run_pipeline`、`tool/create_job`/`update_job` 合并成同一张黑名单 |
-| 外部 MCP | 对话里一律需审批；定时模式 P0 默认禁用，P1 再按 `allowWrite` 白名单放开 |
+| 外部 MCP | 对话里默认需审批（`read_only` / `readOnlyHint` 的只读工具免审批）；定时模式 P0 默认禁用，P1 再按 `allowWrite` 白名单放开 |
 | 不变边界 | `api/<path>` 仅限站内、身份绑定归属用户、路径沙箱、结果限长、`withToolContext` 合成 `iris.Context` |
 
 ## 9. 调度语义

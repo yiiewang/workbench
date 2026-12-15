@@ -11,6 +11,8 @@ import { API_CODE, formatSize, errMsg } from '../../lib/common'
 import { dataSource } from '../../composables/useEditor'
 import { dsMode, shareRootPath } from '../../stores/indexStore'
 import FileViewer from '../../components/editor/FileViewer.vue'
+import Button from '../../components/ui/Button.vue'
+import IconButton from '../../components/ui/IconButton.vue'
 import { fileTile } from './fileTile'
 
 const route = useRoute()
@@ -146,9 +148,9 @@ onUnmounted(() => {
 <div class="m-page wide">
   <!-- 顶部：返回 + 标题 -->
   <header class="m-page-header">
-    <button class="m-back-btn" title="返回" @click="goBack">
+    <IconButton label="返回" @click="goBack">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
-    </button>
+    </IconButton>
     <div class="m-page-title sm" :title="shareTitle">{{ shareTitle }}</div>
   </header>
 
@@ -173,7 +175,7 @@ onUnmounted(() => {
         inputmode="text"
         @keyup.enter="submitPassword"
       />
-      <button class="ms-pwd-btn" :disabled="!pwdInput.trim()" @click="submitPassword">进入</button>
+      <Button variant="primary" :disabled="!pwdInput.trim()" @click="submitPassword">进入</Button>
     </div>
     <div v-if="pwdError" class="ms-pwd-err">{{ pwdError }}</div>
     <div v-else class="ms-pwd-tip">该分享已开启密码保护，向分享者索取密码</div>
@@ -223,14 +225,14 @@ onUnmounted(() => {
 .ms-notice {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 2px 18px 0;
-  padding: 9px 12px;
-  border-radius: 14px;
-  background: rgba(79, 127, 120, .07);
-  border: 1px solid rgba(79, 127, 120, .22);
-  font-size: 10.5px;
-  color: #3f6b64;
+  gap: var(--sp-2);
+  margin: var(--sp-1) var(--sp-4) 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-xl);
+  background: color-mix(in srgb, var(--c-ok) 7%, transparent);
+  border: 1px solid color-mix(in srgb, var(--c-ok) 22%, transparent);
+  font-size: var(--fs-code);
+  color: var(--c-ok);
   flex-shrink: 0;
 }
 .ms-notice svg { width: 14px; height: 14px; flex-shrink: 0; }
@@ -239,54 +241,43 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 18px 20px;
+  padding: var(--sp-2) var(--sp-4) var(--sp-5);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-2);
   -webkit-overflow-scrolling: touch;
 }
 
 /* 页内密码卡 */
 .ms-pwd {
-  margin: 12px 18px;
-  padding: 18px;
-  border-radius: 20px;
-  background: var(--glass);
-  border: 1px solid var(--border);
+  margin: var(--sp-3) var(--sp-4);
+  padding: var(--sp-4);
+  border-radius: var(--r-xl);
+  background: var(--skin-glass);
+  border: 1px solid var(--c-border);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-2);
 }
-.ms-pwd-label { font-size: 10.5px; color: var(--text-muted); }
-.ms-pwd-row { display: flex; align-items: center; gap: 8px; }
+.ms-pwd-label { font-size: var(--fs-code); color: var(--c-text-mute); }
+.ms-pwd-row { display: flex; align-items: center; gap: var(--sp-2); }
 .ms-pwd-row input {
   flex: 1;
   min-width: 0;
   height: 38px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--glass);
-  color: var(--text-dim);
-  font-size: 12.5px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-xl);
+  background: var(--skin-glass);
+  color: var(--c-text-dim);
+  font-size: var(--fs-2);
   outline: none;
 }
-.ms-pwd-row input:focus { border-color: rgba(92, 117, 151, .55); }
-.ms-pwd-btn {
-  flex-shrink: 0;
-  height: 38px;
-  padding: 0 18px;
-  border: none;
-  border-radius: 12px;
-  background: #1b1f28;
-  color: #ffffff;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.ms-pwd-btn:disabled { opacity: .4; cursor: default; }
-.ms-pwd-tip { font-size: 10.5px; color: var(--text-muted); }
-.ms-pwd-err { font-size: 10.5px; color: #c0444f; }
+.ms-pwd-row input:focus { border-color: color-mix(in srgb, var(--c-accent) 55%, transparent); }
+.ms-pwd-row :deep(.ui-btn) { flex-shrink: 0; height: 38px; }
+.m-page-header :deep(.ui-icon-btn) { color: var(--c-accent); background: var(--skin-glass); }
+.ms-pwd-tip { font-size: var(--fs-code); color: var(--c-text-mute); }
+.ms-pwd-err { font-size: var(--fs-code); color: var(--c-err); }
 
 /* 文件预览容器（FileViewer 内部滚动） */
 .ms-viewer {

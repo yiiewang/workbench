@@ -11,6 +11,11 @@ import TaskConflictCard from '../components/todo/TaskConflictCard.vue'
 import PageTopbar from '../components/shell/PageTopbar.vue'
 import ModalShell from '../components/ui/ModalShell.vue'
 import CcTokenInput from '../components/ui/CcTokenInput.vue'
+import Button from '../components/ui/Button.vue'
+import IconButton from '../components/ui/IconButton.vue'
+import Tag from '../components/ui/Tag.vue'
+import DatePicker from '../components/ui/DatePicker.vue'
+import Segmented from '../components/ui/Segmented.vue'
 import { collectTags, tagOfTask, tagsOfTask } from '../lib/todoTags'
 import { formatDate } from '../lib/todoUtils'
 import { copyToClipboard, showToast } from '../lib/common'
@@ -35,11 +40,29 @@ function progressLabel(p) {
 }
 
 export default {
-  components: { MarkdownEditor, FilePickerModal, TaskConflictCard, PageTopbar, ModalShell, CcTokenInput },
+  components: { MarkdownEditor, FilePickerModal, TaskConflictCard, PageTopbar, ModalShell, CcTokenInput, Button, IconButton, Tag, DatePicker, Segmented },
   setup() {
     const todoApp = setupTodoApp()
     const route = useRoute()
     const router = useRouter()
+
+    const TAB_SEG_OPTIONS = [
+      { label: '四象限', value: 'quadrant' },
+      { label: '看板', value: 'board' },
+      { label: '日历', value: 'calendar' },
+    ]
+    const CAL_SEG_OPTIONS = [
+      { label: '日', value: 'day' },
+      { label: '周', value: 'week' },
+      { label: '月', value: 'month' },
+      { label: '列表', value: 'list' },
+    ]
+    function onTabSeg(v) {
+      todoApp.switchTab(String(v))
+    }
+    function onCalSeg(v) {
+      todoApp.setCalView(String(v))
+    }
 
     // 弹窗快捷键：ESC / 遮罩点击由 ModalShell 统一处理，这里只补 Ctrl/Cmd+S 保存
     function onDialogKeydown(e) {
@@ -98,8 +121,8 @@ export default {
     // 环形进度：r=34 → 周长 213.6
     const ringOffset = computed(() => 213.6 * (1 - (todoApp.donePercent.value || 0) / 100))
 
-    function priorityPill(p) {
-      return p === 'high' ? 'hot' : ''
+    function priorityTone(p) {
+      return p === 'high' ? 'err' : 'neutral'
     }
 
     function dueText(task) {
@@ -121,7 +144,7 @@ export default {
     const statusTextMap = { todo: '待办', progress: '进行中', done: '已完成' }
     function statusText(s) { return statusTextMap[s] || '待办' }
     /** 弹窗头部状态徽章配色与列表/看板对齐：待办中性、进行中青、已完成绿（此前一律写死 cool，已完成也是青色） */
-    function statusPill(s) { return s === 'done' ? 'ok' : s === 'progress' ? 'cool' : '' }
+    function statusTone(s) { return s === 'done' ? 'ok' : s === 'progress' ? 'info' : 'neutral' }
     const dlgSub = computed(() => {
       const count = (todoApp.editingTask.value.files || []).length
       const parts = [todoApp.isCreating.value ? '新建任务 · 自动保存草稿' : 'Markdown 描述 · 自动保存草稿']
@@ -772,8 +795,9 @@ export default {
 
     return {
       ...todoApp, progressOptions, progressLabel, CAL_WEEKDAYS,
-      viewTitle, crumbText, ringOffset, priorityPill, dueText, assigneeInitial,
-      createInQuadrant, createInStatus, statusText, statusPill, dlgSub, onDatePart,
+      viewTitle, crumbText, ringOffset, priorityTone, dueText, assigneeInitial,
+      TAB_SEG_OPTIONS, CAL_SEG_OPTIONS, onTabSeg, onCalSeg,
+      createInQuadrant, createInStatus, statusText, statusTone, dlgSub, onDatePart,
       calTodayLabel, calPrev, calNext, calToday, dayScrollRef,
       taskTag, tagsOfTask, tagDraft, tagOptions,
       doneExpanded, boardColumnTasks, boardMetaRight,
@@ -805,28 +829,28 @@ export default {
             <!-- 顶栏（原型 topbar）：标题 / 范围 / 数据操作 / 视图分段 / 新建 -->
             <PageTopbar :title="viewTitle" :subtitle="crumbText">
                 <template v-if="!viewingMember">
-                    <button class="icon-btn" title="导入 JSON" @click="importJSON">
+                    <IconButton label="导入 JSON" @click="importJSON">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 20h16"/>
                         </svg>
-                    </button>
-                    <button class="icon-btn" title="清空我的任务" @click="clearAll">
+                    </IconButton>
+                    <IconButton label="清空我的任务" @click="clearAll">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>
                         </svg>
-                    </button>
-                    <button class="icon-btn" title="导出 / 保存" @click="saveToFile">
+                    </IconButton>
+                    <IconButton label="导出 / 保存" @click="saveToFile">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/>
                         </svg>
-                    </button>
+                    </IconButton>
                 </template>
-                <div class="td-seg">
-                    <button type="button" :class="{ on: activeTab === 'quadrant' }" @click="switchTab('quadrant')">四象限</button>
-                    <button type="button" :class="{ on: activeTab === 'board' }" @click="switchTab('board')">看板</button>
-                    <button type="button" :class="{ on: activeTab === 'calendar' }" @click="switchTab('calendar')">日历</button>
-                </div>
-                <button class="btn btn-primary" :disabled="!!viewingMember" @click="createTask()">＋ 新建任务</button>
+                <Segmented
+                    :model-value="activeTab"
+                    :options="TAB_SEG_OPTIONS"
+                    @update:model-value="onTabSeg"
+                />
+                <Button variant="primary" :disabled="!!viewingMember" @click="createTask()">＋ 新建任务</Button>
             </PageTopbar>
 
             <!-- 只读模式提示条 -->
@@ -834,7 +858,7 @@ export default {
                 <span class="lock-icon">🔒</span>
                 <span>正在查看 <strong>{{ memberName(viewingMember) }}</strong> 的日程</span>
                 <span class="readonly-tag">只读</span>
-                <button class="btn-return" @click="viewingMember = null">✕ 返回</button>
+                <Button size="sm" variant="ghost" style="margin-left: auto" @click="viewingMember = null">✕ 返回</Button>
             </div>
 
             <!-- 进度摘要（原型 summary）：环形完成率 + 状态计数 + 完成度条 -->
@@ -843,7 +867,7 @@ export default {
                     <svg viewBox="0 0 84 84">
                         <defs>
                             <linearGradient id="tdRingGrad" x1="0" y1="0" x2="1" y2="1">
-                                <stop offset="0%" stop-color="var(--dw-v)"/><stop offset="100%" stop-color="var(--dw-c)"/>
+                                <stop offset="0%" stop-color="var(--c-accent)"/><stop offset="100%" stop-color="var(--c-accent-alt)"/>
                             </linearGradient>
                         </defs>
                         <circle class="ring-bg" cx="42" cy="42" r="34" />
@@ -852,10 +876,10 @@ export default {
                     <div class="num"><b>{{ donePercent }}%</b><span>DONE</span></div>
                 </div>
                 <div class="metrics">
-                    <div class="metric"><span class="key" style="background:var(--dw-y)"></span>进行中 <b>{{ countByStatus('progress') }}</b></div>
-                    <div class="metric"><span class="key" style="background:#8f93a8"></span>待办 <b>{{ countByStatus('todo') }}</b></div>
-                    <div class="metric"><span class="key" style="background:var(--dw-ok)"></span>已完成 <b>{{ countByStatus('done') }}</b></div>
-                    <div class="metric"><span class="key" style="background:var(--dw-p)"></span>逾期 <b>{{ overdueCount }}</b></div>
+                    <div class="metric"><span class="key" style="background:var(--c-accent-warm)"></span>进行中 <b>{{ countByStatus('progress') }}</b></div>
+                    <div class="metric"><span class="key" style="background:var(--c-text-mute)"></span>待办 <b>{{ countByStatus('todo') }}</b></div>
+                    <div class="metric"><span class="key" style="background:var(--c-ok)"></span>已完成 <b>{{ countByStatus('done') }}</b></div>
+                    <div class="metric"><span class="key" style="background:var(--c-accent-hot)"></span>逾期 <b>{{ overdueCount }}</b></div>
                 </div>
                 <div class="sum-progress">
                     <div class="lbl">
@@ -908,11 +932,11 @@ export default {
                                     <!-- 元信息：已完成为「✓ 已完成 + 时间」，其余为「优先级 + 标签 + 时间」 -->
                                     <div class="meta">
                                         <template v-if="task.status === 'done'">
-                                            <span class="pill ok">✓ 已完成</span>
+                                            <Tag tone="ok">✓ 已完成</Tag>
                                         </template>
                                         <template v-else>
-                                            <span class="pill" :class="priorityPill(task.priority)">{{ priorityLabel(task.priority) }}</span>
-                                            <span v-if="taskTag(task)" class="pill cool"><span class="dot" :style="{ background: taskTag(task).color }"></span>{{ taskTag(task).name }}</span>
+                                            <Tag :tone="priorityTone(task.priority)">{{ priorityLabel(task.priority) }}</Tag>
+                                            <Tag v-if="taskTag(task)" tone="info" dot :style="{ '--tag-dot-color': taskTag(task).color }">{{ taskTag(task).name }}</Tag>
                                         </template>
                                         <span class="date">{{ dueText(task) }}</span>
                                     </div>
@@ -970,8 +994,8 @@ export default {
                                 <div class="q-main">
                                     <div class="n">{{ task.title }}</div>
                                     <div class="m">
-                                        <span class="pill" :class="priorityPill(task.priority)">{{ priorityLabel(task.priority) }}</span>
-                                        <span v-if="taskTag(task)" class="pill"><span class="dot" :style="{ background: taskTag(task).color }"></span>{{ taskTag(task).name }}</span>
+                                        <Tag :tone="priorityTone(task.priority)">{{ priorityLabel(task.priority) }}</Tag>
+                                        <Tag v-if="taskTag(task)" dot :style="{ '--tag-dot-color': taskTag(task).color }">{{ taskTag(task).name }}</Tag>
                                         <span>{{ dueText(task) }}</span>
                                         <template v-if="assigneeInitial(task)">
                                             <span>·</span>
@@ -1003,12 +1027,12 @@ export default {
                         <button class="cal-nav today" @click="calToday">{{ calTodayLabel }}</button>
                         <button class="cal-nav" title="下一个" @click="calNext">›</button>
                     </div>
-                    <div class="td-seg td-cal-seg">
-                        <button type="button" :class="{ on: calView === 'day' }" @click="setCalView('day')">日</button>
-                        <button type="button" :class="{ on: calView === 'week' }" @click="setCalView('week')">周</button>
-                        <button type="button" :class="{ on: calView === 'month' }" @click="setCalView('month')">月</button>
-                        <button type="button" :class="{ on: calView === 'list' }" @click="setCalView('list')">列表</button>
-                    </div>
+                    <Segmented
+                        size="sm"
+                        :model-value="calView"
+                        :options="CAL_SEG_OPTIONS"
+                        @update:model-value="onCalSeg"
+                    />
                 </div>
                 <div class="calendar-scroll-wrapper"
                     @pointerdown="onSwipeStart" @pointermove="onSwipeMove"
@@ -1159,7 +1183,7 @@ export default {
                                     </div>
                                     <span v-if="repeatMark(t)" class="lrep">{{ repeatSummary(t) }}</span>
                                 </div>
-                                <span class="pill" :class="priorityPill(t.priority)">{{ priorityLabel(t.priority) }}</span>
+                                <Tag :tone="priorityTone(t.priority)">{{ priorityLabel(t.priority) }}</Tag>
                             </div>
                         </template>
                         <div v-if="!listDays.length" class="gantt-empty">未来 7 天暂无安排</div>
@@ -1215,7 +1239,7 @@ export default {
                             </button>
                         </div>
                     </div>
-                    <span v-if="!isCreating" class="pill" :class="statusPill(editingTask.status)">{{ statusText(editingTask.status) }}</span>
+                    <Tag v-if="!isCreating" :tone="statusTone(editingTask.status)">{{ statusText(editingTask.status) }}</Tag>
                     <button class="tdlg-close" title="关闭" @click="closeModal">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                             <path d="M6 6l12 12M18 6L6 18" />
@@ -1305,21 +1329,21 @@ export default {
                                 <div class="fld-row" v-if="!repeatCustom || repeatSpan">
                                     <div class="form-field">
                                         <label>计划开始 <span class="required">*</span></label>
-                                        <el-date-picker :model-value="editingDateRange[0] || ''"
+                                        <DatePicker :model-value="editingDateRange[0] || ''"
                                             :type="editingAllDay ? 'date' : 'datetime'"
                                             :format="editingAllDay ? 'MM-DD' : 'MM-DD HH:mm'"
                                             :value-format="editingAllDay ? 'YYYY-MM-DD' : 'YYYY-MM-DD HH:mm'"
                                             placeholder="计划开始" style="width: 100%"
-                                            @update:model-value="v => onDatePart(0, v)"></el-date-picker>
+                                            @update:model-value="v => onDatePart(0, v)" />
                                     </div>
                                     <div class="form-field">
                                         <label>截止 <span class="required">*</span></label>
-                                        <el-date-picker :model-value="editingDateRange[1] || ''"
+                                        <DatePicker :model-value="editingDateRange[1] || ''"
                                             :type="editingAllDay ? 'date' : 'datetime'"
                                             :format="editingAllDay ? 'MM-DD' : 'MM-DD HH:mm'"
                                             :value-format="editingAllDay ? 'YYYY-MM-DD' : 'YYYY-MM-DD HH:mm'"
                                             placeholder="截止" style="width: 100%"
-                                            @update:model-value="v => onDatePart(1, v)"></el-date-picker>
+                                            @update:model-value="v => onDatePart(1, v)" />
                                     </div>
                                 </div>
                                 <div class="form-field">
@@ -1389,10 +1413,10 @@ export default {
                                             <option value="until">某天</option>
                                             <option value="count">次数</option>
                                         </select>
-                                        <el-date-picker v-if="repeatEndMode === 'until'" :model-value="repeatUntil"
+                                        <DatePicker v-if="repeatEndMode === 'until'" :model-value="repeatUntil"
                                             type="date" format="YYYY-MM-DD" value-format="YYYY-MM-DD" placeholder="结束日期"
                                             clearable style="flex: 2; min-width: 0"
-                                            @update:model-value="v => (repeatUntil = v || '')"></el-date-picker>
+                                            @update:model-value="v => (repeatUntil = v || '')" />
                                         <input v-else-if="repeatEndMode === 'count'" v-model.number="repeatCount"
                                             type="number" min="1" max="999" placeholder="总次数">
                                     </div>
@@ -1478,7 +1502,7 @@ export default {
                             </div>
                             <!-- Postponed Info -->
                             <div class="postponed-info" v-if="!isCreating && editingTask.postponedCount > 0 && isOverdue(editingTask)"
-                                style="margin-top:12px;padding:10px;border-radius:6px;font-size:12px;">
+                                style="margin-top: var(--sp-3);padding: var(--sp-2);border-radius: var(--r-sm);font-size: var(--fs-2);">
                                 已延期 {{ editingTask.postponedCount }} 天<template v-if="editingTask.postponedFrom">，原计划: {{ editingTask.postponedFrom }}</template>
                             </div>
                         </div>
@@ -1505,14 +1529,14 @@ export default {
                         <option value="after">本条及以后</option>
                         <option value="series">整个系列</option>
                     </select>
-                    <button v-if="!isCreating" class="btn btn-danger"
-                        @click="deleteTask(editingTask.id, deleteScope)">{{ deleteButtonText }}</button>
-                    <button v-if="!isCreating && !repeatSpan && (editingTask.repeat || editingTask.parentTaskId)"
-                        class="btn btn-secondary" title="跳过本次，直接生成下一条实例"
-                        @click="skipEditingTask">跳过本次</button>
+                    <Button v-if="!isCreating" variant="danger"
+                        @click="deleteTask(editingTask.id, deleteScope)">{{ deleteButtonText }}</Button>
+                    <Button v-if="!isCreating && !repeatSpan && (editingTask.repeat || editingTask.parentTaskId)"
+                        variant="secondary" title="跳过本次，直接生成下一条实例"
+                        @click="skipEditingTask">跳过本次</Button>
                     <span class="spacer" style="flex: 1"></span>
-                    <button class="btn btn-secondary" @click="closeModal">取消</button>
-                    <button class="btn btn-primary" @click="isCreating ? confirmCreate() : saveEdit()">{{ isCreating ? '创建' : '保存' }}</button>
+                    <Button variant="secondary" @click="closeModal">取消</Button>
+                    <Button variant="primary" @click="isCreating ? confirmCreate() : saveEdit()">{{ isCreating ? '创建' : '保存' }}</Button>
                 </template>
             </ModalShell>
 

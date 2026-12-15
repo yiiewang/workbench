@@ -276,9 +276,34 @@ func TestDegradeToolResultTruncatesLargestSlice(t *testing.T) {
 	}
 }
 
-// 没有可切片的数组（单段超长正文）时退回「错误 + 前缀」，但要说明还剩多少字节。
+// 正文在单个字符串字段（MCP 的 {"result": ...} 形状）：截前缀保留原字段，
+// 不再返回 error，模型可以直接用这部分结果继续回答。
+func TestDegradeToolResultClipsLongString(t *testing.T) {
+	full := map[string]any{"result": strings.Repeat("z", aiToolMaxResult*2)}
+	total := len(mustJSON(full))
+	out, ok := degradeToolResult(full, total).(map[string]any)
+	if !ok {
+		t.Fatal("degraded result must stay an object")
+	}
+	if _, hasErr := out["error"]; hasErr {
+		t.Fatalf("string result must not degrade to an error: %+v", out)
+	}
+	if out["truncated"] != true || out["bytes"] != total {
+		t.Fatalf("missing truncation markers: %+v", out)
+	}
+	s, _ := out["result"].(string)
+	if s == "" || len(s) >= total {
+		t.Fatalf("kept string length = %d, want 0<n<%d", len(s), total)
+	}
+	if got := len(mustJSON(out)); got > aiToolMaxResult {
+		t.Fatalf("degraded result still %d bytes, cap %d", got, aiToolMaxResult)
+	}
+}
+
+// 没有可切片的数组、也没有顶层长字符串（深层嵌套）时退回「错误 + 前缀」，
+// 但要说明还剩多少字节。
 func TestDegradeToolResultFallsBackToPrefix(t *testing.T) {
-	full := map[string]any{"content": strings.Repeat("y", aiToolMaxResult*2)}
+	full := map[string]any{"payload": map[string]any{"content": strings.Repeat("y", aiToolMaxResult*2)}}
 	total := len(mustJSON(full))
 	out, ok := degradeToolResult(full, total).(map[string]any)
 	if !ok {

@@ -90,10 +90,41 @@ func (c EmailAdviceConfig) Timeout() time.Duration {
 
 // ServerConfig HTTP 服务配置
 type ServerConfig struct {
-	Port         int      `yaml:"port"`
-	StaticDir    string   `yaml:"static_dir"`
-	Hidden       []string `yaml:"hidden"`
-	AllowSymlink bool     `yaml:"allow_symlink"`
+	Port         int               `yaml:"port"`
+	StaticDir    string            `yaml:"static_dir"`
+	Hidden       []string          `yaml:"hidden"`
+	AllowSymlink bool              `yaml:"allow_symlink"`
+	ProcessData  ProcessDataConfig `yaml:"process_data"`
+}
+
+// ProcessDataConfig 过程数据保留策略：载荷子树里「每次运行一个目录」的
+// /workbench/pipelines/<runId> 与 /runs/_pipeline/<runId> 按数量 + 时间双阈值清理。
+// 启动清一次 + 每天 04:40 一次；jobs/sessions/skills 是任务级状态，不按运行次数裁。
+type ProcessDataConfig struct {
+	KeepRuns   int `yaml:"keep_runs"`    // 每个用户每个根保留最近 N 次运行目录；<=0 用默认 50
+	MaxAgeDays int `yaml:"max_age_days"` // 超过 N 天的运行目录直接清；<=0 用默认 30
+}
+
+// processDataKeepDefault / processDataMaxAgeDefault 保留策略缺省值
+const (
+	processDataKeepDefault   = 50
+	processDataMaxAgeDefault = 30
+)
+
+// Keep 保留的运行目录数
+func (c ProcessDataConfig) Keep() int {
+	if c.KeepRuns <= 0 {
+		return processDataKeepDefault
+	}
+	return c.KeepRuns
+}
+
+// MaxAge 运行目录最大保留天数
+func (c ProcessDataConfig) MaxAge() int {
+	if c.MaxAgeDays <= 0 {
+		return processDataMaxAgeDefault
+	}
+	return c.MaxAgeDays
 }
 
 // DBConfig 数据库配置
@@ -163,6 +194,9 @@ type MCPServerConfig struct {
 	Name    string            `yaml:"name"`
 	URL     string            `yaml:"url"`
 	Headers map[string]string `yaml:"headers"`
+	// ReadOnly 该服务的工具全部无副作用（搜索/抓取等）：设为 true 后免逐次
+	// 审批；服务端 tools/list 自带 readOnlyHint 的工具同样免审批。
+	ReadOnly bool `yaml:"read_only"`
 }
 
 // ChatGateway 单个模型网关（OpenAI 兼容 /chat/completions 协议）

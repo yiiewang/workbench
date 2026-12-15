@@ -14,6 +14,7 @@ import { injectSidebarHeader } from '../../composables/useSidebarHeader'
 import { showToast } from '../../lib/common'
 import * as fileApi from '../../api/files'
 import TreeNode from './TreeNode.vue'
+import IconButton from '../ui/IconButton.vue'
 
 // 浏览器模式：挂载时按需加载根目录；分享模式由 useIndexApp 在 initApp 中加载。
 // 注意：不能用 dsMode==='share' 判断——ExplorerSidebar 是 IndexView 的兄弟子组件，
@@ -101,8 +102,17 @@ async function onFilesPicked(e: Event) {
 }
 
 // ---- 根目录行：树本体只渲染子项，根目录无行则无法右键（移动到根/在根新建均无入口） ----
+// 与普通目录行保持一致的视觉与展开/收起交互
+const rootExpanded = ref(true)
+const expIcon = `<svg viewBox="0 0 16 16"><path d="M5.7 13.7L4.3 12.3 8.6 8 4.3 3.7 5.7 2.3l6 6-6 6z"/></svg>`
 
+// 与普通目录行一致：点击整行切换展开/收起；展开时选中根目录
 function onRootRowClick() {
+  if (rootExpanded.value) {
+    rootExpanded.value = false
+    return
+  }
+  rootExpanded.value = true
   treeStore.activePath.value = '/'
 }
 
@@ -132,16 +142,16 @@ const showFavorites = computed(() => dsMode.value === 'browser')
 <template>
   <!-- 侧栏头部操作（上传 / 刷新）：注入 DefaultLayout 的 #sidebar-head-actions -->
   <Teleport v-if="rootPath && showToolbar" defer to="#sidebar-head-actions">
-    <button class="icon-btn" :disabled="uploading" :title="`上传到 ${uploadTargetDir()}`" @click="onUploadClick">
+    <IconButton size="sm" :label="`上传到 ${uploadTargetDir()}`" :disabled="uploading" @click="onUploadClick">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 20h16"/>
       </svg>
-    </button>
-    <button class="icon-btn" title="刷新" @click="onRefresh">
+    </IconButton>
+    <IconButton size="sm" label="刷新" @click="onRefresh">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/>
       </svg>
-    </button>
+    </IconButton>
     <input ref="fileInput" type="file" multiple hidden @change="onFilesPicked" />
   </Teleport>
   <template v-if="rootPath && showToolbar">
@@ -152,14 +162,15 @@ const showFavorites = computed(() => dsMode.value === 'browser')
       @click="onRootRowClick"
       @contextmenu.prevent="onRootContextmenu"
     >
-      <span class="tw"></span>
+      <span class="tw" :class="{ open: rootExpanded }" v-html="expIcon"></span>
       <span class="ftype ft-dir">
         <svg class="ft-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
       </span>
       <span class="nm" title="/">/</span>
+      <span v-if="treeStore.activePath.value === '/'" class="dot-live"></span>
     </div>
   </template>
-  <TreeNode v-if="rootPath" :path="rootPath" :depth="0" />
+  <TreeNode v-if="rootPath && rootExpanded" :path="rootPath" :depth="0" />
   <!-- 收藏分区（占位假数据，仅浏览器模式） -->
   <template v-if="rootPath && showFavorites">
     <div class="side-label exp-fav-label"><span>收藏</span><span>管理</span></div>
@@ -172,8 +183,8 @@ const showFavorites = computed(() => dsMode.value === 'browser')
 </template>
 
 <style scoped>
-.explorer-root { margin-top: 2px; }
-.exp-fav-label { padding-top: 18px; }
-.exp-fav-row { cursor: default; }
-.exp-fav-row .ftype { color: var(--dw-y); }
+/* 侧栏 body 是纵向 flex 滚动容器，直系行项禁止被压缩（否则目录多时行高/边距会被挤小） */
+.exp-fav-label { padding-top: var(--sp-4); flex-shrink: 0; }
+.exp-fav-row { cursor: default; flex-shrink: 0; }
+.exp-fav-row .ftype { color: var(--c-accent-warm); }
 </style>

@@ -1,9 +1,14 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>编辑任务 · 重复规则多屏设计</title>
+<!--
+  静态原型（不参与构建、不被页面引用）。
+  目的：重复规则配置按选择拆屏的方案稿。
+  对照实现：frontend/src/views/TodoView.vue
+-->
 <style>
   :root {
     --bg: #f5f5f7;
@@ -148,6 +153,7 @@
 </style>
 </head>
 <body>
+<a href="./index.html" aria-label="返回原型总览" style="position:fixed;right:14px;bottom:14px;z-index:999;display:inline-flex;align-items:center;gap:5px;padding:6px 10px;border-radius:8px;border:1px solid rgba(120,130,150,.35);background:rgba(20,24,36,.82);color:#e6e9f2;font:11px/1.2 -apple-system,'PingFang SC',system-ui,sans-serif;text-decoration:none;backdrop-filter:blur(8px);box-shadow:0 4px 14px rgba(0,0,0,.25)">← 原型总览</a>
 <div class="page">
   <h1>编辑任务 · 重复规则多屏</h1>
   <p class="lead">按选择拆屏：不重复 → 周期；周期里再按频率/发生于/结束于分形态；最后一屏是已生成实例的编辑态。每屏下方标注该形态必须出现的一句提示。</p>

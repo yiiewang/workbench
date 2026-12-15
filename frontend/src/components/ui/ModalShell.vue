@@ -66,7 +66,7 @@ function onMaskClick() {
       :class="{ 'modal-mask-top': layer === 'top', 'modal-sheet': sheet, 'aurora-theme': isMobile }"
       @click.self="onMaskClick"
     >
-      <div class="modal-shell" :style="{ width, maxWidth: '92vw' }">
+      <div class="modal-shell" :style="{ '--modal-w': width }">
         <div v-if="title || $slots.header" class="modal-header">
           <slot name="header">{{ title }}</slot>
         </div>
@@ -89,9 +89,11 @@ function onMaskClick() {
 
 /* 内容卡片：复用全局 header/actions 样式，这里只管卡片本体与 body 滚动 */
 .modal-shell {
-  background: var(--bg);
-  border-radius: 8px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+  width: var(--modal-w, 400px);
+  max-width: 92vw;
+  background: var(--c-bg-screen);
+  border-radius: var(--r-md);
+  box-shadow: var(--sh-modal);
   max-height: 85vh;
   display: flex;
   flex-direction: column;
@@ -100,16 +102,16 @@ function onMaskClick() {
 .modal-shell-body {
   flex: 1;      /* 弹性填充：固定高度（移动全屏）时 actions 贴底 */
   min-height: 0;
-  padding: 20px 24px;
+  padding: var(--sp-5) var(--sp-6);
   overflow-y: auto;
 }
 
 /* 移动断点全屏化（≤900px 与全局断点一致；移动端 FilePickerModal/任务详情等共用）：
-   覆盖 inline width */
+   宽度走 --modal-w 自定义属性，断点直接覆写 CSS 宽度即可 */
 @media (max-width: 900px) {
   .modal-shell {
-    width: 100vw !important;
-    max-width: 100vw !important;
+    width: 100vw;
+    max-width: 100vw;
     height: 88dvh;
     border-radius: 0;
     border: none;
@@ -120,12 +122,12 @@ function onMaskClick() {
   .modal-mask.modal-sheet .modal-shell {
     height: auto;
     max-height: calc(100% - 92px);
-    border-radius: 26px 26px 0 0;
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-    background: #ffffff;
-    border: 1px solid var(--border);
+    border-radius: var(--modal-sheet-r) var(--modal-sheet-r) 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0);
+    background: var(--c-bg-raised);
+    border: 1px solid var(--c-border);
     border-bottom: none;
-    box-shadow: 0 -14px 40px rgba(22, 25, 34, .18);
+    box-shadow: var(--sh-sheet);
   }
   .modal-mask.modal-sheet .modal-shell-body { padding: 0; }
 }

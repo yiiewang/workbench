@@ -121,7 +121,7 @@ function startResize(e: MouseEvent) {
 <template>
   <Teleport to="body">
     <div class="drawer-host" :class="{ open }">
-      <aside class="drawer" :class="{ dragging }" :style="{ width: width + 'px' }">
+      <aside class="drawer" :class="{ dragging }" :style="{ '--drawer-w': width + 'px' }">
         <!-- 左边缘拖拽条：只有传了 storageKey 才可调宽 -->
         <div
           v-if="resizable" class="drawer-resize" title="拖动调整宽度"
@@ -151,27 +151,28 @@ function startResize(e: MouseEvent) {
 /* 宿主只负责定位与层叠：不铺底色、不吃点击（pointer-events: none），
    抽屉以外的地方照常可交互——这是「面板」而不是「蒙版弹窗」。 */
 .drawer-host {
-  position: fixed; inset: 0; z-index: var(--z-modal, 1000);
+  position: fixed; inset: 0; z-index: var(--z-modal);
   pointer-events: none;
 }
 .drawer {
   position: absolute; top: 0; right: 0; bottom: 0;
+  width: var(--drawer-w, 420px);
   max-width: 100vw;
   display: flex; flex-direction: column; min-height: 0;
-  /* 抽屉被 teleport 到 body，脱离 .d-shell：用根级 --dw-* 令牌（:root 与暗色媒体查询都有定义）。
-     底色必须用不透明的 --dw-screen：--dw-card 在暗色下是 rgba(255,255,255,.05)，
+  /* 抽屉被 teleport 到 body，脱离 .d-shell：用根级语义令牌。
+     底色用不透明的 --c-bg-screen：--c-bg-raised 在暗色下是半透明叠色，
      整高抽屉用它当底会直接透出下面的表格。 */
-  background: var(--dw-screen, #fff);
-  border-left: 1px solid var(--dw-line, rgba(16, 24, 45, .11));
-  box-shadow: -12px 0 32px rgba(0, 0, 0, .32);
-  color: var(--dw-text, #101528);
+  background: var(--c-bg-screen);
+  border-left: 1px solid var(--c-border);
+  box-shadow: var(--sh-drawer);
+  color: var(--c-text);
   pointer-events: auto;
   /* 出场：从右侧滑入 + 轻微提亮；关闭时反向。缓动收尾慢一点，避免"啪"地贴边 */
   transform: translateX(100%);
   opacity: .4;
   transition:
-    transform .24s cubic-bezier(.22, .61, .36, 1),
-    opacity .18s ease;
+    transform var(--dur-base) var(--ease-standard),
+    opacity var(--dur-fast) ease;
   will-change: transform, opacity;
 }
 .drawer-host.open .drawer { transform: translateX(0); opacity: 1; }
@@ -184,39 +185,39 @@ function startResize(e: MouseEvent) {
 
 .drawer-resize {
   position: absolute; left: -3px; top: 0; bottom: 0; width: 7px;
-  cursor: col-resize; z-index: 2;
+  cursor: col-resize; z-index: var(--z-local-2);
 }
 .drawer-resize::after {
   content: ""; position: absolute; left: 3px; top: 50%; transform: translateY(-50%);
-  width: 1px; height: 36px; border-radius: 1px; background: var(--dw-line, #e5e5e5);
-  transition: background .15s ease;
+  width: 1px; height: 36px; border-radius: var(--r-sm); background: var(--c-border);
+  transition: background var(--dur-fast) ease;
 }
-.drawer-resize:hover::after { background: var(--dw-c, #7c5cff); }
+.drawer-resize:hover::after { background: var(--c-accent); }
 
 .drawer-head {
-  flex: none; display: flex; align-items: flex-start; gap: 10px;
-  padding: 14px 16px 12px; border-bottom: 1px solid var(--dw-line-soft, #eee);
+  flex: none; display: flex; align-items: flex-start; gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4) var(--sp-3); border-bottom: 1px solid var(--c-border-soft);
 }
 .drawer-title {
-  flex: 1; min-width: 0; font-size: 13.5px; font-weight: 650; line-height: 1.5;
+  flex: 1; min-width: 0; font-size: var(--fs-3); font-weight: var(--fw-semibold); line-height: 1.5;
   word-break: break-word;
 }
 .drawer-close {
-  flex: none; width: 26px; height: 26px; border-radius: 8px;
-  border: none; background: none; color: var(--dw-mute, #888);
-  font-size: 18px; line-height: 1; cursor: pointer;
+  flex: none; width: var(--ctl-sm); height: var(--ctl-sm); border-radius: var(--r-md);
+  border: none; background: none; color: var(--c-text-mute);
+  font-size: var(--fs-6); line-height: 1; cursor: pointer;
 }
-.drawer-close:hover { background: var(--dw-hover, rgba(16, 24, 45, .05)); color: var(--dw-text, #101528); }
+.drawer-close:hover { background: var(--c-bg-hover); color: var(--c-text); }
 
-.drawer-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 20px; }
+.drawer-body { flex: 1; min-height: 0; overflow: auto; padding: var(--sp-3) var(--sp-4) var(--sp-5); }
 .drawer-actions {
-  flex: none; display: flex; justify-content: flex-end; gap: 8px;
-  padding: 10px 16px; border-top: 1px solid var(--dw-line-soft, #eee);
+  flex: none; display: flex; justify-content: flex-end; gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4); border-top: 1px solid var(--c-border-soft);
 }
 
 /* 窄屏：抽屉铺满，拖拽无意义 */
 @media (max-width: 900px) {
-  .drawer { width: 100vw !important; }
+  .drawer { width: 100vw; }
   .drawer-resize { display: none; }
 }
 </style>

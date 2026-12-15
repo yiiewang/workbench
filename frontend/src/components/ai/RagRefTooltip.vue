@@ -109,33 +109,33 @@ onBeforeUnmount(() => {
   transform: translate(0, -100%);
   width: 420px;
   max-width: calc(100vw - 24px);
-  background: var(--bg, #fff);
-  border: 1px solid var(--border, #ddd);
-  border-radius: 8px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, .18);
-  padding: 8px 10px;
-  z-index: 1600;
+  background: var(--c-bg-screen);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  box-shadow: var(--sh-modal);
+  padding: var(--sp-2) var(--sp-2);
+  z-index: var(--z-local-1600);
   pointer-events: auto;
 }
 .rag-ref-tip.below { transform: none; }
 .rag-ref-tip-head {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  margin-bottom: 5px; font-size: 11px;
+  display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+  margin-bottom: var(--sp-1); font-size: var(--fs-1);
 }
 .rag-ref-tip-path {
-  color: var(--accent, #007acc);
-  font-family: var(--font-mono, monospace);
+  color: var(--c-accent);
+  font-family: var(--font-mono);
   word-break: break-all;
   background: none; border: none; padding: 0; cursor: pointer;
-  font-size: 11px; text-align: left;
+  font-size: var(--fs-1); text-align: left;
 }
 .rag-ref-tip-path:hover { text-decoration: underline; }
-.rag-ref-tip-line { color: var(--text-dim, #888); }
+.rag-ref-tip-line { color: var(--c-text-dim); }
 .rag-ref-tip-quote {
-  font-size: 11px; line-height: 1.6; color: var(--text-dim, #666);
+  font-size: var(--fs-1); line-height: 1.6; color: var(--c-text-dim);
   white-space: pre-wrap; word-break: break-word;
   max-height: 200px; overflow-y: auto;
-  border-left: 2px solid var(--border, #ddd);
-  padding-left: 8px;
+  border-left: 2px solid var(--c-border);
+  padding-left: var(--sp-2);
 }
 </style>

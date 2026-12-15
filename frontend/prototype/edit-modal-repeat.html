@@ -1,9 +1,14 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>编辑任务 · 重复区调整原型</title>
+<!--
+  静态原型（不参与构建、不被页面引用）。
+  目的：任务编辑弹窗的重复规则区调整原型。
+  对照实现：frontend/src/views/TodoView.vue
+-->
 <style>
   :root {
     --bg: #f5f5f7;
@@ -133,6 +138,7 @@
 </style>
 </head>
 <body>
+<a href="./index.html" aria-label="返回原型总览" style="position:fixed;right:14px;bottom:14px;z-index:999;display:inline-flex;align-items:center;gap:5px;padding:6px 10px;border-radius:8px;border:1px solid rgba(120,130,150,.35);background:rgba(20,24,36,.82);color:#e6e9f2;font:11px/1.2 -apple-system,'PingFang SC',system-ui,sans-serif;text-decoration:none;backdrop-filter:blur(8px);box-shadow:0 4px 14px rgba(0,0,0,.25)">← 原型总览</a>
 <div class="stage">
   <div class="sheet">
     <header>

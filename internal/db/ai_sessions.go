@@ -23,6 +23,11 @@ type AISession struct {
 	// （空串表示尚未压缩）；前端据此跳过已摘要的旧消息。
 	Summary     string `json:"summary,omitempty"`
 	SummaryUpto string `json:"summaryUpto,omitempty"`
+	// RunningRunID 该会话最近仍在运行的 run id（空 = 无）：列表接口按运行表填充，
+	// 前端据此在换设备/刷新后恢复轮询。
+	RunningRunID string `json:"runningRunId,omitempty"`
+	// PendingApprovals 该运行里尚未确认的审批数：会话列表显示「待确认」徽标
+	PendingApprovals int `json:"pendingApprovals,omitempty"`
 }
 
 // AISessionMessage 一条会话消息。ClientMsgID 由前端生成，缺失时回退为

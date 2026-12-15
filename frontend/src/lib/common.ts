@@ -2,6 +2,7 @@
 // common.ts - workbench 前端共用工具函数（被主界面与看板共用）
 // 由原 static/js/common.js 改造为 ES module：所有顶层声明加 export。
 // ============================================================
+import { showToast as toastShow } from '../composables/useToast'
 
 // 统一的 localStorage key
 export const STORAGE_KEY_TOKEN = 'workbench_auth_token';
@@ -214,15 +215,9 @@ export function formatDuration(ms: number) {
   return formatElapsed(ms);
 }
 
-/** Toast 提示（需要页面有 #toast 元素） */
-let toastTimer: any = null;
+/** Toast 提示：兼容旧调用入口，实现委托给 composables/useToast.ts + components/ui/Toast.vue */
 export function showToast(msg: string) {
-  const toast = document.getElementById('toast');
-  if (!toast) return;
-  toast.textContent = msg;
-  toast.classList.add('show');
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove('show'), 2000);
+  toastShow(msg);
 }
 
 /** 从错误对象提取可展示消息：优先业务码 msg，其次 Error.message，最后兜底文案 */

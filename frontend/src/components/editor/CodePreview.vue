@@ -9,6 +9,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { highlightLines, langForExt, type CodeToken } from '../../lib/highlighter'
 import { copyToClipboard, showToast } from '../../lib/common'
 import { useEditorActionsHost } from '../../composables/useEditorActionsHost'
+import Button from '../ui/Button.vue'
 
 // locate：外部定位请求（RAG 引用跳转等）。seq 递增保证"同文件同一行重复点击"
 // 也能触发 watch（对象引用变化）；line 为 1-based 行号
@@ -172,10 +173,10 @@ watch(() => props.text, () => { if (pendingLocate) locateTo(pendingLocate) })
     <Teleport :to="actionsHost ?? '#editor-actions'" :disabled="!actionsHost">
       <div class="pv-actions">
         <slot name="actions" />
-        <button class="pv-btn" @click="onCopy">Copy</button>
-        <button class="pv-btn" @click="collapseAll">Collapse all</button>
-        <button class="pv-btn" @click="expandAll">Expand all</button>
-        <button class="pv-btn" :class="{ active: wrap }" @click="wrap = !wrap">Wrap</button>
+        <Button size="sm" @click="onCopy">Copy</Button>
+        <Button size="sm" @click="collapseAll">Collapse all</Button>
+        <Button size="sm" @click="expandAll">Expand all</Button>
+        <Button size="sm" :variant="wrap ? 'primary' : 'default'" :aria-pressed="wrap" @click="wrap = !wrap">Wrap</Button>
       </div>
     </Teleport>
 
@@ -204,49 +205,49 @@ watch(() => props.text, () => { if (pendingLocate) locateTo(pendingLocate) })
 .code-container { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
 /* 仅移动端（没有面包屑容器、Teleport 未生效）出现在容器内的情形 */
 .code-container > .pv-actions {
-  padding: 4px 12px 6px; border-bottom: 1px solid var(--border, #e5e5e5);
-  background: var(--header-bg, #f3f3f3);
+  padding: var(--sp-1) var(--sp-3) var(--sp-2); border-bottom: 1px solid var(--c-border);
+  background: var(--skin-header-bg);
 }
 
 .code-body {
-  flex: 1; overflow: auto; padding: 4px 0;
-  background: var(--preview-bg, #fff);
-  font-family: var(--font-mono, monospace); font-size: 13px; line-height: 1.5;
+  flex: 1; overflow: auto; padding: var(--sp-1) 0;
+  background: var(--skin-preview-bg);
+  font-family: var(--font-mono); font-size: var(--fs-3); line-height: 1.5;
 }
 .code-row { display: flex; white-space: pre; }
 .code-body.is-wrap .code-row { white-space: pre-wrap; word-break: break-all; }
 
 /* 行号槽：横向滚动时固定在左侧 */
 .code-gutter {
-  position: sticky; left: 0; z-index: 1;
-  display: flex; justify-content: flex-end; align-items: flex-start; gap: 4px;
-  flex-shrink: 0; width: 64px; padding-right: 10px;
-  background: var(--preview-bg, #fff);
-  color: var(--text-muted, #bbb); user-select: none; text-align: right;
+  position: sticky; left: 0; z-index: var(--z-local-1);
+  display: flex; justify-content: flex-end; align-items: flex-start; gap: var(--sp-1);
+  flex-shrink: 0; width: 64px; padding-right: var(--sp-2);
+  background: var(--skin-preview-bg);
+  color: var(--c-text-mute); user-select: none; text-align: right;
 }
-.fold-toggle { width: 12px; cursor: pointer; color: var(--text, #333); opacity: 0.75; }
-.fold-toggle:hover { opacity: 1; color: var(--accent, #007acc); }
+.fold-toggle { width: 12px; cursor: pointer; color: var(--c-text); opacity: 0.75; }
+.fold-toggle:hover { opacity: 1; color: var(--c-accent); }
 .fold-toggle.is-hidden { visibility: hidden; }
 .code-ln { min-width: 24px; }
 
-.code-line { flex: 1; min-height: 1.5em; padding: 0 12px 0 12px; color: var(--text, #333); }
+.code-line { flex: 1; min-height: 1.5em; padding: 0 var(--sp-3) 0 var(--sp-3); color: var(--c-text); }
 .code-fold-hint {
-  cursor: pointer; color: var(--text-dim, #888); font-size: 12px;
-  background: var(--code-bg, #f5f5f5); border: 1px solid var(--border, #e5e5e5);
-  border-radius: 3px; padding: 0 8px;
+  cursor: pointer; color: var(--c-text-dim); font-size: var(--fs-2);
+  background: var(--skin-code-bg); border: 1px solid var(--c-border);
+  border-radius: var(--r-sm); padding: 0 var(--sp-2);
 }
-.code-fold-hint:hover { color: var(--accent, #007acc); }
+.code-fold-hint:hover { color: var(--c-accent); }
 
 .code-plain {
-  margin: 0; padding: 16px 24px; flex: 1; overflow: auto;
+  margin: 0; padding: var(--sp-4) var(--sp-6); flex: 1; overflow: auto;
   white-space: pre-wrap; word-break: break-all;
-  font-size: 13px; font-family: var(--font-mono, monospace);
+  font-size: var(--fs-3); font-family: var(--font-mono);
 }
 
 /* 外部行定位高亮（RAG 引用跳转）：短暂闪烁定位行 */
 .code-row.is-located { animation: locate-flash 2.2s ease; }
 @keyframes locate-flash {
-  0%, 55% { background: rgba(255, 200, 0, 0.28); }
+  0%, 55% { background: color-mix(in srgb, var(--c-warn) 28%, transparent); }
   100% { background: transparent; }
 }
 </style>

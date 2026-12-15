@@ -5,8 +5,11 @@ package server
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/kataras/iris/v12"
@@ -51,6 +54,101 @@ func TestExecPipelineToolRequiresAllowWrite(t *testing.T) {
 	if _, err := s.execPipelineTool(context.Background(), "no_such_tool", nil,
 		pipeline.Definition{}, pipeline.NewRunContext(1, 2)); err == nil {
 		t.Fatal("unknown tool should fail")
+	}
+}
+
+// with.path 插值后的形态校验：`..` / `://` / 空白字符与 api 步骤同规则，
+// 在进入工具（碰文件系统）之前就拒绝。
+func TestPipelineFilePathGuard(t *testing.T) {
+	s := &Server{app: iris.New()}
+	rctx := pipeline.NewRunContext(1, 2)
+	def := pipeline.Definition{AllowWrite: []string{"write_file"}}
+	for _, tc := range []struct{ tool, path string }{
+		{"write_file", "/notes/../secret.md"},
+		{"write_file", "http://evil.example/x.md"},
+		{"write_file", "/notes/a b.md"},
+		{"read_file", "/notes/../../etc/passwd"},
+	} {
+		_, err := s.execPipelineTool(context.Background(), tc.tool,
+			map[string]any{"path": tc.path, "content": "x"}, def, rctx)
+		if err == nil || !strings.Contains(err.Error(), "invalid file path") {
+			t.Errorf("%s %q: err=%v", tc.tool, tc.path, err)
+		}
+	}
+}
+
+// with.path 的 per-run 命名空间 + 沙箱（端到端）：插值后的路径落在当前用户根下的
+// /notes/<场景>/<date>/<runId>.md，两次运行互不覆盖；`..` / `://` / 空白字符在执行前
+// 拒绝，不会落盘。
+func TestPipelineFileNamespaceAndSandbox(t *testing.T) {
+	srv, d := newAIJobSaveTestServer(t)
+	if err := srv.App().Build(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	orgID, err := d.EnsureOrg(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	userID, err := d.UpsertUser(ctx, orgID, "alice", "hash", db.RoleIDUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(runID string, day int, path string) (pipeline.StepResult, error) {
+		def := pipeline.Definition{
+			AllowWrite: []string{"write_file"},
+			Steps: []pipeline.Step{{ID: "persist", Uses: "tool/write_file",
+				With: map[string]any{"path": path, "content": "run=" + runID}}},
+		}
+		rctx := pipeline.NewRunContext(orgID, userID)
+		rctx.RunID = runID
+		rctx.StartedAt = time.Date(2026, 12, day, 14, 0, 0, 0, time.Local)
+		runner := pipeline.NewRunner(func(c context.Context, _, _, name string, args map[string]any, rc *pipeline.RunContext) (any, error) {
+			return srv.execPipelineTool(c, name, args, def, rc)
+		}, nil)
+		results, err := runner.Run(ctx, def, rctx)
+		if len(results) == 0 {
+			return pipeline.StepResult{}, err
+		}
+		return results[0], err
+	}
+
+	const tpl = "/notes/force/{{ run.date }}/{{ run.id }}.md"
+	root := filepath.Join(srv.serDirAbs, "acme", "alice")
+	for _, c := range []struct {
+		id   string
+		day  int
+		want string
+	}{
+		{"run-a", 16, "notes/force/2026-12-16/run-a.md"},
+		{"run-b", 18, "notes/force/2026-12-18/run-b.md"},
+	} {
+		res, err := run(c.id, c.day, tpl)
+		if err != nil {
+			t.Fatalf("%s: %v", c.id, err)
+		}
+		if res.Status != "ok" {
+			t.Fatalf("%s: %+v", c.id, res)
+		}
+		body, err := os.ReadFile(filepath.Join(root, c.want))
+		if err != nil || string(body) != "run="+c.id {
+			t.Fatalf("%s: file=%q err=%v", c.id, body, err)
+		}
+	}
+
+	// 沙箱规则与 api/<rel> 一致：执行前拒绝，不会写到 /notes 之外
+	for _, bad := range []string{"/notes/../escape.md", "http://evil.example/x.md", "/notes/a b.md"} {
+		res, err := run("run-bad", 16, bad)
+		if err == nil || !strings.Contains(err.Error(), "invalid file path") {
+			t.Fatalf("%q: err=%v", bad, err)
+		}
+		if res.Status != "failed" {
+			t.Fatalf("%q: %+v", bad, res)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(srv.serDirAbs, "acme", "escape.md")); err == nil {
+		t.Fatal("sandbox escape must not create files outside the user root")
 	}
 }
 

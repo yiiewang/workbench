@@ -13,6 +13,10 @@ import { showToast, errMsg } from '../lib/common'
 import { useInboxCenter } from '../composables/useInboxCenter'
 import QuickSearchModal from '../components/modal/QuickSearchModal.vue'
 import ModalShell from '../components/ui/ModalShell.vue'
+import Button from '../components/ui/Button.vue'
+import IconButton from '../components/ui/IconButton.vue'
+import Input from '../components/ui/Input.vue'
+import Tag from '../components/ui/Tag.vue'
 
 const router = useRouter()
 
@@ -102,23 +106,23 @@ function ftileClass(name: string): string {
 const recentFiles = computed(() => rootFiles.value.slice(0, 5).map(f => {
   const ext = extOf(f.name)
   const kind = ext === 'md'
-    ? { cls: 'cool', label: '文档' }
+    ? { tone: 'info' as const, label: '文档' }
     : ['yml', 'yaml', 'json', 'toml'].includes(ext)
-      ? { cls: 'warn', label: '配置' }
-      : { cls: '', label: '代码' }
-  return { ...f, kindCls: kind.cls, kindLabel: kind.label }
+      ? { tone: 'warn' as const, label: '配置' }
+      : { tone: 'neutral' as const, label: '代码' }
+  return { ...f, kindTone: kind.tone, kindLabel: kind.label }
 }))
 
 // 任务条颜色 / 优先级标签与原型一致
-const PRIORITY_PILL: Record<string, { cls: string; label: string }> = {
-  high: { cls: 'hot', label: '高' },
-  medium: { cls: '', label: '中' },
-  low: { cls: '', label: '低' },
+const PRIORITY_PILL: Record<string, { tone: 'err' | 'neutral'; label: string }> = {
+  high: { tone: 'err', label: '高' },
+  medium: { tone: 'neutral', label: '中' },
+  low: { tone: 'neutral', label: '低' },
 }
 const PRIORITY_BAR: Record<string, string> = {
-  high: 'linear-gradient(#ff9a3c, var(--dw-p))',
-  medium: 'linear-gradient(var(--dw-v), var(--dw-c))',
-  low: 'linear-gradient(var(--dw-c), #1fbf9a)',
+  high: 'linear-gradient(var(--c-accent-warm), var(--c-accent-hot))',
+  medium: 'linear-gradient(var(--c-accent), var(--c-accent-alt))',
+  low: 'linear-gradient(var(--c-accent-alt), var(--c-ok))',
 }
 
 function dueLabel(t: Task): string {
@@ -142,7 +146,7 @@ const openTasks = computed(() => openTaskList.value.slice(0, 4).map(t => {
     title: t.title,
     bar: PRIORITY_BAR[t.priority] || PRIORITY_BAR.medium,
     dueLabel: dueLabel(t),
-    pill: p.cls,
+    tone: p.tone,
     priorityLabel: p.label,
     initial: (t.assignee || currentUser.value?.userName || '?').charAt(0).toUpperCase(),
     avatarTone: t.priority === 'high' ? 'pink' : t.priority === 'medium' ? 'amber' : '',
@@ -273,10 +277,10 @@ async function saveProfile() {
         <kbd>⌘K</kbd>
       </div>
       <div class="inbox-wrap" @click.stop>
-        <button class="icon-btn plain" title="站内信" @click="goInbox()">
+        <IconButton label="站内信" class="plain" @click="goInbox()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
           <span v-if="inboxUnread" class="inbox-badge">{{ inboxUnread > 99 ? '99+' : inboxUnread }}</span>
-        </button>
+        </IconButton>
       </div>
       <div class="avatar" title="个人资料" @click="openProfile">{{ initial }}</div>
     </div>
@@ -302,7 +306,7 @@ async function saveProfile() {
         <div class="hero-right">
           <div class="orb"></div>
           <span class="float-pill a"><span class="dot"></span>{{ rootCount }} 个条目已索引</span>
-          <span class="float-pill b"><span class="dot" style="background:var(--dw-ok);box-shadow:0 0 8px var(--dw-ok)"></span>{{ openCount }} 项任务进行中</span>
+          <span class="float-pill b"><span class="dot" style="background:var(--c-ok);box-shadow:0 0 8px var(--c-ok)"></span>{{ openCount }} 项任务进行中</span>
         </div>
       </div>
 
@@ -346,7 +350,7 @@ async function saveProfile() {
               <div class="nm">{{ f.name }}</div>
               <div class="sub">根目录 · {{ formatSize(f.size) }}</div>
             </div>
-            <span class="pill" :class="f.kindCls">{{ f.kindLabel }}</span>
+            <Tag :tone="f.kindTone">{{ f.kindLabel }}</Tag>
           </div>
           <div v-if="!recentFiles.length" class="panel-empty">根目录暂无文件</div>
         </div>
@@ -364,7 +368,7 @@ async function saveProfile() {
               <div class="sub">
                 <span class="avatar sm" :class="t.avatarTone">{{ t.initial }}</span>
                 {{ t.dueLabel }} ·
-                <span class="pill" :class="t.pill">{{ t.priorityLabel }}</span>
+                <Tag :tone="t.tone">{{ t.priorityLabel }}</Tag>
               </div>
             </div>
           </div>
@@ -386,17 +390,17 @@ async function saveProfile() {
         </div>
         <div class="profile-row">
           <label>昵称</label>
-          <input v-model="profileForm.nickname" class="form-input" placeholder="显示用，留空则显示登录名" maxlength="24" />
+          <Input v-model="profileForm.nickname" placeholder="显示用，留空则显示登录名" maxlength="24" />
         </div>
         <div class="profile-row">
           <label>通知邮箱</label>
-          <input v-model="profileForm.email" class="form-input" placeholder="任务到期提醒投递目标" />
+          <Input v-model="profileForm.email" placeholder="任务到期提醒投递目标" />
         </div>
         <p class="profile-hint">昵称只影响展示；登录名不变（登录仍可用邮箱 / 手机号 / 登录名）。</p>
       </div>
       <template #actions>
-        <button class="btn" @click="profileVisible = false">取消</button>
-        <button class="btn btn-primary" :disabled="profileSaving" @click="saveProfile">保存</button>
+        <Button @click="profileVisible = false">取消</Button>
+        <Button variant="primary" :disabled="profileSaving" @click="saveProfile">保存</Button>
       </template>
     </ModalShell>
     <!-- 全局 ⌘K 快速搜索 -->
@@ -412,7 +416,7 @@ async function saveProfile() {
   height: 100%;
   display: flex;
   flex-direction: column;
-  color: var(--dw-text);
+  color: var(--c-text);
   overflow: hidden;
 }
 
@@ -422,204 +426,196 @@ async function saveProfile() {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 0 var(--dw-page-x);
+  gap: var(--sp-4);
+  padding: 0 var(--page-x);
 }
 .home-top .spacer { flex: 1; }
 .brand-mark {
-  width: 30px; height: 30px; border-radius: 9px; flex: none;
+  width: 30px; height: 30px; border-radius: var(--r-lg); flex: none;
   display: flex; align-items: center; justify-content: center;
-  background: var(--dw-grad); color: #0b0c14;
-  font-weight: 800; font-size: 13px;
-  box-shadow: 0 6px 16px rgba(124, 92, 255, .35);
+  background: var(--skin-grad); color: var(--skin-avatar-fg);
+  font-weight: var(--fw-bold); font-size: var(--fs-3);
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--c-accent) 35%, transparent);
 }
 .brand-name {
-  font-size: 13px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase;
+  font-size: var(--fs-3); font-weight: var(--fw-bold); letter-spacing: .16em; text-transform: uppercase;
 }
 .search {
-  display: flex; align-items: center; gap: 8px; width: 250px; height: 34px; padding: 0 12px;
-  border-radius: 11px; background: rgba(var(--dw-w), .045);
-  border: 1px solid var(--dw-line); color: var(--dw-mute); font-size: 11.5px;
+  display: flex; align-items: center; gap: var(--sp-2); width: 250px; height: 34px; padding: 0 var(--sp-3);
+  border-radius: var(--r-lg); background: color-mix(in srgb, var(--c-text) 4.5%, transparent);
+  border: 1px solid var(--c-border); color: var(--c-text-mute); font-size: var(--fs-1);
   cursor: pointer;
 }
 .search svg { width: 14px; height: 14px; flex: none; }
 .search span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search kbd {
-  font-family: var(--dw-mono); font-size: 9px; padding: 1px 5px;
-  border-radius: 4px; border: 1px solid var(--dw-line); color: var(--dw-mute);
+  font-family: var(--font-mono); font-size: var(--fs-code); padding: var(--sp-1) var(--sp-1);
+  border-radius: var(--r-sm); border: 1px solid var(--c-border); color: var(--c-text-mute);
 }
-.icon-btn {
-  width: 32px; height: 32px; flex: none; border-radius: 10px;
-  display: flex; align-items: center; justify-content: center;
-  color: var(--dw-dim); background: rgba(var(--dw-w), .045); border: 1px solid var(--dw-line);
-  cursor: pointer; padding: 0;
-}
-.icon-btn.plain { background: transparent; border-color: transparent; }
-.icon-btn svg { width: 15px; height: 15px; }
-.icon-btn:hover { color: var(--dw-text); background: rgba(var(--dw-w), .06); }
+.ui-icon-btn.plain { background: transparent; border-color: transparent; }
 /* 站内信：铃铛未读 badge（通知堆叠在全局层 components/shell/NotificationCenter.vue） */
 .inbox-wrap { position: relative; flex: none; }
 .inbox-badge {
   position: absolute; top: -3px; right: -3px; min-width: 15px; height: 15px;
-  padding: 0 4px; border-radius: 8px; background: var(--dw-p); color: #fff;
-  font-size: 9px; line-height: 15px; text-align: center; font-weight: 600;
+  padding: 0 var(--sp-1); border-radius: var(--r-md); background: var(--c-accent-hot); color: var(--c-text-on-accent);
+  font-size: var(--fs-code); line-height: 15px; text-align: center; font-weight: var(--fw-semibold);
 }
 
 .avatar {
-  width: 30px; height: 30px; border-radius: 10px; flex: none;
+  width: 30px; height: 30px; border-radius: var(--r-lg); flex: none;
   cursor: pointer;
   display: flex; align-items: center; justify-content: center;
-  font-size: 12px; font-weight: 700; color: #0d0f18;
-  background: linear-gradient(145deg, #c9bcff, var(--dw-c));
+  font-size: var(--fs-2); font-weight: var(--fw-bold); color: var(--skin-avatar-fg);
+  background: var(--skin-avatar-grad);
 }
-.avatar.sm { width: 20px; height: 20px; border-radius: 7px; font-size: 9px; }
-.avatar.pink { background: linear-gradient(145deg, #ffd0e4, var(--dw-p)); }
-.avatar.amber { background: linear-gradient(145deg, #ffe0ac, var(--dw-y)); }
+.avatar.sm { width: 20px; height: 20px; border-radius: var(--r-md); font-size: var(--fs-code); }
+.avatar.pink { background: linear-gradient(145deg, color-mix(in srgb, var(--c-accent-hot) 45%, var(--c-text-on-accent)), var(--c-accent-hot)); }
+.avatar.amber { background: linear-gradient(145deg, color-mix(in srgb, var(--c-accent-warm) 45%, var(--c-text-on-accent)), var(--c-accent-warm)); }
 
 /* 个人资料弹窗：登录名只读展示 + 两行可编辑字段 */
-.profile-form { display: flex; flex-direction: column; gap: 12px; }
-.profile-row { display: flex; align-items: center; gap: 12px; }
+.profile-form { display: flex; flex-direction: column; gap: var(--sp-3); }
+.profile-row { display: flex; align-items: center; gap: var(--sp-3); }
 .profile-row label {
-  flex: 0 0 68px; font-size: 12px; font-weight: 600; color: var(--dw-dim); text-align: right;
+  flex: 0 0 68px; font-size: var(--fs-2); font-weight: var(--fw-semibold); color: var(--c-text-dim); text-align: right;
 }
-.profile-row .form-input { flex: 1; min-width: 0; }
+.profile-row .ui-input { flex: 1; min-width: 0; }
 .profile-static {
-  flex: 1; min-width: 0; padding: 7px 10px; border-radius: 8px;
-  border: 1px dashed var(--dw-line); font-size: 12px; color: var(--dw-mute);
+  flex: 1; min-width: 0; padding: var(--sp-2) var(--sp-2); border-radius: var(--r-md);
+  border: 1px dashed var(--c-border); font-size: var(--fs-2); color: var(--c-text-mute);
 }
-.profile-hint { margin: 2px 0 0 80px; font-size: 10.5px; line-height: 1.7; color: var(--dw-mute); }
+.profile-hint { margin: var(--sp-1) 0 0 var(--sp-lg-5); font-size: var(--fs-code); line-height: 1.7; color: var(--c-text-mute); }
 
 /* ---------- 内容 ---------- */
 .home-content {
-  flex: 1; min-height: 0; padding: var(--dw-page-y) var(--dw-page-x);
-  display: flex; flex-direction: column; gap: 18px;
+  flex: 1; min-height: 0; padding: var(--page-y) var(--page-x);
+  display: flex; flex-direction: column; gap: var(--sp-4);
 }
 
 .hero {
   position: relative; overflow: hidden; flex: none; height: 196px;
-  border-radius: 24px; padding: 26px 32px;
-  display: flex; align-items: center; gap: 24px;
-  background: var(--dw-hero);
-  border: 1px solid var(--dw-hero-border);
-  box-shadow: var(--dw-hero-shadow);
+  border-radius: var(--r-xl); padding: var(--sp-6) var(--sp-7);
+  display: flex; align-items: center; gap: var(--sp-6);
+  background: var(--skin-hero);
+  border: 1px solid var(--skin-hero-border);
+  box-shadow: var(--skin-hero-shadow);
 }
 .hero::after {
   content: ""; position: absolute; width: 300px; height: 300px; right: 30px; top: -130px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(34, 211, 238, .5), transparent 66%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--c-accent-alt) 50%, transparent), transparent 66%);
   filter: blur(18px); opacity: .5;
 }
-.hero-left { position: relative; z-index: 1; flex: 1; min-width: 0; }
+.hero-left { position: relative; z-index: var(--z-local-1); flex: 1; min-width: 0; }
 .hero .tag {
-  display: inline-flex; align-items: center; gap: 7px; font-size: 10.5px; color: var(--dw-accent-text);
+  display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-code); color: var(--c-accent-text);
 }
 .dot {
   width: 6px; height: 6px; border-radius: 50%; display: block;
-  background: var(--dw-grad); box-shadow: 0 0 8px rgba(124, 92, 255, .9);
+  background: var(--skin-grad); box-shadow: 0 0 8px color-mix(in srgb, var(--c-accent) 90%, transparent);
 }
-.hero h2 { font-size: 27px; font-weight: 700; margin: 11px 0 6px; letter-spacing: .01em; color: var(--dw-text); }
-.hero p { font-size: 12.5px; color: var(--dw-dim); line-height: 1.6; }
+.hero h2 { font-size: var(--fs-display-sm); font-weight: var(--fw-bold); margin: var(--sp-3) 0 var(--sp-2); letter-spacing: .01em; color: var(--c-text); }
+.hero p { font-size: var(--fs-2); color: var(--c-text-dim); line-height: 1.6; }
 .prompt {
-  margin-top: 16px; max-width: 620px; height: 46px; border-radius: 14px; padding: 0 8px 0 12px;
-  display: flex; align-items: center; gap: 9px; cursor: pointer;
-  background: var(--dw-prompt);
-  border: 1px solid rgba(124, 92, 255, .22);
+  margin-top: var(--sp-4); max-width: 620px; height: 46px; border-radius: var(--r-xl); padding: 0 var(--sp-2) 0 var(--sp-3);
+  display: flex; align-items: center; gap: var(--sp-2); cursor: pointer;
+  background: var(--skin-prompt);
+  border: 1px solid color-mix(in srgb, var(--c-accent) 22%, transparent);
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
 }
 .prompt .ph {
-  flex: 1; font-size: 12.5px; color: var(--dw-mute);
+  flex: 1; font-size: var(--fs-2); color: var(--c-text-mute);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .prompt .chip {
-  display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 8px;
-  font-size: 10px; color: var(--dw-code); background: rgba(34, 211, 238, .12);
-  border: 1px solid rgba(34, 211, 238, .25); flex: none;
+  display: inline-flex; align-items: center; height: 24px; padding: 0 var(--sp-2); border-radius: var(--r-md);
+  font-size: var(--fs-code); color: var(--c-code-text); background: color-mix(in srgb, var(--c-accent-alt) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--c-accent-alt) 25%, transparent); flex: none;
 }
 .prompt .send {
-  width: 32px; height: 32px; border-radius: 10px; flex: none;
+  width: 32px; height: 32px; border-radius: var(--r-lg); flex: none;
   display: flex; align-items: center; justify-content: center;
-  background: var(--dw-v); color: #fff; box-shadow: 0 6px 16px rgba(124, 92, 255, .45);
+  background: var(--c-accent); color: var(--c-text-on-accent); box-shadow: 0 6px 16px color-mix(in srgb, var(--c-accent) 45%, transparent);
 }
 .prompt .send svg { width: 14px; height: 14px; }
-.hero-right { position: relative; z-index: 1; flex: none; width: 240px; height: 100%; }
+.hero-right { position: relative; z-index: var(--z-local-1); flex: none; width: 240px; height: 100%; }
 .orb {
   position: absolute; right: 54px; top: 18px; width: 126px; height: 126px; border-radius: 50%;
-  background: radial-gradient(circle at 32% 28%, #fff, #a99bff 42%, var(--dw-c) 100%);
-  box-shadow: 0 0 44px rgba(124, 92, 255, .38);
+  background: radial-gradient(circle at 32% 28%, var(--c-text-on-accent), color-mix(in srgb, var(--c-accent) 45%, var(--c-text-on-accent)) 42%, var(--c-accent-alt) 100%);
+  box-shadow: 0 0 44px color-mix(in srgb, var(--c-accent) 38%, transparent);
 }
 .orb::before, .orb::after { content: ""; position: absolute; border-radius: 50%; }
-.orb::before { inset: -21px; border: 1px solid rgba(124, 92, 255, .18); }
-.orb::after { inset: -46px; border: 1px dashed rgba(124, 92, 255, .14); }
+.orb::before { inset: -21px; border: 1px solid color-mix(in srgb, var(--c-accent) 18%, transparent); }
+.orb::after { inset: -46px; border: 1px dashed color-mix(in srgb, var(--c-accent) 14%, transparent); }
 .float-pill {
-  position: absolute; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px;
-  border-radius: 13px; font-size: 10px; color: var(--dw-text); white-space: nowrap;
-  background: var(--dw-float);
-  border: 1px solid var(--dw-line);
+  position: absolute; display: flex; align-items: center; gap: var(--sp-2); height: 26px; padding: 0 var(--sp-2);
+  border-radius: var(--r-xl); font-size: var(--fs-code); color: var(--c-text); white-space: nowrap;
+  background: var(--skin-float);
+  border: 1px solid var(--c-border);
   -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
-  box-shadow: 0 8px 20px rgba(76, 52, 180, .12);
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--c-accent) 12%, transparent);
 }
 .float-pill.a { right: 12px; top: 12px; }
 .float-pill.b { right: 118px; bottom: 8px; }
 
 /* ---------- 功能宫格 ---------- */
-.feature-grid { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.feature-grid { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3); }
 .feature {
-  position: relative; overflow: hidden; padding: 17px 18px 15px; border-radius: 18px;
-  background: var(--dw-card); border: 1px solid var(--dw-line);
-  box-shadow: var(--dw-shadow-card);
-  display: flex; flex-direction: column; gap: 9px; min-height: 156px;
+  position: relative; overflow: hidden; padding: var(--sp-4) var(--sp-4) var(--sp-4); border-radius: var(--r-xl);
+  background: var(--c-bg-raised); border: 1px solid var(--c-border);
+  box-shadow: var(--sh-card);
+  display: flex; flex-direction: column; gap: var(--sp-2); min-height: 156px;
   cursor: pointer;
   transition: border-color .18s, transform .18s, background .18s;
 }
 .feature:hover {
-  border-color: rgba(124, 92, 255, .28);
-  background: rgba(124, 92, 255, .06);
+  border-color: color-mix(in srgb, var(--c-accent) 28%, transparent);
+  background: color-mix(in srgb, var(--c-accent) 6%, transparent);
   transform: translateY(-2px);
 }
 .f-icon {
-  width: 38px; height: 38px; border-radius: 12px;
+  width: 38px; height: 38px; border-radius: var(--r-xl);
   display: flex; align-items: center; justify-content: center;
 }
 .f-icon svg { width: 18px; height: 18px; }
-.f-icon.v { background: rgba(124, 92, 255, .2); color: var(--dw-accent-text); }
-.f-icon.c { background: rgba(34, 211, 238, .18); color: var(--dw-code); }
-.f-icon.y { background: rgba(255, 176, 32, .16); color: var(--dw-warn); }
-.f-icon.p { background: rgba(255, 77, 157, .16); color: var(--dw-err); }
-.f-title { font-size: 14px; font-weight: 650; color: var(--dw-text); }
-.f-desc { font-size: 11px; color: var(--dw-mute); line-height: 1.55; flex: 1; }
-.f-foot { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; color: var(--dw-dim); }
+.f-icon.v { background: color-mix(in srgb, var(--c-accent) 20%, transparent); color: var(--c-accent-text); }
+.f-icon.c { background: color-mix(in srgb, var(--c-accent-alt) 18%, transparent); color: var(--c-code-text); }
+.f-icon.y { background: color-mix(in srgb, var(--c-warn) 16%, transparent); color: var(--c-warn); }
+.f-icon.p { background: color-mix(in srgb, var(--c-err) 16%, transparent); color: var(--c-err); }
+.f-title { font-size: var(--fs-4); font-weight: var(--fw-semibold); color: var(--c-text); }
+.f-desc { font-size: var(--fs-1); color: var(--c-text-mute); line-height: 1.55; flex: 1; }
+.f-foot { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-code); color: var(--c-text-dim); }
 .f-foot .arrow { transition: transform .18s; }
-.feature:hover .f-foot .arrow { transform: translateX(3px); color: var(--dw-accent-text); }
+.feature:hover .f-foot .arrow { transform: translateX(3px); color: var(--c-accent-text); }
 
 .home-empty {
-  color: var(--dw-mute); font-size: 12px;
-  border: 1px dashed var(--dw-line); border-radius: 16px; padding: 24px 28px;
+  color: var(--c-text-mute); font-size: var(--fs-2);
+  border: 1px dashed var(--c-border); border-radius: var(--r-xl); padding: var(--sp-6) var(--sp-6);
 }
 
 /* ---------- 底部双面板 ---------- */
-.home-bottom { flex: 1; min-height: 0; display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; }
+.home-bottom { flex: 1; min-height: 0; display: grid; grid-template-columns: 1.4fr 1fr; gap: var(--sp-3); }
 .card {
-  background: var(--dw-card); border: 1px solid var(--dw-line); border-radius: 18px;
-  box-shadow: var(--dw-shadow-card);
+  background: var(--c-bg-raised); border: 1px solid var(--c-border); border-radius: var(--r-xl);
+  box-shadow: var(--sh-card);
   -webkit-backdrop-filter: blur(16px) saturate(140%); backdrop-filter: blur(16px) saturate(140%);
 }
 .panel { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.panel-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 15px 18px 12px; }
-.panel-head .t { font-size: 12.5px; font-weight: 650; }
+.panel-head { flex: none; display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-4) var(--sp-4) var(--sp-3); }
+.panel-head .t { font-size: var(--fs-2); font-weight: var(--fw-semibold); }
 .panel-head .spacer { flex: 1; }
-.panel-head .more { font-size: 10.5px; color: var(--dw-mute); cursor: pointer; }
-.panel-head .more:hover { color: var(--dw-accent-text); }
-.panel-empty { padding: 4px 18px 14px; font-size: 10.5px; color: var(--dw-mute); }
+.panel-head .more { font-size: var(--fs-code); color: var(--c-text-mute); cursor: pointer; }
+.panel-head .more:hover { color: var(--c-accent-text); }
+.panel-empty { padding: var(--sp-1) var(--sp-4) var(--sp-3); font-size: var(--fs-code); color: var(--c-text-mute); }
 
 .file-row {
-  display: flex; align-items: center; gap: 11px; padding: 11px 18px; cursor: pointer;
+  display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); cursor: pointer;
 }
-.file-row + .file-row { border-top: 1px solid var(--dw-line-soft); }
-.file-row:hover { background: rgba(var(--dw-w), .03); }
+.file-row + .file-row { border-top: 1px solid var(--c-border-soft); }
+.file-row:hover { background: color-mix(in srgb, var(--c-text) 3%, transparent); }
 .ftile {
-  width: 30px; height: 30px; border-radius: 9px; flex: none;
+  width: 30px; height: 30px; border-radius: var(--r-lg); flex: none;
   display: flex; align-items: center; justify-content: center;
-  font-size: 8.5px; font-weight: 700; letter-spacing: .03em;
+  font-size: var(--fs-code); font-weight: var(--fw-bold); letter-spacing: .03em;
   background-size: 20px 20px;
 }
 /* 图标类只显示图形（桌面端全局规则在 desktop.css，这里补一条压过 scoped 字号） */
@@ -628,30 +624,21 @@ async function saveProfile() {
   background-position: center; background-repeat: no-repeat;
 }
 .file-row .meta { flex: 1; min-width: 0; }
-.file-row .nm { font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-row .sub { font-size: 10px; color: var(--dw-mute); margin-top: 3px; }
-.pill {
-  display: inline-flex; align-items: center; gap: 5px; height: 21px; padding: 0 9px;
-  border-radius: 11px; font-size: 10px; color: var(--dw-dim);
-  border: 1px solid var(--dw-line); background: rgba(var(--dw-w), .04); white-space: nowrap;
-}
-.pill.hot { color: var(--dw-err); border-color: rgba(255, 77, 157, .32); background: rgba(255, 77, 157, .12); }
-.pill.cool { color: var(--dw-code); border-color: rgba(34, 211, 238, .3); background: rgba(34, 211, 238, .1); }
-.pill.ok { color: var(--dw-ok); border-color: rgba(52, 211, 153, .3); background: rgba(52, 211, 153, .1); }
-.pill.warn { color: var(--dw-warn); border-color: rgba(255, 176, 32, .3); background: rgba(255, 176, 32, .1); }
+.file-row .nm { font-size: var(--fs-2); font-weight: var(--fw-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-row .sub { font-size: var(--fs-code); color: var(--c-text-mute); margin-top: var(--sp-1); }
 
-.todo-mini { display: flex; align-items: flex-start; gap: 10px; padding: 8px 18px; cursor: pointer; }
-.todo-mini + .todo-mini { border-top: 1px solid var(--dw-line-soft); }
-.todo-mini:hover { background: rgba(var(--dw-w), .03); }
-.todo-mini .bar { width: 3px; border-radius: 2px; align-self: stretch; flex: none; }
+.todo-mini { display: flex; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-2) var(--sp-4); cursor: pointer; }
+.todo-mini + .todo-mini { border-top: 1px solid var(--c-border-soft); }
+.todo-mini:hover { background: color-mix(in srgb, var(--c-text) 3%, transparent); }
+.todo-mini .bar { width: 3px; border-radius: var(--r-sm); align-self: stretch; flex: none; }
 .todo-mini-main { flex: 1; min-width: 0; }
 .todo-mini .nm {
-  font-size: 12px; font-weight: 500; line-height: 1.5;
+  font-size: var(--fs-2); font-weight: var(--fw-medium); line-height: 1.5;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.todo-mini .sub { display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--dw-mute); margin-top: 5px; }
-.mini-progress { margin: 4px 18px 14px; }
-.mini-progress .lbl { display: flex; justify-content: space-between; font-size: 10px; color: var(--dw-mute); margin-bottom: 7px; }
-.track { height: 5px; border-radius: 3px; background: rgba(var(--dw-w), .08); overflow: hidden; }
-.track i { display: block; height: 100%; border-radius: 3px; background: var(--dw-grad); box-shadow: 0 0 10px rgba(124, 92, 255, .7); }
+.todo-mini .sub { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-code); color: var(--c-text-mute); margin-top: var(--sp-1); }
+.mini-progress { margin: var(--sp-1) var(--sp-4) var(--sp-3); }
+.mini-progress .lbl { display: flex; justify-content: space-between; font-size: var(--fs-code); color: var(--c-text-mute); margin-bottom: var(--sp-2); }
+.track { height: 5px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--c-text) 8%, transparent); overflow: hidden; }
+.track i { display: block; height: 100%; border-radius: var(--r-sm); background: var(--skin-grad); box-shadow: 0 0 10px color-mix(in srgb, var(--c-accent) 70%, transparent); }
 </style>

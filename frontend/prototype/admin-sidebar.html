@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Admin 用户列表侧栏原型</title>
+<!--
+  静态原型（不参与构建、不被页面引用）。
+  目的：用户管理页左栏分组导航与成员列表布局原型。
+  对照实现：frontend/src/views/AdminView.vue、frontend/src/components/sidebar/AdminSidebar.vue
+-->
+<style>
+  :root {
+    --bg: #141620;
+    --panel: #1a1d2c;
+    --row-hover: rgba(255,255,255,.04);
+    --row-active: rgba(124,92,255,.14);
+    --line: rgba(255,255,255,.07);
+    --text: #eef1ff;
+    --dim: rgba(238,241,255,.55);
+    --muted: rgba(238,241,255,.36);
+    --accent: #7c5cff;
+    --ok: #34d399;
+    --warn: #ffb020;
+    --pink: #ff4d9d;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: radial-gradient(1000px 500px at 20% -10%, #23203d 0%, var(--bg) 55%);
+    color: var(--text);
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    padding: 28px 20px 60px;
+    display: flex;
+    justify-content: center;
+  }
+  .sidebar {
+    width: 288px;
+    height: 640px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 16px 40px rgba(0,0,0,.35);
+  }
+
+  /* 统一由 layout 提供的 sidebar-header，这里只模拟外观 */
+  .side-header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 14px 16px 10px;
+  }
+  .side-title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .1em;
+    color: var(--dim);
+  }
+  .side-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 18px;
+    padding: 0 6px;
+    border-radius: 99px;
+    background: rgba(255,255,255,.08);
+    color: var(--text);
+    font-size: 10.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 工具区：搜索 + 筛选 + 新建，固定在顶部 */
+  .toolbar {
+    flex: none;
+    padding: 0 12px 10px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .search-wrap {
+    position: relative;
+  }
+  .search-wrap svg {
+    position: absolute;
+    left: 10px; top: 50%;
+    transform: translateY(-50%);
+    width: 14px; height: 14px;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  .search-input {
+    width: 100%;
+    height: 32px;
+    padding: 0 28px 0 30px;
+    font-size: 12.5px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: rgba(255,255,255,.03);
+    color: var(--text);
+    outline: none;
+    transition: border-color .15s ease;
+  }
+  .search-input::placeholder { color: var(--muted); }
+  .search-input:focus { border-color: rgba(124,92,255,.55); }
+  .clear-btn {
+    position: absolute;
+    right: 6px; top: 50%;
+    transform: translateY(-50%);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    width: 18px; height: 18px;
+    border: 0;
+    border-radius: 50%;
+    background: rgba(255,255,255,.12);
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .search-wrap.has-value .clear-btn { display: inline-flex; }
+
+  .filter-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .filter-chip {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--dim);
+    border-radius: 99px;
+    padding: 3px 9px;
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    transition: background .15s ease, color .15s ease, border-color .15s ease;
+  }
+  .filter-chip:hover { color: var(--text); }
+  .filter-chip.is-active {
+    background: rgba(124,92,255,.18);
+    border-color: rgba(124,92,255,.45);
+    color: #d9d0ff;
+    font-weight: 600;
+  }
+  .filter-chip .n { margin-left: 3px; opacity: .65; font-variant-numeric: tabular-nums; }
+  .new-btn {
+    margin-left: auto;
+    appearance: none;
+    border: 0;
+    background: linear-gradient(135deg, #8b6bff, #6b4ce6);
+    color: #fff;
+    border-radius: 8px;
+    padding: 5px 10px;
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    box-shadow: 0 2px 8px rgba(107,76,230,.35);
+  }
+  .new-btn:hover { filter: brightness(1.08); }
+
+  /* 列表 */
+  .user-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 6px 8px 8px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255,255,255,.16) transparent;
+  }
+  .user-list::-webkit-scrollbar { width: 6px; }
+  .user-list::-webkit-scrollbar-thumb {
+    background: rgba(255,255,255,.16);
+    border-radius: 3px;
+  }
+  .user-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    cursor: pointer;
+    transition: background .12s ease;
+  }
+  .user-item + .user-item { margin-top: 2px; }
+  .user-item:hover { background: var(--row-hover); }
+  .user-item.active {
+    background: var(--row-active);
+  }
+  .user-item.active::before {
+    content: "";
+    position: absolute;
+    left: 0; top: 8px; bottom: 8px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--accent);
+  }
+  .user-item.active .user-name { color: #fff; }
+
+  .avatar {
+    flex: none;
+    width: 30px; height: 30px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    font-weight: 700;
+    color: #fff;
+  }
+  .avatar.violet { background: linear-gradient(145deg, #a793ff, #6b4ce6); }
+  .avatar.amber  { background: linear-gradient(145deg, #ffd18a, #e69a00); }
+  .avatar.pink   { background: linear-gradient(145deg, #ff9ec9, #e0337c); }
+  .avatar.muted  {
+    background: rgba(255,255,255,.08);
+    color: var(--muted);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.08);
+  }
+
+  .user-info { min-width: 0; flex: 1; }
+  .user-main {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .user-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .user-item.is-inactive .user-name { color: var(--dim); }
+
+  .tag {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 16px;
+    padding: 0 5px;
+    border-radius: 4px;
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: .01em;
+    line-height: 1;
+  }
+  .tag.admin      { background: rgba(255,77,157,.14); color: #ff7fbc; }
+  .tag.org_admin  { background: rgba(255,176,32,.14); color: #ffc25c; }
+  .tag.member     { background: rgba(255,255,255,.06); color: var(--dim); }
+  .tag.inactive {
+    background: rgba(255,255,255,.05);
+    color: var(--muted);
+    border: 1px dashed rgba(255,255,255,.16);
+  }
+  .tag.you {
+    background: rgba(124,92,255,.16);
+    color: #c3b4ff;
+    font-style: normal;
+  }
+
+  .user-sub {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--muted);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .user-sub .dot {
+    flex: none;
+    width: 5px; height: 5px;
+    border-radius: 50%;
+    background: var(--ok);
+  }
+  .user-item.is-inactive .user-sub .dot { background: var(--muted); }
+  .user-email {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .empty {
+    padding: 28px 12px;
+    text-align: center;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .empty b { color: var(--dim); font-weight: 600; }
+
+  /* 底部汇总 */
+  .side-foot {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 16px;
+    border-top: 1px solid var(--line);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .side-foot b { color: var(--dim); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  .note {
+    width: 288px;
+    margin-top: 14px;
+    align-self: center;
+    font-size: 11.5px;
+    color: var(--muted);
+    line-height: 1.7;
+  }
+  .note b { color: var(--dim); }
+</style>
+</head>
+<body>
+<a href="./index.html" aria-label="返回原型总览" style="position:fixed;right:14px;bottom:14px;z-index:999;display:inline-flex;align-items:center;gap:5px;padding:6px 10px;border-radius:8px;border:1px solid rgba(120,130,150,.35);background:rgba(20,24,36,.82);color:#e6e9f2;font:11px/1.2 -apple-system,'PingFang SC',system-ui,sans-serif;text-decoration:none;backdrop-filter:blur(8px);box-shadow:0 4px 14px rgba(0,0,0,.25)">← 原型总览</a>
+<div>
+  <div class="sidebar">
+    <div class="side-header">
+      <span class="side-title">USER MANAGEMENT</span>
+      <span class="side-badge" id="totalBadge">8</span>
+    </div>
+
+    <div class="toolbar">
+      <div class="search-wrap" id="searchWrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
+        </svg>
+        <input id="search" class="search-input" type="text" placeholder="Search name / org…" autocomplete="off" />
+        <button id="clearBtn" class="clear-btn" aria-label="Clear">×</button>
+      </div>
+      <div class="filter-row">
+        <button class="filter-chip is-active" data-filter="all">All<span class="n" id="nAll">8</span></button>
+        <button class="filter-chip" data-filter="active">Active<span class="n" id="nActive">2</span></button>
+        <button class="filter-chip" data-filter="inactive">未激活<span class="n" id="nInactive">6</span></button>
+        <button class="new-btn" id="newBtn">＋ New</button>
+      </div>
+    </div>
+
+    <div class="user-list" id="userList"></div>
+
+    <div class="side-foot">
+      <span>当前组织 · cm</span>
+      <span><b id="footCount">8</b> shown</span>
+    </div>
+  </div>
+  <div class="note">
+    <b>设计要点</b>：筛选（All / Active / 未激活 + 计数）与新建合并为一行；搜索带图标与清空按钮；
+    行内头像按角色着色，未激活统一灰化 + 虚线 badge；底部状态点区分激活（绿）/ 未激活（灰）；
+    选中行左侧强调条 + 淡紫底，不抢视觉；列表独立滚动、细滚动条。
+  </div>
+</div>
+
+<script>
+// 模拟后端返回的用户列表（与现有 /admin 页数据一致）
+const users = [
+  { id: 1, name: 'yiiewang', nickname: '', orgName: 'cm', email: 'cloaks@qq.com', role: 'admin', roleLabel: 'admin', disabled: false, you: true },
+  { id: 3, name: 'admin', nickname: '', orgName: 'root', email: 'admin@workbench.local', role: 'admin', roleLabel: 'admin', disabled: false },
+  { id: 6, name: '274305882', nickname: '', orgName: 'cm', email: '274305882@qq.com', role: 'user', roleLabel: 'member', disabled: true },
+  { id: 7, name: 'za', nickname: '张不烦', orgName: 'cm', email: '95654958@qq.com', role: 'user', roleLabel: 'member', disabled: true },
+  { id: 8, name: '812869554', nickname: '千翼陆军', orgName: 'cm', email: '812869554@qq.com', role: 'user', roleLabel: 'member', disabled: true },
+  { id: 9, name: 'sue', nickname: 'Sue', orgName: 'cm', email: 'sue@haotianxia.com', role: 'user', roleLabel: 'member', disabled: true },
+  { id: 10, name: 'gaoge', nickname: '高歌', orgName: 'cm', email: '2649815470@qq.com', role: 'user', roleLabel: 'member', disabled: true },
+  { id: 11, name: 'bushan', nickname: '不善言辞', orgName: 'cm', email: '1847778213@qq.com', role: 'user', roleLabel: 'member', disabled: true },
+];
+
+const state = { query: '', filter: 'all', selectedId: 1 };
+const listEl = document.getElementById('userList');
+const searchEl = document.getElementById('search');
+const searchWrap = document.getElementById('searchWrap');
+const totalBadge = document.getElementById('totalBadge');
+const footCount = document.getElementById('footCount');
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function avatarClass(u) {
+  if (u.disabled) return 'muted';
+  if (u.role === 'admin') return 'violet';
+  if (u.role === 'org_admin') return 'amber';
+  return 'pink';
+}
+
+function filtered() {
+  const q = state.query.trim().toLowerCase();
+  return users.filter((u) => {
+    if (state.filter === 'active' && u.disabled) return false;
+    if (state.filter === 'inactive' && !u.disabled) return false;
+    if (!q) return true;
+    return [u.name, u.nickname, u.orgName, u.email].some((v) => (v || '').toLowerCase().includes(q));
+  });
+}
+
+function render() {
+  const rows = filtered();
+  const activeN = users.filter((u) => !u.disabled).length;
+  const inactiveN = users.length - activeN;
+  document.getElementById('nAll').textContent = users.length;
+  document.getElementById('nActive').textContent = activeN;
+  document.getElementById('nInactive').textContent = inactiveN;
+  totalBadge.textContent = users.length;
+  footCount.textContent = rows.length;
+
+  if (!rows.length) {
+    listEl.innerHTML = `<div class="empty">No users match <b>${esc(state.query.trim() || state.filter)}</b></div>`;
+    return;
+  }
+
+  listEl.innerHTML = rows.map((u) => {
+    const display = u.nickname || u.name;
+    const roleTag = u.disabled
+      ? '<span class="tag inactive">未激活</span>'
+      : `<span class="tag ${esc(u.role)}">${esc(u.roleLabel || u.role)}</span>`;
+    const youTag = u.you ? '<span class="tag you">you</span>' : '';
+    const statusDot = `<span class="dot"></span>`;
+    return `
+      <div class="user-item ${u.disabled ? 'is-inactive' : ''} ${u.id === state.selectedId ? 'active' : ''}" data-id="${u.id}">
+        <span class="avatar ${avatarClass(u)}">${esc(display.charAt(0).toUpperCase())}</span>
+        <div class="user-info">
+          <div class="user-main">
+            <span class="user-name">${esc(display)}</span>
+            ${roleTag}${youTag}
+          </div>
+          <div class="user-sub">
+            ${statusDot}
+            <span>${esc(u.orgName)}</span>
+            <span class="user-email">· ${esc(u.email)}</span>
+          </div>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+listEl.addEventListener('click', (e) => {
+  const row = e.target.closest('.user-item');
+  if (!row) return;
+  state.selectedId = Number(row.dataset.id);
+  render();
+});
+
+document.getElementById('clearBtn').addEventListener('click', () => {
+  searchEl.value = '';
+  state.query = '';
+  searchWrap.classList.remove('has-value');
+  render();
+  searchEl.focus();
+});
+searchEl.addEventListener('input', () => {
+  state.query = searchEl.value || '';
+  searchWrap.classList.toggle('has-value', state.query.trim() !== '');
+  render();
+});
+document.querySelectorAll('.filter-chip').forEach((chip) => {
+  chip.addEventListener('click', () => {
+    state.filter = chip.dataset.filter;
+    document.querySelectorAll('.filter-chip').forEach((c) => c.classList.toggle('is-active', c === chip));
+    render();
+  });
+});
+document.getElementById('newBtn').addEventListener('click', () => {
+  state.selectedId = -1;
+  render();
+});
+
+render();
+</script>
+</body>
+</html>

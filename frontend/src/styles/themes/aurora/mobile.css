@@ -1,0 +1,58 @@
+/* ============================================================
+   主题 aurora（Aurora Glass）· 移动端色板分支
+   - 移动端（.m-app）与 Teleport 到 body 的弹层（.aurora-theme）沿用
+     原 mobile.css 的作用域与取值；L1 令牌覆盖只发生在移动作用域内。
+   - 只覆盖原 mobile.css 真正改过的变量对应的语义令牌；未列出的令牌
+     （--c-bg-page / --c-bg-raised / --c-border-soft / --c-ok / --c-err …）
+     继续继承桌面值，与原「--dw-* 在移动端继承桌面值」的行为一致。
+   - M3 统一两端色板后删除本分支，令牌全部挂到 <html>。
+   ============================================================ */
+
+:root[data-theme="aurora"] .m-app,
+:root[data-theme="aurora"] .aurora-theme {
+  --c-bg-screen: #f2f2f7;
+  --c-bg-panel: #f7f8fa;
+  --c-bg-hover: rgba(22, 25, 34, .05);
+  --c-bg-active: rgba(92, 117, 151, .10);
+  --c-text: #16181f;
+  --c-text-dim: rgba(22, 25, 34, .66);
+  --c-text-mute: rgba(22, 25, 34, .46);
+  --c-border: rgba(22, 25, 34, .10);
+  --c-accent: #5856d6;
+  --c-accent-text: #5856d6;
+  --c-accent-bg: rgba(92, 117, 151, .10);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="aurora"]:not([data-color-scheme="light"]) .m-app,
+  :root[data-theme="aurora"]:not([data-color-scheme="light"]) .aurora-theme {
+      --c-bg-screen: #000000;
+      --c-bg-panel: #10131b;
+      --c-bg-hover: rgba(255, 255, 255, .06);
+      --c-bg-active: rgba(124, 92, 255, .18);
+      --c-text: #f2f2f7;
+      --c-text-dim: #c7c7cc;
+      --c-text-mute: #8e8e93;
+      --c-border: rgba(84, 84, 88, .55);
+      --c-accent: #7d7aff;
+      --c-accent-text: #7d7aff;
+      --c-accent-bg: rgba(124, 92, 255, .18);
+    
+  }
+}
+
+:root[data-theme="aurora"][data-color-scheme="dark"] .m-app,
+:root[data-theme="aurora"][data-color-scheme="dark"] .aurora-theme {
+    --c-bg-screen: #000000;
+    --c-bg-panel: #10131b;
+    --c-bg-hover: rgba(255, 255, 255, .06);
+    --c-bg-active: rgba(124, 92, 255, .18);
+    --c-text: #f2f2f7;
+    --c-text-dim: #c7c7cc;
+    --c-text-mute: #8e8e93;
+    --c-border: rgba(84, 84, 88, .55);
+    --c-accent: #7d7aff;
+    --c-accent-text: #7d7aff;
+    --c-accent-bg: rgba(124, 92, 255, .18);
+  
+}

@@ -101,13 +101,17 @@ func (s *Server) saveAIJob(ctx context.Context, orgID, userID int64, body *aiJob
 	return jobID, warnings, nil
 }
 
-// jobDefinitionWarnings 对归一后的定义做保存期提示（解析失败按无提示处理）
+// jobDefinitionWarnings 对归一后的定义做保存期提示（解析失败按无提示处理）。
+// 授权清单以任务级 allow_write 为准（Definition 自带的 allowWrite 不参与执行），
+// cc 预授权提示按同一份清单比对。
 func jobDefinitionWarnings(job db.AIJobWithOwner) []string {
 	target, err := parseAIJobTarget(job.AIJob)
 	if err != nil || target.Definition == nil {
 		return nil
 	}
-	return definitionWarnings(*target.Definition)
+	def := *target.Definition
+	def.AllowWrite = job.AllowWrite
+	return definitionWarnings(def)
 }
 
 // writeAIJobSaveError 把 saveAIJob 的错误写成 HTTP 响应（内部错误已在 saveAIJob 记日志）

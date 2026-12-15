@@ -4,6 +4,7 @@
 // 想看完整流程图请到 PC（docs/10 §8 P3）。
 import { computed, onMounted, ref } from 'vue'
 import ModalShell from '../../components/ui/ModalShell.vue'
+import Segmented from '../../components/ui/Segmented.vue'
 import { useInboxList } from '../../composables/useInboxList'
 import { renderMarkdown } from '../../lib/markdownRenderer'
 import type { InboxFilter, InboxMessage } from '../../api/inbox'
@@ -23,6 +24,10 @@ const tabs: { key: InboxFilter; label: string }[] = [
 ]
 
 const subtitle = computed(() => `${counts.value.unread} 未读 · 共 ${counts.value.total - counts.value.archived} 条`)
+const segOptions = computed(() => tabs.map(t => ({ label: t.label, value: t.key })))
+function onFilterSeg(v: string | number) {
+  setFilter(String(v) as InboxFilter)
+}
 /** 正文是 markdown（与邮件同源）：详情渲染，列表摘要仍是纯文本 */
 const bodyHtml = computed(() => renderMarkdown(detail.value?.body || ''))
 
@@ -64,12 +69,8 @@ onMounted(() => load(true))
     <span class="mi-count">{{ subtitle }}</span>
   </div>
 
-  <div class="mi-seg">
-    <button
-      v-for="t in tabs" :key="t.key"
-      class="mi-seg-item" :class="{ on: filter === t.key }"
-      @click="setFilter(t.key)"
-    >{{ t.label }}</button>
+  <div class="mi-seg-wrap">
+    <Segmented block :model-value="filter" :options="segOptions" @update:model-value="onFilterSeg" />
   </div>
 
   <div class="mi-body">
@@ -122,52 +123,44 @@ onMounted(() => load(true))
 .m-page { display: flex; flex-direction: column; min-height: 100%; }
 .m-page-header {
   position: relative; display: flex; align-items: center; justify-content: space-between;
-  padding: 4px 16px 8px;
+  padding: var(--sp-1) var(--sp-4) var(--sp-2);
 }
-.m-page-title { font-size: 17px; font-weight: 600; }
-.mi-count { font-size: 11px; color: var(--text-muted); }
+.m-page-title { font-size: var(--fs-5); font-weight: var(--fw-semibold); }
+.mi-count { font-size: var(--fs-1); color: var(--c-text-mute); }
 
-.mi-seg {
-  display: flex; gap: 6px; margin: 0 16px 10px;
-  padding: 3px; border-radius: 10px; background: var(--surface, rgba(120, 120, 140, .1));
-}
-.mi-seg-item {
-  flex: 1; border: none; background: none; padding: 6px 0; border-radius: 8px;
-  font-size: 12px; color: var(--text-muted); cursor: pointer;
-}
-.mi-seg-item.on { background: var(--card, #fff); color: var(--text); font-weight: 600; }
+.mi-seg-wrap { margin: 0 var(--sp-4) var(--sp-2); }
 
-.mi-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 16px 20px; }
-.mi-empty { padding: 48px 0; text-align: center; font-size: 13px; color: var(--text-muted); }
+.mi-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--sp-4) var(--sp-5); }
+.mi-empty { padding: var(--sp-lg-1) 0; text-align: center; font-size: var(--fs-3); color: var(--c-text-mute); }
 
-.mi-row { padding: 12px 0; border-bottom: 1px solid var(--border); }
-.mi-row:active { background: var(--hover); }
-.mi-l1 { display: flex; align-items: baseline; gap: 8px; }
-.mi-subject { flex: 1; min-width: 0; font-size: 14px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mi-row.unread .mi-subject { color: var(--text); font-weight: 600; }
-.mi-time { flex: none; font-size: 10.5px; color: var(--text-muted); font-family: var(--mono, monospace); }
+.mi-row { padding: var(--sp-3) 0; border-bottom: 1px solid var(--c-border); }
+.mi-row:active { background: var(--c-bg-hover); }
+.mi-l1 { display: flex; align-items: baseline; gap: var(--sp-2); }
+.mi-subject { flex: 1; min-width: 0; font-size: var(--fs-4); color: var(--c-text-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mi-row.unread .mi-subject { color: var(--c-text); font-weight: var(--fw-semibold); }
+.mi-time { flex: none; font-size: var(--fs-code); color: var(--c-text-mute); font-family: var(--font-mono); }
 .mi-sum {
-  margin-top: 4px; font-size: 12px; line-height: 1.6; color: var(--text-dim, #666);
+  margin-top: var(--sp-1); font-size: var(--fs-2); line-height: 1.6; color: var(--c-text-dim);
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
-.mi-l3 { margin-top: 6px; display: flex; gap: 6px; }
-.mi-tag { font-size: 10px; padding: 1px 7px; border-radius: 6px; background: var(--surface, rgba(120, 120, 140, .12)); color: var(--text-muted); }
-.mi-tag.failed { color: #b3245c; background: rgba(255, 77, 157, .12); }
-.mi-tag.ok { color: #1a7f37; background: rgba(26, 127, 55, .12); }
+.mi-l3 { margin-top: var(--sp-2); display: flex; gap: var(--sp-2); }
+.mi-tag { font-size: var(--fs-code); padding: var(--sp-1) var(--sp-2); border-radius: var(--r-sm); background: color-mix(in srgb, var(--c-text) 12%, transparent); color: var(--c-text-mute); }
+.mi-tag.failed { color: var(--c-err); background: var(--c-err-bg); }
+.mi-tag.ok { color: var(--c-ok); background: color-mix(in srgb, var(--c-ok) 12%, transparent); }
 
 .mi-more {
-  display: block; margin: 16px auto 0; border: 1px solid var(--border); background: none;
-  color: var(--text-muted); border-radius: 999px; padding: 6px 18px; font-size: 12px;
+  display: block; margin: var(--sp-4) auto 0; border: 1px solid var(--c-border); background: none;
+  color: var(--c-text-mute); border-radius: var(--r-pill); padding: var(--sp-2) var(--sp-4); font-size: var(--fs-2);
 }
 
-.md-title { font-size: 15px; font-weight: 650; line-height: 1.45; }
-.md-meta { margin-top: 6px; display: flex; gap: 6px; align-items: center; font-size: 10.5px; color: var(--text-muted); }
+.md-title { font-size: var(--fs-4); font-weight: var(--fw-semibold); line-height: 1.45; }
+.md-meta { margin-top: var(--sp-2); display: flex; gap: var(--sp-2); align-items: center; font-size: var(--fs-code); color: var(--c-text-mute); }
 /* 正文排版交给全局 .ai-md，这里只管字号与颜色 */
-.md-body { word-break: break-word; font-size: 13px; line-height: 1.75; color: var(--text-dim, #444); }
-.md-empty { color: var(--text-muted); }
+.md-body { word-break: break-word; font-size: var(--fs-3); line-height: 1.75; color: var(--c-text-dim); }
+.md-empty { color: var(--c-text-mute); }
 .md-btn {
-  border: 1px solid var(--border); background: none; color: var(--text-dim, #444);
-  border-radius: 8px; padding: 6px 12px; font-size: 12px;
+  border: 1px solid var(--c-border); background: none; color: var(--c-text-dim);
+  border-radius: var(--r-md); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-2);
 }
-.md-btn.primary { border-color: var(--accent); color: var(--accent); }
+.md-btn.primary { border-color: var(--c-accent); color: var(--c-accent); }
 </style>

@@ -38,6 +38,25 @@ export async function openSSE(url: string, init: RequestInit, sub: SSESubscripti
   await readSSE(resp, sub)
 }
 
+// SSE_IDLE_TIMEOUT_MS 静默上限：服务端每 15 秒发一帧注释心跳（AI 对话与流水线
+// 一致），连续 45 秒收不到任何字节就判定连接已死。手机锁屏/换网后的半开连接
+// 不会立刻报错，只能靠这个超时把控制权交回 run 轮询恢复。
+const SSE_IDLE_TIMEOUT_MS = 45_000
+
+/** 读一个分片；静默超时则取消 reader 并抛错（半开连接自身不会报错） */
+function readChunk(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<ReadableStreamReadResult<Uint8Array>> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error('SSE idle timeout'))
+      void reader.cancel().catch(() => {})
+    }, SSE_IDLE_TIMEOUT_MS)
+    reader.read().then(
+      r => { clearTimeout(timer); resolve(r) },
+      e => { clearTimeout(timer); reject(e) },
+    )
+  })
+}
+
 /** 逐行解析 SSE 帧并按事件名分发（连接关闭即结束） */
 export async function readSSE(resp: Response, sub: SSESubscription): Promise<void> {
   if (!resp.body) return
@@ -48,7 +67,7 @@ export async function readSSE(resp: Response, sub: SSESubscription): Promise<voi
   let curEvent = ''
 
   for (;;) {
-    const { done, value } = await reader.read()
+    const { done, value } = await readChunk(reader)
     if (done) break // 连接关闭（终态事件后服务端主动断开；或静默断流）
     buf += decoder.decode(value, { stream: true })
 

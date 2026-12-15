@@ -70,77 +70,77 @@ function onInput(e: Event) {
 
 <style scoped>
 /* 卡片容器 .ai-input 的布局样式留在 AiChat.vue（根元素共享作用域） */
-.ai-input:focus-within { border-color: rgba(124, 92, 255, .45); }
+.ai-input:focus-within { border-color: color-mix(in srgb, var(--c-accent) 45%, transparent); }
 .ai-input textarea {
   display: block;
   width: 100%;
   resize: none;
   border: none;
   padding: 0;
-  font-size: 13px;
+  font-size: var(--fs-3);
   font-family: inherit;
   line-height: 1.55;
   background: transparent;
-  color: var(--text);
+  color: var(--c-text);
   outline: none;
 }
-.ai-input textarea::placeholder { color: var(--text-muted); }
+.ai-input textarea::placeholder { color: var(--c-text-mute); }
 
 /* 底部工具行：左（引用开关 + 提示）/ 右（模型 + 发送） */
 .ai-input-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-top: 4px;
+  gap: var(--sp-2);
+  margin-top: var(--sp-1);
 }
 .ai-toolbar-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   min-width: 0;
 }
 .ai-toolbar-right {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--sp-2);
   flex-shrink: 0;
 }
 
 /* 模型 pill（原型 .pill）：点击展开模型设置 */
 .ai-model-pill {
-  font-size: 10px;
-  color: var(--text-dim);
-  background: var(--code-bg);
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  padding: 1px 8px;
+  font-size: var(--fs-code);
+  color: var(--c-text-dim);
+  background: var(--skin-code-bg);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-lg);
+  padding: var(--sp-1) var(--sp-2);
   white-space: nowrap;
   cursor: pointer;
   transition: color .15s, border-color .15s;
 }
-.ai-model-pill:hover, .ai-model-pill.active { color: var(--accent); border-color: var(--accent); }
+.ai-model-pill:hover, .ai-model-pill.active { color: var(--c-accent); border-color: var(--c-accent); }
 
 /* 待引用文件 chips（@ 选择后显示在输入框上方） */
 .ai-ctx-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 6px;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
 }
 .ai-ctx-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--sp-1);
   max-width: 100%;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--code-bg);
-  color: var(--text);
-  font-size: 11px;
-  padding: 2px 4px 2px 7px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  background: var(--skin-code-bg);
+  color: var(--c-text);
+  font-size: var(--fs-1);
+  padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-2);
 }
-.ai-ctx-icon { width: 11px; height: 11px; flex-shrink: 0; color: var(--text-dim); }
+.ai-ctx-icon { width: 11px; height: 11px; flex-shrink: 0; color: var(--c-text-dim); }
 .ai-ctx-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -157,17 +157,17 @@ function onInput(e: Event) {
   border: none;
   border-radius: 50%;
   background: none;
-  color: var(--text-dim);
-  font-size: 12px;
+  color: var(--c-text-dim);
+  font-size: var(--fs-2);
   line-height: 1;
   cursor: pointer;
 }
-.ai-ctx-remove:hover { background: rgba(255, 77, 157, .12); color: var(--dw-err); }
+.ai-ctx-remove:hover { background: var(--c-err-bg); color: var(--c-err); }
 
 /* 工具行提示 */
 .ai-input-hint {
-  font-size: 11px;
-  color: var(--text-muted);
+  font-size: var(--fs-1);
+  color: var(--c-text-mute);
   user-select: none;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -178,27 +178,27 @@ function onInput(e: Event) {
 .ai-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--sp-1);
   flex-shrink: 0;
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-xl);
   background: transparent;
-  color: var(--text-dim);
-  font-size: 11px;
-  padding: 2px 8px;
+  color: var(--c-text-dim);
+  font-size: var(--fs-1);
+  padding: var(--sp-1) var(--sp-2);
   cursor: pointer;
   transition: color .15s, border-color .15s;
   white-space: nowrap;
 }
 .ai-chip svg { width: 12px; height: 12px; flex-shrink: 0; }
-.ai-chip:hover { color: var(--accent); border-color: var(--accent); }
+.ai-chip:hover { color: var(--c-accent); border-color: var(--c-accent); }
 
 /* 发送按钮：圆角方形（原型 32px / border-radius: 9px / 渐变背景） */
 .ai-send {
   border: none;
-  border-radius: 9px;
-  background: linear-gradient(135deg, #6f5fd3, #4d8de0);
-  color: #fff;
+  border-radius: var(--r-lg);
+  background: var(--skin-ai-grad);
+  color: var(--c-text-on-accent);
   cursor: pointer;
   width: 32px;
   height: 32px;
@@ -207,9 +207,9 @@ function onInput(e: Event) {
   justify-content: center;
   flex-shrink: 0;
   transition: opacity .15s;
-  box-shadow: 0 4px 12px rgba(124, 92, 255, .3);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--c-accent) 30%, transparent);
 }
 .ai-send svg { width: 14px; height: 14px; }
 .ai-send:disabled { opacity: .35; cursor: default; box-shadow: none; }
-.ai-send.stop { background: var(--text-dim); box-shadow: none; }
+.ai-send.stop { background: var(--c-text-dim); box-shadow: none; }
 </style>

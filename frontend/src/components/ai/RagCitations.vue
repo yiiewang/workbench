@@ -27,16 +27,16 @@ function openHit(h: RagHit) {
 </template>
 
 <style scoped>
-.rag-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.rag-row { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }
 .rag-chip {
-  display: inline-flex; align-items: center; gap: 5px;
-  max-width: 100%; height: 23px; padding: 0 8px;
-  border-radius: 7px; font-family: var(--font-mono, monospace); font-size: 10px;
-  color: var(--accent); background: var(--code-bg);
-  border: 1px solid var(--border); cursor: pointer;
+  display: inline-flex; align-items: center; gap: var(--sp-1);
+  max-width: 100%; height: 23px; padding: 0 var(--sp-2);
+  border-radius: var(--r-md); font-family: var(--font-mono); font-size: var(--fs-code);
+  color: var(--c-accent); background: var(--skin-code-bg);
+  border: 1px solid var(--c-border); cursor: pointer;
 }
-.rag-chip:hover { border-color: var(--accent); }
-.rag-chip-no { flex: none; font-weight: 600; color: var(--text-dim); }
+.rag-chip:hover { border-color: var(--c-accent); }
+.rag-chip-no { flex: none; font-weight: var(--fw-semibold); color: var(--c-text-dim); }
 .rag-chip-file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rag-chip-line { flex: none; color: var(--text-dim); }
+.rag-chip-line { flex: none; color: var(--c-text-dim); }
 </style>

@@ -1,10 +1,27 @@
 package server
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/yiiewang/workbench/internal/mcpclient"
+)
 
 func TestMCPToolName(t *testing.T) {
 	if got := mcpToolName("my.server", "read file"); got != "mcp_my_server_read_file" {
 		t.Fatalf("name = %q", got)
+	}
+}
+
+// 审批策略：整服务只读或工具自带 readOnlyHint 时免审批，其余一律要确认
+func TestMCPToolNeedsApproval(t *testing.T) {
+	if mcpToolNeedsApproval(true, mcpclient.ToolAnnotations{}) {
+		t.Fatal("read-only server must skip approval")
+	}
+	if mcpToolNeedsApproval(false, mcpclient.ToolAnnotations{ReadOnlyHint: true}) {
+		t.Fatal("readOnlyHint tool must skip approval")
+	}
+	if !mcpToolNeedsApproval(false, mcpclient.ToolAnnotations{}) {
+		t.Fatal("unknown tool must require approval")
 	}
 }
 
@@ -15,7 +32,7 @@ func TestMCPToolsMerge(t *testing.T) {
 		Params:       map[string]any{"type": "object"},
 		NeedApproval: true,
 	}}}
-	// 外部 MCP 工具一律需审批（见 initMCPTools）
+	// 需审批的 MCP 工具照常并入注册表（策略见 mcpToolNeedsApproval）
 	if tool := s.aiToolByName("mcp_demo_echo"); tool == nil || !tool.NeedApproval {
 		t.Fatal("mcp tool missing or approval not required")
 	}

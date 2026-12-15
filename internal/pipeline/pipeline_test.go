@@ -85,9 +85,12 @@ func TestRunContextInterpolate(t *testing.T) {
 	r := NewRunContext(1, 2)
 	r.Outputs["a"] = "重建完成"
 	r.Outputs["b"] = map[string]any{"running": false, "total": 3}
+	r.Outputs["c"] = map[string]any{"pass": false, "cc": []any{"a@x.io"}}
 	got := r.Interpolate(map[string]any{
 		"prompt": "状态：{{ steps.a.output }}，进度 {{steps.b.output}}，未知 {{ steps.z.output }}",
 		"nested": []any{"{{ steps.a.output }}"},
+		// 字段引用：condition/eval 的 pass、transform/map 的 cc 都落在这里
+		"field": "pass={{ steps.c.pass }} cc={{steps.c.cc}} 缺字段 {{ steps.c.nope }}",
 	})
 	m := got.(map[string]any)
 	prompt := m["prompt"].(string)
@@ -99,6 +102,180 @@ func TestRunContextInterpolate(t *testing.T) {
 	}
 	if m["nested"].([]any)[0] != "重建完成" {
 		t.Fatal("nested list not interpolated")
+	}
+	if m["field"] != `pass=false cc=["a@x.io"] 缺字段 {{ steps.c.nope }}` {
+		t.Fatalf("field reference = %q", m["field"])
+	}
+}
+
+// run.* 字段字典：同一次运行各步骤取同一组值，with.path 也能用；
+// 未收录的字段原样保留，交给执行器/模型看到未解析变量。
+func TestRunContextRunVars(t *testing.T) {
+	r := NewRunContext(1, 2)
+	r.RunID = "run-abc"
+	r.JobID = 42
+	r.StartedAt = time.Date(2026, 12, 18, 14, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	got := r.Interpolate(map[string]any{
+		"path":   "/notes/force-2026/{{ run.date }}/{{run.id}}.md",
+		"prompt": "{{run.weekday}} {{run.time}} {{run.jobId}} {{run.triggeredAt}} {{run.datetime}} {{run.nope}}",
+		"query":  map[string]any{"date": "{{ run.date }}"},
+	}).(map[string]any)
+	if got["path"] != "/notes/force-2026/2026-12-18/run-abc.md" {
+		t.Fatalf("with.path not interpolated: %v", got["path"])
+	}
+	want := "周五 14:00 42 2026-12-18T14:00:00+08:00 2026-12-18 14:00 {{run.nope}}"
+	if got["prompt"] != want {
+		t.Fatalf("run vars = %q, want %q", got["prompt"], want)
+	}
+	if q := got["query"].(map[string]any); q["date"] != "2026-12-18" {
+		t.Fatalf("nested query not interpolated: %v", q)
+	}
+}
+
+// per-run 命名空间：同层并发和重叠触发的两次运行各自一份 run.*，
+// 同一份 with.path 模板落到不同目录，不会互相覆盖。
+func TestRunVarsPerRunNamespace(t *testing.T) {
+	with := map[string]any{"path": "/notes/force/{{ run.date }}/{{ run.id }}.md"}
+	run := func(id string, day int) string {
+		r := NewRunContext(1, 2)
+		r.RunID, r.StartedAt = id, time.Date(2026, 12, day, 14, 0, 0, 0, time.Local)
+		return r.Interpolate(with).(map[string]any)["path"].(string)
+	}
+	a, b := run("run-1", 16), run("run-2", 18)
+	if a == b {
+		t.Fatalf("overlapping runs share a path: %s", a)
+	}
+	if a != "/notes/force/2026-12-16/run-1.md" || b != "/notes/force/2026-12-18/run-2.md" {
+		t.Fatalf("paths = %q / %q", a, b)
+	}
+}
+
+// 步骤级 if：false → skipped（带 skippedBy/skipReason，且真的没执行），
+// true → 正常执行；状态迁移要进快照（SSE 靠 onStep 推送）。
+func TestStepIfSkipped(t *testing.T) {
+	def := Definition{Steps: []Step{
+		{ID: "gate", Uses: "llm"},
+		{ID: "on_true", Uses: "llm", Needs: []string{"gate"}, If: "{{ steps.gate.output }}"},
+		{ID: "on_false", Uses: "llm", Needs: []string{"gate"}, If: "false"},
+		{ID: "literal_true", Uses: "llm", Needs: []string{"gate"}, If: "TRUE"},
+	}}
+	var onFalseRan atomic.Bool
+	var snapshots [][]StepResult
+	runner := NewRunner(func(_ context.Context, stepID, _, _ string, _ map[string]any, _ *RunContext) (any, error) {
+		if stepID == "on_false" {
+			onFalseRan.Store(true)
+		}
+		if stepID == "gate" {
+			return "true", nil
+		}
+		return "ok", nil
+	}, func(rs []StepResult) { snapshots = append(snapshots, append([]StepResult(nil), rs...)) })
+
+	results, err := runner.Run(context.Background(), def, NewRunContext(1, 2))
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	byID := make(map[string]StepResult, len(results))
+	for _, r := range results {
+		byID[r.ID] = r
+	}
+	if got := byID["on_false"]; got.Status != "skipped" || got.SkippedBy != "if" || got.SkipReason != "false" {
+		t.Fatalf("on_false = %+v", got)
+	}
+	if byID["on_true"].Status != "ok" || byID["literal_true"].Status != "ok" {
+		t.Fatalf("true branches = %+v", byID)
+	}
+	if onFalseRan.Load() {
+		t.Fatal("skipped step must not execute")
+	}
+	seen := false
+	for _, snap := range snapshots {
+		for _, r := range snap {
+			if r.ID == "on_false" && r.Status == "skipped" && r.SkippedBy == "if" {
+				seen = true
+			}
+		}
+	}
+	if !seen {
+		t.Fatal("skipped transition must appear in a step snapshot")
+	}
+}
+
+// if 引用对象字段（condition/eval 的 pass）：false 时跳过并给出「表达式 → 结果」。
+func TestStepIfFieldReference(t *testing.T) {
+	def := Definition{Steps: []Step{
+		{ID: "gate", Uses: "llm"},
+		{ID: "next", Uses: "llm", Needs: []string{"gate"}, If: "{{ steps.gate.pass }}"},
+	}}
+	runner := NewRunner(func(_ context.Context, stepID, _, _ string, _ map[string]any, _ *RunContext) (any, error) {
+		if stepID == "gate" {
+			return map[string]any{"pass": false, "reason": "不是最后一天"}, nil
+		}
+		return "ok", nil
+	}, nil)
+	results, err := runner.Run(context.Background(), def, NewRunContext(1, 2))
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if results[1].Status != "skipped" || results[1].SkipReason != "{{ steps.gate.pass }} → false" {
+		t.Fatalf("next = %+v", results[1])
+	}
+}
+
+// 条件求值不了（引用缺字段 / 产出不是布尔）按步失败，不静默当成 false。
+func TestStepIfEvalFailure(t *testing.T) {
+	def := Definition{Steps: []Step{
+		{ID: "gate", Uses: "llm"},
+		{ID: "next", Uses: "llm", Needs: []string{"gate"}, If: "{{ steps.gate.pass }}"},
+	}}
+	runner := NewRunner(func(_ context.Context, stepID, _, _ string, _ map[string]any, _ *RunContext) (any, error) {
+		return map[string]any{"other": 1}, nil
+	}, nil)
+	results, err := runner.Run(context.Background(), def, NewRunContext(1, 2))
+	if err == nil || !strings.Contains(err.Error(), "unresolved reference") {
+		t.Fatalf("want unresolved reference failure, got %v", err)
+	}
+	if results[1].Status != "failed" || results[1].Error == "" {
+		t.Fatalf("next = %+v", results[1])
+	}
+}
+
+// Validate：if 只接受布尔字面量或单个 steps 引用，且引用必须在 needs 闭包内。
+func TestDefinitionValidateIf(t *testing.T) {
+	cases := []struct {
+		name    string
+		def     Definition
+		wantErr string
+	}{
+		{"literal", Definition{Steps: []Step{{ID: "a", Uses: "llm", If: "FALSE"}}}, ""},
+		{"ancestor ref", Definition{Steps: []Step{
+			{ID: "a", Uses: "llm"},
+			{ID: "b", Uses: "llm", If: "{{ steps.a.pass }}"},
+		}}, ""},
+		{"bad syntax", Definition{Steps: []Step{{ID: "a", Uses: "llm", If: "{{ steps.a.output }} == 'true'"}}}, "if invalid"},
+		{"future ref", Definition{Steps: []Step{
+			{ID: "a", Uses: "llm", If: "{{ steps.b.output }}"},
+			{ID: "b", Uses: "llm"},
+		}}, "outside its needs closure"},
+		{"self ref", Definition{Steps: []Step{{ID: "a", Uses: "llm", If: "{{ steps.a.output }}"}}}, "cannot reference itself"},
+		{"unknown step", Definition{Steps: []Step{{ID: "a", Uses: "llm", If: "{{ steps.zz.output }}"}}}, "outside its needs closure"},
+		// 互指：A 引用 B、B 引用 A —— 闭包校验先拒绝（if 边只能指向祖先，不可能成环）
+		{"mutual refs", Definition{Steps: []Step{
+			{ID: "a", Uses: "llm", If: "{{ steps.b.output }}"},
+			{ID: "b", Uses: "llm", If: "{{ steps.a.output }}"},
+		}}, "outside its needs closure"},
+	}
+	for _, c := range cases {
+		err := c.def.Validate()
+		if c.wantErr == "" {
+			if err != nil {
+				t.Errorf("%s: unexpected error %v", c.name, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+			t.Errorf("%s: err=%v, want contains %q", c.name, err, c.wantErr)
+		}
 	}
 }
 

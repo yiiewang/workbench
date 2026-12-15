@@ -2,6 +2,7 @@
 // 任务选择器弹窗：列出未完成任务供多选，把指定文件挂到所选任务（反向建立关联）。
 import { ref, onMounted } from 'vue'
 import ModalShell from '../ui/ModalShell.vue'
+import Button from '../ui/Button.vue'
 import { getOpenTasks, type Task } from '../../api/tasks'
 
 const props = defineProps<{
@@ -78,63 +79,60 @@ const statusLabel: Record<string, string> = { todo: '待办', progress: '进行�
       </label>
     </div>
     <template #actions>
-      <button class="btn" @click="emit('close')">取消</button>
-      <button class="btn btn-primary" :disabled="!checked.size" @click="confirm">
+      <Button variant="secondary" @click="emit('close')">取消</Button>
+      <Button variant="primary" :disabled="!checked.size" @click="confirm">
         挂载 {{ checked.size || '' }}{{ checked.size ? ' 个任务' : '' }}
-      </button>
+      </Button>
     </template>
   </ModalShell>
 </template>
 
 <style scoped>
-.tp-hint { font-size: 12px; color: var(--text-dim); margin-bottom: 10px; line-height: 1.6; }
+.tp-hint { font-size: var(--fs-2); color: var(--c-text-dim); margin-bottom: var(--sp-2); line-height: 1.6; }
 .tp-hint code {
-  font-family: var(--mono, monospace);
-  background: var(--code-bg);
-  border-radius: 3px;
-  padding: 0 4px;
+  font-family: var(--font-mono);
+  background: var(--skin-code-bg);
+  border-radius: var(--r-sm);
+  padding: 0 var(--sp-1);
   word-break: break-all;
 }
 .tp-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--sp-2);
   max-height: 320px;
   overflow-y: auto;
 }
-.tp-empty { padding: 20px; text-align: center; font-size: 12px; color: var(--text-muted); }
+.tp-empty { padding: var(--sp-5); text-align: center; font-size: var(--fs-2); color: var(--c-text-mute); }
 .tp-item {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-2);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
   cursor: pointer;
 }
-.tp-item:hover { border-color: var(--text-dim); }
-.tp-item.checked { border-color: var(--accent); background: var(--active, #e4e6f1); }
+.tp-item:hover { border-color: var(--c-text-dim); }
+.tp-item.checked { border-color: var(--c-accent); background: var(--c-bg-active); }
 .tp-item.disabled { cursor: default; opacity: .6; }
-.tp-item input { margin-top: 3px; accent-color: var(--accent); }
+.tp-item input { margin-top: var(--sp-1); accent-color: var(--c-accent); }
 .tp-main { flex: 1; min-width: 0; }
 .tp-title {
-  font-size: 13px;
-  color: var(--text);
+  font-size: var(--fs-3);
+  color: var(--c-text);
   line-height: 1.5;
   word-break: break-word;
 }
-.tp-meta { display: flex; align-items: center; gap: 8px; margin-top: 3px; font-size: 11px; color: var(--text-dim); }
-.tp-status { padding: 0 5px; border-radius: 3px; background: var(--code-bg); }
-.tp-status.progress { color: var(--dw-warn); background: rgba(255, 176, 32, .14); }
+.tp-meta { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1); font-size: var(--fs-1); color: var(--c-text-dim); }
+.tp-status { padding: 0 var(--sp-1); border-radius: var(--r-sm); background: var(--skin-code-bg); }
+.tp-status.progress { color: var(--c-warn); background: var(--c-warn-bg); }
 .tp-linked-tag {
   flex-shrink: 0;
-  font-size: 10px;
-  color: var(--text-dim);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 1px 6px;
+  font-size: var(--fs-code);
+  color: var(--c-text-dim);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  padding: var(--sp-1) var(--sp-2);
 }
-.btn { padding: 6px 14px; border-radius: 4px; border: 1px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer; font-size: 13px; }
-.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-.btn:disabled { opacity: .5; cursor: default; }
 </style>

@@ -126,10 +126,21 @@ func aiApprovalTestServer(t *testing.T, upstreamURL string) (baseURL, staticDir,
 // onApproval 在收到 approval_request 时被调用（参数为 tool_call ID），可为 nil。
 func chatToolFlow(t *testing.T, baseURL, tok, sessionID string, onApproval func(id string)) ([]string, map[string][]string) {
 	t.Helper()
+	return chatToolFlowWithSession(t, baseURL, tok, sessionID, 0, onApproval)
+}
+
+// chatToolFlowWithSession 同 chatToolFlow，但把 run 挂到指定数据库会话上。
+func chatToolFlowWithSession(t *testing.T, baseURL, tok, sessionID string, dbSessionID int64, onApproval func(id string)) ([]string, map[string][]string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	body := `{"messages":[{"role":"user","content":"请把 hi 写入 hello.txt"}],"qaId":"qa1","sessionId":"` + sessionID + `"}`
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/ai/chat", strings.NewReader(body))
+	payload, _ := json.Marshal(map[string]any{
+		"messages":    []map[string]any{{"role": "user", "content": "请把 hi 写入 hello.txt"}},
+		"qaId":        "qa1",
+		"sessionId":   sessionID,
+		"dbSessionId": dbSessionID,
+	})
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/ai/chat", strings.NewReader(string(payload)))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", authHeader(tok))
 	resp, err := http.DefaultClient.Do(req)
@@ -191,6 +202,57 @@ func postAIToolApproval(t *testing.T, baseURL, tok, id string, approved, allowSe
 	}
 }
 
+// getAuthorizedJSON 带 token 发 GET 并解出信封里的 data（运行列表/详情查询用）
+func getAuthorizedJSON(t *testing.T, url, tok string, out any) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, url, nil)
+	req.Header.Set("Authorization", authHeader(tok))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("get %s: %v", url, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		t.Fatalf("get %s status = %d, body: %s", url, resp.StatusCode, b)
+	}
+	var envelope struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
+		t.Fatalf("decode %s: %v", url, err)
+	}
+	if err := json.Unmarshal(envelope.Data, out); err != nil {
+		t.Fatalf("decode %s data: %v", url, err)
+	}
+}
+
+// postAuthorizedJSON 带 token 发 POST 并解出信封里的 data
+func postAuthorizedJSON(t *testing.T, url, tok, payload string, out any) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", authHeader(tok))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("post %s: %v", url, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		t.Fatalf("post %s status = %d, body: %s", url, resp.StatusCode, b)
+	}
+	var envelope struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
+		t.Fatalf("decode %s: %v", url, err)
+	}
+	if err := json.Unmarshal(envelope.Data, out); err != nil {
+		t.Fatalf("decode %s data: %v", url, err)
+	}
+}
+
 // anyContains 事件数据行中是否有一条包含子串
 func anyContains(list []string, sub string) bool {
 	for _, s := range list {
@@ -242,6 +304,42 @@ func TestAIWriteToolApprovalFlow(t *testing.T) {
 	// ---- 断言：文件真实落盘（内容 hi）----
 	assertHelloWritten(t, staticDir)
 
+	// ---- 断言：审批事件已进 run 快照（断连后轮询恢复的唯一数据源）----
+	var list struct {
+		Runs []struct {
+			ID string `json:"id"`
+		} `json:"runs"`
+	}
+	getAuthorizedJSON(t, baseURL+"/api/ai/runs?limit=5", tok, &list)
+	if len(list.Runs) != 1 {
+		t.Fatalf("runs = %d, want 1", len(list.Runs))
+	}
+	runID := list.Runs[0].ID
+	var detail struct {
+		Events []struct {
+			Event string `json:"event"`
+		} `json:"events"`
+		EventsOffset int `json:"eventsOffset"`
+	}
+	getAuthorizedJSON(t, baseURL+"/api/ai/runs/"+runID+"?offset=0&events=0", tok, &detail)
+	counts := map[string]int{}
+	for _, e := range detail.Events {
+		counts[e.Event]++
+	}
+	if counts["approval_request"] != 1 || counts["approval_resolved"] != 1 {
+		t.Fatalf("run snapshot must persist approval events, got %v", counts)
+	}
+	// ---- 断言：事件游标只返回新事件（轮询不重复传历史）----
+	var tail struct {
+		Events       []json.RawMessage `json:"events"`
+		EventsOffset int               `json:"eventsOffset"`
+	}
+	getAuthorizedJSON(t, fmt.Sprintf("%s/api/ai/runs/%s?offset=0&events=%d", baseURL, runID, detail.EventsOffset), tok, &tail)
+	if len(tail.Events) != 0 || tail.EventsOffset != detail.EventsOffset {
+		t.Fatalf("events cursor must advance: tail=%d offset=%d want %d",
+			len(tail.Events), tail.EventsOffset, detail.EventsOffset)
+	}
+
 	// ---- 断言：上游经历两轮（工具轮 + 收尾轮）----
 	if n := atomic.LoadInt32(upstreamCalls); n != 2 {
 		t.Fatalf("upstream calls = %d, want 2", n)
@@ -279,6 +377,98 @@ func TestAIWriteToolApprovalSessionAllow(t *testing.T) {
 	assertHelloWritten(t, staticDir)
 	if n := atomic.LoadInt32(upstreamCalls); n != 4 {
 		t.Fatalf("upstream calls = %d, want 4", n)
+	}
+}
+
+// 断连恢复的核心不变式：审批请求在等待确认期间就必须能从 run 快照读到，
+// 否则手机端 SSE 断流后重新轮询只能看到「执行中」，用户无处点确认。
+func TestAIApprovalPendingPersistedWhileWaiting(t *testing.T) {
+	upstream, _ := mockAIUpstream(t)
+	baseURL, _, tok := aiApprovalTestServer(t, upstream.URL+"/v1")
+
+	var gotStatus string
+	var gotApprovalEvents int
+	chatToolFlow(t, baseURL, tok, "s-pending", func(id string) {
+		var list struct {
+			Runs []struct {
+				ID string `json:"id"`
+			} `json:"runs"`
+		}
+		getAuthorizedJSON(t, baseURL+"/api/ai/runs?limit=5", tok, &list)
+		if len(list.Runs) != 1 {
+			t.Fatalf("runs = %d, want 1", len(list.Runs))
+		}
+		var detail struct {
+			Status string `json:"status"`
+			Events []struct {
+				Event string `json:"event"`
+			} `json:"events"`
+		}
+		getAuthorizedJSON(t, baseURL+"/api/ai/runs/"+list.Runs[0].ID+"?offset=0&events=0", tok, &detail)
+		gotStatus = detail.Status
+		for _, e := range detail.Events {
+			if e.Event == "approval_request" {
+				gotApprovalEvents++
+			}
+		}
+		// 观察完再批准，让对话正常收尾
+		postAIToolApproval(t, baseURL, tok, id, true, false)
+	})
+
+	if gotStatus != "running" {
+		t.Fatalf("run status while waiting approval = %q, want running", gotStatus)
+	}
+	if gotApprovalEvents != 1 {
+		t.Fatalf("approval_request events in snapshot = %d, want 1", gotApprovalEvents)
+	}
+}
+
+// 会话列表徽标：运行中的对话按 dbSessionId 挂回会话，等待确认时带
+// runningRunId + pendingApprovals；运行结束后从列表里消失。
+func TestAISessionListPendingApprovalBadge(t *testing.T) {
+	upstream, _ := mockAIUpstream(t)
+	baseURL, _, tok := aiApprovalTestServer(t, upstream.URL+"/v1")
+
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	postAuthorizedJSON(t, baseURL+"/api/ai/sessions", tok,
+		`{"title":"badge","messages":[{"clientMsgId":"m1","role":"user","content":"hi"}]}`, &created)
+	if created.ID == 0 {
+		t.Fatal("session not created")
+	}
+
+	type sessionBadge struct {
+		ID               int64  `json:"id"`
+		RunningRunID     string `json:"runningRunId"`
+		PendingApprovals int    `json:"pendingApprovals"`
+	}
+	var during sessionBadge
+	chatToolFlowWithSession(t, baseURL, tok, "s-badge", created.ID, func(id string) {
+		var list struct {
+			Sessions []sessionBadge `json:"sessions"`
+		}
+		getAuthorizedJSON(t, baseURL+"/api/ai/sessions", tok, &list)
+		for _, s := range list.Sessions {
+			if s.ID == created.ID {
+				during = s
+			}
+		}
+		postAIToolApproval(t, baseURL, tok, id, true, false)
+	})
+	if during.RunningRunID == "" || during.PendingApprovals != 1 {
+		t.Fatalf("session badge while waiting = %+v, want running run + 1 pending", during)
+	}
+
+	// 运行结束后：不再算 running，徽标清零
+	var after struct {
+		Sessions []sessionBadge `json:"sessions"`
+	}
+	getAuthorizedJSON(t, baseURL+"/api/ai/sessions", tok, &after)
+	for _, s := range after.Sessions {
+		if s.ID == created.ID && (s.RunningRunID != "" || s.PendingApprovals != 0) {
+			t.Fatalf("finished run must clear badge: %+v", s)
+		}
 	}
 }
 

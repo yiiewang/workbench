@@ -1,0 +1,183 @@
+/* ============================================================
+   主题 slate（Slate）· 皮肤装饰层
+   - 实色 / 细线 / 低饱和纸感：去掉 Aurora 的玻璃高光与彩色光晕；
+     沿用同一组 --skin-* / --ntf-* 契约，业务组件零改动。
+   ============================================================ */
+
+/* ---- 浅色 ---- */
+:root[data-theme="slate"] {
+  --skin-header-bg: #f4f3ef;
+  --skin-preview-bg: #f4f3ef;
+  --skin-code-bg: rgba(27, 34, 32, .05);
+  --skin-tab-active-bg: #ffffff;
+  --skin-tab-inactive-bg: transparent;
+  --skin-grad: linear-gradient(135deg, #0f766e, #115e59);
+
+  --skin-rail: linear-gradient(180deg, #fbfbf9, #f0efea);
+  --skin-side: rgba(255, 255, 255, .72);
+  --skin-topbar: rgba(244, 243, 239, .88);
+
+  --skin-hero: linear-gradient(150deg, #e6f2ef, #f4f3ef 58%, #ffffff);
+  --skin-hero-border: rgba(15, 118, 110, .18);
+  --skin-hero-shadow: 0 16px 36px rgba(22, 60, 54, .10);
+  --skin-prompt: rgba(255, 255, 255, .86);
+  --skin-float: rgba(255, 255, 255, .94);
+  --skin-ai-input-bg: rgba(255, 255, 255, .98);
+  --skin-ai-input-shadow: 0 10px 26px rgba(20, 24, 22, .08);
+
+  --skin-avatar-fg: #ffffff;
+  --skin-avatar-grad: linear-gradient(145deg, #0f766e, #6ec4b5);
+  --skin-avatar-shadow: 0 8px 18px rgba(15, 118, 110, .28);
+
+  --skin-ai-grad: linear-gradient(135deg, #0f766e, #0b5c55);
+  --skin-media-bg: #0b0f0e;
+
+  /* 移动端 / 弹层玻璃令牌（桌面端同样可消费） */
+  --skin-glass: #ffffff;
+  --skin-glass-panel: rgba(255, 255, 255, .92);
+  --skin-glass-hl: rgba(255, 255, 255, .96);
+  --skin-ring: rgba(255, 255, 255, .92);
+
+  /* 通知中心表面 */
+  --ntf-card-bg: rgba(255, 255, 255, .96);
+  --ntf-card-bg-hover: #ffffff;
+  --ntf-line: rgba(27, 34, 32, .12);
+  --ntf-shadow: 0 12px 30px rgba(20, 24, 22, .14);
+  --ntf-title: #1b2220;
+  --ntf-body: rgba(27, 34, 32, .65);
+  --ntf-meta: rgba(27, 34, 32, .45);
+  --ntf-chip-job-fg: #0b5c55;
+  --ntf-chip-job-bg: rgba(15, 118, 110, .10);
+  --ntf-chip-job-bd: rgba(15, 118, 110, .30);
+  --ntf-chip-notify-fg: #0369a1;
+  --ntf-chip-notify-bg: rgba(3, 105, 161, .10);
+  --ntf-chip-notify-bd: rgba(3, 105, 161, .30);
+  --ntf-chip-fail-fg: #be123c;
+  --ntf-chip-fail-bg: rgba(190, 18, 60, .10);
+  --ntf-chip-fail-bd: rgba(190, 18, 60, .30);
+  --ntf-x-bg: rgba(27, 34, 32, .08);
+  --ntf-x-fg: rgba(27, 34, 32, .72);
+  --ntf-x-bg-hover: rgba(27, 34, 32, .15);
+  --ntf-pill-bg: rgba(255, 255, 255, .96);
+  --ntf-pill-fg: rgba(27, 34, 32, .65);
+  --ntf-pill-shadow: 0 6px 16px rgba(20, 24, 22, .12);
+  --ntf-foot-shadow: 0 6px 16px rgba(20, 24, 22, .10);
+}
+
+/* ---- 显式深色 ---- */
+:root[data-theme="slate"][data-color-scheme="dark"] {
+  --skin-header-bg: #121816;
+  --skin-preview-bg: #121816;
+  --skin-code-bg: rgba(0, 0, 0, .32);
+  --skin-tab-active-bg: rgba(231, 240, 236, .06);
+  --skin-tab-inactive-bg: transparent;
+  --skin-grad: linear-gradient(135deg, #2dd4bf, #0f766e);
+
+  --skin-rail: linear-gradient(180deg, #171f1c, #121816);
+  --skin-side: rgba(231, 240, 236, .03);
+  --skin-topbar: rgba(18, 24, 22, .82);
+
+  --skin-hero: linear-gradient(150deg, rgba(45, 212, 191, .18), rgba(251, 191, 36, .08) 58%, rgba(231, 240, 236, .04));
+  --skin-hero-border: rgba(231, 240, 236, .14);
+  --skin-hero-shadow: 0 18px 42px rgba(0, 0, 0, .32);
+  --skin-prompt: rgba(15, 21, 19, .62);
+  --skin-float: rgba(21, 28, 25, .84);
+  --skin-ai-input-bg: rgba(18, 24, 22, .92);
+  --skin-ai-input-shadow: 0 12px 30px rgba(0, 0, 0, .35);
+
+  --skin-avatar-fg: #06100e;
+  --skin-avatar-grad: linear-gradient(145deg, #2dd4bf, #86efac);
+  --skin-avatar-shadow: 0 8px 20px rgba(45, 212, 191, .25);
+
+  --skin-ai-grad: linear-gradient(135deg, #0f766e, #2dd4bf);
+  --skin-media-bg: #050807;
+
+  --skin-glass: #1a221f;
+  --skin-glass-panel: rgba(26, 34, 31, .94);
+  --skin-glass-hl: rgba(231, 240, 236, .08);
+  --skin-ring: rgba(10, 14, 13, .9);
+
+  --ntf-card-bg: rgba(26, 34, 31, .94);
+  --ntf-card-bg-hover: rgba(31, 41, 37, .98);
+  --ntf-line: rgba(231, 240, 236, .12);
+  --ntf-shadow: 0 14px 36px rgba(0, 0, 0, .48);
+  --ntf-title: #e7efec;
+  --ntf-body: rgba(223, 233, 229, .70);
+  --ntf-meta: rgba(223, 233, 229, .44);
+  --ntf-chip-job-fg: #7eeadf;
+  --ntf-chip-job-bg: rgba(45, 212, 191, .14);
+  --ntf-chip-job-bd: rgba(45, 212, 191, .30);
+  --ntf-chip-notify-fg: #a5e5ff;
+  --ntf-chip-notify-bg: rgba(56, 189, 248, .12);
+  --ntf-chip-notify-bd: rgba(56, 189, 248, .28);
+  --ntf-chip-fail-fg: #fda4af;
+  --ntf-chip-fail-bg: rgba(244, 63, 94, .14);
+  --ntf-chip-fail-bd: rgba(244, 63, 94, .32);
+  --ntf-x-bg: rgba(231, 240, 236, .14);
+  --ntf-x-fg: rgba(231, 240, 236, .82);
+  --ntf-x-bg-hover: rgba(231, 240, 236, .24);
+  --ntf-pill-bg: rgba(21, 28, 25, .94);
+  --ntf-pill-fg: rgba(223, 233, 229, .68);
+  --ntf-pill-shadow: 0 6px 16px rgba(0, 0, 0, .35);
+  --ntf-foot-shadow: 0 6px 16px rgba(0, 0, 0, .32);
+}
+
+/* ---- auto 深色（跟随系统） ---- */
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="slate"]:not([data-color-scheme="light"]):not([data-color-scheme="dark"]) {
+    --skin-header-bg: #121816;
+    --skin-preview-bg: #121816;
+    --skin-code-bg: rgba(0, 0, 0, .32);
+    --skin-tab-active-bg: rgba(231, 240, 236, .06);
+    --skin-tab-inactive-bg: transparent;
+    --skin-grad: linear-gradient(135deg, #2dd4bf, #0f766e);
+
+    --skin-rail: linear-gradient(180deg, #171f1c, #121816);
+    --skin-side: rgba(231, 240, 236, .03);
+    --skin-topbar: rgba(18, 24, 22, .82);
+
+    --skin-hero: linear-gradient(150deg, rgba(45, 212, 191, .18), rgba(251, 191, 36, .08) 58%, rgba(231, 240, 236, .04));
+    --skin-hero-border: rgba(231, 240, 236, .14);
+    --skin-hero-shadow: 0 18px 42px rgba(0, 0, 0, .32);
+    --skin-prompt: rgba(15, 21, 19, .62);
+    --skin-float: rgba(21, 28, 25, .84);
+    --skin-ai-input-bg: rgba(18, 24, 22, .92);
+    --skin-ai-input-shadow: 0 12px 30px rgba(0, 0, 0, .35);
+
+    --skin-avatar-fg: #06100e;
+    --skin-avatar-grad: linear-gradient(145deg, #2dd4bf, #86efac);
+    --skin-avatar-shadow: 0 8px 20px rgba(45, 212, 191, .25);
+
+    --skin-ai-grad: linear-gradient(135deg, #0f766e, #2dd4bf);
+    --skin-media-bg: #050807;
+
+    --skin-glass: #1a221f;
+    --skin-glass-panel: rgba(26, 34, 31, .94);
+    --skin-glass-hl: rgba(231, 240, 236, .08);
+    --skin-ring: rgba(10, 14, 13, .9);
+
+    --ntf-card-bg: rgba(26, 34, 31, .94);
+    --ntf-card-bg-hover: rgba(31, 41, 37, .98);
+    --ntf-line: rgba(231, 240, 236, .12);
+    --ntf-shadow: 0 14px 36px rgba(0, 0, 0, .48);
+    --ntf-title: #e7efec;
+    --ntf-body: rgba(223, 233, 229, .70);
+    --ntf-meta: rgba(223, 233, 229, .44);
+    --ntf-chip-job-fg: #7eeadf;
+    --ntf-chip-job-bg: rgba(45, 212, 191, .14);
+    --ntf-chip-job-bd: rgba(45, 212, 191, .30);
+    --ntf-chip-notify-fg: #a5e5ff;
+    --ntf-chip-notify-bg: rgba(56, 189, 248, .12);
+    --ntf-chip-notify-bd: rgba(56, 189, 248, .28);
+    --ntf-chip-fail-fg: #fda4af;
+    --ntf-chip-fail-bg: rgba(244, 63, 94, .14);
+    --ntf-chip-fail-bd: rgba(244, 63, 94, .32);
+    --ntf-x-bg: rgba(231, 240, 236, .14);
+    --ntf-x-fg: rgba(231, 240, 236, .82);
+    --ntf-x-bg-hover: rgba(231, 240, 236, .24);
+    --ntf-pill-bg: rgba(21, 28, 25, .94);
+    --ntf-pill-fg: rgba(223, 233, 229, .68);
+    --ntf-pill-shadow: 0 6px 16px rgba(0, 0, 0, .35);
+    --ntf-foot-shadow: 0 6px 16px rgba(0, 0, 0, .32);
+  }
+}

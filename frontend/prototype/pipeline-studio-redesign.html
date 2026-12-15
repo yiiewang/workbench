@@ -1,0 +1,2455 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 定时任务 · Pipeline Studio 布局重塑原型</title>
+<!--
+  静态原型（不参与构建、不被页面引用）。
+  目的：Pipeline Studio 工作台布局重塑与运行记录回放。
+  对照实现：frontend/src/views/AiJobsView.vue、frontend/src/views/PipelineRunsView.vue
+-->
+<style>
+:root{
+  --bg:#f1f5f2; --panel:#ffffff; --ink:#122a26; --muted:#5a7169; --faint:#7d9189;
+  --line:#d9e3dd; --line2:#eaf0ec; --accent:#0f6b55; --accent2:#126451; --accent-soft:#e7f3ed;
+  --danger:#b3373f; --danger-soft:#fdecec; --warn:#8a5a10; --warn-soft:#fff3df;
+  --dark:#112b27; --dark2:#1c3a35; --lime:#cdf29b;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --shadow:0 1px 2px rgba(16,43,39,.05),0 4px 14px rgba(16,43,39,.05);
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:13px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:not-allowed;opacity:.45}
+[hidden]{display:none!important}
+code,.mono{font-family:var(--mono)}
+.ic{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.45;stroke-linecap:round;stroke-linejoin:round;flex:none;vertical-align:-2px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* top bar */
+.topbar{position:sticky;top:0;z-index:30;background:var(--dark);color:#e8f1ec;display:flex;align-items:center;gap:12px;padding:9px 22px}
+.brand{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none;background:none;border:0;padding:0}
+.brand-mark{width:28px;height:28px;border-radius:8px;background:var(--lime);color:#173a30;display:grid;place-items:center}
+.brand b{font-size:14.5px;letter-spacing:.1px}
+.brand small{font-family:var(--mono);font-size:10.5px;color:#a9c6bb;margin-left:2px}
+.spacer{flex:1}
+.badge-local{font:10px var(--mono);letter-spacing:.08em;color:#cfe6d5;border:1px solid #3d5d53;border-radius:6px;padding:2px 7px}
+.tbtn{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.16);color:#dcebe4;border-radius:7px;padding:5px 10px;font-size:12px}
+.tbtn:hover{background:rgba(255,255,255,.12)}
+.tbtn[aria-pressed="true"]{background:rgba(205,242,155,.16);border-color:#7ea35c;color:var(--lime)}
+
+.page{max-width:1560px;margin:0 auto;padding:16px 22px 28px}
+.crumb{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--faint);margin-bottom:6px}
+.crumb button{background:none;border:0;padding:0;color:var(--accent);font-size:11px}
+.hero{display:flex;align-items:flex-start;gap:18px;flex-wrap:wrap;margin-bottom:12px}
+.hero h1{margin:0;font-size:22px;letter-spacing:-.02em;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.hero .sub{color:var(--muted);font-size:12.5px;margin-top:4px}
+.hero-actions{margin-left:auto;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 11px;font-size:12px;font-weight:550;white-space:nowrap}
+.btn:hover:not(:disabled){border-color:#a9bdb5;background:#f7faf8}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover:not(:disabled){background:#0b5946}
+.btn.small{padding:3px 8px;font-size:11px}
+.btn.danger{color:var(--danger);border-color:#e6c2c2}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--muted)}
+.btn.ghost:hover{background:var(--accent-soft);color:var(--accent)}
+.pill{display:inline-flex;align-items:center;gap:4px;border-radius:20px;padding:1px 8px;font-size:10.5px;font-weight:600;white-space:nowrap}
+.pill.ok{background:#e1f2e8;color:#146245}
+.pill.warn{background:var(--warn-soft);color:var(--warn)}
+.pill.bad{background:var(--danger-soft);color:var(--danger)}
+.pill.muted{background:#e9efeb;color:var(--muted)}
+.pill.accent{background:var(--accent-soft);color:var(--accent)}
+
+/* mode tabs */
+.modebar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.tabs{display:inline-flex;gap:2px;background:#e5ece7;border-radius:9px;padding:2px}
+.tab{border:0;background:transparent;border-radius:7px;padding:5px 12px;font-size:12px;color:var(--muted);font-weight:550;display:inline-flex;align-items:center;gap:6px}
+.tab.on{background:#fff;color:var(--accent);box-shadow:0 1px 3px rgba(15,43,35,.1)}
+.tab .cnt{font:10px var(--mono);background:#dbe6df;border-radius:8px;padding:0 5px;color:#3d564d}
+.tab.on .cnt{background:var(--accent-soft);color:var(--accent)}
+.mode-hint{font-size:11px;color:var(--faint);display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+
+/* pins & annotation */
+.pin{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 4px;border-radius:6px;border:1px dashed #9c7d3f;background:#fff8e6;color:#7a5a14;font:700 10px var(--mono);cursor:pointer;flex:none}
+.pin:hover{background:#ffefc7}
+body.no-pins .pin{display:none}
+.ann-card{margin-top:12px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px;box-shadow:var(--shadow)}
+.ann-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.ann-head b{font-size:12px;letter-spacing:.02em}
+.ann-head .small{color:var(--faint);font-size:11px}
+.ann-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:6px}
+.ann-item{display:flex;align-items:flex-start;gap:8px;text-align:left;border:1px solid transparent;background:none;border-radius:8px;padding:5px 6px}
+.ann-item:hover{background:var(--accent-soft);border-color:#cfe3d9}
+.ann-item b{display:block;font-size:11.5px;font-weight:600}
+.ann-item small{display:block;font-size:10.5px;color:var(--faint);line-height:1.45;white-space:normal}
+
+/* workspace */
+.work{display:grid;grid-template-columns:minmax(0,1fr) 322px;gap:12px;align-items:stretch}
+.work.runs{grid-template-columns:214px minmax(0,1fr) 322px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);min-width:0;display:flex;flex-direction:column}
+.card-head{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line2);flex-wrap:wrap}
+.card-head .eyebrow{font:600 10px var(--mono);letter-spacing:.09em;color:var(--faint);text-transform:uppercase}
+.card-head b{font-size:12px}
+.legend-strip{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 12px;border-bottom:1px solid var(--line2);font-size:10.5px;color:var(--muted);background:#fafcfa}
+.lg{display:inline-flex;align-items:center;gap:5px}
+.sw-line{display:inline-block;width:18px;height:0;border-top:1.8px solid #7d948c}
+.sw-line.dash{border-top-style:dashed;border-color:#bb8a37}
+.sw-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#3a9c7b}
+.sw-dot.warn{background:#d19a3a}.sw-dot.bad{background:#c34a50}.sw-dot.idle{background:#b9c7c0}
+
+/* palette */
+.palette{padding:8px 8px 10px;display:flex;flex-direction:column;gap:2px;flex:1}
+.pal-group{font-size:10px;font-weight:650;color:var(--faint);letter-spacing:.05em;padding:7px 6px 3px}
+.pal-item{display:flex;align-items:center;gap:8px;width:100%;border:1px solid transparent;background:none;border-radius:8px;padding:5px 6px;text-align:left;font-size:12px}
+.pal-item:hover{background:var(--accent-soft);border-color:#d3e5db}
+.pal-item .pi-ic{width:24px;height:24px;border-radius:7px;display:grid;place-items:center;background:var(--tint);color:var(--tone);flex:none}
+.pal-item .pi-ic .ic{width:14px;height:14px}
+.pal-item small{display:block;font-size:10px;color:var(--faint);line-height:1.3}
+.pal-foot{margin:6px 8px 10px;margin-top:auto;padding:8px 10px;border-radius:9px;background:#f2f7f3;border:1px dashed #cfdfd2;font-size:10.5px;color:#456154;line-height:1.55}
+/* 组件库悬浮层：画布左上角触发按钮 + 贴在画布左侧的浮层（不占网格列宽） */
+.pal-overlay{position:absolute;left:12px;top:12px;bottom:12px;z-index:9;display:flex;flex-direction:column;align-items:flex-start;gap:7px;pointer-events:none}
+.pal-fab-row{display:flex;align-items:center;gap:6px;pointer-events:auto}
+.pal-fab{pointer-events:auto;display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:9px;padding:5px 10px;font-size:11.5px;font-weight:600;box-shadow:var(--shadow);cursor:pointer}
+.pal-fab:hover,.pal-fab.on{border-color:var(--accent);color:var(--accent)}
+.pal-fab .ic{width:13px;height:13px}
+.pal-float{pointer-events:auto;width:204px;max-height:calc(100% - 40px);min-height:0;display:flex;flex-direction:column;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(10,30,26,.2);overflow:hidden}
+.pal-float-head{display:flex;align-items:center;justify-content:space-between;padding:6px 6px 6px 10px;border-bottom:1px solid var(--line2);background:#fafcfa;font-size:10.5px;font-weight:650;color:var(--muted);letter-spacing:.05em;flex:none}
+.pal-x{border:0;background:none;color:var(--faint);font-size:16px;line-height:1;cursor:pointer;padding:1px 5px;border-radius:5px}
+.pal-x:hover{color:var(--ink);background:#eef3ef}
+.pal-float .palette{padding:6px 7px;overflow-y:auto;min-height:0;flex:1}
+.pal-float .pal-group{padding:5px 6px 2px}
+.pal-float .pal-foot{margin:0 7px 7px}
+
+/* canvas */
+.canvas-wrap{position:relative;flex:1;display:flex;flex-direction:column;min-height:0}
+.canvas-scroll{overflow:auto;padding:12px;display:flex;flex:1;min-height:380px;background-color:#f6faf7;background-image:radial-gradient(#b9cbc1 .8px,transparent .9px);background-size:16px 16px;max-height:720px}
+.stage{position:relative;margin:auto}
+.stage-inner{position:relative;transform-origin:0 0}
+.edges{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
+.edge{fill:none;stroke:#7e968d;stroke-width:1.7;pointer-events:none}
+.edge.gate{stroke:#bd8b38;stroke-dasharray:5 4;stroke-width:1.5}
+.edge.sel{stroke:var(--accent);stroke-width:2.5}
+.edge.e-ok{stroke:#2b8a68}
+.edge.e-skip{stroke:#b7c5be;stroke-dasharray:3 4}
+.edge.e-fail{stroke:#c04a51}
+.edge-hit{fill:none;stroke:transparent;stroke-width:13;pointer-events:stroke;cursor:pointer}
+.edge-hit:hover{stroke:rgba(15,107,85,.15)}
+.node{position:absolute;--tone:#2d6c62;--tint:#e3f2ed;--line-c:#c5d8cf}
+.node-btn{width:100%;height:100%;background:#fff;border:1px solid var(--line-c);border-radius:11px;padding:8px 10px 8px 11px;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:3px;box-shadow:0 2px 6px rgba(15,43,35,.06);position:relative}
+.node-btn:hover{border-color:var(--tone);box-shadow:0 4px 12px rgba(15,43,35,.11)}
+.node.sel .node-btn{border-color:var(--accent);box-shadow:0 0 0 2px rgba(15,107,85,.22)}
+.node .n-top{display:flex;align-items:center;gap:6px;min-width:0}
+.node .n-ic{width:20px;height:20px;border-radius:6px;background:var(--tint);color:var(--tone);display:grid;place-items:center;flex:none}
+.node .n-ic .ic{width:13px;height:13px}
+.node .n-id{font:650 12px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.node .n-sub{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:1px}
+.node .n-side{margin-left:auto;display:flex;align-items:center;gap:4px;flex:none}
+.node .st{position:absolute;top:-8px;right:8px;font-size:9.5px;border-radius:6px;padding:1px 6px;font-weight:650;white-space:nowrap;border:1px solid transparent;background:#fff;z-index:2}
+.st.ok{background:#e0f2e7;color:#146245;border-color:#b4dcc7}.st.skip{background:#eef1ef;color:#62756d;border-color:#d6dfda}.st.fail{background:#fbe7e8;color:#a52f37;border-color:#edb6bb}.st.warn{background:var(--warn-soft);color:var(--warn);border-color:#e3cfa4}
+.node .ifpill{font:600 9px var(--mono);border-radius:5px;padding:1px 4px;background:var(--warn-soft);color:var(--warn);border:1px solid #e3cfa4}
+.k-file{--tone:#1d6b65;--tint:#dff1ed;--line-c:#bcd8d0}
+.k-api{--tone:#2f5fa0;--tint:#e6effa;--line-c:#c1d3ea}
+.k-model{--tone:#6545a8;--tint:#efe9fb;--line-c:#d3c6ef}
+.k-decision{--tone:#a06615;--tint:#fdf1d6;--line-c:#e2c691}
+.k-map{--tone:#3a5bb5;--tint:#e8effd;--line-c:#c3d1f0}
+.k-mail{--tone:#a24766;--tint:#fbe8ef;--line-c:#e8c3d2}
+.k-task{--tone:#12705d;--tint:#e1f2ec;--line-c:#bfdcd1}
+.k-other{--tone:#4c6160;--tint:#ebf1ef;--line-c:#cfdad6}
+.node.diamond{--tone:#9a6516;--line-c:#d8b374}
+.node.diamond .shape{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.node.diamond .shape polygon{fill:#fff6e2;stroke:var(--line-c);stroke-width:1.4}
+.node.diamond .node-btn{background:transparent;border:0;border-radius:0;box-shadow:none;align-items:center;text-align:center;padding:12px 16px;gap:1px}
+.node.diamond .st{top:-6px;right:8px}
+.node.diamond .node-btn:hover{box-shadow:none}
+.node.diamond .n-sub{padding:0;max-width:100%}
+.node.diamond.sel .shape polygon{stroke:var(--accent);stroke-width:2.4;fill:#fef1d2}
+.node.diamond.sel .node-btn{box-shadow:none}
+.node.st-skipped .node-btn{opacity:.72;border-style:dashed;background:#f3f5f3}
+.node.st-failed .node-btn{border-color:#c8575d;box-shadow:0 0 0 1px rgba(192,74,81,.25)}
+.node.st-staging .node-btn{border-color:var(--accent);box-shadow:0 0 0 3px rgba(15,107,85,.18);animation:pulse 1s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 6px rgba(15,107,85,.06)}}
+.port{position:absolute;right:-7px;top:calc(50% - 7px);width:15px;height:15px;border-radius:50%;border:2px solid var(--accent);background:#fff;padding:0;cursor:crosshair;z-index:3;touch-action:none}
+.port:after{content:'';position:absolute;inset:-6px}
+.port:hover{background:var(--lime)}
+body.linking-mode .node-btn{cursor:crosshair}
+body.linking-mode .node.linking .node-btn{animation:pulse 1s ease-in-out infinite}
+.zoomctl{display:inline-flex;align-items:center;gap:3px;margin-left:auto}
+.zoomctl button{border:1px solid var(--line);background:#fff;border-radius:6px;width:24px;height:24px;padding:0;font-size:13px;line-height:1}
+.zoomctl button.wide{width:auto;padding:0 7px;font-size:11px}
+.zoomctl .pct{font:10.5px var(--mono);color:var(--muted);min-width:34px;text-align:center}
+#dragline{position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:60}
+#dragline path{fill:none;stroke:var(--accent);stroke-width:2;stroke-dasharray:6 4}
+
+.valbar{display:flex;align-items:center;gap:8px;padding:7px 12px;border-top:1px solid var(--line2);font-size:11px;background:#fbfdfb;border-radius:0 0 12px 12px}
+.valbtn{display:inline-flex;align-items:center;gap:6px;background:none;border:0;padding:0;font-size:11px;color:var(--muted);text-align:left}
+.valbtn:hover{color:var(--accent)}
+.vdot{width:7px;height:7px;border-radius:50%;flex:none}
+.vdot.ok{background:#2b9672}.vdot.bad{background:#c34a50}.vdot.warn{background:#cf9a3a}
+.simbar{margin:0 12px 8px;padding:8px 10px;border:1px solid #c8e0d2;background:#f1f9f3;border-radius:9px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11.5px}
+.simbar.running{border-color:#e4d1a8;background:#fffaf0}
+.simbar .grow{flex:1;min-width:80px}
+
+/* inspector */
+.insp-body{display:flex;flex-direction:column}
+.insp-top{display:flex;align-items:center;gap:8px;padding:10px 12px 6px;flex-wrap:wrap}
+.kind-chip{display:inline-flex;align-items:center;gap:5px;border-radius:7px;padding:2px 7px;font-size:11px;font-weight:600;background:var(--tint,#e8efec);color:var(--tone,#2d5c52)}
+.kind-chip .ic{width:13px;height:13px}
+.insp-top .id{font:650 13px var(--mono)}
+.insp-top .spacer{flex:1}
+.iconbtn{border:1px solid transparent;background:none;border-radius:7px;width:26px;height:26px;display:grid;place-items:center;color:var(--faint);padding:0}
+.iconbtn:hover{background:#f4f7f5;color:var(--ink);border-color:var(--line)}
+.iconbtn.danger:hover{color:var(--danger);background:var(--danger-soft)}
+.insp-path{font:10.5px var(--mono);color:var(--faint);padding:0 12px 8px;overflow-wrap:anywhere}
+.callout{margin:0 12px 8px;border-radius:8px;padding:7px 9px;font-size:11.5px;line-height:1.5}
+.callout.err{background:var(--danger-soft);color:#8a2a31;border:1px solid #ecc4c4}
+.callout.warn{background:var(--warn-soft);color:#7a5212;border:1px solid #e9d5ab}
+.callout.ok{background:var(--accent-soft);color:#1f5c48;border:1px solid #cbe2d4}
+.sec{padding:10px 12px;border-top:1px solid var(--line2)}
+.sec:first-of-type{border-top:0}
+.sec h4{margin:0 0 8px;font-size:11px;font-weight:650;color:var(--muted);letter-spacing:.03em;display:flex;align-items:center;gap:6px}
+.sec h4 .hint{margin-left:auto;font-weight:400;font-size:10.5px;color:var(--faint)}
+.fields{display:flex;flex-direction:column;gap:8px}
+.fld{display:flex;flex-direction:column;gap:3px;font-size:11.5px;color:var(--muted)}
+.fld>span{font-weight:550;color:#3f564e}
+.fld input[type=text],.fld input[type=number],.fld select,.fld textarea{border:1px solid var(--line);border-radius:7px;padding:5px 8px;background:#fff;font-size:12px;color:var(--ink);width:100%}
+.fld textarea{resize:vertical;line-height:1.5;font-family:var(--mono);font-size:11.5px}
+.fld input.mono{font-family:var(--mono);font-size:11.5px}
+.fld small{font-size:10.5px;color:var(--faint);line-height:1.45}
+.fld.check{flex-direction:row;align-items:center;gap:6px;color:var(--ink)}
+.fld.check input{accent-color:var(--accent)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.segctl{display:flex;background:#edf2ef;border-radius:8px;padding:2px;gap:2px}
+.segctl button{flex:1;border:0;background:transparent;border-radius:6px;padding:4px 5px;font-size:11px;color:var(--muted);white-space:nowrap}
+.segctl button.on{background:#fff;color:var(--accent);font-weight:600;box-shadow:0 1px 2px rgba(15,43,35,.12)}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.chip{border:1px solid var(--line);background:#fff;border-radius:7px;padding:2px 8px;font-size:11px;font-family:var(--mono);color:var(--muted)}
+.chip.on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft);font-weight:600}
+.kvrow{display:grid;grid-template-columns:1fr 1.15fr 24px;gap:5px;align-items:start;margin-bottom:5px}
+.kvrow input,.kvrow textarea{border:1px solid var(--line);border-radius:6px;padding:4px 6px;font:11px var(--mono);width:100%;min-width:0}
+.kvrow textarea{resize:vertical;min-height:28px}
+.kvrow .del{border:0;background:none;color:var(--faint);padding:0;height:26px;font-size:15px;line-height:1}
+.kvrow .del:hover{color:var(--danger)}
+.addrow{border:1px dashed #b9cdc5;background:none;color:var(--muted);border-radius:7px;padding:4px 8px;font-size:11px}
+.addrow:hover{color:var(--accent);border-color:var(--accent)}
+.stat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.stat{border:1px solid var(--line2);border-radius:8px;padding:7px 8px;background:#fbfdfb}
+.stat b{display:block;font-size:16px;line-height:1.2}
+.stat small{font-size:10.5px;color:var(--faint)}
+.kvtable{display:grid;grid-template-columns:1fr auto;gap:4px 8px;font-size:11.5px}
+.kvtable dt{color:var(--muted);margin:0}
+.kvtable dd{margin:0;font-family:var(--mono);font-size:11px;text-align:right;overflow-wrap:anywhere}
+.pre{background:#f4f7f5;border:1px solid var(--line2);border-radius:8px;padding:8px 9px;font:11px/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;margin:0;max-height:210px;overflow:auto;color:#2c453e}
+.steplist{display:flex;flex-direction:column;gap:4px}
+.steprow{display:flex;align-items:center;gap:7px;width:100%;border:1px solid var(--line2);background:#fff;border-radius:8px;padding:5px 7px;text-align:left;font-size:11.5px}
+.steprow:hover{border-color:var(--accent);background:#f8fcf9}
+.steprow .sid{font:600 11px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.steprow .sm{margin-left:auto;color:var(--faint);font-size:10.5px;white-space:nowrap}
+.mobile-list{padding:10px}
+.listrow{display:flex;align-items:center;gap:9px;width:100%;border:1px solid var(--line2);background:#fff;border-radius:9px;padding:8px 9px;text-align:left}
+.listrow:hover{border-color:var(--accent);background:#f8fcf9}
+.listrow.on{border-color:var(--accent);background:var(--accent-soft)}
+.listrow .lseq{font:600 10px var(--mono);color:var(--faint);flex:none;width:18px}
+.listrow .lmain{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.listrow .lmain b{font:600 12px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.listrow .lmain small{font-size:10.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.empty{padding:22px 14px;color:var(--faint);font-size:12px;text-align:center;line-height:1.7}
+
+/* runs list */
+.runlist{padding:8px;display:flex;flex-direction:column;gap:5px}
+.runitem{border:1px solid var(--line2);background:#fff;border-radius:9px;padding:8px 9px;text-align:left;width:100%}
+.runitem:hover{border-color:#bdd3ca;background:#f9fcfa}
+.runitem.on{border-color:var(--accent);background:var(--accent-soft)}
+.runitem .r1{display:flex;align-items:center;gap:6px;font-weight:600;font-size:12px}
+.runitem .r2{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;font-size:10.5px;color:var(--muted)}
+.runitem .when{font-size:10.5px;color:var(--faint);margin-top:3px}
+.sdot{width:7px;height:7px;border-radius:50%;flex:none}
+.sdot.success{background:#2b9672}.sdot.failed{background:#c34a50}.sdot.running{background:#cf9a3a}.sdot.skipped{background:#a7b6ae}
+
+/* dialog */
+dialog{border:1px solid var(--line);border-radius:13px;padding:0;width:min(560px,94vw);max-height:86vh;color:var(--ink);background:#fff;box-shadow:0 18px 60px rgba(9,32,28,.35)}
+dialog::backdrop{background:rgba(10,30,26,.42)}
+.dlg-head{display:flex;align-items:center;gap:8px;padding:11px 14px;border-bottom:1px solid var(--line2);font-weight:650;font-size:13.5px}
+.dlg-head .spacer{flex:1}
+.dlg-body{padding:12px 14px;overflow:auto;display:flex;flex-direction:column;gap:10px}
+.dlg-foot{padding:10px 14px;border-top:1px solid var(--line2);display:flex;justify-content:flex-end;gap:7px;flex-wrap:wrap}
+.rule{border:1px solid var(--line2);border-radius:9px;padding:9px 10px;display:flex;gap:9px;align-items:flex-start}
+.rule.hl{border-color:#8aaa5f;background:#f4f9ea}
+.rule b{font-size:12.5px;display:block;margin-bottom:2px}
+.rule p{margin:0;font-size:11.5px;color:var(--muted);line-height:1.6}
+.dlgtxt{font-size:12px;color:var(--muted);line-height:1.6;margin:0}
+.dateopts{display:flex;gap:8px;flex-wrap:wrap}
+.dateopt{border:1px solid var(--line);background:#fff;border-radius:9px;padding:7px 11px;text-align:left;font-size:12px}
+.dateopt b{display:block;font-size:12.5px}
+.dateopt small{color:var(--faint);font-size:10.5px}
+.dateopt.on{border-color:var(--accent);background:var(--accent-soft)}
+.effect{border:1px solid var(--line2);border-radius:9px;background:#fbfdfb;padding:8px 10px;font-size:11.5px;display:flex;flex-direction:column;gap:5px}
+.effect .e-row{display:flex;gap:7px;align-items:flex-start}
+.effect .e-k{font-size:10px;font-weight:650;color:var(--faint);width:52px;flex:none;padding-top:2px}
+.effect .e-v{flex:1;min-width:0;overflow-wrap:anywhere}
+.tagline{display:flex;gap:5px;flex-wrap:wrap}
+.tag{border:1px solid var(--line);border-radius:6px;padding:1px 6px;font:10.5px var(--mono);background:#fff}
+#jsonText{width:100%;min-height:300px;border:1px solid var(--line);border-radius:8px;padding:9px 10px;font:11.5px/1.55 var(--mono);resize:vertical;tab-size:2}
+.dlgmsg{font-size:11.5px;padding:7px 9px;border-radius:7px;background:var(--danger-soft);color:#8a2a31;border:1px solid #ecc4c4;white-space:pre-wrap}
+.dlgmsg.ok{background:var(--accent-soft);color:#1f5c48;border-color:#cbe2d4}
+.issuelist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
+.issuelist button{display:flex;gap:7px;align-items:flex-start;text-align:left;border:1px solid var(--line2);background:#fff;border-radius:8px;padding:6px 8px;width:100%;font-size:12px}
+.issuelist button:hover{border-color:var(--accent)}
+.issuelist .bad{color:var(--danger)}.issuelist .warn{color:var(--warn)}
+
+/* toast */
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#0f2a25;color:#f1f7f3;border-radius:9px;padding:8px 14px;font-size:12px;z-index:80;box-shadow:0 8px 26px rgba(5,25,20,.35);max-width:min(560px,92vw);text-align:center}
+
+/* responsive */
+@media (max-width:1320px){
+  .work{grid-template-columns:minmax(0,1fr) 318px}
+  .work.runs{grid-template-columns:216px minmax(0,1fr) 318px}
+}
+@media (max-width:1120px){
+  .work{grid-template-columns:minmax(0,1fr) 292px;gap:9px}
+  .work.runs{grid-template-columns:190px minmax(0,1fr) 292px}
+  .page{padding:12px 12px 22px}
+}
+@media (max-width:980px){
+  .work,.work.runs{grid-template-columns:minmax(0,1fr)}
+  .canvas-scroll{min-height:300px}
+  .canvas-scroll{max-height:440px}
+  .pal-float{width:min(204px,calc(100vw - 56px))}
+  .ann-grid{grid-template-columns:1fr 1fr}
+  .hero h1{font-size:19px}
+  .badge-local{display:none}
+  .topbar{padding:8px 12px}
+}
+@media (max-width:640px){
+  .brand small{display:none}
+  .hero-actions{width:100%;margin-left:0}
+  .ann-grid{grid-template-columns:1fr}
+  .row2{grid-template-columns:1fr}
+  .canvas-scroll{max-height:360px;padding:8px}
+  .tbtn{padding:4px 7px;font-size:11px}
+  .topbar{gap:6px}
+  .hero h1{font-size:17px}
+  .card-head{padding:8px 10px}
+}
+
+/* ============================================================
+   新版布局：应用外壳（左图标栏 + 任务侧栏 + 主区）与右栏 Tab
+   ============================================================ */
+body{overflow:hidden}
+.app-shell{
+  --act:56px; --side:204px;
+  display:grid;grid-template-columns:var(--act) var(--side) minmax(0,1fr);
+  height:100vh;overflow:hidden;position:relative;
+}
+.app-shell.collapsed{--side:0px}
+.app-shell.collapsed .jobs-side{display:none}
+/* 全局导航 Activity Bar（首页 / 文件 / Todo / 定时 / 收件箱 / 管理 / 头像） */
+.activity-bar{
+  grid-column:1;background:var(--dark);color:#a9c6bb;display:flex;flex-direction:column;align-items:center;
+  gap:2px;padding:8px 0 10px;min-height:0;height:100vh;position:sticky;top:0;overflow:hidden;z-index:12;
+}
+.act-logo{width:28px;height:28px;border-radius:8px;background:var(--lime);color:#173a30;display:grid;place-items:center;font-weight:800;font-size:14px;margin-bottom:7px;flex:none;border:0;cursor:pointer}
+.act-item{
+  width:48px;border:0;background:transparent;color:#a9c6bb;display:flex;flex-direction:column;align-items:center;
+  gap:2px;padding:5px 0 4px;border-radius:8px;font-size:9.5px;font-weight:550;position:relative;flex:none;text-decoration:none;cursor:pointer;
+}
+.act-item .ic{width:16px;height:16px;stroke-width:1.5}
+.act-item:hover{background:rgba(255,255,255,.07);color:#e8f1ec}
+.act-item.on{background:rgba(205,242,155,.14);color:var(--lime)}
+.act-item.on::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:2px;border-radius:2px;background:var(--lime)}
+.act-badge{position:absolute;top:2px;right:4px;min-width:13px;height:13px;border-radius:7px;background:#c85858;color:#fff;font:650 8px var(--mono);display:grid;place-items:center;padding:0 3px}
+.act-spacer{flex:1}
+.act-avatar{width:26px;height:26px;border-radius:50%;background:#dbe8e1;color:#173a30;display:grid;place-items:center;font-size:10.5px;font-weight:700;border:0;flex:none;cursor:pointer}
+/* 侧栏折叠把手 */
+.side-toggle{
+  position:absolute;top:50%;left:calc(var(--act) + var(--side) - 1px);transform:translateY(-50%);
+  width:13px;height:46px;border:1px solid var(--line);border-left:0;border-radius:0 8px 8px 0;
+  background:#fff;color:var(--faint);display:grid;place-items:center;z-index:20;padding:0;
+  box-shadow:1px 0 4px rgba(16,43,39,.08);
+}
+.side-toggle:hover{color:var(--accent)}
+.side-toggle .ic{width:10px;height:10px;transition:transform .16s}
+.app-shell.collapsed .side-toggle .ic{transform:rotate(180deg)}
+.side-wide{display:flex;flex-direction:column;min-height:0;height:100%}
+.side-mini{display:none;flex-direction:column;align-items:center;gap:6px;padding:10px 0 12px;height:100%}
+.side-head{display:flex;align-items:center;gap:7px;padding:11px 11px 9px;flex:none}
+.side-title{font:700 10px var(--mono);letter-spacing:.12em;color:var(--ink)}
+.side-badge{font:650 9.5px var(--mono);color:var(--muted);background:#e6eee9;border-radius:8px;padding:1px 6px}
+.side-head .spacer{flex:1}
+.side-head-note{font-size:9.5px;color:var(--faint)}
+.side-sec-label{display:flex;align-items:center;justify-content:space-between;padding:2px 12px 4px;font:700 9px var(--mono);letter-spacing:.1em;color:var(--faint);flex:none}
+.side-mini-btn{width:34px;height:34px;border:0;border-radius:9px;background:transparent;color:var(--muted);display:grid;place-items:center;cursor:pointer;position:relative}
+.side-mini-btn:hover{background:#edf4ef;color:var(--ink)}
+.side-mini-btn.on{background:var(--accent-soft);color:var(--accent)}
+.side-mini-btn .ic{width:16px;height:16px}
+.jobs-side{grid-column:2;background:#f7faf8;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.jobs-side-new{margin:0 9px 7px;border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:7px;padding:0;height:28px;font-size:11.5px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:4px;flex:none}
+.jobs-side-new:hover{background:#0b5946}
+.side-nav{display:grid;grid-template-columns:1fr 1fr;gap:3px;margin:0 9px 7px;padding:2px;background:#e9f0eb;border-radius:8px;flex:none}
+.side-nav button{border:0;background:transparent;border-radius:6px;height:24px;font-size:10.5px;color:var(--muted);font-weight:550;display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:0 4px;min-width:0;cursor:pointer}
+.side-nav button:hover{color:var(--ink)}
+.side-nav button.on{background:#fff;color:var(--accent);box-shadow:0 1px 2px rgba(15,43,35,.1)}
+.side-nav .nv-cnt{font:9px var(--mono);color:var(--faint);background:#dde8e1;border-radius:6px;padding:0 3px}
+.side-nav button.on .nv-cnt{background:var(--accent-soft);color:var(--accent)}
+.jobs-list{flex:1;min-height:0;overflow-y:auto;padding:0 7px 6px;display:flex;flex-direction:column;gap:1px}
+.jobs-list::-webkit-scrollbar{width:7px}
+.jobs-list::-webkit-scrollbar-thumb{background:#d3e0d9;border-radius:6px;border:2px solid #f7faf8}
+.job-item{display:block;width:100%;text-align:left;border:0;background:none;border-radius:7px;padding:5px 7px 5px 18px;cursor:pointer;min-width:0;position:relative}
+.job-item:hover{background:#edf4ef}
+.job-item.on{background:var(--accent-soft)}
+.job-item::before{content:"";position:absolute;left:8px;top:11px;width:5px;height:5px;border-radius:50%;background:#2b9672}
+.job-item.on::before{background:var(--accent)}
+.job-item.on::after{content:"";position:absolute;left:0;top:6px;bottom:6px;width:2px;border-radius:2px;background:var(--accent)}
+.job-item b{display:block;font-size:11.5px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.job-item small{display:block;font:9.5px var(--mono);color:var(--faint);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.main-col{grid-column:3;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+.main-col > .topbar{position:static;flex:none;padding:8px 20px}
+.top-brand{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:650;color:#eef6f1}
+.top-brand .ic{width:14px;height:14px}
+.top-sep{color:#5d7d72}
+.top-page{font-size:12px;font-weight:600;color:#e8f1ec}
+.main-scroll{flex:1;min-height:0;overflow:hidden;overflow-x:hidden;padding:12px 20px 14px;display:flex;flex-direction:column}
+.work{grid-template-columns:minmax(0,1fr) 338px;height:100%;min-height:0;grid-template-rows:minmax(0,1fr)}
+.work.runs{grid-template-columns:minmax(0,1fr) 338px}
+.work > .card{height:100%;min-height:0;overflow:hidden}
+#workspace{flex:1;min-height:0}
+#canvasCard{min-height:0}
+#canvasCard .card-head,#canvasCard .legend-strip,#canvasCard .valbar{flex:none}
+#canvasCard .canvas-wrap{flex:1;min-height:0}
+#canvasCard .canvas-scroll{flex:1;min-height:0;max-height:none}
+#inspectorCard{overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+#inspectorCard::-webkit-scrollbar{width:8px}
+#inspectorCard::-webkit-scrollbar-thumb{background:#cbdad2;border-radius:8px;border:2px solid #fff}
+#inspectorCard::-webkit-scrollbar-track{background:transparent}
+/* 底部原则卡不占工作区高度；仍可通过编号角标 / 顶部「布局指南」查看全文 */
+#annotations{display:none}
+#crumb,#hero,#modes{flex:none}
+.hero{margin-bottom:10px}
+.hero h1{font-size:20px}
+.hero .sub{font-size:12px}
+.hero-actions .btn{white-space:nowrap}
+.card-head .mini-chip{margin-left:0}
+/* 右栏 Tab */
+.panel-tabs{display:flex;align-items:center;gap:2px;padding:6px 8px;border-bottom:1px solid var(--line2);background:#fafcfa;position:sticky;top:0;z-index:4}
+.ptab{border:0;background:none;border-radius:7px;padding:4px 10px;font-size:11.5px;color:var(--muted);cursor:pointer;font-weight:550}
+.ptab:hover{color:var(--ink);background:#eef3ef}
+.ptab.on{background:#fff;color:var(--accent);box-shadow:0 1px 3px rgba(15,43,35,.12)}
+.panel-tabs .pin{margin-left:4px}
+/* 任务设置 Tab */
+.task-pane{padding-bottom:6px}
+.cron-row{display:flex;flex-wrap:wrap;gap:5px}
+.mini-chip{border:1px solid var(--line);background:#fff;border-radius:7px;padding:2px 8px;font-size:10.5px;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+.mini-chip.on,.mini-chip:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.mini-chip .ic{width:12px;height:12px}
+.token-row{display:flex;flex-wrap:wrap;gap:5px}
+.token{border:1px solid var(--line);background:#fff;border-radius:999px;padding:2px 8px;font:10.5px var(--mono);color:var(--ink)}
+.token.muted{color:var(--faint);border-style:dashed}
+.switch-row{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.switch-row b{display:block;font-size:12px}
+.switch-row small{display:block;font-size:10.5px;color:var(--faint);margin-top:2px}
+.switch-ctl{position:relative;display:inline-flex;align-items:center;cursor:pointer;flex:none}
+.switch-ctl input{position:absolute;opacity:0;width:0;height:0}
+.switch-track{width:34px;height:19px;border-radius:999px;background:#cbd8d1;position:relative;transition:background .15s}
+.switch-thumb{position:absolute;left:2px;top:2px;width:15px;height:15px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2);transition:transform .15s}
+.switch-ctl input:checked + .switch-track{background:var(--accent)}
+.switch-ctl input:checked + .switch-track .switch-thumb{transform:translateX(15px)}
+/* 运行 Tab */
+.side-pane{padding:10px 0 4px}
+.side-card{border:1px solid var(--line2);border-radius:10px;padding:9px 10px;background:#fbfdfb;margin:0 12px 8px}
+.side-card-head{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.side-card-head .eyebrow{font:600 9.5px var(--mono);letter-spacing:.09em;color:var(--faint)}
+.next-time{font-size:17px;font-weight:650;letter-spacing:-.01em}
+.side-sub{font-size:10.5px;color:var(--muted);line-height:1.55}
+.mini-link{border:0;background:none;color:var(--accent);font-size:10.5px;cursor:pointer;padding:0}
+.mini-link:hover{text-decoration:underline}
+.ptab-cnt{font:10px var(--mono);background:#e2ece6;color:#456154;border-radius:8px;padding:0 5px;margin-left:2px}
+.ptab.on .ptab-cnt{background:#fff;color:var(--accent)}
+.run-pane{display:flex;flex-direction:column;min-height:0}
+.run-pane .runlist{padding:9px 10px 2px}
+.run-ctx-row{display:flex;align-items:center;gap:6px;padding:8px 12px 2px;font-size:10.5px;color:var(--faint)}
+.run-mini-list{display:flex;flex-direction:column;gap:4px}
+.run-mini{display:flex;align-items:center;gap:7px;width:100%;text-align:left;border:1px solid var(--line2);background:#fff;border-radius:8px;padding:6px 7px;cursor:pointer}
+.run-mini:hover{border-color:var(--accent)}
+.r-dot{width:7px;height:7px;border-radius:50%;background:#2b9672;flex:none}
+.r-dot.bad{background:#c84a51}
+.r-main{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.35}
+.r-main b{font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r-main small{font-size:10px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r-main em{font-style:normal;color:var(--danger)}
+.delivery-tags{display:flex;flex-wrap:wrap;gap:5px}
+@media (max-width:1320px){
+  .work{grid-template-columns:minmax(0,1fr) 316px}
+  .work.runs{grid-template-columns:minmax(0,1fr) 316px}
+}
+@media (max-width:1180px){
+  /* 保留 AI JOBS 侧栏列表（204px）；画布/右栏纵向堆叠，避免挤窄画布 */
+  .main-scroll{display:block;overflow-y:auto;padding:12px 16px 18px}
+  #workspace{height:auto;overflow:visible}
+  .work,.work.runs{display:flex;flex-direction:column;height:auto;grid-template-columns:minmax(0,1fr);grid-template-rows:auto}
+  .work > .card{height:auto;overflow:visible}
+  #canvasCard{height:440px;flex:none}
+  #canvasCard .canvas-scroll{min-height:0}
+  #inspectorCard{overflow:visible;min-height:320px}
+  .panel-tabs{position:static}
+}
+@media (max-width:900px){
+  .app-shell{--side:52px}
+  .side-wide{display:none}
+  .side-mini{display:flex}
+}
+@media (max-width:640px){
+  .app-shell{--act:0px;--side:48px}
+  .activity-bar{display:none}
+  .side-toggle{left:calc(var(--side) - 1px)}
+  .main-col > .topbar{padding:7px 10px}
+  .main-scroll{padding:10px 10px 18px}
+  .top-page{font-size:11px}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- 全局导航 Activity Bar（与系统一致） -->
+  <nav class="activity-bar" aria-label="全局导航">
+    <button type="button" class="act-logo" data-act="toast" data-msg="Workbench · 原型" title="Workbench">W</button>
+    <button type="button" class="act-item" data-act="toast" data-msg="原型：首页" title="首页">
+      <svg class="ic" viewBox="0 0 16 16"><path d="M2.5 7.5L8 2.5l5.5 5V13a1 1 0 01-1 1H4a1 1 0 01-1-1z M6.5 14V9.5h3V14"/></svg>首页
+    </button>
+    <button type="button" class="act-item" data-act="toast" data-msg="原型：文件" title="文件">
+      <svg class="ic" viewBox="0 0 16 16"><path d="M2 4.5A1.5 1.5 0 013.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0114 6v5.5A1.5 1.5 0 0112.5 13h-9A1.5 1.5 0 012 11.5z"/></svg>文件
+    </button>
+    <button type="button" class="act-item" data-act="toast" data-msg="原型：Todo 看板" title="Todo">
+      <svg class="ic" viewBox="0 0 16 16"><path d="M3 8l3 3 7-7 M13 10v3a1 1 0 01-1 1H4a1 1 0 01-1-1V4a1 1 0 011-1h6"/></svg>Todo
+    </button>
+    <button type="button" class="act-item on" data-act="act-jobs" title="定时任务">
+      <svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 2"/></svg>定时
+    </button>
+    <button type="button" class="act-item" data-act="toast" data-msg="原型：收件箱" title="收件箱">
+      <svg class="ic" viewBox="0 0 16 16"><path d="M2 9h3.5l1 1.5h3L10.5 9H14 M3 3.5h10l1 5.5v3a1 1 0 01-1 1H3a1 1 0 01-1-1V9z"/></svg>收件箱
+      <span class="act-badge">2</span>
+    </button>
+    <button type="button" class="act-item" data-act="toast" data-msg="原型：用户管理" title="管理">
+      <svg class="ic" viewBox="0 0 16 16"><circle cx="6" cy="5.5" r="2.2"/><path d="M2 13a4 4 0 018 0"/><path d="M11 4a2 2 0 010 3.8 M12 10.5a3.2 3.2 0 012 2.5"/></svg>管理
+    </button>
+    <span class="act-spacer"></span>
+    <button type="button" class="act-avatar" data-act="toast" data-msg="本地用户 · 原型" title="我的">Y</button>
+  </nav>
+
+  <aside class="jobs-side" id="jobsSide" aria-label="侧栏">
+    <!-- 宽屏：AI JOBS 任务侧栏 -->
+    <div class="side-wide">
+      <div class="side-head">
+        <span class="side-title">AI JOBS</span>
+        <span class="side-badge">4</span>
+        <span class="spacer"></span>
+        <span class="side-head-note">任务</span>
+      </div>
+      <button class="jobs-side-new" data-act="toast" data-msg="原型：新建任务流程未展开">
+        <svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:12px;height:12px"><path d="M8 3v10M3 8h10"/></svg>新建任务
+      </button>
+      <div class="side-nav" role="tablist" aria-label="侧栏导航">
+        <button type="button" class="on" data-nav="job" data-act="view" data-view="design" role="tab">任务 <span class="nv-cnt">4</span></button>
+        <button type="button" data-nav="runs" data-act="view" data-view="runs" role="tab">运行记录 <span class="nv-cnt" id="sideRunCnt">3</span></button>
+      </div>
+      <div class="side-sec-label"><span>任务列表</span><span>4</span></div>
+      <div class="jobs-list">
+        <button class="job-item on" data-nav="job" data-act="view" data-view="design">
+          <b>每周交付简报</b><small id="jobActiveCron">0 18 * * 5 · 已启用</small>
+        </button>
+        <button class="job-item" data-act="toast" data-msg="原型：仅演示「每周交付简报」"><b>索引巡检</b><small>0 */2 * * * · 已启用</small></button>
+        <button class="job-item" data-act="toast" data-msg="原型：仅演示「每周交付简报」"><b>每日观察</b><small>0 */2 * * * · 已启用</small></button>
+        <button class="job-item" data-act="toast" data-msg="原型：仅演示「每周交付简报」"><b>周报汇总</b><small>0 9 * * 1 · 已停用</small></button>
+      </div>
+    </div>
+    <!-- 窄屏：AI JOBS 侧栏收成图标列 -->
+    <div class="side-mini">
+      <button class="side-mini-btn" data-nav="job" data-act="view" data-view="design" title="AI 定时任务">
+        <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l6 3-6 3-6-3z M2 8l6 3 6-3 M2 11l6 3 6-3"/></svg>
+      </button>
+      <button class="side-mini-btn" data-nav="runs" data-act="view" data-view="runs" title="运行记录">
+        <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3l9 5-9 5z"/></svg>
+      </button>
+      <button class="side-mini-btn" data-act="toast" data-msg="原型：新建任务流程未展开" title="新建任务">
+        <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+      </button>
+    </div>
+  </aside>
+  <button type="button" class="side-toggle" data-act="side-toggle" title="展开 / 收起 AI JOBS 侧栏" aria-label="展开或收起侧栏">
+    <svg class="ic" viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg>
+  </button>
+
+  <div class="main-col">
+    <header class="topbar">
+      <span class="top-page" id="topPage">AI 定时任务 · 任务详情</span>
+      <span class="spacer"></span>
+      <span class="badge-local">LOCAL PROTOTYPE</span>
+      <a class="top-link" href="./index.html">原型总览</a>
+      <a class="top-link" href="./jobs-list-redesign.html" style="color:#dcebe4;text-decoration:none;font-size:11px;border:1px solid rgba(255,255,255,.16);border-radius:7px;padding:4px 9px">任务列表原型 ↗</a>
+      <button class="tbtn" id="pinSwitch" data-act="toggle-pins" aria-pressed="true">隐藏标注</button>
+      <button class="tbtn" data-act="guide">布局指南</button>
+    </header>
+    <div class="main-scroll" id="mainScroll">
+      <div class="crumb" id="crumb"></div>
+      <div id="hero"></div>
+      <div id="modes" hidden></div>
+      <div id="workspace" class="work"></div>
+      <div id="annotations"></div>
+    </div>
+  </div>
+</div>
+<dialog id="dlg"></dialog>
+<div class="toast" id="toast" hidden></div>
+<svg id="dragline" hidden aria-hidden="true"><path/></svg>
+<script>
+'use strict';
+/* ============================================================
+   工具 & 图标
+   ============================================================ */
+const $=(s,r=document)=>r.querySelector(s);
+const $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clone=o=>JSON.parse(JSON.stringify(o));
+const obj=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const pad=n=>String(n).padStart(2,'0');
+const str=v=>v==null?'':String(v);
+const ICONS={
+  file:'M4 2h6l2 2v10H4z M10 2v3h3 M6.5 7h3 M6.5 9.5h3',
+  write:'M3 11l6.5-6.5 2 2L5 13H3z M9 5.5l1.5-1.5 2 2L11 7.5',
+  search:'M7 2a5 5 0 100 10A5 5 0 007 2zm4 9l3 3',
+  api:'M6 5l-3 3 3 3 M10 5l3 3-3 3 M9 3l-2 10',
+  model:'M8 1l1.6 4.4L14 7l-4.4 1.6L8 13l-1.6-4.4L2 7l4.4-1.6z',
+  gate:'M8 2l6 6-6 6-6-6z',
+  map:'M3 4h4v4H3z M9 2h4v4H9z M9 10h4v4H9z M5 8v4h4 M11 6v4',
+  mail:'M2 4h12v8H2z M2 5l6 4 6-4',
+  bell:'M8 2a4 4 0 00-4 4v3l-1 2h10l-1-2V6a4 4 0 00-4-4z M6.5 13a1.5 1.5 0 003 0',
+  check:'M3 8l3 3 7-7',
+  plus:'M8 3v10 M3 8h10',
+  play:'M4 3l9 5-9 5z',
+  undo:'M3 7h7a3 3 0 010 6H6 M3 7l3-3 M3 7l3 3',
+  json:'M6 3H4v10h2 M10 3h2v10h-2',
+  save:'M3 2h8l2 2v10H3z M5 2v4h5V2 M5 14V9h6v5',
+  trash:'M3 4h10 M6 4V2h4v2 M5 5v8h6V5',
+  close:'M4 4l8 8 M12 4l-8 8',
+  info:'M8 2a6 6 0 100 12A6 6 0 008 2z M8 7v4 M8 5v.5',
+  layers:'M8 2l6 3-6 3-6-3z M2 8l6 3 6-3 M2 11l6 3 6-3',
+  bolt:'M9 1.5L3.5 9H8l-1 5.5L12.5 7H9z',
+};
+const ic=n=>`<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="${ICONS[n]||ICONS.info}"/></svg>`;
+const pin=n=>`<button class="pin" data-act="guide" data-rule="${n}" title="布局原则 ${pad(n)}" aria-label="查看布局原则 ${pad(n)}">${pad(n)}</button>`;
+
+/* ============================================================
+   交互原则
+   ============================================================ */
+const RULES=[
+  {t:'画布为主，设置让位', s:'任务设置与运行信息收进右栏 Tab，长表单不再把画布挤窄；画布拿到约 65% 宽度。',
+   p:'旧版任务详情把 Definition 嵌在左侧长表单里，画布只剩一半宽；新版工作台把画布作为主舞台，任务名称 / cron / 静态预授权 / 重试 / 抄送 / 静默与配额收进右栏「任务设置」Tab，Next run / 执行记录 / 结果投递收进「运行」Tab；右栏宽度固定 338px，画布自适应缩放接近 100%。'},
+  {t:'上下文右栏', s:'检查器 / 任务设置 / 运行三个 Tab 共用一个右栏；选中什么就显示什么，不弹窗、不跳页。',
+   p:'点节点或连线 → 自动切回「检查器」显示步骤 / 依赖边 / 概览；点「任务设置」或「运行」编辑任务与查看执行记录。所有编辑即时进入草稿，顶栏在保存前始终显示「草稿 · 未保存」。'},
+  {t:'组件库悬浮', s:'画布左上角「+ 组件」展开悬浮组件库，不占列宽；点组分可连续添加，点空白 / Esc 收起。',
+   p:'按 输入 / 处理 / 输出 分组，追加到末尾并选中；默认依赖前一步，明确选择「无依赖」才并行；起始参数按 uses 预填。'},
+  {t:'画布连线与选中', s:'实线=依赖，虚线=if 门控，菱形=判定；拖端口或点端口再点目标加依赖，先选线再移除。',
+   p:'自连 / 重复 / 成环当场拒绝。点连线先在检查器里看依赖边说明再移除；if 门控虚线只解释来源，不提供删除。'},
+  {t:'校验就地，保存拦截', s:'画布底栏常驻结构校验 + 未授权邮箱提醒，展开可跳到对应步骤；保存前必须通过。',
+   p:'错误即时定位到步骤；JSON 对话框解析与校验都通过才替换草稿；撤销回退上一次编辑。'},
+  {t:'模拟先看副作用', s:'模拟运行先选示例日期并列出写入 / 投递 / 预授权，再本地跑出结果；不会调用真实模型或发邮件。',
+   p:'收件人不在 email: 预授权内时整步失败并写明地址；模拟结果可一键转成只读回放，出现在运行记录里。'},
+  {t:'运行回放：画布为主 + 分组 Tab', s:'运行记录页只留画布 + 右栏分组 Tab（运行记录 / 回放详情）：选运行、看回放都在同一栏切换，画布拿到和任务详情同宽。',
+   p:'回放使用运行当时的历史定义快照，不重跑流程；「运行记录」Tab 列出全部运行（含模拟），点一条自动切到「回放详情」并定位失败/跳过步骤；点画布节点同样切到回放详情；顶部「返回任务详情」回到工作台，草稿保留。'},
+];
+
+/* ============================================================
+   组件类型 / 参数规格 / 初始数据
+   ============================================================ */
+const KINDS={
+  'tool/read_file':{label:'读取文件', group:'输入', family:'file', icon:'file', out:'文件内容分片（≤12KB/片，带 hasMore / nextOffset）'},
+  'api/tasks':{label:'站内 API', group:'输入', family:'api', icon:'api', out:'站内接口返回的 JSON 对象'},
+  'tool/search_files':{label:'检索文件', group:'输入', family:'file', icon:'search', out:'匹配片段列表'},
+  'tool/list_dir':{label:'列目录', group:'输入', family:'file', icon:'file', out:'目录条目列表'},
+  'llm':{label:'模型生成', group:'处理', family:'model', icon:'model', out:'生成的正文文本（prompt 可插值上游输出）'},
+  'condition/eval':{label:'规则判定', group:'处理', family:'decision', icon:'gate', out:'{ pass: boolean, reason: string }，下游读 steps.<id>.pass'},
+  'condition/llm':{label:'语义判定', group:'处理', family:'decision', icon:'model', out:'{ pass: boolean, reason: string }（强制 schema）'},
+  'transform/map':{label:'字段映射', group:'处理', family:'map', icon:'map', out:'具名字段字典（pass 归一布尔、cc 归一地址列表）'},
+  'tool/write_file':{label:'写入文件', group:'输出', family:'file', icon:'write', out:'写入结果与最终路径'},
+  'tool/send_email':{label:'发送邮件', group:'输出', family:'mail', icon:'mail', out:'投递结果（收件人须在 allowWrite 的 email: 内）'},
+  'tool/notify_user':{label:'站内通知', group:'输出', family:'mail', icon:'bell', out:'通知写入结果'},
+  'tool/create_task':{label:'创建任务', group:'输出', family:'task', icon:'check', out:'新建任务 ID 与状态'},
+  'tool/update_task':{label:'更新任务', group:'输出', family:'task', icon:'check', out:'更新后的任务'},
+};
+const API_FIELDS=[
+  {k:'method',label:'请求方法 method',type:'select',opts:['GET','POST','PUT','PATCH','DELETE']},
+  {k:'body',label:'请求体 body（JSON 对象）',type:'textarea',ph:'{"key": "value"}'},
+];
+const FIELDS={
+  'tool/read_file':[{k:'path',label:'文件路径 path',type:'text',ph:'/notes/a.md'}],
+  'tool/write_file':[{k:'path',label:'目标路径 path',type:'text',ph:'/notes/{{ run.date }}/out.md'},{k:'content',label:'文件内容 content',type:'textarea',ph:'{{ steps.digest.output }}'}],
+  'tool/search_files':[{k:'query',label:'检索词 query',type:'text'},{k:'topK',label:'返回条数 topK',type:'number'}],
+  'tool/list_dir':[{k:'path',label:'目录 path',type:'text',ph:'/notes'}],
+  'llm':[
+    {k:'prompt',label:'提示词 prompt',type:'textarea',ph:'根据上游输出整理本周交付要点…',hint:'支持 {{ run.date }}、{{ run.weekday }}、{{ steps.<id>.output }} 插值'},
+    {k:'tools',label:'工具白名单 tools（逗号分隔）',type:'list',ph:'read_file, search_files'},
+    {k:'maxRounds',label:'工具轮次上限 maxRounds（0–20）',type:'number'},
+    {k:'reasoning',label:'深度思考 reasoning（无工具时先草稿再修订）',type:'bool'},
+  ],
+  'condition/eval':[{k:'expr',label:'判定表达式 expr',type:'text',ph:"{{ run.weekday }} eq '周五'",hint:'比较符 eq / neq / in / gte / lte / contains / regex；逻辑 and / or / not；操作数取 {{ run.* }} 或 {{ steps.*.字段 }}'}],
+  'condition/llm':[{k:'prompt',label:'判定指令 prompt',type:'textarea',hint:'强制输出 {"pass": boolean, "reason": string}，不合 schema 按步失败，可配 retry'}],
+  'tool/send_email':[
+    {k:'to',label:'收件人 to',type:'text',ph:'owner@example.test'},
+    {k:'cc',label:'抄送 cc（逗号分隔；支持插值）',type:'text',ph:'{{ steps.route.cc }}'},
+    {k:'subject',label:'主题 subject',type:'text'},
+    {k:'body',label:'正文 body',type:'textarea',ph:'{{ steps.digest.output }}'},
+  ],
+  'tool/notify_user':[{k:'subject',label:'主题 subject',type:'text'},{k:'body',label:'正文 body',type:'textarea'}],
+  'tool/create_task':[
+    {k:'title',label:'标题 title',type:'text'},
+    {k:'content',label:'说明 content',type:'textarea'},
+    {k:'priority',label:'优先级 priority',type:'select',opts:['medium','high','low']},
+    {k:'status',label:'状态 status',type:'select',opts:['todo','progress','done']},
+  ],
+  'tool/update_task':[
+    {k:'taskId',label:'taskId',type:'text'},
+    {k:'status',label:'状态 status',type:'select',opts:['todo','progress','done']},
+    {k:'priority',label:'优先级 priority',type:'select',opts:['medium','high','low']},
+    {k:'title',label:'标题 title',type:'text'},
+  ],
+};
+const fieldsFor=uses=>String(uses).startsWith('api/')?API_FIELDS:(FIELDS[uses]||null);
+const PALETTE=['tool/read_file','api/tasks','tool/search_files','llm','condition/eval','condition/llm','transform/map','tool/write_file','tool/send_email','tool/notify_user','tool/create_task'];
+const NEW_DEFS={
+  'tool/read_file':()=>({path:'/notes/input.md'}),
+  'api/tasks':()=>({method:'GET'}),
+  'tool/search_files':()=>({query:''}),
+  'llm':()=>({prompt:'',tools:[],maxRounds:5}),
+  'condition/eval':()=>({expr:"{{ run.weekday }} eq '周五'"}),
+  'condition/llm':()=>({prompt:''}),
+  'transform/map':()=>({subject:'',cc:[]}),
+  'tool/write_file':()=>({path:'/notes/{{ run.date }}/out.md',content:''}),
+  'tool/send_email':()=>({to:'',cc:'',subject:'',body:''}),
+  'tool/notify_user':()=>({subject:'',body:''}),
+  'tool/create_task':()=>({title:''}),
+};
+const NEW_BASE={ 'tool/read_file':'read','api/tasks':'api','tool/search_files':'search','llm':'generate','condition/eval':'check','condition/llm':'judge','transform/map':'map','tool/write_file':'write','tool/send_email':'send','tool/notify_user':'notify','tool/create_task':'task' };
+const INITIAL_DEF={
+  name:'每周交付简报',
+  trigger:{cron:'0 18 * * 5',label:'每周五 18:00'},
+  allowWrite:['read_file','write_file','send_email','email:owner@example.test','email:team@example.test','email:lead@example.test'],
+  steps:[
+    {id:'collect_changes',uses:'tool/read_file',needs:[],with:{path:'/notes/weekly/changes.md'}},
+    {id:'collect_tasks',uses:'api/tasks',needs:[],with:{method:'GET'}},
+    {id:'digest',uses:'llm',needs:['collect_changes','collect_tasks'],retry:1,with:{prompt:'根据文件与任务记录整理本周交付要点。\n{{ steps.collect_changes.output }}\n{{ steps.collect_tasks.output }}',tools:['read_file'],maxRounds:5}},
+    {id:'is_friday',uses:'condition/eval',needs:['collect_changes'],with:{expr:"{{ run.weekday }} eq '周五'"}},
+    {id:'route',uses:'transform/map',needs:['is_friday'],with:{subject:'本周交付简报',cc:['team@example.test','lead@example.test']}},
+    {id:'archive',uses:'tool/write_file',needs:['digest'],with:{path:'/notes/weekly/{{ run.date }}/digest.md',content:'{{ steps.digest.output }}'}},
+    {id:'send_digest',uses:'tool/send_email',needs:['archive','route'],if:'{{ steps.is_friday.pass }}',with:{to:'owner@example.test',cc:'{{ steps.route.cc }}',subject:'{{ steps.route.subject }}',body:'{{ steps.digest.output }}'}},
+  ],
+};
+
+/* ============================================================
+   校验（与服务端 Definition.Validate 对齐的结构规则 + 权限提醒）
+   ============================================================ */
+const ID_RE=/^[A-Za-z0-9_-]{1,64}$/;
+const IF_LIT=/^(true|false|1|0)$/i;
+const IF_REF=/^\{\{\s*steps\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_]+)\s*\}\}$/;
+function parseUses(uses){
+  const u=String(uses||'').trim();
+  if(!u) return null;
+  const i=u.indexOf('/');
+  if(i<0) return {kind:u,name:''};
+  if(i===0||i===u.length-1) return null;
+  return {kind:u.slice(0,i),name:u.slice(i+1)};
+}
+function depsOf(steps,i){
+  const n=steps[i]?.needs;
+  if(Array.isArray(n)) return n.map(String);
+  return i>0?[String(steps[i-1].id)]:[];
+}
+function needClosure(steps,i){
+  const idx=new Map(steps.map((s,k)=>[String(s.id),k]));
+  const seen=new Set();
+  const walk=j=>{
+    for(const d of depsOf(steps,j)){
+      if(seen.has(d)) continue;
+      seen.add(d);
+      const k=idx.get(d);
+      if(k!==undefined) walk(k);
+    }
+  };
+  walk(i);
+  return seen;
+}
+function validate(def){
+  const errors=[],warnings=[];
+  const steps=Array.isArray(def.steps)?def.steps:[];
+  if(!steps.length) errors.push({stepId:null,message:'至少需要一个步骤'});
+  if(steps.length>50) errors.push({stepId:null,message:'步骤数量超过上限 50'});
+  const seen=new Set();
+  steps.forEach((s,i)=>{
+    const id=str(s.id); const sid=id||`#${i+1}`;
+    if(!ID_RE.test(id)) errors.push({stepId:sid,message:'步骤 ID 非法（仅字母 / 数字 / _ / -，1–64 位）'});
+    else if(seen.has(id)) errors.push({stepId:sid,message:`步骤 ID 重复：${id}`});
+    else seen.add(id);
+    const pu=parseUses(s.uses);
+    if(!pu) errors.push({stepId:sid,message:'uses 写法非法：斜杠两侧都要有名字'});
+    const when=str(s.when||'');
+    if(!['','on_success','on_failure','always'].includes(when)) errors.push({stepId:sid,message:`when 非法：${when}`});
+    const retry=Number(s.retry||0);
+    if(!Number.isInteger(retry)||retry<0||retry>5) errors.push({stepId:sid,message:'retry 取值 0–5'});
+    const cond=str(s.if||'').trim();
+    if(cond && !IF_LIT.test(cond)){
+      const m=IF_REF.exec(cond);
+      if(!m) errors.push({stepId:sid,message:'if 只能是 true/false，或单个 {{ steps.<id>.<字段> }} 引用'});
+      else if(m[1]===id) errors.push({stepId:sid,message:'if 不能引用自己'});
+      else if(!needClosure(steps,i).has(m[1])) errors.push({stepId:sid,message:`if 引用了「${m[1]}」，但它不在 needs 上游闭包里`});
+    }
+    if(Array.isArray(s.needs)){
+      for(const n of s.needs){
+        if(String(n)===id) errors.push({stepId:sid,message:'needs 不能包含自己'});
+        else if(!steps.some(x=>String(x.id)===String(n))) errors.push({stepId:sid,message:`needs 引用了不存在的步骤「${n}」`});
+      }
+    }
+    if(pu){
+      const w=obj(s.with)?s.with:{};
+      if(pu.kind==='condition'){
+        if(pu.name==='eval'){ if(!str(w.expr).trim()) errors.push({stepId:sid,message:'condition/eval 需要 with.expr 表达式'}); }
+        else if(pu.name==='llm'){ if(!str(w.prompt).trim()) errors.push({stepId:sid,message:'condition/llm 需要 with.prompt 判定指令'}); }
+        else errors.push({stepId:sid,message:'condition 只支持 eval / llm'});
+      }
+      if(pu.kind==='transform' && pu.name!=='map') errors.push({stepId:sid,message:'transform 只支持 map'});
+    }
+  });
+  const idx=new Map(steps.map((s,k)=>[String(s.id),k]));
+  const indeg=new Array(steps.length).fill(0);
+  const kids=steps.map(()=>[]);
+  for(let i=0;i<steps.length;i++){
+    for(const d of depsOf(steps,i)){
+      const j=idx.get(d);
+      if(j===undefined||j===i) continue;
+      indeg[i]++; kids[j].push(i);
+    }
+  }
+  const q=[]; for(let i=0;i<steps.length;i++) if(indeg[i]===0) q.push(i);
+  let proc=0;
+  while(q.length){ const i=q.shift(); proc++; for(const c of kids[i]) if(--indeg[c]===0) q.push(c); }
+  if(steps.length && proc!==steps.length) errors.push({stepId:null,message:'依赖存在环，无法运行'});
+  const emails=new Set((def.allowWrite||[]).map(x=>str(x).trim()).filter(x=>/^email:/i.test(x)).map(x=>x.slice(6).toLowerCase()));
+  for(const s of steps){
+    if(s.uses!=='tool/send_email') continue;
+    const w=obj(s.with)?s.with:{};
+    for(const k of ['to','cc']){
+      const val=w[k]; const addrs=[];
+      if(Array.isArray(val)) addrs.push(...val.map(String));
+      else if(typeof val==='string' && !val.includes('{{')) addrs.push(...val.split(/[,;，；\n]+/));
+      for(const a of addrs){
+        const addr=a.trim();
+        if(addr && !emails.has(addr.toLowerCase())) warnings.push({stepId:String(s.id),message:`收件人 ${addr} 不在静态预授权 email: 内，运行到该步会整封拒绝`});
+      }
+    }
+  }
+  return {errors,warnings};
+}
+
+/* ============================================================
+   布局 & 画布
+   ============================================================ */
+const NODE_W=164, NODE_H=70, GAP_X=40, GAP_Y=26, PAD_X=26, PAD_Y=24;
+function layout(steps){
+  const idx=new Map(steps.map((s,i)=>[String(s.id),i]));
+  const deps=steps.map((s,i)=>depsOf(steps,i).filter(d=>idx.has(d)&&d!==String(s.id)));
+  const layer=new Array(steps.length).fill(-1);
+  for(let i=0;i<steps.length;i++){
+    if(deps[i].length===0) layer[i]=0;
+  }
+  let changed=true, guard=0;
+  while(changed && guard++<steps.length+2){
+    changed=false;
+    for(let i=0;i<steps.length;i++){
+      if(layer[i]>=0) continue;
+      if(deps[i].every(d=>layer[idx.get(d)]>=0)){
+        layer[i]=Math.max(...deps[i].map(d=>layer[idx.get(d)]))+1;
+        changed=true;
+      }
+    }
+  }
+  for(let i=0;i<steps.length;i++) if(layer[i]<0) layer[i]=0;
+  const byLayer=[];
+  layer.forEach((l,i)=>{(byLayer[l]=byLayer[l]||[]).push(i)});
+  const layers=byLayer.filter(Boolean);
+  const maxRows=Math.max(1,...layers.map(l=>l.length));
+  const W=PAD_X*2+layers.length*NODE_W+Math.max(0,layers.length-1)*GAP_X;
+  const H=PAD_Y*2+maxRows*NODE_H+Math.max(0,maxRows-1)*GAP_Y;
+  const nodes=[]; const pos=new Map();
+  layers.forEach((col,li)=>{
+    const total=col.length*NODE_H+Math.max(0,col.length-1)*GAP_Y;
+    const top=PAD_Y+(H-PAD_Y*2-total)/2;
+    col.forEach((si,ri)=>{
+      const p={x:PAD_X+li*(NODE_W+GAP_X),y:top+ri*(NODE_H+GAP_Y)};
+      pos.set(String(steps[si].id),p);
+      nodes.push({step:steps[si],index:si,x:p.x,y:p.y,layer:li});
+    });
+  });
+  const edges=[]; const linked=new Set();
+  steps.forEach((s,i)=>{
+    const toId=String(s.id); const target=pos.get(toId); if(!target) return;
+    for(const d of depsOf(steps,i)){
+      const from=pos.get(d); if(!from) continue;
+      const gate=IF_REF.exec(str(s.if).trim())?.[1]===d;
+      edges.push({from:d,to:toId,gate,implicit:!Array.isArray(s.needs)});
+      linked.add(d+'->'+toId);
+    }
+    const m=IF_REF.exec(str(s.if).trim());
+    if(m && pos.has(m[1]) && !linked.has(m[1]+'->'+toId)){
+      edges.push({from:m[1],to:toId,gate:true,implicit:false});
+      linked.add(m[1]+'->'+toId);
+    }
+  });
+  return {nodes,edges,W,H,layers,layersCount:layers.length,pos};
+}
+function canvasWidthEstimate(){
+  const el=document.getElementById('canvasPanel');
+  const vw=window.innerWidth;
+  if(el && el.clientWidth>0) return Math.max(180, el.clientWidth-40);
+  // 首次渲染时画布卡片还没进 DOM：按新外壳宽度（左图标栏 + 任务侧栏 + 页面留白）估算
+  const collapsed = document.querySelector('.app-shell')?.classList.contains('collapsed');
+  const actW = vw<=640 ? 0 : 56;
+  const sideW = collapsed ? 0 : (vw<=640 ? 48 : (vw<=900 ? 52 : 204));
+  const pagePad = vw<=1180 ? 32 : 40;
+  const shell = vw - actW - sideW - pagePad;
+  if(vw<=1180) return Math.max(220, shell-40);
+  const inspW = vw<=1320 ? 316 : 338;
+  return Math.max(220, shell - inspW - 12 - 40);
+}
+function currentScale(W){
+  if(state.autoFit){
+    const avail=canvasWidthEstimate();
+    return Math.max(.5,Math.min(1,avail/W));
+  }
+  return state.zoom;
+}
+function nodeDetail(step){
+  const w=obj(step.with)?step.with:{}; const uses=str(step.uses);
+  if(uses.startsWith('api/')) return `${uses}${w.method?' · '+str(w.method):''}`;
+  if(uses==='tool/read_file'||uses==='tool/write_file'||uses==='tool/list_dir') return str(w.path)||uses;
+  if(uses==='tool/send_email'||uses==='tool/notify_user'){
+    const to=Array.isArray(w.to)?w.to.join(', '):str(w.to);
+    return str(w.subject)||to||KINDS[uses]?.label||uses;
+  }
+  if(uses==='llm'){
+    const first=str(w.prompt).split('\n')[0]||'未填提示词';
+    return (first.length>18?first.slice(0,18)+'…':first);
+  }
+  if(uses==='condition/eval'){
+    const e=str(w.expr)||'未填表达式';
+    return e.length>20?e.slice(0,20)+'…':e;
+  }
+  if(uses==='condition/llm') return '语义判定';
+  if(uses==='transform/map') return `字段 ${Object.keys(w).length} 个`;
+  return uses||'未设置能力';
+}
+function edgeClass(e,results){
+  if(!results) return '';
+  const t=results[e.to]; const f=results[e.from];
+  if(!t || !f) return '';
+  if(t.status==='failed') return 'e-fail';
+  if(t.status==='skipped' || f.status==='failed') return 'e-skip';
+  if(f.status==='ok' && t.status==='ok') return 'e-ok';
+  return '';
+}
+function listHtml(def,results,opts={}){
+  const steps=Array.isArray(def.steps)?def.steps:[];
+  if(!steps.length) return '<div class="empty">还没有步骤。从组件库点一个组分开始搭建流程。</div>';
+  const sel=opts.readonly?state.runSelectedStep:state.selectedStep;
+  const rows=steps.map((s,i)=>{
+    const id=String(s.id); const info=KINDS[s.uses]||null;
+    const deps=depsOf(steps,i);
+    const r=results?results[id]:null;
+    const word=r?({ok:'成功',skipped:'跳过',failed:'失败'}[r.status]||''):'';
+    const detail=(str(s.uses)||'未设置能力')+(info?' · '+info.label:'');
+    return `<button class="listrow ${sel===id?'on':''}" data-select-step="${esc(id)}">
+      <span class="lseq">${pad(i+1)}</span>
+      <span class="lmain"><b>${esc(id)}</b><small>${esc(detail)} · 依赖：${deps.length?esc(deps.join('、')):'无（并行/首步）'}${str(s.if).trim()?' · if 条件':''}${str(s.when).trim()?' · when '+esc(s.when):''}</small></span>
+      ${r?`<span class="pill ${r.status==='failed'?'bad':(r.status==='skipped'?'muted':'ok')}">${word}</span>`:''}
+    </button>`;
+  }).join('');
+  return `<div class="steplist mobile-list">${rows}</div><p class="small" style="padding:0 12px 10px;color:var(--faint)">窄屏以步骤列表呈现；点行查看${opts.readonly?'回放详情':'并编辑'}，依赖在检查器的 needs 里修改。</p>`;
+}
+function canvasHtml(def,results,opts={}){
+  const steps=Array.isArray(def.steps)?def.steps:[];
+  if(!steps.length) return '<div class="empty">还没有步骤。从左侧组件库点一个组分开始搭建流程。</div>';
+  const lay=layout(steps);
+  const sc=currentScale(lay.W);
+  const selectedStep=opts.readonly?state.runSelectedStep:state.selectedStep;
+  const selectedEdge=opts.readonly?null:state.selectedEdge;
+  const revealSet=opts.reveal||null;
+  let edgeSvg='';
+  for(const e of lay.edges){
+    const a=lay.pos.get(e.from); const b=lay.pos.get(e.to); if(!a||!b) continue;
+    const x1=a.x+NODE_W, y1=a.y+NODE_H/2, x2=b.x, y2=b.y+NODE_H/2;
+    const dx=Math.max(26,(x2-x1)/2);
+    const d=`M ${x1} ${y1} C ${x1+dx} ${y1}, ${x2-dx} ${y2}, ${x2} ${y2}`;
+    const sel=selectedEdge && selectedEdge.from===e.from && selectedEdge.to===e.to ? 'sel' : '';
+    const st=edgeClass(e,results);
+    const cls=['edge',e.gate?'gate':'',sel,st].filter(Boolean).join(' ');
+    const mk=sel?'arrSel':(e.gate?'arrGate':'arr');
+    edgeSvg+=`<path class="${cls}" d="${d}" marker-end="url(#${mk})"/>`;
+    if(!opts.readonly) edgeSvg+=`<path class="edge-hit" d="${d}" data-edge="${esc(e.from)}|${esc(e.to)}|${e.gate?1:0}"><title>${esc(e.from)} → ${esc(e.to)}${e.gate?'（if 门控，非 needs）':'（依赖）'}</title></path>`;
+  }
+  let nodeHtml='';
+  for(const n of lay.nodes){
+    const step=n.step; const id=String(step.id);
+    const pu=parseUses(step.uses);
+    const family=pu?({tool:null}) : null;
+    const info=KINDS[step.uses]||null;
+    const fam=info?info.family:(step.uses.startsWith('tool/')? (step.uses==='tool/send_email'?'mail': step.uses==='tool/notify_user'?'mail': step.uses==='tool/create_task'||step.uses==='tool/update_task'?'task': (step.uses==='tool/read_file'||step.uses==='tool/write_file')?'file':'other') : step.uses.startsWith('api/')?'api':'other');
+    const icon=info?info.icon:(step.uses.startsWith('api/')?'api':fam==='mail'?'mail':fam==='task'?'check':'file');
+    const diamond=pu && pu.kind==='condition';
+    const res=results?.[id];
+    let stBadge='';
+    if(results && res){
+      const labelMap={ok:'成功',skipped:'跳过',failed:'失败',running:'运行中',wait:'等待'};
+      if(res.status==='ok'||res.status==='skipped'||res.status==='failed'||res.status==='warn') stBadge=`<span class="st ${res.status}">${labelMap[res.status]||res.status}</span>`;
+    } else if(opts.staging && opts.staging.has(id)){
+      stBadge=`<span class="st warn">运行中</span>`;
+    }
+    const cls=['node','k-'+fam,diamond?'diamond':'',selectedStep===id?'sel':'',res?('st-'+res.status):'',opts.staging&&opts.staging.has(id)?'st-staging':''].filter(Boolean).join(' ');
+    const ifPill=(!opts.readonly && str(step.if).trim())?`<span class="ifpill" title="if: ${esc(step.if)}">if</span>`:'';
+    const sub=esc(nodeDetail(step));
+    if(diamond){
+      nodeHtml+=`<div class="${cls}" data-node="${esc(id)}" style="left:${n.x}px;top:${n.y}px;width:${NODE_W}px;height:${NODE_H}px">
+        <svg class="shape" viewBox="0 0 164 70" preserveAspectRatio="none" aria-hidden="true"><polygon points="82,2 162,35 82,68 2,35"/></svg>
+        <button class="node-btn" data-select-step="${esc(id)}" title="${esc(step.uses||'')}">
+          <span class="n-top"><span class="n-id">${esc(id)}</span>${ifPill}</span>
+          <span class="n-sub">${sub}</span>
+        </button>${stBadge}${opts.readonly?'':`<button class="port" data-port="${esc(id)}" title="拖到目标节点添加依赖（或点击端口再点目标）" aria-label="从 ${esc(id)} 连线"></button>`}
+      </div>`;
+    } else {
+      nodeHtml+=`<div class="${cls}" data-node="${esc(id)}" style="left:${n.x}px;top:${n.y}px;width:${NODE_W}px;height:${NODE_H}px">
+        <button class="node-btn" data-select-step="${esc(id)}" title="${esc(step.uses||'')}">
+          <span class="n-top"><span class="n-ic">${ic(icon)}</span><span class="n-id">${esc(id)}</span><span class="n-side">${ifPill}</span></span>
+          <span class="n-sub">${sub}</span>
+        </button>${stBadge}${opts.readonly?'':`<button class="port" data-port="${esc(id)}" title="拖到目标节点添加依赖（或点击端口再点目标）" aria-label="从 ${esc(id)} 连线"></button>`}
+      </div>`;
+    }
+  }
+  return `<div class="canvas-scroll" id="canvasScroll">
+    <div class="stage" style="width:${Math.round(lay.W*sc)}px;height:${Math.round(lay.H*sc)}px">
+      <div class="stage-inner" style="width:${lay.W}px;height:${lay.H}px;transform:scale(${sc})">
+        <svg class="edges" width="${lay.W}" height="${lay.H}" aria-hidden="true">
+          <defs>
+            <marker id="arr" viewBox="0 0 9 9" refX="7.5" refY="4.5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L9 4.5 L0 9 z" fill="#7e968d"/></marker>
+            <marker id="arrSel" viewBox="0 0 9 9" refX="7.5" refY="4.5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L9 4.5 L0 9 z" fill="#0f6b55"/></marker>
+            <marker id="arrGate" viewBox="0 0 9 9" refX="7.5" refY="4.5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L9 4.5 L0 9 z" fill="#bd8b38"/></marker>
+          </defs>
+          ${edgeSvg}
+        </svg>
+        ${nodeHtml}
+      </div>
+    </div>
+  </div>`;
+}
+
+/* ============================================================
+   模拟运行（纯本地、确定性示例计算）
+   ============================================================ */
+function weekdayOf(dateStr){
+  const d=new Date(dateStr+'T12:00:00');
+  return ['周日','周一','周二','周三','周四','周五','周六'][d.getDay()];
+}
+function topoOrder(steps){
+  const idx=new Map(steps.map((s,i)=>[String(s.id),i]));
+  const indeg=new Array(steps.length).fill(0); const kids=steps.map(()=>[]);
+  for(let i=0;i<steps.length;i++){
+    for(const d of depsOf(steps,i)){
+      const j=idx.get(d); if(j===undefined||j===i) continue;
+      indeg[i]++; kids[j].push(i);
+    }
+  }
+  const q=[]; for(let i=0;i<steps.length;i++) if(indeg[i]===0) q.push(i);
+  const out=[];
+  while(q.length){ const i=q.shift(); out.push(i); for(const c of kids[i]) if(--indeg[c]===0) q.push(c); }
+  for(let i=0;i<steps.length;i++) if(!out.includes(i)) out.push(i);
+  return out;
+}
+function splitAddrs(v){
+  if(Array.isArray(v)) return v.flatMap(x=>splitAddrs(x));
+  if(typeof v==='string') return v.split(/[,;，；\n]+/).map(s=>s.trim()).filter(Boolean);
+  return [];
+}
+function parseLoose(v){
+  if(typeof v!=='string') return v;
+  const t=v.trim();
+  if(!t) return '';
+  if(/^[\[{"0-9]/.test(t)||['true','false','null'].includes(t)){
+    try{ return JSON.parse(t); }catch{}
+  }
+  return v;
+}
+const STEP_MS={'tool/read_file':392,'api/tasks':268,'tool/search_files':214,'llm':2140,'condition/eval':6,'condition/llm':820,'transform/map':4,'tool/write_file':187,'tool/send_email':634,'tool/notify_user':96,'tool/create_task':131};
+function simulate(def,dateStr){
+  const steps=Array.isArray(def.steps)?def.steps:[];
+  const order=topoOrder(steps);
+  const results={};
+  const weekday=weekdayOf(dateStr);
+  const allowEmails=new Set((def.allowWrite||[]).map(x=>str(x).trim()).filter(x=>/^email:/i.test(x)).map(x=>x.slice(6).toLowerCase()));
+  let failedAny=false, totalMs=0;
+  const resolveStr=s=>String(s).replace(/\{\{\s*([^{}]+?)\s*\}\}/g,(m,expr)=>{
+    expr=expr.trim();
+    if(expr==='run.date') return dateStr;
+    if(expr==='run.weekday') return weekday;
+    const mm=/^steps\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_]+)$/.exec(expr);
+    if(!mm) return m;
+    const out=results[mm[1]]?.output;
+    if(out==null) return m;
+    if(mm[2]==='output') return typeof out==='string'?out:(out.output!==undefined?String(out.output):JSON.stringify(out));
+    if(typeof out==='object' && mm[2] in out){
+      const v=out[mm[2]];
+      return Array.isArray(v)?v.join(', '):String(v);
+    }
+    return m;
+  });
+  const resolveDeep=v=>{
+    if(typeof v==='string') return resolveStr(v);
+    if(Array.isArray(v)) return v.map(resolveDeep);
+    if(obj(v)){ const o={}; for(const [k,val] of Object.entries(v)) o[k]=resolveDeep(val); return o; }
+    return v;
+  };
+  for(const idx of order){
+    const step=steps[idx]; const id=String(step.id);
+    const res={status:'ok',reason:'',ms:0,output:null,log:[],args:{}};
+    const args=resolveDeep(obj(step.with)?step.with:{}); res.args=args;
+    const when=str(step.when||'')||'on_success';
+    if(when==='on_success' && failedAny){ res.status='skipped'; res.reason='when=on_success 但已有步骤失败'; }
+    else if(when==='on_failure' && !failedAny){ res.status='skipped'; res.reason='when=on_failure 但流程未失败'; }
+    if(res.status==='ok'){
+      const cond=str(step.if||'').trim();
+      if(cond){
+        if(IF_LIT.test(cond)){
+          const pass=/^(true|1)$/i.test(cond);
+          if(!pass){ res.status='skipped'; res.reason=`if ${cond} → false`; }
+        } else {
+          const m=IF_REF.exec(cond);
+          if(m){
+            const out=results[m[1]]?.output;
+            const v=(out&&typeof out==='object')?out[m[2]]:undefined;
+            const pass=v===true||v==='true'||v===1;
+            if(!pass){ res.status='skipped'; res.reason=`if ${cond} → ${v===undefined?'false':String(v)}`; }
+          } else { res.status='failed'; res.reason=`if 写法无法求值：${cond}`; }
+        }
+      }
+    }
+    if(res.status==='ok'){
+      const uses=str(step.uses);
+      const pu=parseUses(uses);
+      const ms=STEP_MS[uses]||(180+idx*11); res.ms=ms;
+      if(uses==='condition/eval'){
+        const ex=str(args.expr||'').trim();
+        const m=/^(.*?)\s+(eq|neq)\s+(['"])(.*?)\3$/.exec(ex);
+        if(m){
+          let lhs=m[1].trim();
+          if(/^\{\{.*\}\}$/.test(lhs)) lhs=resolveStr(lhs);
+          const pass=m[2]==='eq' ? String(lhs)===String(m[4]) : String(lhs)!==String(m[4]);
+          res.output={pass,reason:`${lhs} ${m[2]} ${m[4]} → ${pass}`};
+          res.log=[`条件求值：${res.output.reason}`];
+        } else {
+          res.status='failed'; res.reason='示例模拟暂不支持该表达式语法：'+ex;
+        }
+      } else if(uses==='condition/llm'){
+        res.output={pass:true,reason:'（示例）判定通过：简报包含可交付成果'};
+        res.log=['模型判定：pass=true · reason=包含可交付成果'];
+      } else if(uses==='transform/map'){
+        res.output={...args};
+        res.log=[`字段映射：${Object.keys(args).join('、')||'（空）'}`];
+      } else if(uses==='tool/send_email'){
+        const toList=splitAddrs(args.to); const ccList=splitAddrs(args.cc);
+        const all=[...toList,...ccList];
+        const missing=[...new Set(all.filter(a=>a && !allowEmails.has(a.toLowerCase())))];
+        if(!all.length){ res.status='failed'; res.reason='收件人为空'; }
+        else if(missing.length){ res.status='failed'; res.reason=`收件人 ${missing.join('、')} 不在 email: 预授权内，整封拒绝（不静默丢弃）`; }
+        else { res.output={sent:true,to:toList,cc:ccList}; res.log=[`发送邮件 → to: ${toList.join(', ')||'（空）'}${ccList.length?' · cc: '+ccList.join(', '):''}`]; }
+      } else if(uses==='tool/write_file'){
+        const path=str(args.path||'');
+        if(!path || path.includes('..') || path.includes('://') || /\s/.test(path)){
+          res.status='failed'; res.reason=`路径沙箱拒绝：${path||'（空）'}`;
+        } else { res.output={ok:true,path}; res.log=[`写入文件：${path}`]; }
+      } else if(uses==='tool/read_file'){
+        res.output={output:'## 本周变更\n- 完成接口联调与验收\n- 修复明细导出\n- 补齐单元测试',path:str(args.path||''),hasMore:false};
+        res.log=[`读取文件：${args.path||''}`];
+      } else if(uses.startsWith('api/')){
+        res.output={output:'[{"id":"t-1","title":"补齐监控指标","status":"progress"},{"id":"t-2","title":"整理发布说明","status":"todo"}]',status:200};
+        res.log=[`${str(args.method||'GET').toUpperCase()} ${uses}`];
+      } else if(uses==='llm'){
+        res.output={output:'# 本周交付简报\n\n- 接口联调与验收已完成\n- 监控指标补齐中\n- 下周关注：发布说明与回滚预案'};
+        res.log=['模型生成 128 字（示例输出）'];
+      } else if(uses==='tool/notify_user'||uses==='tool/create_task'||uses==='tool/update_task'){
+        res.output={ok:true}; res.log=[`执行 ${uses}`];
+      } else {
+        res.output={ok:true}; res.log=[`执行 ${uses}`];
+      }
+      if(res.status==='failed' && !res.reason) res.reason='步骤执行失败';
+    }
+    if(res.status==='failed') failedAny=true;
+    res.ms=res.status==='ok'?res.ms:Math.max(1,Math.round(res.ms*0.18));
+    results[id]=res;
+    totalMs+=res.ms;
+  }
+  const counts={ok:0,skipped:0,failed:0};
+  for(const r of Object.values(results)) counts[r.status]=(counts[r.status]||0)+1;
+  return {order,results,counts,totalMs,date:dateStr,weekday};
+}
+function fmtMs(ms){
+  if(ms==null) return '—';
+  if(ms<1000) return `${ms} ms`;
+  return `${(ms/1000).toFixed(1)} s`;
+}
+function buildRun(id,title,date,def,startedAt,extra={}){
+  const sim=simulate(def,date);
+  const counts={ok:0,skipped:0,failed:0};
+  for(const r of Object.values(sim.results)) counts[r.status]=(counts[r.status]||0)+1;
+  return {id,title,date,weekday:sim.weekday,startedAt,def:clone(def),results:sim.results,order:sim.order,counts,totalMs:sim.totalMs,status:counts.failed?'failed':'success',...extra};
+}
+
+/* ============================================================
+   状态
+   ============================================================ */
+const state={
+  view:'design',
+  def:clone(INITIAL_DEF),
+  runs:[],
+  currentRunId:null,
+  selectedStep:null,
+  selectedEdge:null,
+  simDate:'2026-12-18',
+  sim:null,
+  autoFit:true,
+  zoom:1,
+  dirty:false,
+  undo:[],
+  lastUndoAt:0,
+  showPins:true,
+  paletteOpen:false,
+  rawWith:false,
+  runSelectedStep:null,
+  rightTab:'inspector',
+  runRightTab:'detail',
+};
+state.task={ retry:0, subscribe:['job.failed'], cc:['owner@example.test','team@example.test'], quietOn:true, quietStart:'23:00', quietEnd:'08:00', quotaPerDay:3, enabled:true };
+function cronText(expr){
+  const m={'0 18 * * 5':'每周五 18:00','0 9 * * 1':'每周一 09:00','0 8 * * *':'每天 08:00','0 */2 * * *':'每 2 小时'};
+  return m[expr]||expr||'未设置触发';
+}
+function nextRunLabel(){
+  if(!state.task.enabled) return '已停用，不调度';
+  const m={'0 18 * * 5':'本周五 18:00','0 9 * * 1':'下周一 09:00','0 8 * * *':'明天 08:00','0 */2 * * *':'下一个偶数点'};
+  return m[state.def.trigger?.cron]||'按 cron 调度';
+}
+let RUNS=[];
+function makeInitialRuns(){
+  const base=clone(INITIAL_DEF);
+  const r1=buildRun('r-1218','定时触发','2026-12-18',base,'2026-12-18 18:00:02');
+  const r2=buildRun('r-1216','定时触发','2026-12-16',base,'2026-12-16 18:00:03');
+  const d3=clone(INITIAL_DEF);
+  d3.allowWrite=d3.allowWrite.filter(x=>x!=='email:team@example.test');
+  const r3=buildRun('r-1211','定时触发','2026-12-11',d3,'2026-12-11 18:00:02');
+  return [r1,r2,r3];
+}
+RUNS=makeInitialRuns();
+state.runs=RUNS;
+state.currentRunId=RUNS[0].id;
+
+const currentRun=()=>state.runs.find(r=>r.id===state.currentRunId)||null;
+const currentDef=()=>state.view==='runs'?(currentRun()?.def||{steps:[]}):state.def;
+const currentResults=()=>{
+  if(state.view==='runs') return currentRun()?.results||null;
+  return state.sim?state.sim.results:null;
+};
+const findStep=(id,def=state.def)=>def.steps.find(s=>String(s.id)===String(id));
+const stepIndex=(id,def=state.def)=>def.steps.findIndex(s=>String(s.id)===String(id));
+
+/* ============================================================
+   提示 & 弹窗
+   ============================================================ */
+let toastTimer=0;
+function toast(msg){
+  const t=$('#toast');
+  t.textContent=msg; t.hidden=false;
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>{ t.hidden=true; },2600);
+}
+const dlg=$('#dlg');
+function openDialog(html){
+  dlg.innerHTML=html;
+  if(!dlg.open) dlg.showModal();
+}
+function closeDialog(){ if(dlg.open) dlg.close(); }
+dlg.addEventListener('click',e=>{ if(e.target===dlg) closeDialog(); });
+
+function openGuide(ruleNo){
+  const list=RULES.map((r,i)=>`<div class="rule ${ruleNo===i+1?'hl':''}" id="rule-${i+1}"><span class="pin" style="cursor:default">${pad(i+1)}</span><div><b>${esc(r.t)}</b><p>${esc(r.s)}</p><p style="margin-top:4px;color:var(--faint)">${esc(r.p)}</p></div></div>`).join('');
+  openDialog(`<div class="dlg-head"><span class="pin" style="cursor:default">?</span>交互与布局原则<span class="spacer"></span><button class="iconbtn" data-act="close" aria-label="关闭">${ic('close')}</button></div>
+  <div class="dlg-body"><p class="dlgtxt">原型只写浏览器内存，所有模拟都在本地按确定规则算出，不调用模型 / 站内 API / 文件 / 邮件。下面的编号与界面各区域的标注一一对应。</p>${list}</div>
+  <div class="dlg-foot"><button class="btn" data-act="close">关闭</button></div>`);
+  if(ruleNo){ const el=$('#rule-'+ruleNo); if(el) el.scrollIntoView({block:'nearest'}); }
+}
+function openIssues(){
+  const v=validate(currentDef());
+  const all=[...v.errors.map(x=>({...x,kind:'err'})), ...v.warnings.map(x=>({...x,kind:'warn'}))];
+  const rows=all.length?all.map(x=>`<li><button data-act="issue-jump" data-id="${esc(x.stepId||'')}"><span class="${x.kind==='err'?'bad':'warn'}">${x.kind==='err'?'错误':'提醒'}</span><span>${esc(x.message)}${x.stepId?` <code>（${esc(x.stepId)}）</code>`:''}</span></button></li>`).join(''):'<li class="dlgtxt">没有发现问题。</li>';
+  openDialog(`<div class="dlg-head">${ic('info')}校验结果<span class="spacer"></span><button class="iconbtn" data-act="close" aria-label="关闭">${ic('close')}</button></div>
+    <div class="dlg-body"><p class="dlgtxt">结构错误会阻止保存与模拟；提醒不阻止保存，但运行到该步会失败或需要留意。</p><ul class="issuelist">${rows}</ul></div>
+    <div class="dlg-foot"><button class="btn" data-act="close">关闭</button></div>`);
+}
+function openJsonDialog(){
+  openDialog(`<div class="dlg-head">${ic('json')}Definition JSON<span class="spacer"></span><button class="iconbtn" data-act="close" aria-label="关闭">${ic('close')}</button></div>
+    <div class="dlg-body">
+      <p class="dlgtxt">只有解析成功且结构校验通过后，「应用到草稿」才会替换当前定义；取消不会改动草稿。</p>
+      <textarea id="jsonText" spellcheck="false">${esc(JSON.stringify(state.def,null,2))}</textarea>
+      <div id="jsonMsg" hidden></div>
+    </div>
+    <div class="dlg-foot"><button class="btn" data-act="json-format">格式化</button><span class="spacer"></span><button class="btn" data-act="close">取消</button><button class="btn primary" data-act="json-apply">应用到草稿</button></div>`);
+}
+function simDialogHtml(){
+  const def=state.def;
+  const date=state.simDate;
+  const sim=simulate(def,date);
+  const writes=[],mails=[],others=[];
+  for(const s of def.steps){
+    const r=sim.results[String(s.id)]; if(!r) continue;
+    const a=r.args||{};
+    if(s.uses==='tool/write_file') writes.push({id:s.id,path:a.path||'（空）'});
+    else if(s.uses==='tool/send_email') mails.push({id:s.id,to:splitAddrs(a.to),cc:splitAddrs(a.cc)});
+    else if(['tool/notify_user','tool/create_task','tool/update_task'].includes(s.uses)) others.push({id:s.id,what:KINDS[s.uses]?.label||s.uses});
+  }
+  const warn=validate(def).errors.length?'':validate(def).warnings;
+  const failed=Object.entries(sim.results).filter(([,r])=>r.status==='failed');
+  const effectRows=[];
+  effectRows.push(`<div class="e-row"><span class="e-k">文件写入</span><span class="e-v">${writes.length?writes.map(w=>`${esc(w.id)} → <code>${esc(w.path)}</code>`).join('<br>'):'无'}</span></div>`);
+  effectRows.push(`<div class="e-row"><span class="e-k">邮件投递</span><span class="e-v">${mails.length?mails.map(m=>`${esc(m.id)} → to: ${esc(m.to.join(', ')||'（空）')}${m.cc.length?' · cc: '+esc(m.cc.join(', ')):''}`).join('<br>'):'无'}</span></div>`);
+  effectRows.push(`<div class="e-row"><span class="e-k">站内写入</span><span class="e-v">${others.length?others.map(o=>`${esc(o.id)}（${esc(o.what)}）`).join('、'):'无'}</span></div>`);
+  const allow=(def.allowWrite||[]).map(x=>`<span class="tag">${esc(x)}</span>`).join('')||'<span class="small">（未配置）</span>';
+  const miss=[...new Set(failed.map(([id,r])=>`${id}：${r.reason}`))];
+  return `<div class="dlg-head">${ic('play')}模拟运行 · 先看副作用<span class="spacer"></span>${pin(6)}<button class="iconbtn" data-act="close" aria-label="关闭">${ic('close')}</button></div>
+  <div class="dlg-body">
+    <p class="dlgtxt">本原型不调用模型、API、文件或邮件服务，只按当前定义确定性地算出示例结果。先选示例日期来检验分支（条件判定读取 run.date / run.weekday）。</p>
+    <div class="dateopts">
+      ${['2026-12-16','2026-12-18'].map(d=>`<button class="dateopt ${d===date?'on':''}" data-act="sim-date" data-date="${d}"><b>${d} ${weekdayOf(d)}</b><small>${weekdayOf(d)==='周五'?'周五投递分支为真':'非周五，投递分支被 if 关闭'}</small></button>`).join('')}
+    </div>
+    <div class="effect">
+      <div class="e-row"><span class="e-k">将产生</span><span class="e-v">${effectRows.join('')}</span></div>
+      <div class="e-row" style="margin-top:3px"><span class="e-k">静态预授权</span><span class="e-v tagline">${allow}</span></div>
+    </div>
+    ${miss.length?`<div class="dlgmsg">选中日期下会失败的步骤：\n${esc(miss.join('\n'))}\n未授权地址按真实语义整步失败，不静默剔除。</div>`:(warn&&warn.length?`<div class="dlgmsg" style="background:var(--warn-soft);color:#7a5212;border-color:#e9d5ab">${esc(warn.map(w=>w.message).join('\n'))}</div>`:'')}
+  </div>
+  <div class="dlg-foot"><button class="btn" data-act="close">取消</button><button class="btn primary" data-act="sim-start">${ic('play')}开始模拟（${date} ${weekdayOf(date)}）</button></div>`;
+}
+
+/* ============================================================
+   编辑与撤销
+   ============================================================ */
+function pushUndo(){
+  state.undo.push(clone(state.def));
+  if(state.undo.length>30) state.undo.shift();
+  state.lastUndoAt=Date.now();
+}
+function clearSim(){
+  if(state.sim){ state.sim=null; simToken++; }
+}
+function edit(fn,opts={}){
+  if(!opts.coalesce) pushUndo();
+  else if(Date.now()-state.lastUndoAt>900) pushUndo();
+  clearSim();
+  fn();
+  state.dirty=true;
+  refreshChrome();
+  refreshCanvasCard();
+  if(opts.inspector) renderInspector();
+}
+function undoLast(){
+  if(!state.undo.length) return;
+  clearSim();
+  state.def=state.undo.pop();
+  if(state.selectedStep && !findStep(state.selectedStep)) state.selectedStep=null;
+  state.selectedEdge=null;
+  state.dirty=true;
+  refreshChrome();
+  refreshCanvasCard();
+  renderInspector();
+}
+function rewriteIdRefs(def,oldId,newId){
+  for(const s of def.steps){
+    if(Array.isArray(s.needs)) s.needs=s.needs.map(n=>String(n)===oldId?newId:n);
+    if(typeof s.if==='string') s.if=s.if.replace(new RegExp(`steps\\.${oldId.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}\\b`,'g'),`steps.${newId}`);
+    if(obj(s.with)){
+      for(const [k,v] of Object.entries(s.with)){
+        if(typeof v==='string') s.with[k]=v.replace(new RegExp(`steps\\.${oldId.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}\\b`,'g'),`steps.${newId}`);
+      }
+    }
+  }
+}
+function uniqueStepId(uses){
+  const base=NEW_BASE[uses]||'step';
+  const ids=new Set(state.def.steps.map(s=>String(s.id)));
+  if(!ids.has(base)) return base;
+  let n=2; while(ids.has(`${base}_${n}`)) n++;
+  return `${base}_${n}`;
+}
+function addStep(uses){
+  const id=uniqueStepId(uses);
+  edit(()=>{
+    state.def.steps.push({id,uses,with:(NEW_DEFS[uses]||(()=>({})))()});
+    state.selectedStep=id; state.selectedEdge=null;
+  },{inspector:true});
+  toast(`已添加步骤 ${id}（默认依赖前一步）`);
+}
+function removeStep(id){
+  const idx=stepIndex(id); if(idx<0) return;
+  edit(()=>{
+    const [gone]=state.def.steps.splice(idx,1);
+    for(const s of state.def.steps){
+      if(Array.isArray(s.needs)) s.needs=s.needs.filter(n=>String(n)!==String(gone.id));
+    }
+    state.selectedStep=null; state.selectedEdge=null;
+  },{inspector:true});
+  toast(`已删除步骤 ${id}，并清理其它步骤对它的 needs 引用`);
+}
+function addDependency(from,to){
+  if(String(from)===String(to)){ toast('不能依赖自己'); return false; }
+  const def=state.def; const idx=stepIndex(to);
+  if(idx<0 || !findStep(from)) return false;
+  const step=def.steps[idx];
+  const deps=Array.isArray(step.needs)?step.needs.map(String):(idx>0?[String(def.steps[idx-1].id)]:[]);
+  if(deps.includes(String(from))){ toast(`已存在依赖：${from} → ${to}`); return false; }
+  const cand=def.steps.map((s,i)=>i===idx?{...s,needs:[...deps,String(from)]}:s);
+  if(needClosure(cand,idx).has(String(to))){
+    toast(`不能连 ${from} → ${to}：会形成依赖环`);
+    return false;
+  }
+  edit(()=>{
+    def.steps[idx]={...step,needs:[...deps,String(from)]};
+    state.selectedEdge=null;
+  });
+  toast(`已添加依赖：${from} → ${to}`);
+  return true;
+}
+function removeDependency(from,to){
+  const def=state.def; const idx=stepIndex(to); if(idx<0) return;
+  const step=def.steps[idx];
+  const deps=Array.isArray(step.needs)?step.needs.map(String):(idx>0?[String(def.steps[idx-1].id)]:[]);
+  if(!deps.includes(String(from))) return;
+  edit(()=>{
+    def.steps[idx]={...step,needs:deps.filter(d=>d!==String(from))};
+    state.selectedEdge=null;
+  });
+  toast(`已移除依赖：${from} → ${to}${Array.isArray(step.needs)?'':''}`);
+}
+function toggleChip(stepId, depId){
+  const def=state.def; const idx=stepIndex(stepId); if(idx<0) return;
+  const step=def.steps[idx];
+  const deps=Array.isArray(step.needs)?step.needs.map(String):(idx>0?[String(def.steps[idx-1].id)]:[]);
+  if(deps.includes(String(depId))){
+    edit(()=>{ def.steps[idx]={...step,needs:deps.filter(d=>d!==String(depId))}; },{inspector:true});
+    return;
+  }
+  const cand=def.steps.map((s,i)=>i===idx?{...s,needs:[...deps,String(depId)]}:s);
+  if(needClosure(cand,idx).has(String(stepId))){
+    toast(`不能依赖 ${depId}：会形成依赖环`);
+    return;
+  }
+  edit(()=>{ def.steps[idx]={...step,needs:[...deps,String(depId)]}; },{inspector:true});
+}
+function setNeedsMode(stepId,mode){
+  const def=state.def; const idx=stepIndex(stepId); if(idx<0) return;
+  const step=def.steps[idx];
+  if(mode==='default'){ edit(()=>{ const n={...step}; delete n.needs; def.steps[idx]=n; },{inspector:true}); }
+  else if(mode==='none'){ edit(()=>{ def.steps[idx]={...step,needs:[]}; },{inspector:true}); }
+  else if(mode==='ids'){
+    if(Array.isArray(step.needs)&&step.needs.length) return;
+    const prev=idx>0?[String(def.steps[idx-1].id)]:[];
+    edit(()=>{ def.steps[idx]={...step,needs:prev}; },{inspector:true});
+  }
+}
+function setWith(stepId,key,val,remove=false){
+  const step=findStep(stepId); if(!step) return;
+  edit(()=>{
+    if(!obj(step.with)) step.with={};
+    if(remove) delete step.with[key];
+    else step.with[key]=val;
+  },{coalesce:true});
+}
+function renameWithKey(stepId,oldKey,newKey){
+  const step=findStep(stepId); if(!step||!obj(step.with)) return;
+  newKey=newKey.trim();
+  if(!newKey||newKey===oldKey) return;
+  if(newKey in step.with){ toast(`参数 ${newKey} 已存在`); renderInspector(); return; }
+  edit(()=>{
+    const next={};
+    for(const [k,v] of Object.entries(step.with)) next[k===oldKey?newKey:k]=v;
+    step.with=next;
+  },{inspector:true});
+}
+function deleteWithKey(stepId,key){
+  const step=findStep(stepId); if(!step||!obj(step.with)||!(key in step.with)) return;
+  edit(()=>{ delete step.with[key]; },{inspector:true});
+}
+function addWithKey(stepId){
+  const step=findStep(stepId); if(!step) return;
+  const w=obj(step.with)?step.with:{};
+  let n=1; while(('param'+(n||'')) in w) n++;
+  const key='param'+(n===1?'':n);
+  edit(()=>{ if(!obj(step.with)) step.with={}; step.with[key]=''; },{inspector:true});
+}
+
+/* ============================================================
+   模拟执行
+   ============================================================ */
+let simToken=0;
+async function startSimulation(dateStr){
+  const v=validate(state.def);
+  if(v.errors.length){ closeDialog(); openIssues(); toast('结构校验未通过，先修正错误再模拟'); return; }
+  const full=simulate(state.def,dateStr);
+  const token=++simToken;
+  const layers=layout(clone(state.def).steps).layers.map(l=>l.map(i=>String(state.def.steps[i].id)));
+  state.sim={date:dateStr,weekday:weekdayOf(dateStr),order:full.order,full,results:{},running:true,token};
+  closeDialog();
+  state.selectedEdge=null;
+  refreshCanvasCard();
+  for(const layer of layers){
+    if(!state.sim||state.sim.token!==token) return;
+    for(const id of layer){
+      if(state.sim && state.sim.full.results[id]) state.sim.results[id]=state.sim.full.results[id];
+      refreshCanvasCard();
+      await sleep(120);
+    }
+    await sleep(200);
+  }
+  if(!state.sim||state.sim.token!==token) return;
+  state.sim.running=false;
+  refreshCanvasCard();
+  const c=countsOf(state.sim.results);
+  toast(`模拟完成（${dateStr} ${weekdayOf(dateStr)}）：成功 ${c.ok} · 跳过 ${c.skipped} · 失败 ${c.failed}`);
+}
+function countsOf(results){
+  const c={ok:0,skipped:0,failed:0};
+  for(const r of Object.values(results||{})) if(r&&r.status in c) c[r.status]++;
+  return c;
+}
+function simToRun(){
+  if(!state.sim) return;
+  const sim=state.sim;
+  if(sim.running) return;
+  const counts=countsOf(sim.full.results);
+  const run={
+    id:'sim-'+Date.now(),
+    title:'模拟运行',
+    date:sim.date,
+    weekday:sim.weekday,
+    startedAt:'（本地模拟 · 未真实执行）',
+    def:clone(state.def),
+    results:sim.full.results,
+    order:sim.full.order,
+    counts,
+    totalMs:sim.full.totalMs,
+    status:counts.failed?'failed':'success',
+    simulated:true,
+  };
+  state.runs.unshift(run);
+  state.sim=null; simToken++;
+  state.view='runs';
+  state.currentRunId=run.id;
+  state.runRightTab='detail';
+  state.selectedStep=null; state.selectedEdge=null;
+  const steps=run.def.steps;
+  const target=steps.find(s=>['failed','skipped'].includes(run.results[String(s.id)]?.status))||steps[0];
+  state.runSelectedStep=target?String(target.id):null;
+  renderApp(); resetInspScroll();
+  toast('已在运行记录中打开这次模拟（只读回放）');
+}
+
+/* ============================================================
+   渲染：hero / modes / annotations
+   ============================================================ */
+function renderHero(){
+  const isRuns=state.view==='runs';
+  const run=currentRun();
+  $('#crumb').innerHTML=isRuns
+    ? `<button data-act="view" data-view="design">AI 定时任务</button><span>/</span><span>运行记录</span><span>/</span><span>${run?esc(run.date+' '+run.weekday):''}</span>`
+    : `<span>AI 定时任务</span><span>/</span><span>${esc(state.def.name||'未命名任务')}</span>`;
+  if(isRuns){
+    if(!run){ $('#hero').innerHTML=''; return; }
+    const c=run.counts;
+    $('#hero').innerHTML=`<div class="hero"><div>
+        <h1>${esc(run.date)} ${esc(run.weekday)} 运行回放 ${run.simulated?'<span class="pill accent">模拟</span>':''}<span class="pill ${run.status==='failed'?'bad':'ok'}">${run.status==='failed'?'失败':'成功'}</span></h1>
+        <div class="sub">${esc(run.title)} · 开始 ${esc(run.startedAt)} · 共 ${run.def.steps.length} 步（成功 ${c.ok} / 跳过 ${c.skipped} / 失败 ${c.failed}）· 步骤耗时合计 ${fmtMs(run.totalMs)}</div>
+      </div><div class="hero-actions">
+        <button class="btn" data-act="view" data-view="design">${ic('layers')}返回任务详情</button>
+      </div></div>`;
+    return;
+  }
+  const enabled=state.task.enabled;
+  const undoDisabled=state.undo.length?'':'disabled';
+  const simRunning=!!(state.sim&&state.sim.running);
+  $('#hero').innerHTML=`<div class="hero"><div>
+      <h1>${esc(state.def.name||'未命名任务')}
+        <span class="pill cool">编排流程</span>
+        <span class="pill ${enabled?'ok':''}">${enabled?'已启用':'已停用'}</span>
+        <span class="pill ${state.dirty?'warn':'ok'}">${state.dirty?'草稿 · 未保存':'已保存'}</span>
+      </h1>
+      <div class="sub">${esc(cronText(state.def.trigger?.cron))} · <code>${esc(state.def.trigger?.cron||'')}</code> · 下一步：${esc(nextRunLabel())} · 静态预授权 ${state.def.allowWrite?.length||0} 项</div>
+    </div><div class="hero-actions">
+      <button class="btn" data-act="undo" ${undoDisabled}>${ic('undo')}撤销</button>
+      <button class="btn" data-act="simulate" ${simRunning?'disabled':''}>${ic('play')}模拟运行</button>
+      <button class="btn" data-act="run-now">${ic('bolt')}立即执行</button>
+      <button class="btn" data-act="toggle-enabled">${enabled?'停用':'启用'}</button>
+      <button class="btn primary" data-act="save">${ic('save')}保存</button>
+    </div></div>`;
+}
+function renderModes(){
+  const isRuns=state.view==='runs';
+  const tp=$('#topPage'); if(tp) tp.textContent=isRuns?'运行记录':'AI 定时任务 · 任务详情';
+  $$('[data-nav]').forEach(el=>el.classList.toggle('on', el.dataset.nav===(isRuns?'runs':'job')));
+  const cnt=$('#sideRunCnt'); if(cnt) cnt.textContent=String(state.runs.length);
+  const jc=$('#jobActiveCron'); if(jc) jc.textContent=`${state.def.trigger?.cron||''} · ${state.task.enabled?'已启用':'已停用'}`;
+}
+function renderAnnotations(){
+  $('#annotations').innerHTML=`<div class="ann-card">
+    <div class="ann-head"><b>交互与布局原则</b><span class="small">编号与界面标注对应 · 点击查看细则 · 右上角可隐藏标注</span><span class="spacer"></span></div>
+    <div class="ann-grid">${RULES.map((r,i)=>`<button class="ann-item" data-act="guide" data-rule="${i+1}"><span class="pin">${pad(i+1)}</span><span><b>${esc(r.t)}</b><small>${esc(r.s)}</small></span></button>`).join('')}</div>
+  </div>`;
+  $('#pinSwitch').textContent=state.showPins?'隐藏标注':'显示标注';
+  $('#pinSwitch').setAttribute('aria-pressed',String(state.showPins));
+  document.body.classList.toggle('no-pins',!state.showPins);
+}
+
+/* ============================================================
+   渲染：工作区
+   ============================================================ */
+function renderApp(){
+  renderHero();
+  renderModes();
+  renderWorkspace();
+  renderAnnotations();
+}
+function renderWorkspace(){
+  const ws=$('#workspace');
+  if(state.view==='runs'){
+    ws.className='work runs';
+    ws.innerHTML=`<section class="card" id="canvasCard"></section>
+      <aside class="card" id="inspectorCard"></aside>`;
+    refreshCanvasCard();
+    renderInspector();
+    return;
+  }
+  ws.className='work';
+  ws.innerHTML=`<section class="card" id="canvasCard"></section>
+    <aside class="card" id="inspectorCard"></aside>`;
+  refreshCanvasCard();
+  renderInspector();
+}
+function paletteOverlayHtml(){
+  const groups=['输入','处理','输出'];
+  return `<div class="pal-overlay">
+    <div class="pal-fab-row">
+      <button class="pal-fab ${state.paletteOpen?'on':''}" data-act="palette-toggle" aria-expanded="${!!state.paletteOpen}" title="组件库">${ic('plus')}组件</button>
+      ${pin(3)}
+    </div>
+    ${state.paletteOpen?`<aside class="pal-float" aria-label="组件库">
+      <div class="pal-float-head"><span>组件库</span><button class="pal-x" data-act="palette-close" aria-label="收起组件库" title="收起组件库">×</button></div>
+      <div class="palette">${groups.map(g=>`<div class="pal-group">${g}</div>`+PALETTE.filter(u=>KINDS[u]?.group===g).map(u=>`<button class="pal-item k-${KINDS[u].family}" data-act="add-step" data-uses="${u}"><span class="pi-ic">${ic(KINDS[u].icon)}</span><span><b>${KINDS[u].label}</b><small>${u}</small></span></button>`).join('')).join('')}</div>
+      <div class="pal-foot">点组分追加到末尾（默认依赖前一步）；点画布空白 / Esc 收起</div>
+    </aside>`:''}
+  </div>`;
+}
+function refreshCanvasCard(){
+  const card=$('#canvasCard'); if(!card) return;
+  const scrollEl=$('#canvasScroll');
+  const keep={left:scrollEl?scrollEl.scrollLeft:0,top:scrollEl?scrollEl.scrollTop:0};
+  const narrow=window.innerWidth<=760;
+  if(state.view==='runs'){
+    const run=currentRun();
+    if(!run){ card.innerHTML='<div class="empty">没有选中的运行记录</div>'; return; }
+    const c=run.counts;
+    card.innerHTML=`<div class="card-head"><span class="eyebrow">回放${narrow?'列表':'画布'}</span><b>${esc(run.date)} ${esc(run.weekday)}</b>
+        <span class="pill ${run.status==='failed'?'bad':'ok'}">${run.status==='failed'?'失败':'成功'}</span>
+        <span class="spacer"></span><span class="small">成功 ${c.ok} · 跳过 ${c.skipped} · 失败 ${c.failed}</span>${pin(7)}</div>
+      ${narrow?'':`<div class="legend-strip"><span class="lg"><i class="sw-dot"></i>成功</span><span class="lg"><i class="sw-dot idle"></i>跳过（保留在 DAG）</span><span class="lg"><i class="sw-dot bad"></i>失败</span><span class="lg"><span class="sw-line dash"></span>if 门控边</span><span class="spacer"></span><span>只读</span></div>`}
+      <div class="canvas-wrap" id="canvasPanel">${narrow?listHtml(run.def,run.results,{readonly:true}):canvasHtml(run.def,run.results,{readonly:true})}</div>
+      <div class="valbar">${ic('info')}<span>只读回放：定义取自这次运行的历史快照（不随当前草稿变化），点${narrow?'步骤':'节点'}查看输入、输出与跳过 / 失败原因。</span></div>`;
+    restoreCanvasScroll(keep);
+    return;
+  }
+  const lay=layout(state.def.steps);
+  const sc=currentScale(lay.W);
+  const results=state.sim?state.sim.results:null;
+  const reveal=state.sim&&state.sim.running?new Set(Object.keys(state.sim.results)):null;
+  const v=validate(state.def);
+  const errCount=v.errors.length, warnCount=v.warnings.length;
+  card.innerHTML=`<div class="card-head"><span class="eyebrow">${narrow?'步骤列表':'编排画布'}</span><b>${state.def.steps.length} 步 · ${lay.layersCount} 层</b>${pin(1)}<span class="spacer"></span>
+      ${narrow?'':`<div class="zoomctl"><button data-act="zoom-out" aria-label="缩小">−</button><span class="pct">${Math.round(sc*100)}%</span><button data-act="zoom-in" aria-label="放大">+</button><button class="wide" data-act="zoom-fit" title="适应画布宽度">适应</button></div>`}<button class="mini-chip" data-act="json" title="查看 / 编辑 Definition JSON">${ic('json')}JSON</button></div>
+    ${narrow?'':`<div class="legend-strip"><span class="lg"><span class="sw-line"></span>依赖</span><span class="lg"><span class="sw-line dash"></span>if 门控</span><span class="lg"><i class="sw-dot"></i>菱形 = 判定</span><span class="lg">拖端口 = 加依赖</span><span class="lg">点连线 = 查看 / 移除</span><span class="spacer" style="flex:1"></span>${pin(4)}</div>`}
+    <div class="canvas-wrap" id="canvasPanel">${paletteOverlayHtml()}${narrow?listHtml(state.def,results):canvasHtml(state.def,results,{reveal})}</div>
+    ${simBarHtml()}
+    <div class="valbar" id="valBar"><button class="valbtn" data-act="open-issues">
+        ${errCount?`<span class="vdot bad"></span><span>校验未通过（${errCount}）：${esc(v.errors[0].message)}</span>`
+          :(warnCount?`<span class="vdot warn"></span><span>结构校验通过，${warnCount} 条提醒：${esc(v.warnings[0].message)}</span>`
+            :`<span class="vdot ok"></span><span>结构校验通过（${state.def.steps.length} 步）</span>`)}
+      </button><span class="spacer"></span>${pin(5)}</div>`;
+  restoreCanvasScroll(keep);
+}
+function restoreCanvasScroll(keep){
+  if(!keep) return;
+  requestAnimationFrame(()=>{ const el=$('#canvasScroll'); if(el){ el.scrollLeft=keep.left; el.scrollTop=keep.top; } });
+}
+function simBarHtml(){
+  if(!state.sim) return '';
+  const sim=state.sim;
+  const c=countsOf(sim.results);
+  const total=sim.order.length;
+  const done=Object.keys(sim.results).length;
+  if(sim.running){
+    return `<div class="simbar running"><span class="vdot warn"></span><b>正在模拟 ${esc(sim.date)} ${esc(sim.weekday)}</b><span class="grow">${done}/${total} 步已完成…</span><button class="btn small" data-act="sim-exit">取消</button></div>`;
+  }
+  return `<div class="simbar"><span class="vdot ${c.failed?'bad':'ok'}"></span><b>模拟结果 · ${esc(sim.date)} ${esc(sim.weekday)}</b><span class="grow">${done}/${total} 步 · 成功 ${c.ok} · 跳过 ${c.skipped} · 失败 ${c.failed}</span><button class="btn small" data-act="sim-replay">在回放中查看</button><button class="btn small" data-act="sim-exit">退出模拟</button></div>`;
+}
+function refreshChrome(){ renderHero(); renderModes(); renderAnnotations(); }
+
+/* ============================================================
+   渲染：检查器（设计）
+   ============================================================ */
+function fieldHtml(step,spec){
+  const w=obj(step.with)?step.with:{};
+  const v=w[spec.k];
+  const attrs=`data-wstep="${esc(step.id)}" data-wkey="${esc(spec.k)}" data-wtype="${esc(spec.type)}"`;
+  const hint=spec.hint?`<small>${esc(spec.hint)}</small>`:'';
+  if(spec.type==='textarea'){
+    const text=str(v);
+    return `<label class="fld"><span>${esc(spec.label)}</span><textarea ${attrs} rows="${Math.max(2,Math.min(8,text.split('\n').length+1))}" placeholder="${esc(spec.ph||'')}">${esc(text)}</textarea>${hint}</label>`;
+  }
+  if(spec.type==='list'){
+    const text=Array.isArray(v)?v.join(', '):str(v);
+    return `<label class="fld"><span>${esc(spec.label)}</span><input type="text" class="mono" ${attrs} value="${esc(text)}" placeholder="${esc(spec.ph||'')}">${hint}</label>`;
+  }
+  if(spec.type==='number'){
+    return `<label class="fld"><span>${esc(spec.label)}</span><input type="number" ${attrs} value="${esc(v==null?'':v)}" placeholder="${esc(spec.ph||'')}">${hint}</label>`;
+  }
+  if(spec.type==='bool'){
+    return `<label class="fld check"><input type="checkbox" ${attrs} ${v===true?'checked':''}><span>${esc(spec.label)}</span></label>${hint}`;
+  }
+  if(spec.type==='select'){
+    const cur=str(v||(spec.opts?.[0]||''));
+    return `<label class="fld"><span>${esc(spec.label)}</span><select ${attrs}>${spec.opts.map(o=>`<option value="${esc(o)}" ${o===cur?'selected':''}>${esc(o)}</option>`).join('')}</select>${hint}</label>`;
+  }
+  return `<label class="fld"><span>${esc(spec.label)}</span><input type="text" class="mono" ${attrs} value="${esc(str(v))}" placeholder="${esc(spec.ph||'')}">${hint}</label>`;
+}
+function kvRowsHtml(step,keys,stepKeyAttr='data-kv-step'){
+  const w=obj(step.with)?step.with:{};
+  if(!keys.length) return '';
+  return keys.map(k=>`<div class="kvrow">
+      <input type="text" value="${esc(k)}" data-kv-step="${esc(step.id)}" data-kv-key="${esc(k)}" aria-label="参数名" title="改参数名（失焦生效）">
+      <textarea rows="1" data-kv-step="${esc(step.id)}" data-kv-val="${esc(k)}" aria-label="参数值">${esc(typeof w[k]==='string'?w[k]:JSON.stringify(w[k]))}</textarea>
+      <button class="del" data-act="kv-del" data-step="${esc(step.id)}" data-key="${esc(k)}" title="删除参数 ${esc(k)}" aria-label="删除参数 ${esc(k)}">×</button>
+    </div>`).join('');
+}
+function renderInspector(){ const card=$('#inspectorCard'); if(card) card.innerHTML=inspectorHtml(); }
+function resetInspScroll(){ const card=$('#inspectorCard'); if(card) card.scrollTop=0; }
+function inspectorCoreHtml(){
+  const step=state.selectedStep?findStep(state.selectedStep):null;
+  if(state.selectedEdge){
+    const e=state.selectedEdge; const target=findStep(e.to);
+    const deps=target?(Array.isArray(target.needs)?target.needs.map(String):(stepIndex(e.to)>0?[String(state.def.steps[stepIndex(e.to)-1].id)]:[])):[];
+    const implicit=target&&!Array.isArray(target.needs);
+    if(e.gate){
+      return `<div class="insp-body"><div class="insp-top"><span class="kind-chip" style="--tint:#fdf1d7;--tone:#8a5a10">${ic('gate')}if 门控</span><span class="id">${esc(e.from)} → ${esc(e.to)}</span></div>
+        <div class="sec"><p class="callout warn" style="margin:0">这条虚线来自目标步骤 <code>${esc(e.to)}</code> 的 <code>if</code> 条件引用，不是 needs 依赖，因此不能在依赖面板删除。要断开它，请改目标的 if 条件或把被引用步骤从上游移除。</p>
+        <p class="fld"><span>目标 if 条件</span><code>${esc(target?.if||'')}</code></p></div>
+        <div class="sec"><button class="btn small" data-act="clear-selection">返回概览</button></div></div>`;
+    }
+    return `<div class="insp-body"><div class="insp-top"><span class="kind-chip">${ic('map')}needs</span><span class="id">${esc(e.from)} → ${esc(e.to)}</span></div>
+      <div class="sec">
+        <p class="callout ok" style="margin:0 0 8px">${esc(e.to)} 依赖 ${esc(e.from)}：${esc(e.from)} 完成后，${esc(e.to)} 才会开始，并可读取它的输出。${implicit?'这条是「needs 缺省 = 依赖前一步」的隐式依赖。':''}</p>
+        <button class="btn danger small" data-act="edge-remove" data-from="${esc(e.from)}" data-to="${esc(e.to)}">${ic('trash')}移除这条依赖</button>
+        <p class="small" style="margin-top:8px;color:var(--faint)">移除隐式依赖会写成显式 <code>needs: []</code>（该步与同层并行）。</p>
+      </div></div>`;
+  }
+  if(!step){
+    const v=validate(state.def);
+    return `<div class="insp-body"><div class="empty">点画布上的节点查看并编辑步骤，<br>或点组件库添加新步骤；点连线查看或移除依赖。</div>
+      <div class="sec"><h4>当前定义</h4>
+        <dl class="kvtable">
+          <dt>步骤数量</dt><dd>${state.def.steps.length}</dd>
+          <dt>结构校验</dt><dd>${v.errors.length?`${v.errors.length} 个错误`:'通过'}</dd>
+          <dt>提醒</dt><dd>${v.warnings.length}</dd>
+          <dt>静态预授权</dt><dd>${state.def.allowWrite?.length||0} 项</dd>
+        </dl>
+        ${v.errors.length?`<p class="callout err" style="margin:8px 0 0">${esc(v.errors[0].message)}</p>`:''}
+        ${v.warnings.length?`<p class="callout warn" style="margin:8px 0 0">${esc(v.warnings[0].message)}</p>`:''}
+        <button class="btn small" style="margin-top:8px" data-act="open-issues">查看校验详情</button>
+      </div></div>`;
+  }
+  const id=String(step.id);
+  const pu=parseUses(step.uses);
+  const info=KINDS[step.uses]||null;
+  const fam=info?info.family:(str(step.uses).startsWith('api/')?'api':'other');
+  const usedIcon=info?info.icon:(str(step.uses).startsWith('api/')?'api':'info');
+  const v=validate(state.def);
+  const errs=v.errors.filter(x=>x.stepId===id);
+  const warns=v.warnings.filter(x=>x.stepId===id);
+  const spec=fieldsFor(step.uses);
+  const w=obj(step.with)?step.with:{};
+  const needsMode=!Array.isArray(step.needs)?'default':(step.needs.length?'ids':'none');
+  const mode=needsMode==='default'?'default':(Array.isArray(step.needs)?step.needs.map(String):'');
+  const chips=needsMode==='ids'?state.def.steps.filter(s=>String(s.id)!==id).map(s=>{
+    const on=Array.isArray(step.needs)&&step.needs.map(String).includes(String(s.id));
+    return `<button class="chip ${on?'on':''}" data-act="toggle-chip" data-step="${esc(id)}" data-dep="${esc(s.id)}" title="needs 引用 ${esc(s.id)}">${esc(s.id)}</button>`;
+  }).join(''):'';
+
+  // 参数区
+  let paramHtml='';
+  const rawMode=state.rawWith||!spec;
+  if(rawMode){
+    paramHtml=`<div class="fields">${kvRowsHtml(step,Object.keys(w))}<div><button class="addrow" data-act="kv-add" data-step="${esc(id)}">+ 添加参数</button></div>
+      <small style="color:var(--faint)">值按 JSON 解析：数组 / 对象 / 布尔 / 数字照 JSON 写，否则按普通文本（多行原样保留）。</small></div>`;
+  } else {
+    const specKeys=new Set(spec.map(f=>f.k));
+    const extras=Object.keys(w).filter(k=>!specKeys.has(k));
+    paramHtml=`<div class="fields">
+      ${spec.map(f=>fieldHtml(step,f)).join('')}
+      ${extras.length?`<div class="field-sep"><small style="color:var(--faint)">其它参数</small>${kvRowsHtml(step,extras)}</div>`:''}
+      <div><button class="addrow" data-act="kv-add" data-step="${esc(id)}">+ 添加其它参数</button></div>
+    </div>`;
+  }
+
+  const knownOpts=Object.entries(KINDS).map(([u,k])=>`<option value="${esc(u)}" ${u===step.uses?'selected':''}>${esc(k.group)} · ${esc(k.label)}（${esc(u)}）</option>`).join('');
+  const apiOpts=Object.keys(KINDS).filter(u=>u.startsWith('api/')).map(u=>`<option value="${esc(u)}" ${u===step.uses?'selected':''}>${esc(u)}</option>`).join('');
+  const extraOpt=knownOpts+apiOpts;
+  const customOpt=(step.uses&&!(step.uses in KINDS)&&!str(step.uses).startsWith('api/'))?`<option value="${esc(step.uses)}" selected>自定义 · ${esc(step.uses)}</option>`:'';
+  const usedNeeds=(Array.isArray(step.needs)?step.needs.map(String):[]);
+
+  return `<div class="insp-body">
+    <div class="insp-top"><span class="kind-chip" style="background:var(--tint,#e8efec);color:var(--tone,#2c5c52)">${ic(usedIcon)}${esc(info?.label||'自定义能力')}</span><span class="id">${esc(id)}</span><span class="spacer"></span>
+      <button class="iconbtn danger" data-act="del-step" data-id="${esc(id)}" title="删除步骤">${ic('trash')}</button></div>
+    <div class="insp-path">uses: ${esc(step.uses||'（未设置）')}${step.uses==='condition/eval'||step.uses==='condition/llm'?' · 菱形判定节点':''}</div>
+    ${errs.map(e=>`<div class="callout err">${esc(e.message)}</div>`).join('')}
+    ${warns.map(x=>`<div class="callout warn">${esc(x.message)}</div>`).join('')}
+
+    <div class="sec"><h4>基本信息</h4>
+      <div class="fields">
+        <div class="row2">
+          <label class="fld"><span>步骤 ID</span><input type="text" class="mono" data-bind-id="${esc(id)}" value="${esc(id)}" spellcheck="false"></label>
+          <label class="fld"><span>执行条件 when</span><select data-bind-when="${esc(id)}">
+            <option value="" ${!step.when?'selected':''}>默认 on_success</option>
+            <option value="on_failure" ${step.when==='on_failure'?'selected':''}>on_failure 失败补偿</option>
+            <option value="always" ${step.when==='always'?'selected':''}>always 总是</option>
+          </select></label>
+        </div>
+        <label class="fld"><span>能力 uses</span><select data-bind-uses="${esc(id)}">${customOpt}${extraOpt}</select><small>换能力后参数区按新的 uses 分型展示；已有参数不会丢，会留在「其它参数」里。</small></label>
+        <div class="row2">
+          <label class="fld"><span>失败重试 retry（0–5）</span><input type="number" min="0" max="5" data-bind-retry="${esc(id)}" value="${esc(step.retry||0)}"></label>
+          <label class="fld"><span>数据条件 if（可选）</span><input type="text" class="mono" data-bind-if="${esc(id)}" value="${esc(step.if||'')}" placeholder="true / {{ steps.gate.pass }}"></label>
+        </div>
+        <small style="color:var(--faint)">if 为 false 时该步跳过（skipped），但保留在 DAG；只能引用 needs 上游的步骤。</small>
+      </div>
+    </div>
+
+    <div class="sec"><h4>依赖 needs<span class="hint">缺省 = 前一步</span></h4>
+      <div class="segctl" role="group" aria-label="needs 模式">
+        <button class="${needsMode==='default'?'on':''}" data-act="needs-mode" data-step="${esc(id)}" data-mode="default">默认前一步</button>
+        <button class="${needsMode==='none'?'on':''}" data-act="needs-mode" data-step="${esc(id)}" data-mode="none">无依赖并行</button>
+        <button class="${needsMode==='ids'?'on':''}" data-act="needs-mode" data-step="${esc(id)}" data-mode="ids">指定上游</button>
+      </div>
+      ${needsMode==='ids'?`<div class="chips">${chips||'<span class="small">还没有其它步骤可作为上游</span>'}</div>`:''}
+      <small style="display:block;margin-top:7px;color:var(--faint)">${needsMode==='default'?'未写 needs：按数组顺序依赖前一步。':needsMode==='none'?'needs: []：与同层步骤并行，不依赖任何上游。':'needs 显式列出：'+(usedNeeds.length?usedNeeds.join('、'):'（空）')+'。改 id 会同步其它步骤的 needs 引用。'}</small>
+    </div>
+
+    <div class="sec"><h4>参数 with${spec?`<span class="hint"><button class="btn ghost small" data-act="toggle-raw">${state.rawWith?'用常用字段':'全部参数（键值）'}</button></span>`:''}</h4>
+      ${paramHtml}
+    </div>
+
+    <div class="sec"><h4>输出契约</h4>
+      <p class="callout ok" style="margin:0">${esc(info?.out||(pu? `${pu.kind}/${pu.name}: 自定义输出` : '自定义能力，输出取决于实现'))}</p>
+    </div>
+  </div>`;
+}
+
+/* ============================================================
+   渲染：运行记录
+   ============================================================ */
+function runListPaneHtml(){
+  return `<div class="run-pane">
+    <div class="runlist">${state.runs.map(r=>{
+      const c=r.counts;
+      const on=r.id===state.currentRunId;
+      return `<button class="runitem ${on?'on':''}" data-act="run-select" data-run="${esc(r.id)}">
+        <div class="r1"><i class="sdot ${r.status==='failed'?'failed':'success'}"></i><span>${esc(r.date)} ${esc(r.weekday)}</span><span class="pill ${r.status==='failed'?'bad':'ok'}" style="margin-left:auto">${r.status==='failed'?'失败':'成功'}</span></div>
+        <div class="when">${esc(r.title)}${r.simulated?' · 本地模拟':''} · ${esc(r.startedAt)}</div>
+        <div class="r2"><span>成功 ${c.ok}</span><span>跳过 ${c.skipped}</span><span>失败 ${c.failed}</span><span>${fmtMs(r.totalMs)}</span></div>
+      </button>`;
+    }).join('')}</div>
+    <div class="pal-foot" style="margin:2px 8px 10px">每次运行保存自己的定义快照与步骤结果；点一条切到「回放详情」，回放只读、不重新执行流程。</div>
+  </div>`;
+}
+function runTabsHtml(){
+  const tabs=[['list','运行记录'],['detail','回放详情']];
+  const tab=state.runRightTab==='list'?'list':'detail';
+  return `<div class="panel-tabs" role="tablist" aria-label="运行回放面板">
+    ${tabs.map(([k,label])=>`<button class="ptab ${tab===k?'on':''}" data-act="run-tab" data-tab="${k}" role="tab" aria-selected="${tab===k}">${label}${k==='list'?` <span class="ptab-cnt">${state.runs.length}</span>`:''}</button>`).join('')}
+    <span class="spacer" style="flex:1"></span>${pin(7)}
+  </div>`;
+}
+function runPanelHtml(){
+  const tab=state.runRightTab==='list'?'list':'detail';
+  return runTabsHtml()+(tab==='list'?runListPaneHtml():runInspectorHtml());
+}
+function rightTabsHtml(){
+  const tabs=[['inspector','检查器'],['task','任务设置'],['run','运行']];
+  return `<div class="panel-tabs" role="tablist" aria-label="右侧面板">
+    ${tabs.map(([k,label])=>`<button class="ptab ${state.rightTab===k?'on':''}" data-act="right-tab" data-tab="${k}" role="tab" aria-selected="${state.rightTab===k}">${label}</button>`).join('')}
+    <span class="spacer" style="flex:1"></span>${pin(2)}
+  </div>`;
+}
+function inspectorHtml(){
+  if(state.view==='runs') return runPanelHtml();
+  const bar=rightTabsHtml();
+  if(state.rightTab==='task') return bar+taskSettingsHtml();
+  if(state.rightTab==='run') return bar+runTabHtml();
+  return bar+inspectorCoreHtml();
+}
+function taskSettingsHtml(){
+  const t=state.task;
+  const AW=esc((state.def.allowWrite||[]).join(', '));
+  const presets=[['0 18 * * 5','每周五 18:00'],['0 9 * * 1','每周一 09:00'],['0 8 * * *','每天 08:00'],['0 */2 * * *','每 2 小时']];
+  return `<div class="insp-body task-pane">
+    <div class="sec" style="border-top:0"><h4>基础</h4>
+      <div class="fields">
+        <label class="fld"><span>任务名称</span><input type="text" data-task-field="name" value="${esc(state.def.name||'')}" maxlength="100"></label>
+        <label class="fld"><span>执行频率（cron：分 时 日 月 周）</span><input type="text" class="mono" data-task-field="cron" value="${esc(state.def.trigger?.cron||'')}"></label>
+        <div class="cron-row">${presets.map(([x,l])=>`<button type="button" class="mini-chip ${state.def.trigger?.cron===x?'on':''}" data-act="cron-preset" data-expr="${x}">${l}</button>`).join('')}</div>
+        <label class="fld"><span>静态预授权 allowWrite（逗号分隔）</span><input type="text" class="mono" data-task-field="allowWrite" value="${AW}" placeholder="read_file, write_file, send_email, email:a@b.test"><small>写类工具与发件地址需列在这里；未授权的邮件收件人会在校验栏提醒，运行到该步整封拒绝。</small></label>
+      </div>
+    </div>
+    <div class="sec"><h4>编排选项</h4>
+      <div class="fields">
+        <div class="row2">
+          <label class="fld"><span>失败重试（0–3）</span><input type="number" min="0" max="3" data-task-field="retry" value="${t.retry}"></label>
+          <label class="fld"><span>每天最多执行次数</span><input type="number" min="0" max="24" data-task-field="quota" value="${t.quotaPerDay}"><small>0 = 不限</small></label>
+        </div>
+        <div class="fld"><span>事件订阅（可选）</span><div class="cron-row">${[['job.failed','任务执行失败'],['task.overdue','任务逾期']].map(([k,l])=>`<button type="button" class="mini-chip ${t.subscribe.includes(k)?'on':''}" data-act="task-chip" data-chip="subscribe" data-val="${k}">${l}</button>`).join('')}</div></div>
+        <div class="fld"><span>邮件抄送（最多 10 人）</span><div class="token-row">${t.cc.map(c=>`<span class="token">${esc(c)}</span>`).join('')}<span class="token muted">+ 添加联系人…</span></div><small>抄送人同时收到站内信；只有开启邮件投递或流程含 send_email 才发邮件。</small></div>
+      </div>
+    </div>
+    <div class="sec"><h4>静默时段与打扰预算</h4>
+      <div class="fields">
+        <div class="row2">
+          <label class="fld"><span>静默开始</span><input type="text" class="mono" data-task-field="quietStart" value="${esc(t.quietStart)}" ${t.quietOn?'':'disabled'}></label>
+          <label class="fld"><span>静默结束</span><input type="text" class="mono" data-task-field="quietEnd" value="${esc(t.quietEnd)}" ${t.quietOn?'':'disabled'}></label>
+        </div>
+        <label class="fld check"><input type="checkbox" data-task-check="quietOn" ${t.quietOn?'checked':''}><span>启用静默时段（支持跨天，如 23:00–08:00）</span></label>
+      </div>
+    </div>
+    <div class="sec">
+      <div class="switch-row">
+        <div><b>启用任务</b><small>${t.enabled?'增删改下一分钟生效，无需重启':'停用后 cron 与事件订阅都不再唤醒'}</small></div>
+        <label class="switch-ctl"><input type="checkbox" data-task-check="enabled" ${t.enabled?'checked':''}><span class="switch-track"><span class="switch-thumb"></span></span></label>
+      </div>
+    </div>
+    <div class="sec" style="display:flex;gap:6px;flex-wrap:wrap">
+      <button class="btn small" data-act="run-now">${ic('bolt')}立即执行</button>
+      <button class="btn small danger" data-act="delete-job">${ic('trash')}删除任务</button>
+    </div>
+  </div>`;
+}
+function runTabHtml(){
+  const runs=state.runs;
+  const hasEmail=(state.def.steps||[]).some(s=>s.uses==='tool/send_email');
+  const allow=state.def.allowWrite||[];
+  return `<div class="insp-body side-pane">
+    <div class="side-card">
+      <div class="side-card-head"><span class="eyebrow">NEXT RUN</span><span class="spacer" style="flex:1"></span><span class="pill ${state.task.enabled?'ok':''}">${state.task.enabled?'已启用':'已停用'}</span></div>
+      <div class="next-time">${esc(nextRunLabel())}</div>
+      <div class="side-sub"><code>${esc(state.def.trigger?.cron||'—')}</code> · ${esc(cronText(state.def.trigger?.cron))} · 最近 ${esc((runs[0]?.startedAt||'尚无执行').slice(0,16))}</div>
+    </div>
+    <div class="side-card">
+      <div class="side-card-head"><span class="eyebrow">执行记录</span><span class="spacer" style="flex:1"></span><button class="mini-link" data-act="view" data-view="runs">全部运行记录 ↗</button></div>
+      <div class="run-mini-list">${runs.slice(0,4).map(r=>{const c=r.counts; const st=r.status; return `<button class="run-mini" data-act="open-run" data-run="${esc(r.id)}">
+        <i class="r-dot ${st==='failed'?'bad':''}"></i>
+        <span class="r-main"><b>${esc(r.date)} ${esc(r.weekday)}</b><small>${esc(r.title)} · 成功 ${c.ok} · 跳过 ${c.skipped}${c.failed?` · <em>失败 ${c.failed}</em>`:''}</small></span>
+        <span class="pill ${st==='failed'?'bad':'ok'}">${st==='failed'?'失败':'成功'}</span>
+      </button>`}).join('')}</div>
+    </div>
+    <div class="side-card">
+      <div class="side-card-head"><span class="eyebrow">结果投递</span></div>
+      <div class="delivery-tags"><span class="pill ok">站内信 ✓</span><span class="pill ${hasEmail?'ok':''}">邮件 ${hasEmail?'✓':'✗'}</span><span class="pill cool">target: ai</span><span class="pill cool">${hasEmail?'pipeline':'llm'}</span></div>
+      <div class="side-sub" style="margin-top:6px">${hasEmail?'流程含 tool/send_email 步骤；收件人须在静态预授权的 email: 名单内。':'默认只投站内信；需要邮件请加 tool/send_email 步骤。'}</div>
+      <div class="tagline" style="margin-top:7px">${allow.map(w=>`<span class="tag">${esc(w)}</span>`).join('')||'<span class="small">（未配置静态预授权）</span>'}</div>
+    </div>
+  </div>`;
+}
+function runInspectorHtml(){
+  const run=currentRun();
+  if(!run) return '<div class="empty">还没有运行记录</div>';
+  const steps=run.def.steps;
+  const sel=state.runSelectedStep?findStep(state.runSelectedStep,run.def):null;
+  const ctx=`<div class="run-ctx-row"><span>${esc(run.date)} ${esc(run.weekday)} · ${esc(run.title)}${run.simulated?' · 本地模拟':''}</span><span class="spacer" style="flex:1"></span><button class="mini-link" data-act="run-tab" data-tab="list">切换运行</button></div>`;
+  if(!sel){
+    return `<div class="insp-body">${ctx}
+      <div class="insp-top"><span class="kind-chip" style="background:var(--accent-soft);color:var(--accent)">${ic('history')}本次运行</span><span class="id">${esc(run.date)} ${esc(run.weekday)}</span></div>
+      <div class="sec"><p class="small" style="margin:0 0 8px">开始：${esc(run.startedAt)} · 触发：${esc(run.title)} · 步骤耗时合计 ${fmtMs(run.totalMs)}</p>
+        <div class="stat-grid"><div class="stat"><b>${run.counts.ok}</b><small>成功</small></div><div class="stat"><b>${run.counts.skipped}</b><small>跳过</small></div><div class="stat"><b>${run.counts.failed}</b><small>失败</small></div></div>
+      </div>
+      <div class="sec"><h4>步骤状态<span class="hint">点一行查看该步输入 / 输出 / 日志</span></h4>
+        <div class="steplist">${steps.map(s=>{
+          const r=run.results[String(s.id)]||{};
+          const word={ok:'成功',skipped:'跳过',failed:'失败'}[r.status]||'—';
+          return `<button class="steprow" data-act="run-step" data-id="${esc(s.id)}"><i class="sdot ${r.status==='failed'?'failed':(r.status==='skipped'?'skipped':'success')}"></i><span class="sid">${esc(s.id)}</span><span class="pill ${r.status==='failed'?'bad':(r.status==='skipped'?'muted':'ok')}">${word}</span><span class="sm">${fmtMs(r.ms)}</span></button>`;
+        }).join('')}</div>
+      </div>
+    </div>`;
+  }
+  const id=String(sel.id); const r=run.results[id]||{status:'',output:null};
+  const word={ok:'成功',skipped:'跳过',failed:'失败'}[r.status]||r.status;
+  const info=KINDS[sel.uses]||null;
+  const outText=typeof r.output==='string'?r.output:JSON.stringify(r.output??null,null,2);
+  const inputText=JSON.stringify(r.args??{},null,2);
+  return `<div class="insp-body">${ctx}
+    <div class="insp-top"><span class="kind-chip" style="background:var(--tint,#e8efec);color:var(--tone,#2c5c52)">${ic(info?.icon||'info')}${esc(info?.label||sel.uses)}</span><span class="id">${esc(id)}</span><span class="spacer"></span><span class="pill ${r.status==='failed'?'bad':(r.status==='skipped'?'muted':'ok')}">${word}</span></div>
+    <div class="insp-path">uses: ${esc(sel.uses)}${sel.if?` · if: ${esc(sel.if)}`:''}${sel.when?` · when: ${esc(sel.when)}`:''}</div>
+    ${r.reason?`<div class="callout ${r.status==='failed'?'err':'warn'}">${esc(r.status==='failed'?'失败原因：':'跳过原因：')}${esc(r.reason)}</div>`:''}
+    <div class="sec"><h4>状态</h4>
+      <dl class="kvtable">
+        <dt>状态</dt><dd>${word}</dd>
+        <dt>耗时</dt><dd>${fmtMs(r.ms)}</dd>
+        <dt>重试次数</dt><dd>${sel.retry||0}</dd>
+        <dt>运行</dt><dd>${esc(run.date)} ${esc(run.weekday)}</dd>
+      </dl></div>
+    <div class="sec"><h4>输入参数<span class="hint">with 解析插值后</span></h4><pre class="pre">${esc(inputText)}</pre></div>
+    <div class="sec"><h4>输出<span class="hint">下游以 steps.${esc(id)}.* 引用</span></h4><pre class="pre">${esc(outText)}</pre></div>
+    <div class="sec"><h4>日志</h4><pre class="pre">${esc((r.log||[]).join('\n')||'（无日志）')}</pre></div>
+  </div>`;
+}
+
+/* ============================================================
+   事件：点击 / 输入 / 变更 / 拖线
+   ============================================================ */
+function selectStep(id){
+  if(state.view==='runs'){ state.runSelectedStep=id; state.runRightTab='detail'; refreshCanvasCard(); renderInspector(); resetInspScroll(); return; }
+  state.selectedStep=id; state.selectedEdge=null; state.rightTab='inspector';
+  refreshCanvasCard(); renderInspector(); resetInspScroll();
+}
+function selectEdge(from,to,gate){
+  state.selectedEdge={from,to,gate};
+  state.selectedStep=null; state.rightTab='inspector';
+  refreshCanvasCard(); renderInspector(); resetInspScroll();
+}
+function switchView(v,viewState={}){
+  clearSim();
+  if(state.view===v && !viewState.force){
+    if(v==='runs'){ state.runRightTab='list'; renderInspector(); }
+    return;
+  }
+  state.view=v;
+  state.selectedEdge=null;
+  state.rawWith=false;
+  if(v==='runs'){
+    state.selectedStep=null;
+    state.runSelectedStep=viewState.step||state.runSelectedStep;
+    state.runRightTab=viewState.run?'detail':'list';
+  } else {
+    state.selectedStep=null;
+  }
+  renderApp();
+}
+document.addEventListener('click',e=>{
+  const tgt=e.target instanceof Element?e.target:null; if(!tgt) return;
+  if(state.paletteOpen && !tgt.closest('.pal-overlay')){ state.paletteOpen=false; refreshCanvasCard(); }
+  const actEl=tgt.closest('[data-act]');
+  if(actEl){
+    const act=actEl.dataset.act;
+    handleAct(act,actEl,e);
+    return;
+  }
+  // click on selected-step / port / edge (canvas)
+  const stepBtn=tgt.closest('[data-select-step]');
+  const portEl=tgt.closest('[data-port]');
+  const edgeEl=tgt.closest('[data-edge]');
+  if(state.view==='design' && linkingFrom && stepBtn){
+    e.preventDefault();
+    const to=stepBtn.dataset.selectStep;
+    const from=linkingFrom; linkingFrom=null; document.body.classList.remove('linking-mode');
+    addDependency(from,to);
+    refreshCanvasCard();
+    return;
+  }
+  if(edgeEl){
+    const [from,to,gate]=edgeEl.dataset.edge.split('|');
+    selectEdge(from,to,gate==='1');
+    return;
+  }
+  if(stepBtn){
+    selectStep(stepBtn.dataset.selectStep);
+    return;
+  }
+  if(portEl) return; // pointerdown handles ports; click also handled there
+  // click empty canvas clears selection
+  if(tgt.closest('#canvasPanel') && state.view==='design'){
+    if(linkingFrom){ cancelLinking(); return; }
+    state.selectedStep=null; state.selectedEdge=null;
+    refreshCanvasCard(); renderInspector();
+  }
+});
+function handleAct(act,el,e){
+  const ds=el.dataset;
+  switch(act){
+    case 'side-toggle': {
+      const sh=document.querySelector('.app-shell');
+      if(!sh) break;
+      sh.classList.toggle('collapsed');
+      refreshCanvasCard();
+      break;
+    }
+    case 'act-jobs': {
+      const sh=document.querySelector('.app-shell');
+      if(sh && sh.classList.contains('collapsed')){ sh.classList.remove('collapsed'); refreshCanvasCard(); }
+      else toast('AI JOBS · 当前页');
+      break;
+    }
+    case 'home': switchView('design'); state.selectedStep=null; state.selectedEdge=null; refreshCanvasCard(); renderInspector(); break;
+    case 'view': switchView(ds.view==='runs'?'runs':'design'); break;
+    case 'guide': openGuide(Number(ds.rule)||0); break;
+    case 'close': closeDialog(); break;
+    case 'toggle-pins': state.showPins=!state.showPins; renderAnnotations(); break;
+    case 'undo': undoLast(); break;
+    case 'json': openJsonDialog(); break;
+    case 'json-format': {
+      const ta=$('#jsonText'); const msg=$('#jsonMsg');
+      try{ const p=JSON.parse(ta.value); ta.value=JSON.stringify(p,null,2); msg.hidden=true; }
+      catch(err){ msg.hidden=false; msg.className='dlgmsg'; msg.textContent='JSON 解析失败：'+err.message; }
+      break;
+    }
+    case 'json-apply': {
+      const ta=$('#jsonText'); const msg=$('#jsonMsg');
+      let parsed;
+      try{ parsed=JSON.parse(ta.value); }
+      catch(err){ msg.hidden=false; msg.className='dlgmsg'; msg.textContent='JSON 解析失败：'+err.message+'。草稿未被改动。'; return; }
+      if(!obj(parsed)||!Array.isArray(parsed.steps)){
+        msg.hidden=false; msg.className='dlgmsg'; msg.textContent='Definition 必须是对象且含 steps 数组。草稿未被改动。'; return;
+      }
+      const v=validate(parsed);
+      if(v.errors.length){
+        msg.hidden=false; msg.className='dlgmsg'; msg.textContent='结构校验未通过，草稿未被改动：\n'+v.errors.map(x=>(x.stepId?`[${x.stepId}] `:'')+x.message).join('\n');
+        return;
+      }
+      pushUndo(); clearSim();
+      state.def=parsed; state.dirty=true;
+      state.selectedStep=null; state.selectedEdge=null;
+      closeDialog();
+      refreshChrome(); refreshCanvasCard(); renderInspector();
+      toast('已从 JSON 更新草稿（仍未保存）');
+      break;
+    }
+    case 'open-issues': openIssues(); break;
+    case 'issue-jump': {
+      const id=ds.id; closeDialog();
+      if(state.view==='runs') switchView('design',{force:true});
+      if(id){ state.selectedStep=id; state.selectedEdge=null; refreshCanvasCard(); renderInspector(); }
+      break;
+    }
+    case 'clear-selection': state.selectedEdge=null; state.selectedStep=null; refreshCanvasCard(); renderInspector(); break;
+    case 'palette-toggle': state.paletteOpen=!state.paletteOpen; refreshCanvasCard(); break;
+    case 'palette-close': state.paletteOpen=false; refreshCanvasCard(); break;
+    case 'add-step': addStep(ds.uses); break;
+    case 'del-step': removeStep(ds.id); break;
+    case 'save': {
+      const v=validate(state.def);
+      if(v.errors.length){
+        toast('结构校验未通过：'+v.errors[0].message);
+        openIssues();
+        return;
+      }
+      state.dirty=false; refreshChrome();
+      toast('流程已保存（原型示意：不写库，也不触发调度）');
+      break;
+    }
+    case 'simulate': {
+      const v=validate(state.def);
+      if(v.errors.length){ toast('结构校验未通过，先修正错误再模拟'); openIssues(); return; }
+      state.simDate=state.simDate||'2026-12-18';
+      openDialog(simDialogHtml());
+      break;
+    }
+    case 'sim-date': state.simDate=ds.date; openDialog(simDialogHtml()); break;
+    case 'sim-start': startSimulation(state.simDate); break;
+    case 'sim-exit': state.sim=null; simToken++; refreshChrome(); refreshCanvasCard(); break;
+    case 'sim-replay': simToRun(); break;
+    case 'zoom-in': state.autoFit=false; state.zoom=Math.min(1.4,Math.round((currentScale(layout(state.def.steps).W)+.1)*100)/100); refreshCanvasCard(); break;
+    case 'zoom-out': state.autoFit=false; state.zoom=Math.max(.5,Math.round((currentScale(layout(state.def.steps).W)-.1)*100)/100); refreshCanvasCard(); break;
+    case 'zoom-fit': state.autoFit=true; refreshCanvasCard(); break;
+    case 'needs-mode': setNeedsMode(ds.step,ds.mode); break;
+    case 'toggle-chip': toggleChip(ds.step,ds.dep); break;
+    case 'edge-remove': removeDependency(ds.from,ds.to); break;
+    case 'toggle-raw': state.rawWith=!state.rawWith; renderInspector(); break;
+    case 'kv-add': addWithKey(ds.step); break;
+    case 'kv-del': deleteWithKey(ds.step,ds.key); break;
+    case 'run-select': {
+      state.currentRunId=ds.run;
+      const run=currentRun();
+      const steps=run?.def.steps||[];
+      const target=steps.find(s=>['failed','skipped'].includes(run?.results?.[String(s.id)]?.status))||steps[0];
+      state.runSelectedStep=target?String(target.id):null;
+      state.runRightTab='detail';
+      renderHero(); refreshCanvasCard(); renderInspector(); resetInspScroll();
+      break;
+    }
+    case 'run-step': state.runSelectedStep=ds.id; state.runRightTab='detail'; refreshCanvasCard(); renderInspector(); resetInspScroll(); break;
+    case 'run-tab': if(state.view!=='runs') break; state.runRightTab=ds.tab==='list'?'list':'detail'; renderInspector(); resetInspScroll(); break;
+    case 'right-tab': if(state.view==='runs') break; state.rightTab=ds.tab||'inspector'; renderInspector(); resetInspScroll(); break;
+    case 'toast': toast(ds.msg||''); break;
+    case 'cron-preset': {
+      state.def.trigger=state.def.trigger||{};
+      state.def.trigger.cron=ds.expr||'';
+      state.def.trigger.label=cronText(ds.expr||'');
+      state.dirty=true;
+      renderHero(); renderModes(); refreshCanvasCard(); renderInspector();
+      break;
+    }
+    case 'task-chip': {
+      const k=ds.val||'';
+      const arr=state.task.subscribe;
+      const i=arr.indexOf(k);
+      if(i>=0) arr.splice(i,1); else arr.push(k);
+      state.dirty=true; renderInspector();
+      break;
+    }
+    case 'toggle-enabled': {
+      state.task.enabled=!state.task.enabled;
+      state.dirty=true;
+      renderHero(); renderModes(); renderInspector();
+      toast(state.task.enabled?'任务已启用（原型示意）':'任务已停用（原型示意）');
+      break;
+    }
+    case 'run-now': toast('已启动本次运行（原型示意；真实系统这里会跳到 /runs/<id>）'); break;
+    case 'delete-job': toast('删除任务需要二次确认（原型示意）'); break;
+    case 'open-run': {
+      const id=ds.run;
+      const run=state.runs.find(r=>r.id===id);
+      if(!run) break;
+      clearSim();
+      state.view='runs';
+      state.runRightTab='detail';
+      state.currentRunId=id;
+      const steps=run.def.steps||[];
+      const target=steps.find(s=>['failed','skipped'].includes(run.results?.[String(s.id)]?.status))||steps[0];
+      state.runSelectedStep=target?String(target.id):null;
+      renderApp(); resetInspScroll();
+      break;
+    }
+  }
+}
+/* input & change */
+function parseLooseField(v){ return parseLoose(v); }
+document.addEventListener('input',e=>{
+  const t=e.target; if(!(t instanceof HTMLElement)) return;
+  if(t.dataset.taskField){
+    const f=t.dataset.taskField; const val=t.value;
+    state.dirty=true;
+    if(f==='name') state.def.name=val;
+    else if(f==='cron'){ state.def.trigger=state.def.trigger||{}; state.def.trigger.cron=val; state.def.trigger.label=cronText(val); }
+    else if(f==='allowWrite') state.def.allowWrite=val.split(/[,，\n]/).map(x=>x.trim()).filter(Boolean);
+    else if(f==='retry') state.task.retry=Math.max(0,Math.min(3,Math.round(Number(val||0)||0)));
+    else if(f==='quota') state.task.quotaPerDay=Math.max(0,Math.min(24,Math.round(Number(val||0)||0)));
+    else if(f==='quietStart') state.task.quietStart=val;
+    else if(f==='quietEnd') state.task.quietEnd=val;
+    renderHero(); renderModes(); refreshCanvasCard();
+    return;
+  }
+  // with fields
+  if(t.dataset.wstep && t.dataset.wkey){
+    const id=t.dataset.wstep, key=t.dataset.wkey, type=t.dataset.wtype;
+    const raw=t.value;
+    if(type==='text'||type==='textarea'){ setWith(id,key,raw); }
+    else if(type==='list'){ const arr=raw.split(/[,，;\n]+/).map(x=>x.trim()).filter(Boolean); setWith(id,key,arr); }
+    else if(type==='number'){ if(raw==='') setWith(id,key,0,true); else { const n=Number(raw); if(!Number.isNaN(n)) setWith(id,key,n); } }
+    refreshInspectorErrorsOnly();
+    return;
+  }
+  if(t.dataset.kvStep && t.dataset.kvVal!==undefined){
+    const id=t.dataset.kvStep, key=t.dataset.kvVal;
+    const val=parseLooseField(t.value);
+    const step=findStep(id); if(!step) return;
+    edit(()=>{ if(!obj(step.with)) step.with={}; step.with[key]=val; },{coalesce:true});
+    return;
+  }
+  if(t.dataset.bindIf!==undefined){
+    const id=t.dataset.bindIf; const step=findStep(id); if(!step) return;
+    const raw=t.value;
+    edit(()=>{ if(raw.trim()) step.if=raw; else delete step.if; },{coalesce:true});
+    refreshInspectorErrorsOnly();
+    return;
+  }
+});
+document.addEventListener('change',e=>{
+  const t=e.target; if(!(t instanceof HTMLElement)) return;
+  if(t.dataset.taskCheck){
+    const k=t.dataset.taskCheck;
+    if(k==='quietOn') state.task.quietOn=t.checked;
+    else if(k==='enabled') state.task.enabled=t.checked;
+    state.dirty=true;
+    renderHero(); renderModes(); renderInspector();
+    return;
+  }
+  if(t.dataset.wstep && t.dataset.wkey){
+    const id=t.dataset.wstep, key=t.dataset.wkey, type=t.dataset.wtype;
+    if(type==='select'){ setWith(id,key,t.value); refreshInspectorErrorsOnly(); }
+    else if(type==='bool'){ setWith(id,key,t.checked); }
+    return;
+  }
+  if(t.dataset.kvStep && t.dataset.kvKey!==undefined && t.dataset.kvVal===undefined){
+    // rename key
+    const id=t.dataset.kvStep; const oldKey=t.dataset.kvKey; const newKey=t.value.trim();
+    if(newKey===oldKey) return;
+    if(!newKey){ renderInspector(); return; }
+    renameWithKey(id,oldKey,newKey);
+    return;
+  }
+  if(t.dataset.bindId!==undefined){
+    const oldId=t.dataset.bindId; const step=findStep(oldId); if(!step) return;
+    const newId=t.value.trim();
+    if(newId===oldId) return;
+    if(!ID_RE.test(newId)||/^[^A-Za-z0-9_]/.test(newId)){ toast('步骤 ID 仅支持字母 / 数字 / _ / -，1–64 位'); t.value=oldId; return; }
+    if(findStep(newId)){ toast(`步骤 ID「${newId}」已存在`); t.value=oldId; return; }
+    edit(()=>{
+      step.id=newId;
+      rewriteIdRefs(state.def,oldId,newId);
+      state.selectedStep=newId;
+    },{inspector:true});
+    toast(`步骤 ${oldId} 已改名为 ${newId}（同步更新 needs / if 引用）`);
+    return;
+  }
+  if(t.dataset.bindUses!==undefined){
+    const id=t.dataset.bindUses; const step=findStep(id); if(!step) return;
+    const v=t.value;
+    if(v===step.uses) return;
+    edit(()=>{ step.uses=v; },{inspector:true});
+    return;
+  }
+  if(t.dataset.bindWhen!==undefined){
+    const step=findStep(t.dataset.bindWhen); if(!step) return;
+    const v=t.value;
+    edit(()=>{ if(v) step.when=v; else delete step.when; },{inspector:true});
+    return;
+  }
+  if(t.dataset.bindRetry!==undefined){
+    const step=findStep(t.dataset.bindRetry); if(!step) return;
+    let n=Math.round(Number(t.value||0));
+    if(Number.isNaN(n)) n=0;
+    n=Math.max(0,Math.min(5,n));
+    if(n===Number(step.retry||0)){ t.value=String(n); return; }
+    edit(()=>{ if(n) step.retry=n; else delete step.retry; },{inspector:true});
+    return;
+  }
+});
+function refreshInspectorErrorsOnly(){
+  // 结构校验状态会出现在画布底栏；检查器里的 callout 在下一次选中时刷新即可
+  refreshChrome();
+  refreshCanvasCard();
+}
+
+/* ============================================================
+   连线：拖拽端口 / 点击端口再点目标
+   ============================================================ */
+let linkDrag=null;
+let linkingFrom=null;
+function findNodeEl(id){
+  return $$('.node').find(n=>n.dataset.node===id)||null;
+}
+function cancelLinking(){
+  linkingFrom=null;
+  document.body.classList.remove('linking-mode');
+  $$('.node.linking').forEach(n=>n.classList.remove('linking'));
+  const dl=$('#dragline'); dl.hidden=true;
+}
+function setTargetHighlight(id){
+  $$('.node').forEach(n=>n.classList.toggle('linking',id&&n.dataset.node===id));
+  document.body.classList.toggle('linking-mode',!!linkingFrom);
+}
+function dragLineTo(x1,y1,x2,y2){
+  const dl=$('#dragline'); dl.hidden=false;
+  const p=dl.querySelector('path');
+  const dx=Math.max(30,Math.abs(x2-x1)/2)*Math.sign(x2-x1||1);
+  p.setAttribute('d',`M ${x1} ${y1} C ${x1+dx} ${y1}, ${x2-dx} ${y2}, ${x2} ${y2}`);
+  dl.setAttribute('viewBox','0 0 '+window.innerWidth+' '+window.innerHeight);
+}
+document.addEventListener('pointerdown',e=>{
+  if(state.view!=='design') return;
+  const t=e.target instanceof Element?e.target:null; if(!t) return;
+  const port=t.closest('[data-port]'); if(!port) return;
+  e.preventDefault(); e.stopPropagation();
+  const from=port.dataset.port;
+  const r=port.getBoundingClientRect();
+  linkDrag={from,sx:e.clientX,sy:e.clientY,x1:r.left+r.width/2,y1:r.top+r.height/2,moved:false,pointerId:e.pointerId};
+  try{ port.setPointerCapture(e.pointerId); }catch{}
+  const node=findNodeEl(from); if(node) node.classList.add('linking');
+  document.body.classList.add('linking-mode');
+});
+document.addEventListener('pointermove',e=>{
+  if(!linkDrag) return;
+  const dx=e.clientX-linkDrag.sx, dy=e.clientY-linkDrag.sy;
+  if(!linkDrag.moved && Math.hypot(dx,dy)<5) return;
+  linkDrag.moved=true;
+  dragLineTo(linkDrag.x1,linkDrag.y1,e.clientX,e.clientY);
+  const el=document.elementFromPoint(e.clientX,e.clientY);
+  const node=el?el.closest('.node'):null;
+  const targetNode=node&&node.dataset.node!==linkDrag.from?node.dataset.node:null;
+  $$('.node').forEach(n=>n.classList.toggle('linking',n.dataset.node===linkDrag.from||(targetNode&&n.dataset.node===targetNode)));
+});
+document.addEventListener('pointerup',e=>{
+  if(!linkDrag) return;
+  const drag=linkDrag; linkDrag=null;
+  const dl=$('#dragline'); dl.hidden=true;
+  if(drag.moved){
+    const el=document.elementFromPoint(e.clientX,e.clientY);
+    const node=el?el.closest('.node'):null;
+    const to=node?.dataset.node;
+    if(to && to!==drag.from){
+      addDependency(drag.from,to);
+      refreshCanvasCard();
+      cancelLinking();
+      return;
+    }
+    if(!to||to===drag.from){ toast(to===drag.from?'不能依赖自己':'拖到一个步骤节点上以添加依赖'); }
+    cancelLinking();
+    return;
+  }
+  // click (no drag): toggle click-to-connect mode
+  if(linkingFrom===drag.from){ cancelLinking(); return; }
+  cancelLinking();
+  linkingFrom=drag.from;
+  setTargetHighlight(drag.from);
+  toast(`已选中起点 ${drag.from}：点击目标节点添加依赖（Esc 取消）`);
+});
+document.addEventListener('pointercancel',()=>{ linkDrag=null; $('#dragline').hidden=true; cancelLinking(); });
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){
+    if(linkingFrom){ cancelLinking(); }
+    if(state.paletteOpen){ state.paletteOpen=false; refreshCanvasCard(); }
+  }
+});
+
+/* ============================================================
+   其它初始化 & 响应式
+   ============================================================ */
+$('#brandMark') && ($('#brandMark').innerHTML=ic('layers'));
+let resizeTimer=0;
+let lastNarrow=window.innerWidth<=760;
+window.addEventListener('resize',()=>{
+  clearTimeout(resizeTimer);
+  resizeTimer=setTimeout(()=>{
+    const narrow=window.innerWidth<=760;
+    if(narrow!==lastNarrow){ lastNarrow=narrow; refreshCanvasCard(); }
+    else if(state.autoFit) refreshCanvasCard();
+  },150);
+});
+renderApp();
+</script>
+</body>
+</html>

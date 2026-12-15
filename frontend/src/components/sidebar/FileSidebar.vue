@@ -54,26 +54,26 @@ function switchTab(next: 'explorer' | 'shares') {
 .sidebar-tabs {
   display: flex;
   flex-shrink: 0;
-  border-bottom: 1px solid var(--border);
-  padding: 0 8px;
+  border-bottom: 1px solid var(--c-border);
+  padding: 0 var(--sp-2);
 }
 .sidebar-tab {
   flex: 1;
-  padding: 9px 4px 8px;
+  padding: var(--sp-2) var(--sp-1) var(--sp-2);
   border: none;
   border-bottom: 2px solid transparent;
   background: none;
-  color: var(--text-dim);
-  font-size: 11px;
-  font-weight: 600;
+  color: var(--c-text-dim);
+  font-size: var(--fs-1);
+  font-weight: var(--fw-semibold);
   letter-spacing: .5px;
   text-transform: uppercase;
   cursor: pointer;
 }
-.sidebar-tab:hover { color: var(--text); }
+.sidebar-tab:hover { color: var(--c-text); }
 .sidebar-tab.active {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
+  color: var(--c-accent);
+  border-bottom-color: var(--c-accent);
 }
 .sidebar-tab-body {
   flex: 1;

@@ -6,9 +6,11 @@ import {
   sharePasswordVisible, sharePasswordError, submitSharePassword,
 } from '../../composables/useShare'
 import ModalShell from '../ui/ModalShell.vue'
+import Input from '../ui/Input.vue'
+import Button from '../ui/Button.vue'
 
 const password = ref('')
-const pwdInput = ref<HTMLInputElement | null>(null)
+const pwdInput = ref<any>(null)
 
 watch(sharePasswordVisible, (v) => {
   if (!v) return
@@ -34,7 +36,7 @@ function onKeydown(e: KeyboardEvent) {
 <template>
   <ModalShell v-if="sharePasswordVisible" title="🔒 此分享需要密码" width="360px" layer="top" @close="cancel">
     <div v-if="sharePasswordError" class="error">{{ sharePasswordError }}</div>
-    <input
+    <Input
       ref="pwdInput"
       v-model="password"
       type="password"
@@ -42,25 +44,12 @@ function onKeydown(e: KeyboardEvent) {
       @keydown="onKeydown"
     />
     <template #actions>
-      <button type="button" class="btn-cancel" @click="cancel">Cancel</button>
-      <button type="button" class="btn-primary" @click="submit">确认</button>
+      <Button variant="secondary" @click="cancel">Cancel</Button>
+      <Button variant="primary" @click="submit">确认</Button>
     </template>
   </ModalShell>
 </template>
 
 <style scoped>
-.error { color: var(--dw-err); font-size: 12px; margin-bottom: 8px; }
-input {
-  width: 100%;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--input-bg);
-  color: var(--text);
-  font-size: 14px;
-  box-sizing: border-box;
-}
-button { padding: 6px 16px; border-radius: 4px; border: 1px solid var(--border); cursor: pointer; font-size: 13px; }
-.btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-.btn-cancel { background: var(--bg); color: var(--text); }
+.error { color: var(--c-err); font-size: var(--fs-2); margin-bottom: var(--sp-2); }
 </style>

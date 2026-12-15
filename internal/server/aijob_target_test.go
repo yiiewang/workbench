@@ -191,12 +191,30 @@ func TestExpandJobParams(t *testing.T) {
 	if !ok {
 		t.Fatalf("query lost: %+v", got.Steps[0].With)
 	}
-	date, _ := q["date"].(string)
-	if len(date) != 10 || date[4] != '-' {
-		t.Fatalf("run.date not expanded: %v", q["date"])
-	}
 	if q["kind"] != "daily" {
 		t.Fatalf("params.kind not expanded: %v", q["kind"])
+	}
+	// run.* 归运行期插值器：解析期不落具体日期，避免与真实运行时刻不一致
+	if q["date"] != "{{run.date}}" {
+		t.Fatalf("run.date should stay for runtime interpolation: %v", q["date"])
+	}
+}
+
+// condition/eval 是纯内置求值，定时任务应放行；尚未实现的 condition/llm 仍拒绝。
+func TestValidateAIJobDefinitionCondition(t *testing.T) {
+	s := &Server{}
+	ok := pipeline.Definition{Steps: []pipeline.Step{{
+		ID: "is_final_day", Uses: "condition/eval",
+		With: map[string]any{"expr": "{{ run.date }} eq '2026-12-18'"},
+	}}}
+	if err := s.validateAIJobDefinition(ok); err != nil {
+		t.Fatalf("condition/eval should pass: %v", err)
+	}
+	bad := pipeline.Definition{Steps: []pipeline.Step{{
+		ID: "c", Uses: "condition/llm", With: map[string]any{"expr": "true"},
+	}}}
+	if err := s.validateAIJobDefinition(bad); err == nil {
+		t.Fatal("condition/llm is not implemented yet and must be rejected")
 	}
 }
 

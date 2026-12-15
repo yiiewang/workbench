@@ -53,6 +53,11 @@ func (s *Server) withToolContext(ctx context.Context, orgID, userID int64, fn fu
 	defer s.app.ContextPool.Release(ictx)
 	ictx.Values().Set("userID", userID)
 	ictx.Values().Set("orgID", orgID)
+	// 任务作用域同样要落到工具侧：update_state / remember 按 jobID 判定归属，
+	// 只在 RunContext 上标了任务、这里不补会出现「工具可见但一调就报无作用域」。
+	if jobID := jobIDFrom(ctx); jobID > 0 {
+		ictx.Values().Set("jobID", jobID)
+	}
 	// 真实请求的 userName/orgName 由 auth 中间件写入，工具层依赖它们拼
 	// 用户目录（userRoot）；定时任务没有中间件，这里按 id 反查补齐，
 	// 否则 userRoot 返回空串（表现为 reindex_files 扫空目录"成功"结束）
@@ -74,6 +79,27 @@ func containsString(list []string, v string) bool {
 	return false
 }
 
+// pipelineFileTools 走用户工作区的文件工具：path 可能来自 with.path 插值。
+var pipelineFileTools = map[string]bool{"list_dir": true, "read_file": true, "write_file": true}
+
+// validateFileStepPath 校验插值后的 with.path：形态规则与 api 路径沙箱一致
+// （`..`、`://`、空白字符一律拒绝）。真正的沙箱（用户根、符号链接、逐级目录）
+// 仍由工具自身的 resolveUserPathSafe / fsWriteUnder 负责，身份由工具上下文绑定。
+func validateFileStepPath(args map[string]any) error {
+	raw, ok := args["path"]
+	if !ok || raw == nil {
+		return nil // 缺参交给工具自己的参数校验报错
+	}
+	p, ok := raw.(string)
+	if !ok {
+		return fmt.Errorf("path must be a string")
+	}
+	if strings.Contains(p, "..") || strings.Contains(p, "://") || strings.ContainsAny(p, " \t\r\n") {
+		return fmt.Errorf("invalid file path %q (no \"..\", \"://\" or whitespace)", p)
+	}
+	return nil
+}
+
 // execPipelineTool 执行一次 AI 工具：写类工具必须在 allowWrite 中显式授权
 func (s *Server) execPipelineTool(ctx context.Context, name string, args map[string]any, def pipeline.Definition, rctx *pipeline.RunContext) (any, error) {
 	tool := s.aiToolByName(name)
@@ -83,6 +109,11 @@ func (s *Server) execPipelineTool(ctx context.Context, name string, args map[str
 	// allowWrite 里可能是能力别名（files / web_search / sandbox），先展开再比对
 	if tool.NeedApproval && !s.allowWriteAllows(def.AllowWrite, name) {
 		return nil, fmt.Errorf("write tool %q must be listed in allowWrite", name)
+	}
+	if pipelineFileTools[name] {
+		if err := validateFileStepPath(args); err != nil {
+			return nil, err
+		}
 	}
 	argsJSON, _ := json.Marshal(args)
 	call := aiToolCall{
@@ -273,9 +304,14 @@ func (s *Server) runPipeline(ctx context.Context, orgID, userID int64, runID str
 		}); err != nil {
 			slog.Warn("pipeline run flush failed", "run", runID, "err", err)
 		}
+		// 外置一份可读明细：/runs/_pipeline/<runId>/steps.json（失败不影响运行）
+		s.writeRunDetail(orgID, userID, runID, status, errMsg, results)
 	}
 
 	rctx := pipeline.NewRunContext(orgID, userID)
+	// run.* 字段字典的取值来源：id 由调用方生成，jobId 来自任务作用域（0 = 非任务）
+	rctx.RunID = runID
+	rctx.JobID = jobIDFrom(ctx)
 	// 步骤日志：执行器写 RunContext，运行中直推 SSE（pipelineLive.log），
 	// 终态随 attachLogs 归档进 StepResult.Log
 	rctx.SetLogHook(func(stepID, text string) { s.pipelineLive.log(runID, stepID, text) })
@@ -293,6 +329,9 @@ func (s *Server) runPipeline(ctx context.Context, orgID, userID int64, runID str
 			out, err = s.execPipelineLLM(stepID, stepCtx, stepArgs, def, rctx)
 		case "api":
 			out, err = s.execPipelineAPI(stepCtx, name, stepArgs, def, rctx)
+		case "condition":
+			// condition/eval 由 Runner 内置执行，只有 condition/llm 会到达这里
+			out, err = s.execPipelineCondition(stepID, stepCtx, name, stepArgs, rctx)
 		default:
 			err = fmt.Errorf("unknown step kind %q", kind)
 		}

@@ -226,7 +226,19 @@ type userFeaturesData struct {
 	Features []string `json:"features"`
 }
 
-// userFeaturesStateData GET /api/admin/users/{id}/features 载荷（全部功能 + 启用状态）
+// userFeatureItem 功能项（后端定义元数据 + 当前启用状态），前端直接渲染
+type userFeatureItem struct {
+	Code        string `json:"code"`
+	Label       string `json:"label"`
+	Description string `json:"description"`
+	Icon        string `json:"icon"`
+	Group       string `json:"group"`
+	Order       int    `json:"order"`
+	Enabled     bool   `json:"enabled"`
+}
+
+// userFeaturesStateData GET /api/admin/users/{id}/features 载荷（分组 + 功能元数据 + 启用状态）
 type userFeaturesStateData struct {
-	Features []db.UserOrgFeature `json:"features"`
+	Features []userFeatureItem `json:"features"`
+	Groups   []db.FeatureGroup `json:"groups"`
 }

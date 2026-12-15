@@ -6,6 +6,7 @@ import { copyToClipboard, showToast } from '../../lib/common'
 import { useEditorActionsHost } from '../../composables/useEditorActionsHost'
 import XmlNode from './XmlNode.vue'
 import CodePreview from './CodePreview.vue'
+import Button from '../ui/Button.vue'
 
 const props = defineProps<{ text: string }>()
 
@@ -89,17 +90,17 @@ const actionsHost = useEditorActionsHost()
     <CodePreview v-if="mode === 'code'" :text="text" ext="xml">
       <template #actions>
         <span v-if="parseError" class="xml-invalid">Invalid XML</span>
-        <button class="pv-btn" :disabled="!!parseError" @click="mode = 'tree'">Tree view</button>
+        <Button size="sm" :disabled="!!parseError" @click="mode = 'tree'">Tree view</Button>
       </template>
     </CodePreview>
 
     <template v-else>
       <Teleport :to="actionsHost ?? '#editor-actions'" :disabled="!actionsHost">
         <div class="pv-actions">
-          <button class="pv-btn" @click="expandAll">Expand all</button>
-          <button class="pv-btn" @click="collapseAll">Collapse all</button>
-          <button class="pv-btn" @click="onCopyRaw">Copy</button>
-          <button class="pv-btn" @click="mode = 'code'">Code view</button>
+          <Button size="sm" @click="expandAll">Expand all</Button>
+          <Button size="sm" @click="collapseAll">Collapse all</Button>
+          <Button size="sm" @click="onCopyRaw">Copy</Button>
+          <Button size="sm" @click="mode = 'code'">Code view</Button>
         </div>
       </Teleport>
 
@@ -120,7 +121,7 @@ const actionsHost = useEditorActionsHost()
 
 <style scoped>
 .xml-viewer { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.xml-tree { flex: 1; overflow: auto; padding: 8px 16px; }
-.viewer-error { padding: 20px; color: var(--dw-err); }
-.xml-invalid { color: var(--dw-err); font-size: 12px; }
+.xml-tree { flex: 1; overflow: auto; padding: var(--sp-2) var(--sp-4); }
+.viewer-error { padding: var(--sp-5); color: var(--c-err); }
+.xml-invalid { color: var(--c-err); font-size: var(--fs-2); }
 </style>

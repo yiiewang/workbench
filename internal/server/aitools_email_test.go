@@ -145,6 +145,36 @@ func TestSendEmailCCLimit(t *testing.T) {
 	}
 }
 
+// task_email 功能开关关闭：send_email 与 notify_user 跳过邮件，不发布 user.notify 事件。
+func TestSendEmailSkippedWhenTaskEmailDisabled(t *testing.T) {
+	srv, d := newAIJobSaveTestServer(t)
+	orgID, uid := emailTestUser(t, d)
+	if err := d.UpsertUserOrgFeature(context.Background(), uid, orgID, db.FeatureTaskEmail, false); err != nil {
+		t.Fatal(err)
+	}
+	events := captureNotify(srv)
+
+	out := srv.withToolContext(context.Background(), orgID, uid, func(ictx iris.Context) any {
+		ictx.Values().Set("jobAllowWrite", []string{"send_email", "email:bob@x.test"})
+		return execSendEmail(srv, ictx, map[string]any{"subject": "s", "body": "b", "cc": "bob@x.test"})
+	})
+	m, ok := out.(map[string]any)
+	if !ok || m["ok"] != true || m["skipped"] != true {
+		t.Fatalf("send_email disabled = %+v", out)
+	}
+
+	out = srv.withToolContext(context.Background(), orgID, uid, func(ictx iris.Context) any {
+		return execNotifyUser(srv, ictx, map[string]any{"subject": "提醒", "body": "买牛奶"})
+	})
+	m, ok = out.(map[string]any)
+	if !ok || m["ok"] != true || m["channels"] != "inbox" {
+		t.Fatalf("notify_user disabled = %+v", out)
+	}
+	if evs := events(); len(evs) != 0 {
+		t.Fatalf("no event expected when task_email disabled, got %+v", evs)
+	}
+}
+
 // 入参解析：数组 / 字符串（半角、全角、分号、换行）/ nil
 func TestEmailCCArgs(t *testing.T) {
 	cases := []struct {
@@ -155,6 +185,8 @@ func TestEmailCCArgs(t *testing.T) {
 		{"a@x,b@x", 2},
 		{"a@x；b@x", 2},
 		{"a@x，b@x;c@x\nd@x", 4},
+		// 插值后的数组文本（{{ steps.route.cc }} → ["a@x","b@x"]）
+		{`["a@x","b@x"]`, 2},
 		{[]any{"a@x", "b@x"}, 2},
 		{[]string{"a@x"}, 1},
 		{123, 0},

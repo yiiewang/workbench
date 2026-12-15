@@ -16,6 +16,8 @@ import FileContextMenu from '../components/menu/FileContextMenu.vue'
 import PromptModal from '../components/modal/PromptModal.vue'
 import AiChat from '../components/ai/AiChat.vue'
 import ModalShell from '../components/ui/ModalShell.vue'
+import Button from '../components/ui/Button.vue'
+import ThemeSwitcher from '../components/shell/ThemeSwitcher.vue'
 
 const {
   sidebarWidth, collapsed, resizerActive,
@@ -55,7 +57,8 @@ const isExplorerActive = computed(() =>
 )
 const isTodoActive = computed(() => route.path === '/todo')
 // 运行证据页（/runs/:id）归属定时任务，活动栏保持高亮
-const isJobsActive = computed(() => route.path === '/jobs' || route.path.startsWith('/runs/'))
+const isJobsActive = computed(() => route.path === '/jobs' || route.path === '/runs' || route.path.startsWith('/runs/'))
+
 const isAdminActive = computed(() => route.path === '/admin')
 
 // 首页（/）无侧栏：隐藏 sidebar/resizer/toggle，主区域占满
@@ -224,7 +227,7 @@ async function onSwitchOrg(orgId: number) {
   @click="toggleSidebar"
 ></div>
 
-<div class="sidebar" :style="{ width: sidebarWidth + 'px' }" :class="{ collapsed: collapsed, resizing: resizerActive }" v-show="!sidebarHidden">
+<div class="sidebar" :style="{ '--sb-w': sidebarWidth + 'px' }" :class="{ collapsed: collapsed, resizing: resizerActive }" v-show="!sidebarHidden">
   <div class="sidebar-header">
     <span class="sidebar-title">{{ sidebarTitle }}</span>
     <span v-if="header.badge" class="sidebar-badge">{{ header.badge }}</span>
@@ -317,6 +320,8 @@ async function onSwitchOrg(orgId: number) {
     <div class="hint">切换组织会重载文件树、Todo 与 AI 会话上下文。</div>
   </div>
 
+  <ThemeSwitcher />
+
   <div class="kv-list">
     <div class="kv"><span>User ID</span><b>{{ currentUser?.userId }}</b></div>
     <div class="kv"><span>Org ID</span><b>{{ currentUser?.orgId }}</b></div>
@@ -327,7 +332,7 @@ async function onSwitchOrg(orgId: number) {
   <template #actions>
     <button class="acc-logout" @click="doLogout">退出登录</button>
     <span class="acc-actions-spacer"></span>
-    <button class="btn" @click="showUserMenu = false">关闭</button>
+    <Button @click="showUserMenu = false">关闭</Button>
   </template>
 </ModalShell>
 
@@ -346,12 +351,12 @@ async function onSwitchOrg(orgId: number) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 16px;
-  font-size: 11px;
-  font-weight: 600;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  font-size: var(--fs-1);
+  font-weight: var(--fw-semibold);
   letter-spacing: 0.5px;
-  color: var(--text-dim);
+  color: var(--c-text-dim);
   text-transform: uppercase;
   flex-shrink: 0;
 }
@@ -361,14 +366,14 @@ async function onSwitchOrg(orgId: number) {
   white-space: nowrap;
 }
 .sidebar-header .spacer { flex: 1; }
-.sidebar-head-actions { display: flex; align-items: center; gap: 2px; }
+.sidebar-head-actions { display: flex; align-items: center; gap: var(--sp-1); }
 .sidebar-badge {
-  font-size: 10px;
-  font-weight: 400;
-  color: var(--text-muted);
-  background: var(--code-bg);
-  border-radius: 9px;
-  padding: 0 6px;
+  font-size: var(--fs-code);
+  font-weight: var(--fw-regular);
+  color: var(--c-text-mute);
+  background: var(--skin-code-bg);
+  border-radius: var(--r-lg);
+  padding: 0 var(--sp-2);
   line-height: 1.6;
   flex-shrink: 0;
 }
@@ -378,14 +383,14 @@ async function onSwitchOrg(orgId: number) {
   margin-left: auto;
   border: none;
   background: none;
-  color: var(--text-dim);
-  font-size: 18px;
+  color: var(--c-text-dim);
+  font-size: var(--fs-6);
   line-height: 1;
   cursor: pointer;
-  padding: 2px 6px;
-  border-radius: 4px;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-sm);
 }
-.sidebar-close:hover { background: var(--hover, #f2f3f5); color: var(--text); }
+.sidebar-close:hover { background: var(--c-bg-hover); color: var(--c-text); }
 @media (max-width: 900px) {
   .sidebar:not(.collapsed) .sidebar-close { display: inline-flex; }
 }
@@ -402,7 +407,7 @@ async function onSwitchOrg(orgId: number) {
 }
 
 .activity-user { margin-top: auto; }
-.user-badge { width:24px; height:24px; border-radius:50%; background:var(--accent); color:#fff; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:600; }
+.user-badge { width:24px; height:24px; border-radius:50%; background:var(--c-accent); color:var(--c-text-on-accent); display:flex; align-items:center; justify-content:center; font-size: var(--fs-2); font-weight: var(--fw-semibold); }
 
 /* 全局悬浮按钮区：fixed 右下角，纵向堆叠；条目自定 order 决定叠放位（小值在上） */
 .fab-dock {
@@ -413,7 +418,7 @@ async function onSwitchOrg(orgId: number) {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 12px;
+  gap: var(--sp-3);
   pointer-events: none; /* 容器本身不拦截点击，条目恢复 pointer-events */
 }
 .fab-dock > :deep(*) { pointer-events: auto; }
@@ -423,59 +428,72 @@ async function onSwitchOrg(orgId: number) {
 }
 
 /* 用户信息弹窗内容（Account） */
-.acc-h-t { font-size: 15px; font-weight: 650; }
-.acc-h-s { font-size: 10px; color: var(--dw-mute); margin-top: 4px; line-height: 1.6; }
-.acc-profile { display: flex; align-items: center; gap: 12px; }
+.acc-h-t { font-size: var(--fs-4); font-weight: var(--fw-semibold); }
+.acc-h-s { font-size: var(--fs-code); color: var(--c-text-mute); margin-top: var(--sp-1); line-height: 1.6; }
+.acc-profile { display: flex; align-items: center; gap: var(--sp-3); }
 .acc-avatar {
-  width: 46px; height: 46px; border-radius: 15px; flex: none;
+  width: 46px; height: 46px; border-radius: var(--r-xl); flex: none;
   display: flex; align-items: center; justify-content: center;
-  font-size: 18px; font-weight: 700; color: #0d0f18;
-  background: linear-gradient(145deg, #c9bcff, var(--dw-c));
-  box-shadow: 0 8px 20px rgba(124, 92, 255, .35);
+  font-size: var(--fs-6); font-weight: var(--fw-bold); color: var(--skin-avatar-fg);
+  background: var(--skin-avatar-grad);
+  box-shadow: var(--skin-avatar-shadow);
 }
 .acc-meta { flex: 1; min-width: 0; }
-.acc-name { font-size: 14px; font-weight: 650; color: var(--dw-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.acc-org { font-size: 10.5px; color: var(--dw-mute); margin-top: 3px; }
+.acc-name { font-size: var(--fs-4); font-weight: var(--fw-semibold); color: var(--c-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acc-org { font-size: var(--fs-code); color: var(--c-text-mute); margin-top: var(--sp-1); }
 
 .role {
-  display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 7px;
-  font-size: 9.5px; width: fit-content; flex: none;
+  display: inline-flex; align-items: center; height: 20px; padding: 0 var(--sp-2); border-radius: var(--r-md);
+  font-size: var(--fs-code); width: fit-content; flex: none;
 }
-.role.admin { color: var(--dw-err); background: rgba(255, 77, 157, .14); border: 1px solid rgba(255, 77, 157, .26); }
-.role.org_admin { color: var(--dw-warn); background: rgba(255, 176, 32, .12); border: 1px solid rgba(255, 176, 32, .24); }
-.role.user { color: var(--dw-dim); background: rgba(var(--dw-w), .05); border: 1px solid var(--dw-line); }
+.role.admin {
+  color: var(--c-err); background: var(--c-err-bg);
+  border: 1px solid color-mix(in srgb, var(--c-err) 26%, transparent);
+}
+.role.org_admin {
+  color: var(--c-warn); background: var(--c-warn-bg);
+  border: 1px solid color-mix(in srgb, var(--c-warn) 24%, transparent);
+}
+.role.user {
+  color: var(--c-text-dim); background: color-mix(in srgb, var(--c-text) 5%, transparent);
+  border: 1px solid var(--c-border);
+}
 
 /* 组织列表 */
-.fld { margin-top: 18px; }
+.fld { margin-top: var(--sp-4); }
 .fld > label {
-  display: block; font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase;
-  color: var(--dw-mute); margin-bottom: 6px;
+  display: block; font-size: var(--fs-code); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--c-text-mute); margin-bottom: var(--sp-2);
 }
-.org-list { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.org-list { display: flex; flex-direction: column; gap: var(--sp-1); margin-top: var(--sp-1); }
 .org-row {
-  display: flex; align-items: center; gap: 9px; padding: 9px 10px; border-radius: 10px;
-  font-size: 11px; color: var(--dw-dim); border: 1px solid transparent; cursor: pointer;
+  display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-2); border-radius: var(--r-lg);
+  font-size: var(--fs-1); color: var(--c-text-dim); border: 1px solid transparent; cursor: pointer;
   transition: background .15s, border-color .15s;
 }
-.org-row:hover { background: rgba(var(--dw-w), .04); }
-.org-row.on { color: var(--dw-text); background: rgba(124, 92, 255, .14); border-color: rgba(124, 92, 255, .3); }
-.org-row .n { flex: 1; }
-.org-row .r { font-size: 8.5px; color: var(--dw-mute); }
-.org-row .tick {
-  width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--dw-line);
-  display: flex; align-items: center; justify-content: center; font-size: 8px; color: #fff;
+.org-row:hover { background: color-mix(in srgb, var(--c-text) 4%, transparent); }
+.org-row.on {
+  color: var(--c-text);
+  background: color-mix(in srgb, var(--c-accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--c-accent) 30%, transparent);
 }
-.org-row.on .tick { background: var(--dw-v); border-color: transparent; }
-.fld .hint { font-size: 9.5px; color: var(--dw-mute); line-height: 1.65; margin-top: 6px; }
+.org-row .n { flex: 1; }
+.org-row .r { font-size: var(--fs-code); color: var(--c-text-mute); }
+.org-row .tick {
+  width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--c-border);
+  display: flex; align-items: center; justify-content: center; font-size: var(--fs-code); color: var(--c-text-on-accent);
+}
+.org-row.on .tick { background: var(--c-accent); border-color: transparent; }
+.fld .hint { font-size: var(--fs-code); color: var(--c-text-mute); line-height: 1.65; margin-top: var(--sp-2); }
 
-.kv-list { border-top: 1px solid var(--dw-line-soft); margin-top: 14px; padding-top: 8px; }
-.kv { display: flex; justify-content: space-between; padding: 5px 0; font-size: 10.5px; }
-.kv span { color: var(--dw-mute); }
-.kv b { color: var(--dw-dim); font-weight: 500; font-family: var(--dw-mono); font-size: 10px; }
+.kv-list { border-top: 1px solid var(--c-border-soft); margin-top: var(--sp-3); padding-top: var(--sp-2); }
+.kv { display: flex; justify-content: space-between; padding: var(--sp-1) 0; font-size: var(--fs-code); }
+.kv span { color: var(--c-text-mute); }
+.kv b { color: var(--c-text-dim); font-weight: var(--fw-medium); font-family: var(--font-mono); font-size: var(--fs-code); }
 
 .acc-logout {
   border: none; background: none; padding: 0; cursor: pointer;
-  font-size: 9.5px; color: var(--dw-err);
+  font-size: var(--fs-code); color: var(--c-err);
 }
 .acc-actions-spacer { flex: 1; }
 </style>

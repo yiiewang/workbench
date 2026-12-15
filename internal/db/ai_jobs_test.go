@@ -177,6 +177,10 @@ func TestMarkInterruptedRuns(t *testing.T) {
 	if err := d.CreatePipelineRun(ctx, 0, 0, "run-int", "t", "{}"); err != nil {
 		t.Fatal(err)
 	}
+	// AI 对话 run 同样在进程内推进，重启后必须回收，否则会话列表一直挂着待确认
+	if err := d.CreateAIRun(ctx, 1, 2, "run-ai", "qa-ai", "sess-ai", 0); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := d.markInterruptedRuns(); err != nil {
 		t.Fatal(err)
@@ -194,6 +198,15 @@ func TestMarkInterruptedRuns(t *testing.T) {
 	runs, _ := d.ListAIJobRuns(ctx, 101, 10)
 	if len(runs) != 1 || runs[0].Status != "error: interrupted" || runs[0].FinishedAt == "" {
 		t.Fatalf("job run = %+v", runs)
+	}
+
+	var aStatus, aErr string
+	if err := d.conn.QueryRowContext(ctx,
+		`SELECT status, err_msg FROM ai_runs WHERE id = 'run-ai'`).Scan(&aStatus, &aErr); err != nil {
+		t.Fatal(err)
+	}
+	if aStatus != "failed" || aErr == "" {
+		t.Fatalf("ai run status=%q err=%q, want failed with reason", aStatus, aErr)
 	}
 	var status, lease string
 	if err := d.conn.QueryRowContext(ctx,

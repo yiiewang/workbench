@@ -1,0 +1,71 @@
+/* Element Plus 主题映射（docs/11-ui-design-system.md §4.3 / M4）
+   Element Plus 仅允许在 components/ui/ 包装内出现；这里把 EP 的主题变量统一映射到语义令牌，
+   使 EP 弹层（日期选择器等）与 Aurora 主题（含明暗）一致，换肤时随主题自动切换。 */
+:root {
+  --el-color-primary: var(--c-accent);
+  --el-color-success: var(--c-ok);
+  --el-color-warning: var(--c-warn);
+  --el-color-danger: var(--c-err);
+  --el-color-error: var(--c-err);
+  --el-color-info: var(--c-info);
+
+  --el-text-color-primary: var(--c-text);
+  --el-text-color-regular: var(--c-text-dim);
+  --el-text-color-secondary: var(--c-text-mute);
+  --el-text-color-placeholder: var(--c-text-mute);
+  --el-text-color-disabled: var(--c-text-mute);
+
+  --el-bg-color: var(--c-bg-panel);
+  --el-bg-color-page: var(--c-bg-screen);
+  --el-bg-color-overlay: var(--c-bg-panel);
+  --el-fill-color-blank: var(--c-bg-panel);
+  --el-fill-color-light: var(--c-bg-hover);
+  --el-fill-color-lighter: var(--c-bg-hover);
+
+  --el-border-color: var(--c-border);
+  --el-border-color-light: var(--c-border-soft);
+  --el-border-color-lighter: var(--c-border-soft);
+  --el-border-color-extra-light: var(--c-border-soft);
+
+  --el-border-radius-base: var(--r-md);
+  --el-border-radius-small: var(--r-sm);
+  --el-font-size-base: var(--fs-2);
+  --el-box-shadow-light: var(--sh-popover);
+  --el-mask-color: var(--c-overlay);
+}
+
+/* 日期区间选择器弹层（原 style.css，限制宽度并提高层级） */
+.el-date-range-picker.el-popper {
+  max-width: 580px !important;
+}
+.el-date-range-picker.el-popper .el-date-range-picker__content {
+  padding: 8px !important;
+}
+.el-date-range-picker.el-popper .el-date-range-picker__header {
+  padding: 8px 12px !important;
+}
+
+/* 任务弹窗内 Element Plus 日期 / 输入控件尺寸（原 todo.css / desktop.css） */
+.tdlg .form-field .el-date-editor {
+  width: 100% !important;
+}
+.tdlg .el-date-editor .el-range-input {
+  min-width: 0;
+  flex: 1 1 0;
+}
+.tdlg .el-date-editor .el-range-separator {
+  flex: 0 0 24px;
+  padding: 0 4px;
+}
+.tdlg .form-field .el-input__wrapper {
+  min-height: 28px;
+  padding: 0 6px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--c-text) 3.5%, transparent);
+  box-shadow: 0 0 0 1px var(--c-border) inset;
+}
+.tdlg .form-field .el-input__inner {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--c-text);
+}

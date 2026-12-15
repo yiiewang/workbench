@@ -83,6 +83,9 @@ func New(database *db.DB, cfg *config.Config, tokenSecret []byte, logFile string
 
 	// 审计保留：启动清理一次（调度器关闭时也有兜底），调度开启后每天 04:30 再清
 	srv.purgeAuditLogs(auditRetentionDays)
+	// 过程数据保留：/workbench/pipelines 与 /runs/_pipeline 的运行目录按
+	// 数量 + 时间双阈值清一次（每天 04:40 再清，见调度注册处）
+	srv.purgeProcessData(cfg.Server.ProcessData.Keep(), cfg.Server.ProcessData.MaxAge())
 
 	// MCP 外部工具：启动时拉取各服务 tools/list（配置错误 fail fast，服务不可达跳过）
 	if err := srv.initMCPTools(); err != nil {
@@ -144,6 +147,18 @@ func New(database *db.DB, cfg *config.Config, tokenSecret []byte, logFile string
 			sched.AddJob(arJob)
 		} else {
 			slog.Warn("init audit retention job failed", "err", aerr)
+		}
+		// 过程数据保留：每天 04:40 清运行目录（数量 + 时间双阈值，见 process_data.go）
+		if pdSpec, perr := schedule.ParseCron(processDataRetentionCron); perr == nil {
+			sched.AddJob(&schedule.Job{
+				Name: "process_data_retention",
+				Spec: pdSpec,
+				Run: func(_ context.Context, _ time.Time, _ *schedule.EventBus) {
+					srv.purgeProcessData(cfg.Server.ProcessData.Keep(), cfg.Server.ProcessData.MaxAge())
+				},
+			})
+		} else {
+			slog.Warn("init process data retention job failed", "err", perr)
 		}
 		sched.Start(context.Background())
 		srv.scheduler = sched

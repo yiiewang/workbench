@@ -4,6 +4,8 @@
 // 支持多选文件、上传到当前目录（上传成功后自动选中），供任务关联文件等场景复用。
 import { computed, reactive, ref, onMounted } from 'vue'
 import ModalShell from '../ui/ModalShell.vue'
+import IconButton from '../ui/IconButton.vue'
+import Button from '../ui/Button.vue'
 import { getTree, uploadFiles } from '../../api/files'
 import { showToast, errMsg } from '../../lib/common'
 
@@ -154,9 +156,9 @@ const FILE_ICON = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 1
       <div class="fp-handle"></div>
       <div class="fp-head">
         <div class="fp-title">{{ title }}</div>
-        <button class="fp-close" title="关闭" @click="emit('close')">
+        <IconButton label="关闭" @click="emit('close')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
-        </button>
+        </IconButton>
       </div>
 
       <div class="fp-body">
@@ -207,8 +209,8 @@ const FILE_ICON = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 1
 
         <div class="fp-foot">
           <span class="fp-count">已选 {{ selectedList.length }} 个</span>
-          <button class="fp-btn" @click="emit('close')">取消</button>
-          <button class="fp-btn primary" :disabled="!selectedList.length" @click="confirm">确定</button>
+          <Button variant="secondary" @click="emit('close')">取消</Button>
+          <Button variant="primary" :disabled="!selectedList.length" @click="confirm">确定</Button>
         </div>
       </div>
     </div>
@@ -221,108 +223,93 @@ const FILE_ICON = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 1
 .fp-handle {
   width: 38px;
   height: 4px;
-  border-radius: 2px;
-  background: rgba(22, 25, 34, .18);
-  margin: 10px auto 2px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--c-text) 18%, transparent);
+  margin: var(--sp-2) auto var(--sp-1);
   flex-shrink: 0;
 }
 .fp-head {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 8px 16px 12px;
-  border-bottom: 1px solid rgba(22, 25, 34, .06);
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4) var(--sp-3);
+  border-bottom: 1px solid var(--c-border-soft);
   flex-shrink: 0;
 }
 .fp-title {
   flex: 1;
-  font-size: 15px;
-  font-weight: 700;
+  font-size: var(--fs-4);
+  font-weight: var(--fw-bold);
   line-height: 1.45;
-  color: var(--text);
+  color: var(--c-text);
 }
-.fp-close {
-  width: 30px;
-  height: 30px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 10px;
-  background: none;
-  color: var(--text-dim);
-  cursor: pointer;
-}
-.fp-close:hover { background: rgba(22, 25, 34, .06); }
-.fp-close svg { width: 15px; height: 15px; }
 
 .fp-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px 16px 24px;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4) var(--sp-6);
   min-height: 0;
 }
-.fp-toolbar { display: flex; align-items: center; gap: 8px; }
+.fp-toolbar { display: flex; align-items: center; gap: var(--sp-2); }
 .fp-cwd {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: baseline;
-  gap: 6px;
-  font-size: 10.5px;
-  color: var(--text-muted);
+  gap: var(--sp-2);
+  font-size: var(--fs-code);
+  color: var(--c-text-mute);
 }
 .fp-cwd-path {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--mono, monospace);
-  font-size: 11px;
-  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--fs-1);
+  color: var(--c-text-dim);
 }
 .fp-upload {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--sp-1);
   flex-shrink: 0;
   height: 26px;
-  padding: 0 10px;
-  border: 1px solid rgba(92, 117, 151, .30);
-  border-radius: 13px;
-  background: rgba(92, 117, 151, .09);
-  color: var(--dw-accent-text);
-  font-size: 10.5px;
+  padding: 0 var(--sp-2);
+  border: 1px solid color-mix(in srgb, var(--c-accent) 30%, transparent);
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--c-accent) 9%, transparent);
+  color: var(--c-accent-text);
+  font-size: var(--fs-code);
   cursor: pointer;
 }
 .fp-upload svg { width: 12px; height: 12px; flex-shrink: 0; }
 .fp-upload:disabled { opacity: .55; cursor: default; }
 
 .fp-list {
-  border: 1px solid rgba(22, 25, 34, .06);
-  border-radius: 14px;
-  background: var(--glass, #fff);
-  padding: 4px;
+  border: 1px solid var(--c-border-soft);
+  border-radius: var(--r-xl);
+  background: var(--c-bg-panel);
+  padding: var(--sp-1);
   max-height: 320px;
   overflow-y: auto;
 }
-.fp-empty { padding: 20px; text-align: center; font-size: 12px; color: var(--text-muted); }
+.fp-empty { padding: var(--sp-5); text-align: center; font-size: var(--fs-2); color: var(--c-text-mute); }
 .fp-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 10px;
-  border-radius: 10px;
-  font-size: 13px;
-  color: var(--text);
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-2);
+  border-radius: var(--r-lg);
+  font-size: var(--fs-3);
+  color: var(--c-text);
   cursor: pointer;
 }
-.fp-row:hover { background: rgba(22, 25, 34, .04); }
-.fp-row.dir .fp-name { font-weight: 500; }
-.fp-row.selected { background: rgba(92, 117, 151, .10); }
-.fp-icon { display: flex; flex-shrink: 0; color: rgba(79, 103, 133, .75); }
+.fp-row:hover { background: color-mix(in srgb, var(--c-text) 4%, transparent); }
+.fp-row.dir .fp-name { font-weight: var(--fw-medium); }
+.fp-row.selected { background: var(--c-accent-bg); }
+.fp-icon { display: flex; flex-shrink: 0; color: var(--c-text-mute); }
 .fp-name {
   flex: 1;
   min-width: 0;
@@ -337,37 +324,30 @@ const FILE_ICON = '<svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 1
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid rgba(22, 25, 34, .18);
+  border: 1px solid color-mix(in srgb, var(--c-text) 18%, transparent);
   border-radius: 50%;
   color: transparent;
 }
-.fp-tick.on { border-color: #4f6785; background: #4f6785; color: #fff; }
+.fp-tick.on {
+  border-color: var(--c-accent);
+  background: var(--c-accent);
+  color: var(--c-text-on-accent);
+}
 .fp-tick svg { width: 10px; height: 10px; }
 
-.fp-foot { display: flex; align-items: center; gap: 8px; }
-.fp-count { margin-right: auto; font-size: 10.5px; color: var(--text-muted); }
-.fp-btn {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--glass, #fff);
-  color: var(--text);
-  font-size: 12.5px;
-  padding: 9px 18px;
-  cursor: pointer;
-}
-.fp-btn.primary { border-color: #1b1f28; background: #1b1f28; color: #fff; }
-.fp-btn:disabled { opacity: .45; cursor: default; }
+.fp-foot { display: flex; align-items: center; gap: var(--sp-2); }
+.fp-count { margin-right: auto; font-size: var(--fs-code); color: var(--c-text-mute); }
 
 /* PC：沿用普通弹窗的标题行（无把手），内容靠弹窗自身内边距留白 */
 @media (min-width: 901px) {
   .fp-handle { display: none; }
-  .fp-head { padding: 0 0 12px; }
-  .fp-body { padding: 16px 0 0; }
+  .fp-head { padding: 0 0 var(--sp-3); }
+  .fp-body { padding: var(--sp-4) 0 0; }
 }
 
 /* 移动端：抽屉内触屏热区加大，树占剩余高度 */
 @media (max-width: 900px) {
-  .fp-row { padding: 11px 10px; font-size: 13.5px; }
+  .fp-row { padding: var(--sp-3) var(--sp-2); font-size: var(--fs-3); }
   .fp-list { max-height: calc(100dvh - 330px); }
 }
 </style>

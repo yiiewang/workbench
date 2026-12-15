@@ -1,0 +1,18 @@
+/* ============================================================
+   主题唯一入口（docs/11-ui-design-system.md §2.2 / §5.1）
+   - 这里只 import 主题文件，不写规则；加载顺序：浅色令牌 → 深色覆盖
+     → 移动端分支 → 皮肤装饰层 → Element Plus 映射。
+   - 主题切换机制：<html data-theme="<id>" data-color-scheme="auto|light|dark">；
+     注册表与持久化见 themes/registry.ts，切换入口见 components/shell/ThemeSwitcher.vue。
+   - 新增主题：在 themes/<name>/ 下建 light/dark/skin/meta（element 可选），并在此登记。
+   ============================================================ */
+@import './aurora/light.css';
+@import './aurora/dark.css';
+@import './aurora/mobile.css';
+@import './aurora/skin.css';
+@import './aurora/element.css';
+
+@import './slate/light.css';
+@import './slate/dark.css';
+@import './slate/skin.css';
+@import './slate/element.css';

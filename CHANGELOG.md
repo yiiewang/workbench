@@ -5,7 +5,313 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **文件浏览器侧栏根目录行与其他目录行样式不一致**
+  - 根目录行 `/` 原先缺少展开箭头、名称被特殊加粗白色（`.explorer-root .nm`），并单独加了 `margin-top: 2px`，与普通目录行视觉不统一
+  - 修复（`ExplorerSidebar.vue`）：补齐与 `TreeNode` 相同的展开箭头（`rootExpanded` 默认展开）；点击整行与普通目录行一样切换展开/收起（展开时选中根目录，收起保持选中态），箭头不再单独拦截点击；选中态补齐右侧 `.dot-live` 指示点；移除 `desktop.css` 中 `.d-shell .explorer-root .nm` 覆盖与组件内 `margin-top`，名称、缩进、悬停/选中态完全复用 `.tree-row` 规则
+  - 另修复根目录行展开/收起时高度变化：`.sidebar-body` 是纵向 flex 滚动容器，根目录行作为直系 flex 子项默认 `flex-shrink:1`，展开后目录列表溢出时行高会被压到内容高度 17px（收起后恢复 30px）；`desktop.css` 的 `.d-shell .tree-row` 增加 `flex-shrink:0`，收藏分区标签/行同样禁止压缩
+
+- **Markdown 打印：目录栏一起打进纸面、正文只占版心一半**
+  - 现象：文件预览点打印，纸上正文之后多出一栏目录链接；正文两侧空白很大，一行排不了多少字（A4 版心 182mm 里正文只有 600px 左右）
+  - 根因：`lib/print.ts` 的 `PRINT_CSS` 只隐藏了窄屏悬浮目录（`.md-toc-fab` / `.md-toc-panel`），漏掉桌面双栏形态的 `aside.toc-pane`，`.md-split` 摊平成 block 后那一栏就顺着正文排到后面；宽度沿用屏幕版限宽——`.doc { max-width:730px; margin:0 auto }` + `.doc-scroll { padding:24px 40px }` + `.markdown-body { max-width:730px; padding:24px 40px }`，纸面上再吃掉 80px 内边距
+  - 修复：目录与标题折叠按钮（`.toc-pane` / `.md-toc` / `.md-fold-btn`）打印时一律隐藏；`.md-split` / `.doc-scroll` / `.doc` / `.markdown-body` 打印时 `max-width:none; margin:0; padding:0`，留白统一交给 `@page` 边距，正文按版心满排；`.md-table-scroll` 解除 `max-height:70vh` 与 `overflow:auto`，长表交给分页避免被裁成一屏；并给容器补 `break-inside: avoid`，否则容器盒体留在页尾、`table` 被推到下一页，页尾出现一个空白圆角框
+  - 字号：满排后每行字数变多，打印版正文由 11.8px 提到 12.5px（行距 1.85）、h2 → 16.5px、h3 → 14px，表格与代码块 → 11px，保持标题层级与正文的落差；以上仅覆盖打印样式，屏幕字号不变
+  - 校验：`npx vite build` 通过；打印预览效果需在浏览器里实测（改动全在 `PRINT_CSS` 字符串内，无类型面）
+
+- **编排运行视图运行中流程图空白（「没有可渲染的步骤」）**
+  - 根因：SSE `progress` 的运行中快照只有 `status` / `steps`（`name` / `definition` / `startedAt` / `error` 为空），前端 `PipelineRunView.applyRun` 无条件整体覆盖——首个运行中快照就把 `GET /api/pipeline/runs/{id}` 拿到的 Definition 冲成 `{}`，`parsedSteps` 变空，流程图显示「没有可渲染的步骤」，顶栏任务名也一起丢；右栏回退到运行步骤清单所以看起来正常
+  - 前端修复：`applyRun` 改为有值才覆盖 `name` / `error` / `startedAt` / `definition`，只整体更新 `status` / `steps`；切换 run 时在 `load()` 开头清空上次的名称 / 定义 / 错误，避免残留
+  - 后端修复：SSE 终态分支改推库里的完整归档行（`save()` 先于 `finish()`，此刻已含 name / definition / error / startedAt），失败原因也能带到前端；运行中快照仍保持精简，读库失败退回内存快照
+  - 校验：新增 `TestPipelineRunStreamTerminalCarriesArchive`（运行中 progress 不含 definition；终态 progress 带 `name` / `definition` / `status=failed` / `error`，后接 `end`）；`go test -tags sqlite_fts5 ./...` 全绿，`npm run build` 通过
+
+- **AI 移动端切换模型网关后头部仍显示默认模型（看着像参数没生效）**
+  - 根因：`MAI.vue` 头部用的是 `/api/ai/status` 下发的 `aiModel`（配置默认网关的 model），桌面端用的是 `currentModel`（按 `modelSettings.gateway` 从网关列表取）；改网关后 `updateModelSettings` 已更新、`/api/ai/chat` 请求也带上了新 `gateway`，只是手机端 UI 没有任何变化
+  - 修复：`MAI.vue` 改为展示 `currentModel`（网关未命中时 `currentModel` 内部自动回落 `aiModel`），切网关立即反映在头部模型名；顺带去掉了未再使用的 `aiModel` 解构
+  - 顺带核实：手机端（390px 移动视口 + 触摸事件）改设置后，`api/ai/chat` 请求体里 `gateway` / `maxTokens` / `reasoningEffort` / `maxRounds` 都是新值并写入 `localStorage['ai.chat.model-settings']`；设置按浏览器/设备隔离存储，不跨设备同步
+  - 校验：无头 Chrome 模拟 390px 触摸点击，切到 haihub-gateway 后头部由 `hy4` 变为 `DeepSeek-V4-Pro`、localStorage 同步更新、请求参数完整；`npm run build`（含 `vue-tsc --noEmit`）通过
+
+- **AI 侧栏会话列表的状态徽标在 216px 窄栏里被压成竖排**
+  - 根因：`.ai-session-meta` 是单行 flex，`当前` / `生成中` / `待确认 N` 没设 `white-space: nowrap` 且默认允许收缩，窄栏里按 CJK 逐字断行（「当/前」「生/成/中」竖排）；删除按钮 `margin-left:auto` 又和徽标抢同一行宽度
+  - 修复（`AiRailPanel.vue`）：meta 改 `flex-wrap: wrap` + `gap: 4px 6px`，时间与徽标 `flex: none; white-space: nowrap`（整枚徽标换行、不折字），徽标补 `line-height: 1.5` 与统一内边距；删除按钮改为 `.ai-session-item` 内绝对定位到右上角（item 右侧留 26px），不再占用 meta 行宽
+  - 校验：`npm run build`（含 `vue-tsc --noEmit`）通过；按 216px 侧栏宽度静态还原截图确认：三枚徽标时分两行水平展示、两枚时单行，标题正常省略，删除图标在右上角不与标题重叠
+
+- **AI 对话被历史里截断的工具调用参数打成 400（`unexpected end of data`）**
+  - 现象：会话「【12/16字节FORCE大会】催化仓位准备」在 2026-12-14 08:20 提问返回「上游返回 400 Bad Request」，消息落成「（生成失败）」
+  - 根因：12/12 那轮 `write_file` 的 `arguments` 打满模型 8192 输出上限被截断（恰好 11694 字节，JSON 断在字符串中间）。当时执行已报 `invalid arguments JSON: unexpected end of JSON input`，但 assistant 消息连同坏参数一起存进了会话；重放时上游校验 `tool_calls[].function.arguments` 必须是合法 JSON，报 `unexpected end of data: line 1 column 11695 (char 11694)`——与截断长度精确对应
+  - 修复：`handleAIChat` 入站调用 `sanitizeHistoryToolCalls`，把非法/空 `arguments` 降级成 `{}`（对应工具结果已在历史里，调用与结果序列仍自洽），并 `slog.Warn` 记录修正条数；旧会话不必改库即可继续
+  - 未改：SSE `tool_call` 事件仍发原始参数（便于定位断在哪），本轮模型输出的同类修复仍由 `sanitizeToolCalls` 负责
+  - 文档：`03` §5.3 新增「历史容错（截断的工具调用参数）」
+  - 校验：`TestHandleAIChat_SanitizesTruncatedToolCallHistory`（半截 JSON → 上游收到 `{}`、请求 200）；`go test -tags sqlite_fts5 ./internal/server/ -run 'TestHandleAIChat'` 通过
+
+- **AI 对话窄栏排版：宽表错位 / 代码块折行 / 图表被压扁（`.ai-md` 块级元素）**
+  - 根因：`.ai-md table { display:block; overflow-x:auto }` 让 `<table>` 不再生成表盒，thead / tbody 各自生成匿名表、列宽独立计算 → 表头与内容错位；块级元素也没有滚动容器，窄栏（320px 浮动面板 / 剧场模式 / 移动端）里被压回容器宽
+  - 后处理：`renderMarkdown` 在解析 + 消毒后调 `wrapWideBlocks`（新增 `lib/markdownBlocks.ts`），给 `table` / `pre` 套 `.ai-md-scroll` + 相邻 `.ai-md-swipe` 提示；AI 对话 / 收件箱 / 审计 / 运行视图共用同一出口，一处生效
+  - 表格：`width:max-content; min-width:100%`，表头 `white-space:nowrap`、单元格 6em 下限 + `overflow-wrap:anywhere` 兜底长 URL；移除 `display:block`
+  - 滚动体验：`overscroll-behavior-x:contain` 防滚动穿透、`scrollbar-width:thin` + hover 加深、`data-overflow`（none/start/middle/end）驱动的边缘渐隐与「← 左右滑动 →」提示（滚到端点自动消失）、桌面 Shift+滚轮横向滚动
+  - 代码块 / 图表：盒子画在容器上、内层 `pre` `overflow:visible`（不出现双层滚动条）；mermaid 白底从 `pre` 移到容器（`:has(svg)`），svg 等比缩放；图片补 `max-width:100%; height:auto`，图片与 mermaid 支持点击放大（Esc / 点遮罩关闭，走 `escStack` 先关放大再收面板）
+  - 流式兼容：尾部正文按 rAF 合并重排（`displayed`），`v-html` 重建前后 `captureScrollLeft` / `restoreScrollLeft` 保住横向位置——用户拖到中间看宽表不会被下一个 token 拽回 0；`ResizeObserver` 在面板拖宽 / 剧场切换 / 软键盘弹起时重算溢出状态
+  - 移动端：`MAI.vue` 里 `pre/table { max-width:100% }` 覆盖删除（会把 max-content 压回容器宽），滚动条样式改挂 `.ai-md-scroll`
+  - 文档：`02` §8.6「窄栏排版」、`03` §5.4 同步
+  - 校验：`npm run build`（含 `vue-tsc --noEmit`）通过；用无头 Chrome 对 320px 容器做了静态截图核对（8 列宽表列对齐并可横向滚动、长代码行不折行、短表撑满、提示与右缘渐隐按 `data-overflow` 出现）——流式滚动保持与软键盘场景未做浏览器实测，需人工过一遍
+
+- **站内信提示条正文只显示两行、无处展开**（`components/shell/NotificationCenter.vue`）
+  - 现象：`每日观察` 这类 4 行正文被截在第 2 行末尾，「依据」那半句恰好看不到；整张卡片只绑 `goInbox()`，点哪都跳收件箱，没有就地读全文的路径
+  - 根因：`.ntf-body` 固定 `-webkit-line-clamp: 2` + `overflow: hidden`，组件注释写明「不承担回顾与处置」，但 2 行连「值不值得点过去」都判断不了
+  - 折叠态：新增 `.ntf-card:hover .ntf-body` → `display: block` 并取消 clamp，悬停即预览全文、移开还原；不改点击语义，点卡片仍是跳收件箱
+  - 展开态：新增 `.ntf-row .ntf-body` 同样取消截断——此时用户已在做回顾，两行截断没有意义
+  - 限高：正文放开后 5 条长消息会把提示层顶出视口，`.ntf-stack.expanded` 加 `max-height: calc(100vh - 48px)` + `overflow-y: auto`，超出部分列内滚动
+  - 移动端不受影响：`≤900px` 时 `.ntf-global` 整体 `display: none`，回顾走 `/m/inbox`
+  - 校验：`npm run build`（含 `vue-tsc --noEmit`）通过；UI 由 `embed.go` 编译期打包，需 `vite build` + `go build` 并重启后生效
+
 ### Added
+
+- **新增桌面宠物 M0 行为原型 `frontend/prototype/pet.html`**：单文件零依赖（符合 `frontend/prototype/README.md` 规范），**内置迷你 WebGL 引擎实时渲染 3D 机器人**（球/柱/圆锥程序化几何、Blinn-Phong 光照、眨眼/摆臂/迈步/歪头/思考脉动，无 WebGL 降级 SVG）+ 全视口漫游状态机；单击摸头、拖拽抛出（重力/回弹/碰边）、双击本地模拟对话、右键菜单（休息/漫游/静音/隐藏）；HUD 原型控制面板支持主动程度（安静/正常/活跃）、模拟事件（站内信/任务成败/待办到期）触发思考流程与状态日志；背景模拟页面验证宠物层不拦截页面点击与输入；已用无头 Chrome 验证 3D 渲染、点击/拖拽/对话/菜单、移动端无横向溢出且无 JS 报错。`docs/12-pet-design.md` 状态与 M0 行同步
+
+- **新增 `docs/12-pet-design.md`（桌面宠物设计稿，未实现）**：确定 Web 内嵌、3D 渲染（Three.js + GLB）、全视口自由漫游、点击/拖拽/双击/右键交互、基于现有 AI 网关的自主思考（事件驱动 + 周期自省、冷却与打扰预算、`POST /api/pet/think`、白名单 JSON 动作协议、只传统计摘要）、模块拆分与 M0–M3 分期；`docs/README.md` 目录树/编号表/`docs v3.03` 同步
+
+- **M2 批 2（M2 完成）：P1 基础组件落地 + `PromptModal` 去 Element Plus + `CcTokenInput` 令牌化**
+  - 新增 7 个基础组件（全部 `<style scoped>`、零 hex / 零 `rgb()` / 零旧变量）：
+    - `components/ui/Select.vue`：原生 `<select>` 统一样式包装（不引入 Element Plus 下拉，下拉实现收敛为一种）；props `modelValue` / `options`（`{label,value,disabled}`）/ `placeholder` / `disabled` / `size`（sm/md），无 `options` 时渲染默认插槽 `<option>`，`change` 按原始类型回传 `number` 或 `string`
+    - `components/ui/Segmented.vue`：props `modelValue` / `options` / `size`（sm/md），`role="group"` + `aria-pressed`，视觉承接 `.td-seg`（3px 内距 / 11px 圆角 / 选中强调色底与内描边）
+    - `components/ui/Empty.vue`：props `title` / `description` / `size`（sm/md）+ `icon` / `default` / `actions` 插槽，`role="status"`
+    - `components/ui/Spinner.vue`：props `size`（sm 12 / md 16 / lg 24）/ `label`（默认「加载中」），`role="status"`，`prefers-reduced-motion` 下降速
+    - `components/ui/DataTable.vue`：props `columns`（`{key,label,width?,class?,align?,mono?}`）/ `rows` / `rowKey`（字段名或函数）/ `activeKey` / `clickable` / `loading` / `loadingText` / `emptyText` / `emptyHint`；`cell-<key>` 作用域插槽（`row`/`value`/`index`）、`detail` 展开行插槽、`empty` 插槽、`row-click` 事件；视觉承接 `.data-card` / `.data-table` / `.data-row` / `.data-detail` / `.data-empty` 骨架
+    - `components/ui/Tooltip.vue`：props `content` / `placement`（top/bottom/left/right）/ `disabled`，纯 CSS hover + `focus-within` 显示，`role="tooltip"`，反色表面取 `--c-text` / `--c-bg-screen`，`z-index: --z-context-menu`
+    - `components/ui/Popover.vue`：props `modelValue`（`v-model`）/ `placement`（bottom-start/bottom-end/top-start/top-end）/ `padded`，`content` 插槽 + Teleport 到 body + fixed 定位（视口内钳制、resize/scroll 重算）、点外部 / Esc 关闭
+  - `components/modal/PromptModal.vue`：去掉 `<el-input>` / `<el-button>`，改 `Input`（`Input.vue` 新增 `defineExpose({ focus, select })` 供 ref 聚焦）+ `Button`（secondary / primary），交互与 `window.openPrompt` 入口不变
+  - `components/ui/CcTokenInput.vue`：颜色 / 阴影 / 圆角 / 字体改为语义令牌（`--c-border` / `--c-accent-bg` / `--c-err-bg` / `--c-bg-raised` / `--c-text*` / `--sh-popover` / `--r-sm|md|lg` / `--fs-code` 等），新增 L2 令牌 `--sh-popover: 0 14px 36px rgba(15, 20, 40, .18)`（`styles/tokens/components.css`）
+  - 文档同步：`docs/11-ui-design-system.md` §4.1 补 P1 组件与 PromptModal / CcTokenInput 实际 API 与状态、§8 把 M2 标为已完成；`docs/README.md` `docs v2.84` 记录
+  - 校验：`pnpm build`（`vue-tsc --noEmit` + `vite build`）通过；`components/ui/` 全量 grep `#hex` / `rgba?()` / 旧令牌引用均为 0；`<el-*>` 仅剩 `ShareModal.vue`（13 处）与 `TodoView.vue`（3 处），归 M4 包装回收
+
+- **M2 批 1：P0 基础组件落地（`components/ui/`）+ 弹层外壳去硬编码色值**
+  - 新增 L2 组件令牌 `frontend/src/styles/tokens/components.css`（`--sh-sheet` / `--sh-drawer` / `--toast-bg` / `--toast-fg` / `--sh-toast`），在 `main.ts` 加载顺序中位于 `tokens/layout.css` 之后、`themes/index.css` 之前
+  - 新增 9 个基础组件（全部 `<style scoped>`、零 hex / 零 `rgb()` / 零旧变量，颜色走语义令牌与 `color-mix()`，常用尺寸走刻度令牌；个别沿用原组件像素值不合理的留待 M3 归并到刻度）：
+    - `components/ui/Button.vue`：`variant`（default / primary / secondary / ghost / danger / danger-ghost）、`size`（sm 26 / md 34 / lg 40）、`disabled` / `loading` / `type`、`icon` 插槽，loading 内置旋转指示并尊重 `prefers-reduced-motion`，`:focus-visible` 焦点环
+    - `components/ui/IconButton.vue`：`label` 必填（同时作 title / aria-label）、`size`（sm 24 / md 32）、`disabled` / `active`（`aria-pressed` + 选中态）
+    - `components/ui/Input.vue` / `Textarea.vue`：`modelValue` + `update:modelValue` 受控输入，支持 `placeholder` / `readonly` / `disabled` / `mono`（Textarea 另有 `rows`），外观对齐原 `.form-input`
+    - `components/ui/Field.vue`：`label` / `hint` / `error` / `for` + `label` 插槽，error 以 `role="alert"` 替代 hint
+    - `components/ui/Tag.vue`：`tone`（neutral / accent / ok / warn / err / info）+ `dot`，映射 `--c-accent/ok/warn/err/info` 语义令牌，高取 `--tag-h`
+    - `components/ui/Card.vue`：`title` / `as`（默认 `section`）+ `header` / `actions` / `footer` 插槽，表面 / 边框 / 分隔取语义令牌
+    - `components/ui/Switch.vue`：`modelValue` + `update:modelValue`、`disabled` / `label`，`role="switch"` + `aria-checked`，视觉承接桌面弹窗 `.switch`（30×17）
+    - `components/ui/Toast.vue` + `composables/useToast.ts`：全局 Toast 唯一实现（原 `#toast` + `.toast` 全局样式删除，`App.vue` 改挂 `<Toast />`；`lib/common.ts` 的 `showToast` 保留为委托入口，旧页面零改动；新代码可用 `useToast()`，新增 `kind` 字段预留状态样式）
+  - 清理外壳组件硬编码色值：`ModalShell.vue`（`background` → `--c-bg-screen`、`border-radius` → `--r-md`、`box-shadow` → `--sh-modal`；移动端 sheet 的 `#ffffff` / `var(--border)` / 内联阴影 → `--c-bg-raised` / `--c-border` / `--sh-sheet`）、`DrawerShell.vue`（`--dw-screen` / `--dw-line` / `--dw-line-soft` / `--dw-text` / `--dw-mute` / `--dw-hover` / `--dw-c` 与内联阴影 → 语义令牌 + `--sh-drawer`，动效改 `--dur-base` / `--dur-fast` / `--ease-standard`，尺寸取 `--ctl-sm` / `--r-md` / `--fs-6`）、`ConfirmHost.vue`（文案色 `--text` → `--c-text`）
+  - 文档同步：`docs/11-ui-design-system.md` §2.2 目标树补 `tokens/components.css`、§2.3 现行加载顺序补该文件、§4.1 组件清单标记 P0 与外壳清理为已有并写明实际 props、§8 M2 标为进行中（P0 完成、P1 待做）；`docs/README.md` `docs v2.83` 记录
+  - 校验：`pnpm build`（`vue-tsc --noEmit` + `vite build`）通过；新增 / 清理的 `components/ui/` 12 个文件 grep `#hex` / `rgb()` / 旧令牌引用均为 0
+
+- **新增 `docs/11-ui-design-system.md`（UI 设计系统规范，仅文档）**：为「全系统组件统一、后续整体换样式换 UI」定下分层与单一事实源——L0 原始色板 → L1 语义令牌 → L2 组件令牌 → L3 基础组件（`components/ui/`）→ L4 业务组件/页面，依赖方向单向、视觉值只允许出现在令牌/主题/皮肤层
+  - 现状基线（2026-12-15）：72 个 `.vue` 中 58 个带 scoped 样式；48 个文件 358 处 hex、332 处 `rgb()/rgba()`、约 3514 处 px、565 处 `font-size`、371 处 `border-radius`；5 个全局 CSS 共 5611 行；令牌三套并存（`style.css` 旧变量、`desktop.css` `--dw-*`、`mobile.css` `.m-app/.aurora-theme`）；47 处裸 `z-index`、16 处 `!important`；3 个 `.vue` 直接用 Element Plus（`PromptModal`/`ShareModal`/`TodoView`）、12 条 `.el-*` 覆盖
+  - 令牌契约：L1 颜色语义集（bg/text/border/accent/ok/warn/err/info/overlay/focus/code）+ 间距/圆角/字号/行高/字重/阴影/动效/层级/控件高度/图标/断点刻度；给出 `--dw-*` 与旧变量的去向映射（皮肤类 → `--skin-*`、文档/语法高亮 → `--md-*`/`--hl-*`、`--dw-w` 叠色废止改具名叠色令牌或 `color-mix()`、半透明卡片改不透明 `--c-bg-raised`）
+  - 基础组件：清单与优先级（Button/IconButton/Input/Field/Tag/Card/Toast 等 P0，Select/Segmented/Empty/Spinner/DataTable 等 P1，既有 ModalShell/DrawerShell/ConfirmHost 等 P2、待建 DatePicker/MarkdownView）、通用契约（variant/size/状态/插槽事件/无障碍/业务边界）、Element Plus 仅允许在 `components/ui/` 包装、主题映射集中在 `themes/<name>/element.css`
+  - 换肤机制：`<html data-theme data-color-scheme>`，主题 = `styles/themes/<name>/`（light/dark 全量令牌 + 可选 skin.css + meta.ts；`styles/tokens/contract.css` 声明必选集合），验收判据是「换肤提交不改 `views/` 与业务 `components/`」；10 条禁止项（R1–R10）与检查脚本口径、M0–M5 迁移路线（令牌收口 → 基础组件沉淀 → 去硬编码 → EP 收口与门禁 → 新皮肤验证）
+  - 文档同步：`docs/03-design.md` §12 精简为速查表并链接 11（原 §12.1–§12.5 并入 11）；`docs/README.md` 收录 11（§2 目录树与编号表、§3.2 基线、§4 v2.81 更新记录、§5.2 触发规则增加「基础组件/令牌/主题/页面样式」一行）；根 `CHANGELOG.md` 记本条
+
+- **任务列表页 + 紧凑 AI JOBS 侧栏按最新原型 1:1 落进正式系统**
+  - **全局 Activity Bar 保持系统原样**；AI JOBS 侧栏（`AiJobsSidebar.vue` 重写）沿用系统共享侧栏组件与可拖拽宽度（`DefaultLayout.vue` 的 `useSidebarResize`，180–600px 拖拽持久化、折叠把手与移动端 280px 抽屉；紧凑样式自适应任意宽度）：`AI JOBS + 数量` 头部（layout 原有）→ 主按钮「新建任务」→ `任务 / 运行` 分段导航（运行数字取 `listPipelineRuns(50).length`）→ 侧栏筛选框（与主区搜索通过 `composables/useAiJobsUi.ts` 的 `aiJobsQuery` 双向联动）→ 紧凑任务项（39px：状态点 + 名称 + 公共标 / 频率 + 启停，选中左侧强调条、停用置灰、运行中/失败点色）→ 底部启用进度条（`N / M 启用` + 细条）；列表页点侧栏任务为“预览选中”（不跳详情），详情/运行页点任务跳转 `/jobs?id=`
+  - **列表页 `AiJobsView.vue` 重排为全屏两栏**（去掉 PageTopbar + 旧三栏）：crumb + hero（标题 + 调度器正常 / N 个任务·M 个启用 pill + 说明 + 搜索框 + 运行记录 + 新建任务）+ 两栏 = 列表卡 + 338px 右栏；列表卡 = 标题/计数 + 筛选 Tab（全部 / 已启用 / 已停用实时计数）+ 按下次执行 + 6 列紧凑行（图标 / 名称+公共标+提示词单行省略 / 人读频率+cron / 下次执行 / 状态 pill+最近时间 / 启用开关调用 `PUT /api/jobs/:id` 并刷新侧栏进度）+ 底部统计；空态覆盖无任务 / 搜索无结果 / 筛选无结果；保留观察任务引导条
+  - **右栏（338px）**：任务头（图标/名称/启用与 target pill/cron）+ 分组 Tab「最近运行（计数） / 概览」+ 底部固定操作（编排工作台 / 立即执行 / ↗）；最近运行 = 耗时·步骤·结果三统计 + 最近一次步骤时间线（状态点/id/uses/状态/耗时）+ 提示条 + 历史运行列表（失败/任意 error 状态统一显示红色「失败」pill，错误文本单行省略悬停可见，点一条跳 `/runs?run=<pipelineRunId>`）；概览 = 任务指令 Prompt + 调度（频率/下次/重试/最近）+ 投递与预授权 tags + 说明
+  - 共享状态 `useAiJobsUi.ts`：`aiJobsQuery`（主区/侧栏搜索联动）、`aiJobsPreviewId`（侧栏与主表共用选中，`watch` 统一加载该任务最近 10 条执行记录，侧栏点选也会刷新右栏统计/时间线/历史）；`loadJobs` 在选中任务失效时回退首个任务
+  - 响应式：`>1180px` 页面不滚、列表与右栏各自内部滚动；`≤1180px` 保留完整侧栏列表，右栏下移、页面内部滚动；`≤720px` 隐藏频率/下次执行列；`≤640px` 行压缩为图标+名称+状态+开关
+  - 校验：`npm run build`（含 vue-tsc）通过；临时 Vite 页 + memory router + mock `/api/jobs*` / `/api/pipeline/runs` 加载真实 `AiJobsView` + `AiJobsSidebar`：1440×900 页面不滚动、侧栏 8 项（39px）、列表 8 行紧凑（行高修复：右栏 Prompt 样式改为 `.ajl-promptbox`，避免与行 `.ajl-prompt` 冲突）、右栏 3 条历史/2 步时间线；侧栏搜索「周报」与主区双向联动命中 1 条；点侧栏 A股收盘总结不跳路由，主表/侧栏/右栏三处高亮同步且右栏统计刷新为 41s/3 步；概览 Prompt/调度/投递 tags 正常；开关启用任务 8 发 `PUT /api/jobs/8` 后 hero 变 8/8、侧栏进度 8/8；筛选已停用空态；点历史运行跳 `/runs?run=run-a2`；1080×800 侧栏仍 204 列表全宽、右栏下移无横向溢出；点「编排工作台」进入 `/jobs?id=2` 工作台正常（2 节点/三 Tab）；全程无 JS 异常
+
+- **修正原型响应式断点（侧栏列表在 1080 左右窗口也可见）**：之前 `≤1180px` 就把 AI JOBS 侧栏自动收成 52px 图标列，1080 宽窗口下看不到重设计的侧栏任务列表；现在两个原型都改为：
+  - `>1180px`：全局 Activity Bar(56) + AI JOBS 侧栏(204) + 主区两栏（列表 + 338 右栏 / 画布 + 338 检查器）
+  - `≤1180px`：**保留完整 AI JOBS 侧栏列表（204）**，主区内部滚动、右栏/检查器堆叠到下方，列表/画布获得整行宽度
+  - `≤900px`：侧栏才自动收成 52px 图标列；`≤720px` 列表隐藏频率/下次执行列；`≤640px` 隐藏 Activity Bar、侧栏 48px
+  - 验证：列表原型 1080×800：Activity 56 / 侧栏 204（8 项列表可见）/ 列表 773 满宽 / 右栏下移，主区内部滚动、无横向溢出；1440 保持 790+338 两栏、页面不滚动；900 宽侧栏 52 图标列；工作台原型 1080：侧栏 204（4 项）、画布 773×440（90%）、检查器下移；1440 保持 790+338；均无 JS 异常
+
+- **原型外壳按系统真实结构重做（全局 Activity Bar + AI JOBS 侧栏）**
+  - 之前两版原型把全局 Activity Bar 与 AI JOBS 侧栏合并成一条侧栏，没有对齐系统现有左侧栏体系；现在 `docs/jobs-list-redesign-prototype.html` 与 `docs/pipeline-studio-redesign-prototype.html` 都改为三列外壳：最左 56px 深色 **全局导航 Activity Bar**（W logo / 首页 / 文件 / Todo / 定时(active) / 收件箱(未读角标 2) / 管理 / 底部头像 Y）+ 204px **重设计的 AI JOBS 侧栏**（`AI JOBS` + 数量徽标 → 绿色「新建任务」按钮 → `任务 / 运行` 分段导航（带计数）→ 侧栏筛选框（与主区搜索联动）→ `任务列表` 标签与紧凑任务项（状态点 + 名称 + 公共标 / 人读频率 + 启停，选中左侧强调条、停用置灰）→ 底部启用进度条 `7 / 8 启用`）
+  - 侧栏右缘加系统同款折叠把手：手动收起时 AI JOBS 侧栏整列隐藏（`--side:0`，保留 Activity Bar，主区扩到满宽），再点展开；`≤1180px` 自动收成 52px 图标列（任务/运行/新建）；`≤640px` 隐藏 Activity Bar、侧栏 48px 图标列；页面与画布自适应宽度同步扣除 Activity Bar 宽度
+  - 工作台原型侧栏同步同一套视觉（AI JOBS 头、紧凑任务项、分段导航切「任务 / 运行记录」联动视图、折叠把手与画布重算）；两原型顶栏保留互跳链接
+  - 验证：无头 Chrome 1440×900：列表页 Activity 56 / 侧栏 204 / 列表 790 / 右栏 338、页面不滚动；导航 Tab `任务 8 / 运行 12`、侧栏搜索联动主区、点选联动右栏；折叠后侧栏 0px、Activity 保留、主区 1344px；1080 宽侧栏 52px 图标列无溢出；390 宽隐藏 Activity、无横向溢出；工作台原型 Activity 56 / 侧栏 204 / 画布 788（91%）、导航切运行记录正常、折叠主区 1384；全程无 JS 异常
+
+- **任务列表页重设计原型 `docs/jobs-list-redesign-prototype.html`（单文件可交互）**
+  - **侧边栏单独重设计**：宽 204px 的紧凑侧栏 = 品牌行（可手动收起）+ 主按钮「新建任务」+ 主导航分段 Tab（任务 8 / 运行 12）+ 侧栏内筛选框（与主区搜索联动）+ 任务列表（44px 紧凑两行：状态点/名称/公共标 + 人类可读频率与启停态，选中态左侧强调条）+ 底部启用进度条（`7 / 8 启用` + 细进度条）与用户行；去掉原底部大统计卡与孤立运行入口；手动收起 / ≤1120px 时同一侧栏变为 52px 图标列；工作台原型 `pipeline-studio-redesign-prototype.html` 的侧栏同步为同一套紧凑设计（204px、任务/运行记录分段导航、紧凑任务项），顶栏互相加了对端原型链接
+  - **主区重排**：全屏高度（页面不滚，列表与右栏各自内部滚动）= hero（标题 + 调度器正常 / N 个任务·M 个启用 pill + 说明 + 搜索框 + 运行记录 + 新建任务）+ 两栏 = 任务列表卡 + 338px 右栏；列表卡带筛选 Tab（全部 / 已启用 / 已停用，实时计数）、排序说明与 6 列紧凑行（图标 / 名称+提示词摘要 / 频率+mono cron / 下次执行 / 最近状态 pill+时间 / 启用开关），行高 52px
+  - **右栏重做**：顶部固定当前任务头（图标、名称、启用与 target pill、cron）；两个分组 Tab「最近运行（带次数） / 概览」+ 底部固定操作（编排工作台 / 立即执行 / 打开工作台图标）；最近运行 = 3 个统计卡（耗时 / 步骤 / 结果）+ 时间线（步骤 id / uses / 状态点 / 耗时）+ 提示条 + 历史运行列表；概览 = 任务指令 Prompt + 调度（频率 / 下次 / 重试 / 最近）+ 投递与预授权 tags + 说明
+  - 交互：点主表行 / 侧栏任务 / 历史运行选中并联动右栏；开关即时更新行状态、计数、筛选结果与 hero；搜索按名称/指令/cron 过滤；筛选切换；右栏 Tab 切换；手动收起/展开侧栏；点击「编排工作台」「任务工作台原型 ↗」跳已有工作台原型 `docs/pipeline-studio-redesign-prototype.html`；新建/立即执行给原型 toast
+  - 验证：无头 Chrome 1440×900：页面无滚动、侧栏 200px、8 行 52px 高、8 项侧栏项 42px 高、列表无内部滚动（8 行完整显示）；选中 A股收盘总结联动右栏（3 步时间线/概览 6 个 tags）；筛选已停用 1 条，开启后该筛选空态、计数变 全 8 / 启 8 / 停 0；搜索「周报」命中 1 条；手动收起侧栏 52px 图标列且页面不滚动，展开回 200px；1080 宽自动图标列、两栏 672/304；390 宽无横向溢出、行高压缩为单行名称+状态+开关；全程无 JS 异常
+
+- **修复任务详情「运行」Tab 失败记录行样式溢出**：调度器失败时 `job_runs.status` 是自由文本 `error: ...`，之前被原样塞进右栏状态 pill 导致长文本撑破面板、日期被挤没；现在状态 pill 统一显示「失败」（红色 hot 样式），长错误改用副标题单行省略并在悬停 title 展示完整内容；记录行补 `min-width:0; overflow:hidden` 且 pill `flex:none`，不再横向溢出
+
+- **Pipeline 工作台按最新原型 1:1 适配到正式系统**
+  - **`PipelineBoard.vue` 重构为纯画布卡片**（不再内置右侧检查器）：编辑态 = 标题/步数层数/缩放/JSON、图例、悬浮组件库（点击 / 拖拽添加，落节点=依赖该节点）、画布（拖端口 / 点端口连线加依赖、连线选中高亮）、实时校验底栏 + 问题列表跳转；只读态 = 回放图例（成功 / 跳过 / 失败 / if 门控边 / 只读）+ 只读提示底栏；`selected` 与 `highlightEdge` 受控，事件 `update:selected` / `select` / `edge-select` / `json` 上抛；内置 JSON 内联模式保留给 `/runs/:id` 运行视图兼容
+  - **任务详情（`AiJobsView.vue`）改为全屏工作台**：去掉 PageTopbar + 长表单左列；内容按最新原型 = crumb + hero（标题 + 编排流程/启用/草稿徽标、cron/下一步/预授权摘要、撤销/模拟运行/立即执行/停用/保存）+ 两栏 = 画布（自动铺满高度）+ 338px 右栏三分组 Tab（检查器 / 任务设置 / 运行）；右栏内部滚动、切换 Tab / 选中节点自动回顶；`≤980px` 回退整页滚动
+  - **检查器**：内联 `PipelineStepEditor`（即时写回、改 ID 同步 needs/if/with 引用、清空/重名时暂存旧 ID 避免编辑器卸载）/ 依赖边面板（needs 可移除、if 门控只解释来源）/ 概览（空态提示 + 当前定义 4 项 + 首条错误/提醒 + 查看校验详情弹窗，弹窗可跳步骤）
+  - **任务设置 Tab**：迁移现有全部表单项并按原型分组——基础（名称、cron + 预设、新建模板、allowWrite）、编排选项（失败重试、每天上限、事件订阅、CcTokenInput 抄送）、静默时段与打扰预算、启用任务草稿开关（与 hero 停用/启用一致，保存后生效）、立即执行 / 删除任务；改名称 / cron 即时更新 hero、侧栏摘要、Next run
+  - **运行 Tab**：NEXT RUN 卡、执行记录（现有 job runs：状态点/时间/步骤统计/耗时/状态 pill，点一条以 `?run=<pipelineRunId>` 进运行回放页；非 pipeline 记录展开看输出；保留刷新 / 查看全部 / 全部运行记录入口）、结果投递（站内信/邮件/target/allowWrite + 说明 + 邮件投递开关）
+  - **草稿 / 保存 / 撤销 / JSON**：新增 `savedSnapshot` 脏状态（hero 显示已保存 / 草稿 · 未保存）、Definition 变更 800ms 合并的撤销栈（撤销后强制刷新步骤编辑器）、保存前拦截结构错误并打开校验结果弹窗；新增 `PipelineJsonDialog.vue`（ModalShell，解析+结构校验通过且点「应用到草稿」才替换，支持格式化）
+  - **模拟运行**：新增 `lib/pipelineSimulator.ts`（从原型移植确定性模拟引擎：分支 if / when、condition/eval、transform/map、send_email 按 allowWrite email: 白名单整封拒绝、write_file 沙箱路径检查、示例输出与耗时；支持附加任务级 allowWrite）+ `PipelineSimDialog.vue`（选周三/周五示例日期、列文件写入/邮件投递/站内写入/静态预授权/将失败步骤，结构错误拦截）；画布逐层揭示状态（模拟中隐藏组件库并锁定连线），底部模拟条支持取消 / 退出 / 在回放中查看；模拟结果写入 `localSimRuns` 并可在运行记录页回放（带「模拟」标记，不落库）
+  - **运行记录页（`PipelineRunsView.vue`）按最新原型重排**：去掉左栏运行列表；改为 crumb + hero（日期星期 运行回放 + 模拟/状态 pill + 开始/步数/耗时摘要 + 刷新/返回任务详情）+ 两栏 = 只读回放画布（`PipelineBoard readonly` + 头部日期/状态/成功跳过失败统计）+ 338px 右栏分组 Tab「运行记录 / 回放详情」；运行记录 Tab 列出 API 运行 + 本地模拟运行（状态点、日期星期、名称/开始、统计或 run 短码），点一条切回放详情并定位失败→跳过→首步；回放详情顶部上下文行（返回概览 / 切换运行）+ 嵌入 `PipelineReplayInspector`（新增 `embedded` 属性去掉自身头部/外框、支持模拟运行「模拟」pill 与「本地模拟 · 未真实执行」）；保留 `?run=&node=` 深链与运行中 1.8s 轮询；全屏高度右栏内部滚动；窄屏整页滚动
+  - **框架联动**：`DefaultLayout.vue` 活动栏「定时」高亮包含 `/runs`；`AiJobsSidebar.vue` 在 `/runs` 点任务正确跳回 `/jobs?id=...`；保留既有系统外壳（Activity Bar + AI JOBS 侧栏），不引入原型里的演示外壳/标注角标/布局指南等原型元信息
+  - **画布默认 100%**：`PipelineGraph.vue` 自动适应上限由 1.5 改为 1（与原型一致，不再自动放大超过 100%；放不下时按 5% 档缩到最小 50%，手动 −/+ 仍可放大到 160%）
+  - 校验：`npm run build`（含 vue-tsc）通过；临时 Vite 页 + memory router + mock `/api/jobs*`、`/api/pipeline/runs*` 加载真实 `AiJobsView` / `PipelineRunsView`，无头 Chrome 1440×900 断言：详情默认 7 节点 / 三 Tab / 检查器概览、页面无滚动；点 `digest` 出现内联编辑器并改 prompt → 脏状态 + 撤销可用 → 撤销后编辑器值恢复、状态回已保存；改名称 / cron 预设即时更新 hero、侧栏与下一步；保存调 PUT 后回「已保存」；JSON 对话框非法 JSON 禁用「应用到草稿」、合法修改应用后编辑器与脏状态同步；模拟弹窗选周五开始后逐层跑完 7/7 成功，模拟条转回放进入 `/runs?run=sim-...`（顶部含「模拟」pill、7 节点、右栏回放详情）；切换运行记录 Tab 显示 3 条（含模拟）并点失败记录进入回放详情定位失败原因；节点联动分段检查器（状态/输入参数/输出/日志）与返回概览（6 成功 / 0 跳过 / 1 失败）；全程无 JS 异常
+
+- **新版布局原型 `docs/pipeline-studio-redesign-prototype.html`（把 Pipeline Studio 原型与现有页面外壳结合）**
+  - 外壳沿用现有应用结构并**合并为单条自适应左侧栏**：宽屏 = Workbench / AI JOBS 侧栏（新建任务、任务列表、运行记录入口与计数、本地用户），≤1120px 同一侧栏自动收成 52px 图标列（不再同时出现深色图标栏 + 任务列表两条左栏）；主区顶部深色栏只显示当前页与标注开关、布局指南
+  - **全屏高度布局**：主内容区占满 `100vh` 剩余高度（页面本身不再滚动）——画布卡片与右栏等高撑满 `#workspace`（flex:1 / grid 行 1fr），右侧面板内部 `overflow-y:auto` 且分组 Tab `position:sticky` 吸顶；修改任务设置 / 选中长步骤时只在右栏滚动；底部原则卡移出正常流（编号角标与顶部「布局指南」保留），`≤980px` 回退整页滚动
+  - **任务详情重排**：顶栏改为任务 hero（标题 + 编排流程/已启用/草稿徽标 + 频率/下一步/预授权摘要），操作为 撤销 / 模拟运行 / 立即执行 / 停用 / 保存；主区两栏 = 画布（约 782px，自动适应 90–95%）+ 338px 上下文右栏（Tab：检查器 / 任务设置 / 运行）；组件库仍为画布左上角悬浮框；JSON 入口移入画布头；底栏校验与问题跳转保留
+  - 右栏 Tab：检查器 = 原步骤编辑器 / 依赖边面板 / 概览（概览带「任务设置」「运行信息」快捷按钮）；任务设置 = 现有任务表单字段（任务名称、cron + 预设、静态预授权 allowWrite、失败重试、每天上限、事件订阅、邮件抄送、静默时段与开关、启用任务、删除 / 立即执行），改名称 / cron / allowWrite 即时反映到 hero、侧栏与校验栏；运行 = Next run、执行记录（点一条直接进对应回放）、结果投递（站内信 / 邮件 / target / allowWrite chips）
+  - **运行记录页（回放）调整为画布 + 右栏分组 Tab**：左侧任务侧栏「运行记录」/ 画布顶部「全部运行记录」/ 运行 Tab 均可进入；两栏 = 只读回放画布（826px，与任务详情同宽，7 节点自动适应不滚动）+ 338px 右栏分组 Tab「运行记录 / 回放详情」（带运行数角标与 07 标注）；「运行记录」Tab 列出全部运行（含模拟，成功/跳过/失败计数与耗时），点一条自动切到「回放详情」并定位失败 → 跳过 → 首步；回放详情顶部有当前运行摘要 +「切换运行」，点画布节点也会切回「回放详情」；从侧栏进入默认停在「运行记录」Tab，从执行记录/模拟转回放进入默认停在「回放详情」；「返回任务详情」回到工作台且草稿保留
+  - 7 条布局原则更新为：画布为主设置让位 / 上下文右栏 / 组件库悬浮 / 画布连线与选中 / 校验就地保存拦截 / 模拟先看副作用 / 运行记录同屏；标注编号对应新布局
+  - 样式修正：去掉概览里与右栏 Tab 重复的「任务设置 / 运行信息」快捷入口（空态提示后直接接「当前定义」）；图例文案缩短避免编号 04 换行；画布宽度随单侧栏调整后 1440 宽为 826px（自适应 95%）、1120 以下侧栏收成图标列（1080 宽画布 660px / 75%）
+  - 校验：无头 Chrome 1440×960 跑通：单侧栏 224px + 主区 1216px、画布 826px + 右栏 338px、自动适应 95%、7 节点；运行记录页 826px 画布 + 338px 右栏，从侧栏进入默认「运行记录」Tab（3 条），点第二条切「回放详情」定位 send_digest，点「切换运行」回列表且选中项同步，列表态点画布节点切回回放详情，从任务运行 Tab 点执行记录进入默认回放详情；点节点切检查器；任务设置改名称 / cron 预设同步 hero + 侧栏 + 下一步；运行 Tab 3 卡 3 条执行记录；点执行记录进运行记录页（topPage / 侧栏高亮 / 7 节点 / 回放检查器）；返回任务详情草稿保留；悬浮组件库开合并添加第 8 步；运行记录页画布整体适应无横向滚动；全程无 JS 异常
+
+- **Pipeline 原型对齐第二轮：悬浮组件库同步 + 拖拽添加 + 独立运行记录页**
+  - **原型 HTML 同步**：`docs/pipeline-editor-prototype.html` 去掉固定左栏，组件库改为画布左上角「+ 组件」按钮 + 悬浮在画布左侧的浮层（不占网格列宽、内部滚动；点画布空白 / Esc / 关闭按钮收起；点组分保持打开可连续添加）；说明文案与移动端样式一并更新
+  - **组件库拖拽添加**：`PipelineBoard.vue` 的组件库项 `draggable`，拖到画布空白 = 追加到末尾（默认依赖前一步），拖到节点上 = 新步骤的 `needs` 设成该节点；拖拽经过画布有虚线高亮，拖拽结束/落下清理状态
+  - **新增 `/runs` 运行记录页（按原型「运行记录」模式）**：`views/PipelineRunsView.vue` 三栏 = 最近运行列表（`GET /api/pipeline/runs?limit=50`，`api/pipelines.ts` 新增 `listPipelineRuns`）/ 只读回放画布（复用 `PipelineBoard readonly`）/ 右侧分段回放检查器；支持 `?run=<id>&node=<stepId>` 深链；选中运行后默认落到失败 → 跳过 → 首步；运行中的记录每 1.8s 轮询刷新到终态并同步列表状态；列表与画布顶部均有「完整运行页 ↗」入口；路由 `runs`（`/jobs` 列表顶栏、任务详情顶栏、`/runs/:id` 顶栏都加了「运行记录」入口）
+  - **回放检查器分段卡片**：新增 `components/pipeline/PipelineReplayInspector.vue`，选中步骤展示 状态 / 跳过或失败原因 callout / 状态字段（状态·耗时·重试·依赖·运行时间，condition 附判定）/ 输入参数 with（定义参数）/ 输出 / 日志；未选中时展示本次运行总览（成功·跳过·失败统计 + 可点击步骤状态清单 + 查看完整运行页）。`/runs/:id` 仍保留原实时日志控制台与 tab 式检查器（SSE 日志跟随/复制/拖拽调宽），未做替换
+  - **画布可读性**：`PipelineGraph.vue` 节点收紧为 172×76、横向间距 36、pad 16（4 层流程在工作台/回放栏内自动适应比例更高）
+  - 校验：临时 Vite 页 + memory router + mock `/api/pipeline/runs*` 加载真实 `PipelineRunsView`：2 条记录/7 节点/默认选中跳过的 `send_digest`（跳过原因、状态·输入·输出·日志四段）/点节点切到 `digest` 实时更新输出与日志/返回概览 6 成功·1 跳过·0 失败/步骤行点选/切到失败记录显示失败原因 callout；`runs_test` 验证原型悬浮组件库开合、点组分连续添加、空白与 Esc 收起；两套验证均无 JS 异常；`npm run build`（含 vue-tsc）通过
+
+- **Pipeline 前端按原型重塑：编排工作台（组件库 / 画布 / 检查器）**
+  - `PipelineBoard.vue` 重写为工作台：非只读时两栏 = 画布（步数·层数、图例、缩放 −/+ 与适应、底栏校验与可展开问题列表）+ 检查器；**组件库改为画布内悬浮层**：画布左上角「+ 组件」按钮触发，默认收起，点开以悬浮框贴在画布左侧（不占布局列宽，内部滚动，点画布空白 / Esc / 关闭按钮 / 切换 JSON 时收起，点组分追加后可连续添加；`lib/pipelineFieldSpec.ts` 提供类型元数据 / 专用参数规格 / 起始模板与 id 避让）；容器宽度 ≥1080px 时检查器 300px，<760px 纵向堆叠；只读（运行回放）只保留图例 + 画布，检查器仍由 `PipelineRunView` 提供
+  - 步骤编辑从弹窗改为**检查器内联表单**（`PipelineStepEditor.vue`，删除旧 `PipelineStepForm.vue`）：基本信息（id / uses / when / retry / if）、依赖 needs 三段模式（默认前一步 / 无依赖并行 / 指定上游，勾选上游时判环拦截）、参数 with 按 uses 专用字段 + 其它参数 + 「全部参数（键值）」切换、输出契约、上移/下移、即时 emit 写回 Definition；`when` 默认空串修复下拉空白问题
+  - 画布交互：点节点选中并展示检查器；端口支持**拖线**与**点选连线**（先点端口再点目标节点，Esc / 点空白取消）；**点连线改为先选中**（高亮 + 检查器切到「依赖边」面板），再点「移除这条依赖」，`if` 门控虚线只解释来源不可移除；拖拽落点高亮、拖拽预览线保持；画布空白点击取消选中
+  - `PipelineGraph.vue`：新增 `edge-select` / `highlight-edge` / `fit` / `zoom` / `scale-change` 能力（编辑态自动缩小整体入画、支持手动缩放）；节点尺寸收紧（184×76，间距 64→48，pad 20）以便工作台内可读；`pg-edge-hit` 加 `data-edge`；边选中高亮 `.edge-sel`
+  - 校验与提醒：`lib/pipelineDefinition.ts` 新增 `collectDefinitionIssues(def, allowWrite)` 收集全部结构错误 + 未授权的静态邮件收件人提醒，`validateDefinition` 保持返回首条错误；`upsertStep` 改 id 时同步重写其它步骤的 `needs`、`if` 及 `with` 字符串中的 `{{ steps.<old>. }}` 引用
+  - `AiJobsView.vue` 传 `:allow-write="form.allowWrite"` 让工作台可提示未授权收件人；`styles/desktop.css` 去掉 `.d-shell .pipe-board` 固定 360px 高度（改由组件控制：编辑态 560px，运行视图仍由 `.run-view .pipe-board { height: 100% }` 填满）
+  - 校验：临时构建页加载真实 `PipelineBoard`（编辑态 998px 宽 + 只读态 900px 宽）用无头 Chrome 断言：组件库 12 项 / 7 节点 / 4 层 / 校验通过 / 只读无组件库无端口带图例；悬浮框默认收起、点开后 12 项、位于画布内左侧 8px 且不改变画布宽度；点组分连续添加保持打开、点空白 / Esc / 关闭按钮 / 点节点均收起；点节点出现内联检查器并改 prompt 即时写回 JSON；组件库加「规则判定」步骤→清空 expr 出现校验错误→问题列表可跳转→改回通过→删除步骤；改 id `digest→summarize` 后 `archive.with.content` / `send_digest.with.body` 同步更新；点依赖边出现「移除这条依赖」并移除成功（archive.needs → []）、点 if 门控边只显示说明无移除按钮；点端口再点目标节点加依赖、拖拽加依赖均成功、成环被拒；缩放 70%→80%→适应 70%；JSON 写坏显示 `Definition 不是合法 JSON`；全程无 JS 异常；`npm run build`（含 vue-tsc）通过
+
+- **编排前端重塑原型（`docs/pipeline-editor-prototype.html`（`docs/pipeline-editor-prototype.html`，单文件可交互，仅原型不动正式代码）**
+  - 信息架构：顶部模式切换「流程设计 / 运行记录」；设计态三栏 = 组件库（按 输入/处理/输出 分组，点组分追加）/ 编排画布（DAG + 菱形判定节点 + 端口拖线 + 点连线选中）/ 检查器（按 uses 分型的参数表单 + 依赖 + 输出契约）；回放态三栏 = 运行记录列表 / 只读回放画布 / 运行详情（状态、原因、输入、输出、日志）
+  - 可交互：点节点选中编辑、组件库加步骤、删步骤、改 ID 同步 needs 与 if 引用、needs 三模式（默认前一步 / 并行 / 指定上游）、端口拖线或点端口再点目标加依赖（自连 / 重复 / 成环当场拒绝）、点连线查看并移除依赖、按 uses 专用字段（llm / condition / send_email / write_file / transform 键值等）与「全部参数（键值）」切换、实时结构校验（画布底栏红字 + 问题列表跳转）、撤销、JSON 对话框（解析与校验通过且点「应用到草稿」才替换）、模拟运行（先看日期与副作用清单 → 分层揭示结果）、模拟结果转只读回放
+  - 交互原则：7 条编号原则（模式边界、组件库、画布连线与选中、按类型配置、校验先定位、模拟先看副作用、回放状态可解释），以编号角标标在对应区域，可在「交互指南」弹窗查看全文，顶栏可一键隐藏标注；底部常驻原则总览
+  - 视觉：桌面三栏等高、画布图在 1440 宽下 100% 可读；≤760px 宽自动切为步骤列表 + 组件库横向滚动，无横向溢出
+  - 校验：无头 Chrome + CDP 脚本跑通全流程（初渲染 7 节点 / 11 组件 / 7 原则；选节点改 prompt 进入草稿；加删步骤；点边移除 + 撤销；点击连线与真实拖拽连线；成环拦截；周三模拟 6 成功 1 跳过并写 skipReason；未授权 cap 地址模拟整步失败；模拟转回放 4 条记录；回放失败详情；非法 JSON 不覆盖草稿；合法 JSON 应用；保存；指南高亮；标注开关；390px 无溢出），无 JS 异常；截图核对桌面主视图、检查器、模拟弹窗、模拟结果、回放、失败回放与移动端
+
+- **Admin 左侧用户列表重设计（`AdminSidebar.vue`）**
+  - 工具区：搜索框加放大镜图标与清空按钮（store 过滤范围扩到 name / nickname / org / email）；下方一行 `All / Active / 未激活` 状态筛选 chip（带各自计数）+ 右侧 `＋ New` 按钮，窄栏自动换行
+  - 用户行：未激活用户头像统一灰化、名称弱化、虚线 `未激活` badge；激活用户按角色着色头像（admin 紫 / org_admin 橙 / member 粉）；角色、`you` 改用独立 `.u-tag` 样式（不再复用主区 `.role-tag`）；副行展示状态点（激活绿 / 未激活灰）+ 组织名 + 邮箱（过长省略）
+  - 选中态改为左侧 3px 紫色强调条 + 淡紫底；列表独立滚动细滚动条；底部新增 `Active N · 未激活 M` 与当前显示条数汇总
+  - 移除 `desktop.css` 中旧的 `.d-shell .admin-sidebar` 覆盖规则（原 11px/9px 紧凑覆盖与新层级冲突），布局尺寸交给组件 scoped 样式
+  - 原型：`docs/admin-sidebar-prototype.html`；校验：`make build`（含 `vue-tsc --noEmit`）通过
+
+- **成员功能面板改为后端元数据驱动 + 分组导航 UI**
+  - 后端注册表：新增 `FeatureGroup{Key, Label, Order}` 与 `FeatureDef{Code, Label, Description, Icon, Group, Order}`；定义 `FeatureGroups`（`workspace` Workspace / `notify` Notifications / `admin` Administration）和 `FeatureDefs`（现有 5 项，含 `task_email`），`AllFeatures` 改为由 `FeatureDefs` 派生；以后加开关只需在 `FeatureDefs` 登记
+  - 接口 `GET /api/admin/users/{id}/features` 返回 `{features: [{code, label, description, icon, group, order, enabled}], groups: [{key, label, order}]}`（原 `UserOrgFeature{featureCode}` 结构替换为带元数据的 `userFeatureItem`）
+  - 前端 `AdminView.vue` 删除 `featureLabels` / `featureIcons` 两处硬编码：只保留 `featureIconLib`（icon key → svg，未知 icon 回退默认），按 `groups` 渲染左侧分组导航（组名 + 启用数/总数 + 状态点），右侧仅渲染当前分组的功能项，未声明的 `group` 自动成组、缺省 `label` 回退 `code`；切换分组才重建列表，开关切换采用乐观更新（只改当前条目并失败回滚，不再全量 reload）
+  - 样式：双栏布局（窄屏分组导航变横向标签）、条目描述副标题、关闭态灰化、列表区限高滚动；原型见 `docs/member-features-prototype.html`
+  - 校验：`TestHandler_AdminUserFeatures` 改为断言 `code/label/group/groups`；`go test -tags sqlite_fts5 ./internal/db/ ./internal/notify/ ./internal/server/` 全绿，`npm run build`（含 `vue-tsc`）通过
+
+- **成员功能开关新增 `task_email`（任务邮件提醒）**
+  - `user_org_feature` 新增功能标识 `task_email`（显示名 `Task Email Notify`，`AllFeatures` 第 5 项）；`SeedUserOrgFeatures` 改为遍历 `AllFeatures` 写入，不再硬编码 code 列表
+  - 迁移 `000031_user_org_feature_task_email`：按 `user_orgs` 全量回填 `task_email enabled=1`（存量成员默认开启）；down 删除该 code 行
+  - 成员关系非 `active` 时所有功能一律不可用：`ListUserOrgFeatures` / `featuresForUserOrgs`  JOIN `user_orgs.status='active'`，`ListUserOrgFeaturesWithState` 对非 active 关系全部返回 `enabled=false`；新增 `UserHasFeature(ctx, userID, orgID, code)`（同样只认 active 关系）
+  - 关闭后三处发信路径跳过邮件（站内信与审计照常）：`runAIJobOnce` 任务结果邮件（不发布 `user.notify`）、`sendEmail` 工具（`send_email` 返回 `ok+skipped`，`notify_user` 只写站内信）、`EmailNotifier` 的 `task.due` / `task.reminder` / `user.notify` 三个回调入口兜底拦截
+  - 前端 `AdminView.vue` 的 Member Features 面板补 `Task Email Notify` 标签与邮件图标
+  - 校验：新增 `TestUserOrgFeatureTaskEmail`、`TestTaskEmailAllowed`、`TestSendEmailSkippedWhenTaskEmailDisabled`；`go build ./...` 与 `go test -tags sqlite_fts5 ./internal/db/ ./internal/notify/ ./internal/server/` 全绿，`npm run build` 通过
+
+- **编排分支可视化：菱形判定节点 / true·false 门控标注 / skipped 灰化虚线 / 文件节点落盘路径**
+  - 判定节点（`PipelineGraph.vue`）：`condition/eval`、`condition/llm` 渲染为 SVG 菱形（沿用 208×76 节点格，左右顶点与 `needs` 连线锚点重合，不改 Kahn 分层），节点内显示 `pass → true/false`（未运行给 `uses`，运行中/失败/跳过各有文案）
+  - 门控边：`if` 引用的上游若不在目标步骤 `needs` 里直连，补一条虚线门控边；标签 `true` / `false` 落在目标节点前的间隙（跨多层时放中点会压在中间节点上），运行时 `skippedBy=if` 的一侧写 `false` 且边灰化虚线；`needs` 已直连则复用原边只加标签；`with` 引用 `steps.<id>.pass` 的边标 `pass`（数据驱动）
+  - skipped：节点整体灰化 + 虚线边框（含 `when` / `upstream`），相连边 `off` 灰化虚线；窄屏列表同步显示 `◇` 标记、跳过原因与路径
+  - 文件节点：`tool/write_file` / `read_file` / `list_dir` 第二行显示路径（运行后取 `result.output.path`，未运行回退 `with.path` 模板，超长省略、悬停看全路径），kind chip 换成具体工具名
+  - 运行视图（`PipelineRunView.vue`）：Inspector 增「数据 if」「判定（pass + reason）」「跳过（skippedBy + skipReason）」「文件」四行；顶栏与总览加「跳过 N 步」；`doneSteps` 只算 `ok` / `failed`（skipped 不再计入完成）；步骤清单 skipped 圆点灰色
+  - 深链：`?node=<stepId>` 沿用，选中节点若在视口外自动滚进画布（9 步流程画布宽于面板）
+  - 共用只读解析抽到 `frontend/src/lib/pipelineView.ts`（`parseIfRef` / `filePathOf` / `conditionVerdict` / `conditionText` / `refsStepPass`）；`api/pipelines.ts` 补 `if`、`skippedBy`、`skipReason` 类型；JSON 编辑提示补 `if` 语法
+  - 验收测试：新增 `internal/pipeline/force_scenario_test.go`（引擎级，桩替身不调模型、不发信）：按真实 FORCE 定义形态验证 12/16、12/17 `send_early` 执行（无 cc）、`send_final` 为 skipped（`skippedBy=if`，reason 为 `{{ steps.is_final_day.pass }} → false`），12/18 `send_final` 执行（cc 为 `route` 产出的 6 人 JSON 数组、主题为收官主题）、`send_early` 为 skipped；每次运行只执行一个 `send_email` 步；`persist` / `publish` 路径展开为 `/notes/force-2026/2026-12-1X/{collect,push}.md`
+  - 文档：`02` §9.1 分支可视化行 + §9.3、`03` §5.9 前端分支可视化 + §6.1 无新迁移说明、`platform-improvement-suggestions` C1、设计文档 §3/§6/§7/§8
+  - 校验：`go test -tags sqlite_fts5 ./internal/pipeline/`（含 `TestForceScenarioEndToEnd`）、`npm run build`（含 `vue-tsc --noEmit`）通过；无头 Chrome 对 12/16、12/18 运行视图截图核对菱形 / true·false 标注 / skipped 灰化 / 落盘路径 / Inspector 四行；12/16–12/18 真实 cron 推送待实跑确认
+
+- **编排流程图可视化编辑（任务详情不再只能手写 JSON）**
+  - 入口：`/jobs` 任务详情的「Definition」卡片；非只读时头部多一个「+ 添加步骤」，点任意节点打开步骤表单，JSON 仍保留为「查看 / 编辑 JSON」高级模式，两态共用同一份 `form.definition`
+  - 表单字段：步骤 ID、能力 `uses`（带常用取值 datalist）、依赖 `needs`（默认依赖前一步 / 无依赖并行 / 指定上游 chips）、`when`、`if`、`retry`、`with` 键值行（值按 JSON 解析数组 / 对象 / 布尔 / 数字，其余按文本，多行原样保留，prompt 可直接换行粘贴）
+  - 专用参数表单：按 `uses` 展示常用字段（llm：prompt / tools / maxRounds / reasoning；send_email：to / cc / subject / body；write_file：path / content；condition/eval：expr；condition/llm：prompt；create_task / update_task / notify_user / read_file / search_files / list_dir / api/* 同理），其余键收在「其它参数」行，也可切「全部参数（键值）」回到原始行
+  - 图编辑：节点右侧端口**拖到目标节点 = 加依赖**（隐含的前一步依赖先展开成显式数组再追加；目标若是上游则拒绝，避免成环），**点连线 = 删依赖**（隐含依赖摘掉后写成显式 `[]`）；拖拽预览线画在 fixed 视口层、落点用 `elementFromPoint`，不需要换算画布 scale/scroll
+  - 结构操作：新增（id 自动避让 `step_N`）、删除、上移 / 下移（数组顺序即「缺省依赖前一步」的执行顺序）、改 id 时同步其它步骤的 `needs` 引用；顶层字段（`name` / `allowWrite` 等）与不认识的步骤字段原样保留
+  - 打开编辑器的入口挂在 DOM 点击上而非 `PipelineGraph` 的 `select` 事件——该事件在 definition 更新后会为重同步详情再发一次，挂在 select 上会导致保存后表单被自己重开（实测踩到并修正）
+  - 前端结构校验（对齐服务端 `Definition.Validate`）：新增 `validateDefinition` / `parseUsesKind` / `depsOfStep` / `needClosure` / `parseIfRefId`，实时检查 steps 数量（1–50）/ id / uses 形态 / when / retry / if（字面量或单个 `{{ steps.<id>.<字段> }}`，且必须在 needs 上游闭包内）/ condition（eval 要 expr、llm 要 prompt、其它名拒绝）/ transform 只认 map / needs 未知或自依赖或成环；`validateStep` 合入候选步骤后再查环与 if 闭包，步骤表单里选成环上游或引用非上游的 if 直接拦下（`依赖成环：needs 间接绕回了本步骤` / `if 引用了「x」，但它不在本步的 needs 上游里`）；编辑区图/JSON 两态底部红字显示首条错误（JSON 坏掉显示 `Definition 不是合法 JSON`），不必等保存任务被 400 打回；`condition/eval` 表达式语法、工具白名单 / `allowWrite` 等平台规则仍由服务端兜底
+  - 校验：`lib/pipelineDefinition.ts` 纯函数（解析 / 序列化 / 增删改移 / 步骤校验 / with 值解析）；无头浏览器加载真实组件验证：点节点开表单 → 改 uses 与新增 `path` 参数 → 保存后 JSON 正确更新且 `name` / `allowWrite` / 原 prompt 保留、表单关闭；`+ 添加步骤` 生成 `step_3` 并可保存；拖 `fetch_a` 端口到 `task` 后 `task.needs` 由缺省展开为 `["summary","fetch_a"]`（拖拽中目标节点出现落点高亮）、点 `fetch_a → summary` 连线后 `summary.needs=["fetch_b"]`；`task`（tool/create_task）表单展示 title/content/priority/status，切 `tool/send_email` 后展示 to/cc/subject/body 并成功保存 subject/cc；前端结构校验无头断言：`validateDefinition` 空步骤 / 重名 / uses 斜杠畸形 / when 非法 / 成环 / if 闭包 / condition 必填 / transform 名错误返回预期文案；表单里给 `fetch_a` 选上游 `summary` 保存被拦（`依赖成环`）、`if` 改成 `{{ steps.summary.pass }}` 被拦（不在上游闭包）、改成 `true` 可正常保存并关闭；JSON 模式写坏 `needs:["ghost"]` 实时红字提示 `步骤 fetch_b 依赖了不存在的步骤 ghost`；`npm run build`（含 `vue-tsc --noEmit`）通过
+  - 文档：`02` §9.2「编辑与可视化」行；静态原型 `docs/pipeline-editor-prototype.html`（可直接打开交互：点节点、改参数、加/删/移步骤、JSON 实时联动）
+
+- **文件预览支持打印（标签栏操作组新增 `Print`）**
+  - 入口：`TabBar` 的 Share / Print / Download 并排，仅当前有激活文件时显示（分享页隐藏）
+  - 实现：`lib/print.ts` 把 `.file-viewer` 克隆进隐藏 iframe，连同页面 `<link>`/`<style>` 一起写入；页头补「文件名 + 路径 + 打印时间」，避免只打出一段无语境正文
+  - 打印样式：强制浅色（深色主题下仍是白底黑字，浅色令牌覆盖 `--dw-*` / `--text` 等变量）、摊平屏幕上 `height:100% + overflow:auto` 的预览容器（否则只出第一屏）、隐藏 Copy/Wrap/折叠箭头与悬浮目录、图片 `max-height:none`、长代码行折行、表格 / 代码块 / 图 `break-inside:avoid` 不跨页
+  - 保留作用域：克隆内容包在 `.d-shell` 里，Markdown 的 `.d-shell .markdown-body` 系列样式仍然生效
+  - 校验：临时构建页直接 import `printElement`，无头 Chrome 断言 iframe 生成、样式复制、页头文案、正文含标题与表格、`body` 背景为白色；`npm run build`（含 `vue-tsc --noEmit`）通过
+  - 文档：`02` §4「打印」
+
+- **编排运行明细外置：`/runs/_pipeline/<runId>/steps.json`**
+  - `internal/server/pipeline_artifacts.go`：运行终态 `save()` 在写 `pipeline_runs` 之后，把 `{runId,status,error,finishedAt,steps}` 落成缩进 JSON（给人看，不追求体积）；目录在用户根下、**不隐藏**，可直接浏览/grep/自行删除
+  - 安全：`pipelineRunIDRe`（1–64 位 `[A-Za-z0-9_-]`）先挡 `..`、路径分隔符、空白与超长；校验不过直接跳过，连 `runs/` 目录都不建
+  - 与索引 / 保留的关系：路径属于 `procdata` 载荷子树（`/runs/_pipeline/`），RAG 与 `query_activity(files)` 跳过；`process_data.go` 按「最近 `keep_runs` 次 + `max_age_days` 到期」清理，保留策略从此有真实数据可清
+  - 降级：写失败只 `slog.Warn`，不影响运行结果；`pipeline_runs` 仍是权威副本（列表 / 详情 / 重跑都以库为准，文件只是副本）
+  - 文档：`02` §9.2「运行明细落盘」、`03` §5.9、设计文档 §4.5/§6
+  - 校验：`TestPipelineRunDetailExternalized`（文件存在、`runId`/`status`/`steps` 正确且与库内归档一致）、`TestPipelineRunDetailRejectsBadRunID`（`../escape`、`a/b`、空串、超长、含空格均不落盘且不创建目录）；`go test -tags sqlite_fts5 ./...` 全绿
+
+- **`create_task` 支持 `status`：已完成的事一次调用落地**
+  - 现状：`create_task` 只能建「待办」，要标完成得再调一次 `update_task`；而 `update_task` 是 `NeedApproval`，实际是「两次工具轮次 + 一次用户确认」
+  - 变更：`create_task` 新增可选 `status`（`todo` 默认 / `progress` / `done`，与 `update_task` 同一套枚举与错误文案）；`done` 同时把 `progress` 置 100（对齐 `update_task` 改 done 的语义），非法取值显式报错、不静默降级成待办
+  - 回显：创建结果带 `status`，模型与用户都能确认落库状态
+  - 提示词三处同步：① `create_task` 工具描述改为「默认待办，已做完直接传 done，不要再补 update_task」；② `aiSystemPrompt`（`internal/server/ai.go`）补一条跨工具工作流约束「已完成的事一次建好，不要先建待办再 update_task」——这条拿不到单个工具描述里，属于 system 该管的范围；③ `02` §8.3 参数表补 `status` 与说明
+  - 校验：`TestExecCreateTaskStatus`（done 的 `status`/`progress` 落库与回显、默认 todo、progress、非法值报错）、`TestAISystemPromptProtocol` 补两条提示词断言；`go test -tags sqlite_fts5 ./internal/server/ -run 'TestExecCreateTask|TestAISystemPrompt'` 通过
+
+- **过程数据索引分级与保留策略（`/workbench` 载荷子树）**
+  - 新增 `internal/procdata`：`/workbench/{jobs,pipelines,sessions,skills}` 与 `/runs/_pipeline/` 为载荷子树，按目录边界匹配（`/workbenchish` 不算）；`IndexableRel` 只放行 `memory.md`。目录不隐藏、不引入 `indexable:false` 开关
+  - RAG：`IndexFile` 在 `os.Stat` 之前判定（载荷文件连存在性都不看，直接清历史索引返回）；`ReindexTree.collect` 收集时跳过，全量重建不再把步骤 JSON / 日志收进来；写入钩子写 `/workbench/...` 不再产生索引
+  - `query_activity(files)`：`recentFiles` 用同一谓词跳过载荷文件（仍保留 `memory.md`），`.agent` 继续按点开头隐藏
+  - 保留策略：新增 `internal/server/process_data.go`，清 `/workbench/pipelines/<runId>` 与 `/runs/_pipeline/<runId>` 两类运行目录——每用户每个根保留最近 `keep_runs`（默认 50）、超过 `max_age_days`（默认 30 天）必删；启动清一次 + 每天 04:40（与审计保留 04:30 错开）。只动这两类「跑一次产生一个」的目录，`/workbench/{jobs,sessions,skills}` 不动；符号链接目录不跟随（`ReadDir` 的 DirEntry 不跟随 + `Lstat` 兜底）
+  - 配置：`server.process_data.{keep_runs,max_age_days}`（缺省 50 / 30），README 配置样例同步
+  - 文档：`02` §5「过程数据与索引分级 / 保留」、`03` §5.5、设计文档 §3/§4.5/§6
+  - 校验：`TestInPayload` / `TestIndexableRel` / `TestRunRoots`、`TestReindexTreeSkipsPayloadSubtree`（含 `.agent` 隐藏）、`TestIndexFileSkipsPayload`、`TestRecentFilesSkipsPayload`、`TestPurgeProcessData`（超龄 + 符号链接 + jobs 不动）、`TestPurgeProcessDataKeepNewest`；`go test -tags sqlite_fts5 ./...` 全绿
+
+- **编排 P1：`condition/llm`、`transform/map`、`cc` 白名单子集与 3 类保存期提示**
+  - `condition/llm`（`internal/server/pipeline_condition.go`）：一次 `aiChatOnce`，判定指令拼在用户 prompt 前；输出剥掉代码围栏/前后解释后取 `{...}`，`pass` 必须是 JSON 布尔（`"pass":"true"` 算 schema 失败）、`reason` 必须非空字符串；失败按步失败，`Step.Retry` 由 `execWithRetry` 生效，错误带上游输出前 200 字；`Validate` 要求 `with.prompt`
+  - `transform/map`（`internal/pipeline/transform.go`）：Runner 内置映射，`with` 求值后原样输出为字典；`pass` 归一布尔、`cc` 归一 `[]string`（数组 / 逗号分号换行 / JSON 数组文本），其余字段透传
+  - `send_email` 的 cc：`emailCCArgs` 认 JSON 数组文本（`{{ steps.route.cc }}` 插值后的形态），`normalizeEmailCC` 逐个过 `email:<地址>` 白名单，任一未授权整封拒绝并点出地址（不静默丢弃）
+  - `definitionWarnings` 新增 3 类：`if` 引用未来/不存在/自身步骤（HTTP 保存已被 `Validate` 拒绝，提示服务不跑预检的 AI 工具保存路径）、`cc` 超预授权或使用插值、`path` 含 `..`/`://`/空白（先剥 `{{...}}` 再判断，避免 `{{ run.date }}` 里的空格误报）
+  - Runner 分流：`condition/eval` 与 `transform/map` 内置执行；`condition/llm` 走 Executor（可重试）；`condition/llm` / `transform/map` 照常做通用插值
+  - 工具 schema：`run_pipeline` 的 `uses` / `with` 补两类新能力与产出约定
+  - 文档：`02` §9.1（判定器 / 映射两行）、§10 保存期提示 ③④⑤；`03` §5.9；`pipeline-primitive-components-design` §3/§4.2/§4.4/§6
+  - 校验：新增 `TestTransformMapNormalize`、`TestDefinitionValidateTransformAndLLMCondition`、`TestTransformStepRunner`、`TestParseConditionResult`、`TestExecPipelineConditionLLM`、`TestPipelineConditionLLMRetryOnSchemaError`、`TestPipelineConditionLLMSchemaFailure`、`TestDefinitionWarningsIfRef` / `TestDefinitionWarningsCCAllowWrite` / `TestDefinitionWarningsPathEscape`，`TestEmailCCArgs` 补 JSON 数组用例；`go test -tags sqlite_fts5 ./...` 全绿
+
+- **编排内置判定器 `condition/eval`：声明式谓词求值（不调模型、日期判断确定）**
+  - 定位：`internal/pipeline/condition.go` 纯内置求值器；Runner 在步骤 goroutine 里按 `kind=condition` 直接执行，**不进 Executor**、无外部超时/重试、零模型调用
+  - 语法：`not` > `and` > `or`（可加括号），比较符 `eq / neq / in / gte / lte / contains / regex`；操作数 `{{ run.* }}` / `{{ steps.<id>.<字段> }}` / `{{ params.* }}`（任务解析期替换）
+  - 语义：`eq`/`neq`/`gte`/`lte` 两侧都是数字按数值比、否则按字符串比（ISO 日期可直接比大小）；`in` 右侧必须是列表 `['周一','周二']`；`contains` 子串；`regex` 右侧当正则；裸操作数只接受 `true/false/1/0`
+  - 关键实现：操作数**运行期按边界解析**（不提前整串插值）——否则上游输出含空格/引号时会把表达式拼坏；字符串转义只认 `\" \' \\`，正则里的 `\d` 原样保留
+  - 产出固定 `{pass, reason}` 落 `steps.<id>.pass`（字段引用直接取布尔），`reason` 形如 `2026-12-17 eq 2026-12-18 → false`，写步骤日志并在运行视图可见；配合步骤级 `if` 即「判定 → 分路」闭环，不靠模型猜日期
+  - `Validate`：保存期解析表达式（语法、引用形态、`in` 列表、裸布尔、字面量正则编译），`condition/<非 eval>` 直接拒绝；定时任务校验新增 `condition` 分支放行
+  - 工具 schema：`run_pipeline` 的 `uses` / `with` 说明补 `condition/eval` 与 `expr`
+  - 文档：`02` §9.1 判定器行 + §9.3，`03` §5.9 判定器段，`pipeline-primitive-components-design` §3/§4.1/§6 状态
+  - 校验：新增 `TestConditionTruthTable`（eq/neq/in/gte/lte/contains/regex/and/or/not/裸引用/数值与日期字典序共 18 条）、`TestConditionErrors`（未产出引用、裸值非布尔、非法正则、未实现 condition）、`TestDefinitionValidateCondition`（9 条校验用例）、`TestConditionStepRunner`（12/17 跳过 send、12/18 执行 send，且 condition 不进 Executor）、`TestValidateAIJobDefinitionCondition`；`go test -tags sqlite_fts5 ./...` 全绿
+
+- **编排步骤级 `if`：数据条件分路 + `skipped` 原因 + SSE `skip` 事件**
+  - 设计决策：`when` 保持纯状态补偿语义（`on_success` / `on_failure` / `always`），另加独立 `if`，避免状态条件与数据条件在同一字段打架
+  - 语法：`true` / `false` / `1` / `0`，或单个 `{{ steps.<id>.<字段> }}` 引用（`output` 取整份产出，其余取产出对象字段——`condition/eval` 的 `pass`、`transform/map` 的 `cc` 都走这条）
+  - `Validate` 三条：表达式语法合法；引用步骤必须在 `needs` 传递闭包内（`needClosure()`，禁止未来步骤与自身）；条件引用不成环——闭包只含祖先，if 边只能指向更早步骤，互指必先违反闭包，环检测作为推论实现
+  - Runner：层内先 `when` 后 `if`；false 的步骤保留在 DAG 里但不进入 running，迁移 `skipped` 并写 `skippedBy=if` / `skipReason`（形如 `{{ steps.gate.pass }} → false`）；`when` 跳过写 `skippedBy=when`，失败即停的未执行步骤写 `skippedBy=upstream`；求值失败（引用未产出 / 产出不是布尔）按步失败，不静默当成 false
+  - SSE：`progress` 快照本身带 `skippedBy` / `skipReason`，另发一次性 `skip` 事件（按步骤去重，中途接入从当前快照补齐）；`Layers()` 未改动
+  - 工具 schema：`run_pipeline` 补 `steps[].if` 说明与 `{{ steps.<id>.<字段> }}` 取值说明
+  - 校验：`TestStepIfSkipped`、`TestStepIfFieldReference`、`TestStepIfEvalFailure`、`TestDefinitionValidateIf`（字面量 / 祖先引用 / 非法语法 / 未来步骤 / 自身 / 未知步骤 / 互指）、`TestPipelineRunStreamSkipEvent`（skip 事件 + 去重 + 终态）；`go test -tags sqlite_fts5 ./internal/pipeline/ ./internal/server/` 全绿
+
+- **编排文件路径沙箱与 per-run 命名空间（`with.path`）**
+  - `with.path` 走同一个插值器展开 `{{ run.date }}` / `{{ run.id }}`，业务过程数据落 `/notes/<场景>/{{ run.date }}/`，同层并发（上限 4）与定时任务重叠触发各写各的目录
+  - `execPipelineTool` 进工具前对 `list_dir` / `read_file` / `write_file` 的 `path` 做形态校验：`..`、`://`、空白字符一律拒绝（与 `api/<rel>` 同规则）；真正的沙箱仍由 `resolveUserPathSafe` / `fsWriteUnder` 负责（用户根、符号链接、逐级目录），身份由 `withToolContext` 绑定，跨用户不可达
+  - `read_file` 单次 ≤12KB 的 `hasMore` / `nextOffset` 分片约定沿用既有实现，补进 `02` §9.1 文件路径行与 `03` §5.9 文件总线段
+  - 校验：`TestPipelineFilePathGuard`（`..` / `://` / 空格 / 多级穿越）、`TestRunVarsPerRunNamespace`（同一模板两次运行路径不重合）、`TestPipelineFileNamespaceAndSandbox`（端到端：`/notes/force/{{run.date}}/{{run.id}}.md` 两次运行分别落在 user root 下 `2026-12-16/run-a.md` 与 `2026-12-18/run-b.md`、内容互不覆盖；`..` / `://` / 空格在执行前拒绝且不落盘）
+
+- **编排 `run.*` 运行上下文字段字典固化（`internal/pipeline`）**
+  - 根因：`{{run.date}}` 只在 `expandJobParams` 里替换，而它仅在 `target.params` 非空时执行——无 params 的任务（含 `interface` 示例、AI 提示词）里占位符原样输出；`run.time` / `run.weekday` / `run.id` / `run.jobId` / `run.triggeredAt` 没有实现，`with.path` 能否插值取决于任务是否配了 params
+  - 字段字典：`RunContext.RunID` / `JobID` / `StartedAt` → `runVars()`，`Interpolate` 在每步 goroutine 启动前一次性展开；`run.date`=`2006-01-02`、`run.time`=`15:04`、`run.weekday`=`周一`…`周日`、`run.id`=本次 `pipeline_runs.id`、`run.jobId`=所属任务（非任务触发 `0`）、`run.triggeredAt`=RFC3339；`run.datetime` 保留为兼容别名
+  - 可用位置：`with` 下任意字符串，`with.path`（如 `/notes/force-2026/{{ run.date }}/collect.md`）与 prompt / subject / body 走同一条路径；展开顺序为 run.* → steps.*，避免把上游输出里的同名文本二次展开；未收录字段原样保留
+  - 装配：`runPipeline` 写入 `RunID` / `JobID`（后者取 `jobIDFrom(ctx)`），`withToolContext` 同步补 `jobID`，任务作用域下 `update_state` / `remember` 不再出现「工具可见但一调就报无作用域」
+  - 收敛：`expandJobParams` 只展开 `params.*`，参数值里的 `{{run.date}}` 留给运行期；顺带修掉「参数名 date 会把 `{{run.date}}` 顶成自定义值」
+  - 文档：`02` §9.1 新增字段表与可用位置、§10 限制行；`03` §5.9 补插值节点与字段段；`06` §4 区分 prelude / 解析期 / 运行期三类展开；`pipeline-primitive-components-design` §3/§6 状态同步
+  - 校验：新增 `TestRunContextRunVars`（path / prompt / 嵌套 query、未知字段保留、固定时区取值）；`TestExpandJobParams` 改为断言 `run.*` 留给运行期；`go test ./internal/pipeline/` 与 `go test -tags sqlite_fts5 ./internal/server/ -run 'TestExpandJobParams|TestRunPipeline|TestExecPipeline|TestRunContext'` 通过
+
+- **AI 对话：跨设备/换标签页找回运行中的对话 + 会话列表「待确认」徽标**
+  - 根因：运行恢复只依赖 `sessionStorage` 里的 PendingRun（按标签页隔离）。换设备、换标签页或本地记录丢失后，正在等待审批的 run 无法被发现，审批卡片也就永远不会出现
+  - 迁移 `000030_ai_runs_session`：`ai_runs.db_session_id` + `(org_id, user_id, db_session_id, status)` 索引；`CreateAIRun` / `GetAIRun` / `ListAIRuns` 带上会话归属
+  - 请求：`POST /api/ai/chat` 新增 `dbSessionId`；前端 `send()` 先 `await persistSession`（拿到/创建会话）再开流，新对话也能挂上归属；落库失败不阻断对话
+  - 列表：`GET /api/ai/sessions` 为运行中的会话补 `runningRunId` 与 `pendingApprovals`（`ListRunningAIRuns` + `pendingApprovalCount`，只算 35 分钟内的 running）；前端 `loadSession` 据此 `resumeKnownRun` 直接接管轮询，PC 会话栏与移动端抽屉显示「待确认 N」
+  - 启动回收：`markInterruptedRuns` 把上一次进程遗留的 `ai_runs(running)` 标为 `failed`（原因「服务重启，运行已中断」），避免会话列表一直挂着待确认、前端对着死 run 轮询
+  - 文档：`03` §5.3/§5.4、`05` §7 同步
+  - 校验：新增 `TestAISessionListPendingApprovalBadge`（等待期徽标=1、结束后清零）、`TestPendingApprovalCount`；`TestMarkInterruptedRuns` 增 ai_run 回收断言；`go test -tags sqlite_fts5 ./internal/db/ ./internal/server/` 全绿，`vue-tsc --noEmit` / `npm run build` 通过
 
 - **两道防线：工具参数白名单 + 定时任务定义保存期提示**
   - 参数白名单：`execAITool` 按工具 schema 校验参数名，未声明的字段返回 `unknown argument(s) … only accepts …`。此前只做 JSON 解析，模型塞的 `cc` 这类字段被静默忽略——任务返回 ok、实际少发，模型也收不到纠错信号
@@ -126,6 +432,208 @@
 
 ### Changed
 
+- **M5：换皮肤验证（新增 `slate` 主题 + 主题注册表 / 切换器 + 明暗属性完整支持）**
+  - 新增验证主题 `frontend/src/styles/themes/slate/`：
+    - `light.css`：暖灰纸感浅色（`--c-bg-page: #e9e7e2`、`--c-accent: #0f766e`、墨绿强调），覆盖 contract 全部 32 个 `--c-*` 令牌 + `--md-*` / `--hl-*` / `--td-ev-*` / `--sh-card` / `--sh-panel`
+    - `dark.css`：深墨绿暗色（`--c-bg-page: #0c1110`、`--c-accent: #2dd4bf`），显式 `[data-color-scheme="dark"]` 与 `@media (prefers-color-scheme: dark)` auto 两份选择器完整覆盖
+    - `skin.css`：实色 / 细线 / 低饱和纸感皮肤，覆盖全部 `--skin-*`（含移动 `--skin-glass*` / `--skin-ring`）与 `--ntf-*` 令牌，明暗与 auto 媒体双份
+    - `element.css`：Element Plus 圆角微调；`meta.ts`：主题元数据（id `slate` / name `Slate` / preview 色号）
+  - 主题注册与持久化：新增 `styles/themes/registry.ts`（`THEMES` / `getStoredTheme` / `getStoredScheme` / `applyTheme` / `initTheme`，`localStorage` key `wb:theme` / `wb:color-scheme`，默认 `aurora + auto`）；`main.ts` 启动调用 `initTheme()`；`index.html` 根节点补 `data-color-scheme="auto"`
+  - 切换入口：新增 `components/shell/ThemeSwitcher.vue`（`Segmented` 选择主题与外观 auto/light/dark，只改 `<html data-theme data-color-scheme>`）；挂在 `layouts/DefaultLayout.vue` Account 弹窗
+  - `aurora` 主题适配：`light.css` 补 `color-scheme: light`；`dark.css` 支持 `data-color-scheme="light"` 排除与显式 `dark`；`mobile.css` / `skin.css` 的移动分支限定 `:root[data-theme="aurora"] .m-app/.aurora-theme` 并支持显式明暗（auto 媒体 + 显式 dark 双份），避免移动端色板泄漏到 `slate`；`themes/index.css` 注册 `slate` 并按主题分组加载
+  - 门禁：`scripts/check-ui-tokens.mjs` 新增主题完整性校验（`contract.css` 全部 `--c-*` 必须同时出现在每个主题 `light.css` 与 `dark.css`）
+  - 文档同步：`docs/11-ui-design-system.md` 头部状态、§1 现状、§2.2 主题树、§4.1 / §5.2、§6.1 新增 `.theme-` 前缀、§7.2 主题完整性校验、§8 M5 标为已完成与验收结果；`docs/README.md` `docs v3.06` 记录
+  - 校验：`pnpm build`（UI 门禁 + 主题完整性 + `vue-tsc --noEmit` + `vite build`）通过；无头浏览器实测 `aurora/light`、`aurora/dark`、`slate/light`、`slate/dark`、`slate/auto`（OS 明 / 暗）、`localStorage` 刷新恢复均命中正确令牌（`--c-bg-page` / `--c-accent` / `--skin-grad`）
+
+- **M3 批 17：裸 `z-index` / `!important` 清零 + 门禁扩展（M3 完成）**
+  - 新增 L2 局部层叠令牌（`styles/tokens/components.css`）：`--z-local-1/2/3/4/5/6/8/9/10/30/40/60/61/100/1499/1500/1600`，承载组件内部相对层叠层级（与全局 `--z-*` 浮层表分离）；脚本将 `.vue` 与 5 个全局样式表 46 处裸 `z-index` 全部替换为 `--z-local-*`（3000 用全局 `--z-context-menu`）
+  - 去 `!important`（业务侧仅允许 `themes/*/element.css` 与 `lib/print.ts`）：
+    - `layouts/DefaultLayout.vue` + `styles/style.css`：侧栏内联宽度改 CSS 变量 `--sb-w`，`.sidebar { width: var(--sb-w, 280px) }`；移动端抽屉 `.sidebar, .sidebar.collapsed { width: 280px }` 直接生效，移除 `width:280px !important`；`.sidebar-toggle { display:none }` 去掉 `!important`；`[v-cloak]` 去掉 `!important`
+    - `components/ai/AiChat.vue`：面板内联宽度改 `--ai-panel-w`，`.ai-panel { width: var(--ai-panel-w, 440px) }`，移动断点 `.ai-panel:not(.theater) { width: calc(100vw - 24px) }` 去掉 `!important`；`styles/ai-chat.css` `.ai-zoom-svg svg` 去掉 `max-width: none !important`
+    - `components/ui/ModalShell.vue` / `DrawerShell.vue`：内联宽度分别改 `--modal-w` / `--drawer-w` 自定义属性，CSS 基础宽度消费变量，移动断点直接覆写 CSS 宽度（移除 `100vw !important`）
+    - `components/pipeline/PipelineStepEditor.vue`：`.pse-fld .ui-textarea.pse-karea, .pse-kv .ui-textarea.pse-karea { height: auto }` 用选择器权重替代 `height:auto !important`
+    - `styles/mobile.css` iOS 输入字号 16px 去掉 `!important`；`styles/desktop.css` `.tdlg .postponed-info` 去掉 `font-size !important`
+    - `styles/style.css`（body / `.json-viewer` / `.markdown-body code` / `.text-preview`）与 `styles/todo.css`（Markdown 编辑区）共 5 处 `font-family` 字面量改为 `var(--font-sans)` / `var(--font-mono)`
+  - `frontend/scripts/check-ui-tokens.mjs`：新增裸 `z-index:`、`!important`、`font-family` 字面量检查（忽略注释；`styles/tokens` / `styles/themes` 豁免，`lib/print.ts` 不在扫描范围）
+  - 文档同步：`docs/11-ui-design-system.md` 头部状态、§1 现状说明、§3.3 层级行（L2 `--z-local-*`）、§8 M3 标为已完成并追加批 17；`docs/README.md` `docs v3.05` 记录
+  - 校验：`pnpm build`（扩展门禁 + `vue-tsc --noEmit` + `vite build`）通过；全仓 `.vue` 与 5 个全局样式表裸 `z-index` / `!important` 为 0（`styles/themes/aurora/element.css` 与 `lib/print.ts` 打印层按规范豁免）
+
+- **M3 批 16：分段控件迁移 `Segmented`（Todo / 定时任务 / 管线 / 移动端筛选项）**
+  - `components/ui/Segmented.vue`：新增 `block` prop（通栏等分：`display:flex; width:100%` + item `flex:1`）与 `SegmentedOption.badge`（可选计数角标，渲染 `.ui-segmented-badge`）；item 改 inline-flex 以容纳角标
+  - `components/pipeline/PipelineStepEditor.vue`：needs 模式 `.pse-seg`（默认前一步 / 无依赖并行 / 指定上游）→ `Segmented block size="sm"`（新增 `NEEDS_MODE_OPTIONS` 与 `onNeedsModeChange`）
+  - `views/TodoView.vue`：顶栏视图切换（四象限 / 看板 / 日历）与日历视图切换（日 / 周 / 月 / 列表）两处 `.td-seg` → `Segmented`（新增 `TAB_SEG_OPTIONS` / `CAL_SEG_OPTIONS` 与 `onTabSeg` / `onCalSeg`），删除 `desktop.css` 的 `.td-seg*` / `.td-cal-seg` 规则
+  - `views/AiJobsView.vue`：任务列表筛选 `.ajl-filter-tabs` / `.ajl-ftab` ×3 → `Segmented`（`listFilterOptions` 带 `badge` 计数），删除局部 `.ajl-filter-tabs` / `.ajl-ftab*` 规则
+  - 移动端：`views/mobile/MInbox.vue` `.mi-seg` → `Segmented block`（`.mi-seg-wrap` 仅保留外边距）；`views/mobile/MTodo.vue` `.mt-seg` → `Segmented block`（选项 label 拼接计数，删除深色媒体覆盖）
+  - 保留各页结构的非分段形态：下划线页内 Tabs（`.sidebar-tab` / `.rec-tab` / `.ai-rail-tab`）、底部导航 `.m-tab`、操作/状态 chip（`.jw-chip` / `.pg-chip`）
+  - 文档同步：`docs/11-ui-design-system.md` §4.1 `Segmented` 补 `block` / `badge` 与迁移范围、§8 M3 进度追加批 16 与剩余清单；`docs/README.md` `docs v3.03` 记录
+  - 校验：`pnpm build`（UI 门禁 + `vue-tsc --noEmit` + `vite build`）通过；`.td-seg` / `.mi-seg` / `.mt-seg` / `.pse-seg` / `.ajl-ftab` 模板与样式引用清零（仅 `Segmented.vue` 注释保留 `.td-seg` 来源说明）
+
+- **M3 批 15：padding / margin / gap 间距 px 刻度全仓归并 + 门禁扩展**
+  - 新增 L2 大留白令牌（`styles/tokens/components.css`）：`--sp-lg-1: 48px` / `--sp-lg-2: 56px` / `--sp-lg-3: 64px` / `--sp-lg-4: 72px` / `--sp-lg-5: 80px`（承接 Hero / 登录页 / 目录缩进 / 空态等 >40px 留白）
+  - 脚本机械清扫 `.vue` 与 5 个全局样式表，共改动 71 个文件：`padding` / `margin` / `gap` / `row-gap` / `column-gap` 及方向简写（`-top/right/bottom/left/inline/block`）内的 px 值按 4px 基准就近归并到 `--sp-1..8` 与 `--sp-lg-1..5`；负值输出 `calc(var(--sp-*) * -1)`；`0px` 归一为 `0`；`calc(...)` / `env(...)` 内嵌 px 同步替换
+  - `frontend/scripts/check-ui-tokens.mjs`：新增 padding / margin / gap 硬编码 px 检查（忽略注释）
+  - 文档同步：`docs/11-ui-design-system.md` §3.3 间距行补 L2 大留白令牌、§7.2 门禁口径补间距检查、§8 M3 进度追加批 15 与剩余清单；`docs/README.md` `docs v3.02` 记录
+  - 校验：`pnpm build`（扩展后的 UI 门禁 + `vue-tsc --noEmit` + `vite build`）通过；全仓 `.vue` 与 5 个全局样式表扫描 padding / margin / gap 硬编码 px 为 0
+
+- **M3 批 14：字号 / 字重 / 圆角 px 刻度全仓清扫 + 打印样式令牌化 + 门禁扩展**
+  - 新增 L2 刻度令牌（`styles/tokens/components.css`）：`--fs-display-sm: 28px` / `--fs-display-md: 32px` / `--fs-display-lg: 38px`（承接登录品牌 / 首页 hero / 移动端页头 / 空态图标等 >22px 展示型字号）与 `--modal-sheet-r: 26px`（底部抽屉上圆角，替代 ModalShell 等处的裸 26px）
+  - 脚本机械清扫 `.vue` 与 5 个全局样式表（`style.css` / `desktop.css` / `mobile.css` / `todo.css` / `ai-chat.css`），共改动 63 个文件：
+    - `font-size`：<=10.5 → `--fs-code`；11–11.5 → `--fs-1`；12–12.5 → `--fs-2`；13–13.5 → `--fs-3`；14–15 → `--fs-4`；16–17 → `--fs-5`；18–19 → `--fs-6`；20–22 → `--fs-7`；23–29 → `--fs-display-sm`；30–35 → `--fs-display-md`；>35 → `--fs-display-lg`
+    - `font-weight`：400 → `--fw-regular`；500/550 → `--fw-medium`；600/650 → `--fw-semibold`；700/800 → `--fw-bold`
+    - `border-radius`：逐值映射 <=6 → `--r-sm`、<=8 → `--r-md`、<=11 → `--r-lg`、<=25 → `--r-xl`、<=30 → `--modal-sheet-r`、更大 → `--r-pill`（99/999），`50%` 圆形与 `0` 保留；复合四角写法逐角替换
+    - `font:` 简写中的字重 / 字号一并替换为 `--fw-*` / `--fs-*` 令牌
+  - `lib/print.ts`：补齐打印样式说明（为何固定浅色、为何允许颜色字面量 / `!important`）；打印 iframe `:root` 强制浅色覆盖从旧 `--dw-*` / `--bg` 变量改为完整语义令牌 `--c-*` / `--md-*` / `--hl-*` 与关键 `--skin-*`，与当前样式消费的变量一致
+  - `frontend/scripts/check-ui-tokens.mjs`：新增字号 / 字重 / 圆角 / `font:` 简写硬编码 px 检查（忽略注释行）
+  - 文档同步：`docs/11-ui-design-system.md` §3.3 补展示型字号 L2 说明、§7.2 门禁口径补刻度检查、§8 M3 进度追加批 14 与剩余清单；`docs/README.md` `docs v3.01` 记录
+  - 校验：`pnpm build`（扩展后的 UI 门禁 + `vue-tsc --noEmit` + `vite build`）通过；全仓 `.vue` 与 5 个全局样式表扫描 `font-size` / `font-weight` / `border-radius` / `font:` 硬编码 px 为 0
+
+- **M3 批 13：页面自有控件迁移批 2（流水线 / AI 工具审批 / 管理侧栏 / 移动端按钮 → 基础组件）**
+  - `components/ui/IconButton.vue`：新增 `plain` prop（透明无边框 + hover 轻底），用于移动端顶栏 / 面板工具图标按钮
+  - `components/pipeline/PipelineRunView.vue`：`.pc-btn` ×2（只看某步 / 复制日志）→ `Button size="sm" variant="secondary"`，删除 `.pc-btn*` 样式
+  - `components/pipeline/PipelineStepEditor.vue`：步骤删除 `.pse-iconbtn` → `IconButton size="sm" label="删除步骤"`，删除 `.pse-iconbtn*` 样式
+  - `components/sidebar/AdminSidebar.vue`：搜索清除 `.clear-btn` → `IconButton size="sm" plain`（`.search-clear` 只留绝对定位），`.new-btn` → `Button size="sm" variant="primary"`（`style="margin-left:auto"` 右对齐）；删除 `.new-btn*` / `.clear-btn` 样式与皮肤令牌 `--skin-btn-new-grad` / `--skin-btn-new-shadow`
+  - `components/ai/ToolCallList.vue`：审批区 3 个 `.ai-tool-btn` → `Button size="sm"`（本会话内允许 secondary / 批准 primary / 拒绝 danger-ghost），删除 `styles/ai-chat.css` 中 `.ai-tool-btn*` 规则
+  - 移动端：`views/mobile/MAI.vue` 6 处 `.mai-icon-btn` → `IconButton plain`（设置 / 会话支持 `:active`），局部只留 accent 色与 22px 图标尺寸；`MFileView.vue` / `MFiles.vue` / `MHome.vue` / `MTodo.vue` / `MShareView.vue` 的 `.m-back-btn` / `.m-icon-btn` → `IconButton(plain)`（`MTodo` 刷新保留 `.m-header-refresh` 绝对定位），`MShareView` `.ms-pwd-btn` → `Button(primary)`（`.ms-pwd-row` 仅调高度 38px）；删除 `styles/mobile.css` 的 `.m-back-btn` / `.m-icon-btn` 及各页 scoped 视觉规则
+  - `views/mobile/MProfile.vue`：邮箱编辑取消 / 保存 `.m-btn-s` ×2 → `Button size="sm"`（secondary / primary）；退出登录 `.m-logout` → `Button size="lg" variant="danger-ghost"`（`.m-logout-wrap` 负责外边距，`:deep(.ui-btn)` 保留 50px 通栏高度）
+  - `views/mobile/MHome.vue`：`.m-btn` 实为 RouterLink 内装饰 CTA，改名 `.m-cta` + `.m-cta--primary` / `.m-cta--ghost`
+  - 文档同步：`docs/11-ui-design-system.md` §4.1 `IconButton` 补 `plain`、§8 M3 进度追加批 13 与剩余清单；`docs/README.md` `docs v3.00` 记录
+  - 校验：`pnpm build`（UI 门禁 + `vue-tsc --noEmit` + `vite build`）通过；全仓扫描已无 `.pv-btn` / `.ai-icon-btn` / `.pc-btn` / `.ai-tool-btn` / `.clear-btn` / `.new-btn` / `.pse-iconbtn` / `.mai-icon-btn` / `.m-back-btn` / `.m-icon-btn` / `.ms-pwd-btn` / `.m-btn-s` / `.m-logout` 等页面自有按钮类
+
+- **M3 批 12：页面自有控件迁移批 1（预览工具栏 / AI 头部图标 / 下载与返回类按钮 → 基础组件）**
+  - `components/editor/CodePreview.vue` / `JsonViewer.vue` / `XmlViewer.vue` / `FileViewer.vue`：13 处 `.pv-btn` → `Button size="sm"`；`Wrap` 开关用 `:variant="wrap ? 'primary' : 'default'"` + `:aria-pressed="wrap"`；删除 `style.css` 的 `.pv-btn*` 与 `desktop.css` 的 `.editor-area .pv-btn*` 覆盖
+  - `components/ai/AiChat.vue`：头部 3 个 `.ai-icon-btn`（剧场模式 / 新对话 / 收起）→ `IconButton`（`label` 必填、剧场模式 `:active="theater"`），删除局部及 `desktop.css` 的 `.ai-icon-btn*` 样式；`components/ai/AiRailPanel.vue`：2 处刷新按钮 → `IconButton`，删除局部样式
+  - `components/editor/FileViewer.vue`：二进制下载 / 微信兜底下载两个 `<a class="btn-download">` → `Button`（`onDownload` 已全部走程序化下载），删除 `style.css` 的 `.btn-download*` 规则；`lib/print.ts` 打印隐藏交互控件选择器 `.btn-download` 改 `.ui-btn`
+  - `views/TodoView.vue`：只读提示条 `.btn-return` → `Button size="sm" variant="ghost"`（`style="margin-left:auto"` 保留右对齐），删除 `todo.css` / `desktop.css` 的 `.btn-return*` 规则
+  - `views/RunView.vue`：顶部 `.rv-ghost` → `Button size="sm" variant="ghost"`，删除 scoped `.rv-ghost` 样式
+  - `components/audit/AuditPane.vue`：邮件抽屉 `.mail-link` → `Button size="sm" variant="ghost"`，删除 `.mail-link` 样式
+  - 文档同步：`docs/11-ui-design-system.md` §8 M3 进度追加批 12 与剩余清单；`docs/README.md` `docs v2.99` 记录
+  - 校验：`pnpm build`（UI 门禁 + `vue-tsc --noEmit` + `vite build`）通过；全局样式表不再含 `.pv-btn` / `.ai-icon-btn` / `.btn-download` / `.btn-return` 选择器
+
+- **M4 完成：Element Plus 收口（日期选择器包装 + 移动端表单组件化 + 主题映射 + UI 门禁）**
+  - 新增 `frontend/src/components/ui/DatePicker.vue`：Element Plus 日期 / 日期时间 / 范围选择器的唯一包装（`defineOptions({ inheritAttrs: false })` + `v-bind="$attrs"` 透传 type / format / value-format / placeholder / style / clearable，统一接管 `modelValue` / `update:modelValue`）
+  - `components/modal/ShareModal.vue`：移动端表单从 `el-form / el-form-item / el-input / el-input-number / el-date-picker / el-button` 改为 `Field` + `Input` + `DatePicker` + `Button`（ `maxAccessCount` 用 `Number(v) || 0` 保持数字；新增 `.share-mobile-form` / `.share-mobile-row` 局部布局样式）；底部按钮桌面 / 移动统一 `Button`
+  - `views/TodoView.vue`：3 处 `el-date-picker`（计划开始 / 截止 / 重复截止日）改 `DatePicker` 并注册组件
+  - 新增 `frontend/src/styles/themes/aurora/element.css`：把 Element Plus 主题变量（`--el-color-*` / `--el-text-color-*` / `--el-bg-color*` / `--el-fill-color-*` / `--el-border-color-*` / `--el-border-radius-*` / `--el-font-size-base` / `--el-box-shadow-light` / `--el-mask-color`）映射到语义令牌；并把 `.el-date-range-picker` 3 条（原 `style.css`）与 `.tdlg` 日期 / 输入相关 5 条 / 2 条（原 `todo.css` / `desktop.css`）迁入；在 `themes/index.css` 中位于 `aurora/skin.css` 之后加载
+  - 新增 `frontend/scripts/check-ui-tokens.mjs` 门禁脚本并接入 `package.json`（`check:ui`；`build` 变为 `node scripts/check-ui-tokens.mjs && vue-tsc --noEmit && vite build`）：检查非令牌 / 主题文件中的硬编码颜色（hex / rgb / rgba）、业务侧 `<el-*>` / `:deep(.el-*)` 直引、`.vue` 模板中的 legacy 全局控件类
+  - 文档同步：`docs/11-ui-design-system.md` 头部状态、§2.2 主题目录树补 `element.css`、§4.3 Element Plus 规则与 `.el-*` 覆盖迁移说明、§8 M3 剩余与 M4 标为已完成；`docs/README.md` `docs v2.98` 记录
+  - 校验：`pnpm build`（UI 门禁 + `vue-tsc --noEmit` + `vite build`）通过；业务代码 `<el-*>` / `:deep(.el-*)` 为 0；`.el-*` 仅存在于 `components/ui/DatePicker.vue` 与 `themes/aurora/element.css`（原生控件 `:not(.el-*)` 排除选择器除外）
+
+- **M3 批 11：`DataTable` 迁移收件箱 / 审计 / 邮件三表 + 删除 legacy 全局控件样式 + Spinner 收口**
+  - `components/ui/DataTable.vue`：新增 `rowClass` prop（字符串或 `(row, index) => string`），行 `<tr>` 合并 `clickable / open / rowClass` 类名，供未读行等业务态样式（`InboxPane` 未读加粗）
+  - `components/audit/AuditPane.vue`：审计日志表（9 列）与邮件记录表（8 列）迁移到 `DataTable`；审计列定义 `auditColumns` / 邮件 `mailColumns`（宽度走 colgroup），单元格用 `cell-category/action/target/status/duration/user` 等具名插槽，审计详情展开行用 `detail` 插槽，空态 / loading 走组件 props；`clickable` + `@row-click` 接 `onAuditRowClick` / `onMailRowClick`；`audit-target` / `mail-to` / `mail-subject` / `mail-related` 改行内块排版；删除局部 `.data-table .c-*` 列宽样式
+  - `components/inbox/InboxPane.vue`：消息表迁移 `DataTable`（`inboxColumns`、`row-key="id"`、`:row-class` 未读、`empty-text` 按筛选切换、`cell-status/subject/summary/source/createdAt` 插槽），删除局部 `.data-table` 样式，`inb-subject` / `inb-sum` 加 `display:block` 保持省略
+  - Spinner 收口：`views/LoginView.vue` 登录按钮加载态改 `<Spinner size="sm" />`（局部 `:deep(.ui-spinner)` 覆盖为白色系），`components/editor/FileViewer.vue` 加载态改 `<Spinner />`，`components/sidebar/TreeNode.vue` 树加载态用 `<Spinner size="sm" />` 替代 `v-html` 注入的字符串；`desktop.css` 树行 `.tw .spinner` 改 `.tw .ui-spinner`
+  - 删除已无引用的 legacy 全局样式：`style.css` 的 `.btn` / `.btn:hover` / `.btn-primary` / `.btn-danger` 与 `.spinner` / `@keyframes spin`；`desktop.css` 的 `.btn*`（含 ghost / secondary / danger-ghost）、`.form-input*`、`.icon-btn*`、`.pill*`、`.switch` / `.slider`、`.data-card` / `.data-table` / `.data-row` / `.data-detail` / `.data-empty`、`.rp-actions .btn`、`.ub-actions .btn`、`.aijobs-page .form-input` 等；保留仍在用的 `.btn-download`（`FileViewer` 下载链接）与 `.btn-return`（`TodoView` 只读条）
+  - 文档同步：`docs/11-ui-design-system.md` §4.1 `DataTable` 补 `rowClass` 与迁移完成说明、§8 M3 进度追加批 11 与剩余清单；`docs/README.md` `docs v2.97` 记录
+  - 校验：`pnpm build`（`vue-tsc --noEmit` + `vite build`）通过；全仓 `.vue` 无 `.spinner` / `.data-card` / `.data-table` / `.data-row` / `.data-detail` / `.data-empty` / `.btn` 等 legacy 类引用；`style.css` / `desktop.css` 去注释后不再含已删 legacy 选择器（仅余 `.btn-download` / `.btn-return`）
+
+- **M3 批 10：存量控件迁移批 3（PipelineStepEditor / AdminView / AiJobsView → 基础组件；全仓 `.vue` 清零全局 `.btn` / `.icon-btn` / `.pill` / `.form-input` / `.switch`）**
+  - `components/pipeline/PipelineStepEditor.vue`：13 处 `.form-input` 迁 `Input` / `Select` / `Textarea`（含 id / uses / retry / if、`type=select|textarea|list|number|text` 动态字段、extraRows 与通用键值行）；retry 用 `:model-value` + `@update:model-value="form.retry = Number($event) || 0"` 保数字类型；`pse-fld` / `pse-kv` 尺寸规则改 `.ui-input` / `.ui-textarea` / `.ui-select-wrap` / `:deep(.ui-select)`
+  - `views/AdminView.vue`：页头 / 用户操作 / 新建 / 启用 / 编辑 / 重置密码弹窗按钮 `.btn*` → `Button`；15 处表单控件 → `Input` / `Select`（新增 `roleOptions` 保留 `r.id` 类型，避免原生 select 字符串化）；功能开关自绘 `.switch` / `.slider` → `Switch` 并删除 42 行局部样式；`.ub-actions .btn` 响应式规则改 `.ui-btn`；`.form-row .form-input` 改 `.form-row .ui-input, .form-row .ui-select-wrap`
+  - `views/AiJobsView.vue`：全部 `.btn` / `.router-link.btn` → `Button`（21 处：任务列表 / 详情面板 / 模拟条 / 校验弹窗 / 观察提示；small → `size="sm"`、danger → `variant="danger"`、primary → `variant="primary"`、`router.push('/runs')` 代替 router-link）；全部 `.pill` → `Tag`（7 处 + 状态辅助函数 `jobStatusClass` / `jobRunStatusClass` 改为 `jobStatusTone` / `jobRunStatusTone` 返回 `ok/err/info/neutral`）；scoped `.pill*` / `.btn*` 样式改为 `.ui-tag` / `.ui-btn`（`.ajl-page .ui-btn` 保持 30px，`.ui-btn--sm` 26px，`.jw-page .ui-btn--sm` 26px）或删除重复皮肤
+  - 文档同步：`docs/11-ui-design-system.md` §8 M3 进度追加批 10 与剩余清单；`docs/README.md` `docs v2.96` 记录
+  - 校验：`pnpm build`（`vue-tsc --noEmit` + `vite build`）通过；全仓 `.vue` 类属性扫描 `.btn` / `.icon-btn` / `.pill` / `.form-input` / `.switch` 引用为 0
+
+- **M3 批 9：存量控件迁移批 2（HomeView / TodoView / AuditPane / InboxPane → `Button` / `IconButton` / `Tag` / `Input` / `Select`）**
+  - `views/HomeView.vue`：站内信铃铛 `.icon-btn.plain` → `IconButton class="plain"`；`kindCls` / `PRIORITY_PILL.cls` 改为 `kindTone` / `tone`（`info` / `warn` / `err` / `neutral`），模板 `pill` → `Tag`；个人资料昵称 / 邮箱 `<input class="form-input">` → `Input`；弹窗取消 / 保存 → `Button`；删除局部 `.icon-btn*` 与 `.pill*` 规则，`.profile-row .form-input` 改 `.profile-row .ui-input`
+  - `views/TodoView.vue`：顶栏导入 / 清空 / 导出 `.icon-btn` → `IconButton`；新建任务 / 弹窗删除（danger）/ 跳过 / 取消 / 保存 → `Button`；已完成、优先级、任务标签、状态 pill → `Tag`（`priorityPill` / `statusPill` 重命名为 `priorityTone` / `statusTone` 并返回 tone）；标签自定义色点通过 `Tag` 新增的 `--tag-dot-color` CSS 变量透传（`components/ui/Tag.vue` `.ui-tag-dot { background: var(--tag-dot-color, currentColor) }`）
+  - `components/audit/AuditPane.vue`：筛选工具条的下拉 → `Select`（新增 `LIMIT_OPTIONS` 数值选项走 `options`，保留原始类型）、文本 / 日期输入 → `Input`；查询与上一页 / 下一页 → `Button`；样式 `.audit-filters .form-input` 改 `:deep(.ui-input)` / `:deep(.ui-select)` 收窄高度字号
+  - `components/inbox/InboxPane.vue`：筛选下拉 → `Select`（默认插槽保留 `<option>`，`onFilterChange` 改接收值）、加载更多 / 详情抽屉动作按钮 → `Button`；`.inb-select` 改为 `:deep(.ui-select)` 尺寸
+  - 文档同步：`docs/11-ui-design-system.md` §8 M3 进度追加批 9 与剩余清单；`docs/README.md` `docs v2.95` 记录
+  - 校验：`pnpm build`（`vue-tsc --noEmit` + `vite build`）通过；4 个文件 grep 全局 `.btn` / `.icon-btn` / `.pill` / `.form-input` 均为 0（`AuditPane` / `InboxPane` 的 `.data-card` / `.data-table` 留待 `DataTable` 迁移）
+
+- **M3 批 8：存量控件迁移批 1（全局 `.btn` / `.icon-btn` / `.pill` / `.form-input` → 基础组件，14 个文件）**
+  - `layouts/DefaultLayout.vue`：关闭按钮 `.btn` → `Button`
+  - `components/modal/ShareModal.vue`：关闭按钮 `.icon-btn.sd-close` → `IconButton`（保留 `sd-close` 类名兼容弹窗全局样式）
+  - `components/editor/FileViewer.vue`：「已分享」`.pill.cool` → `Tag(tone="info")`
+  - `components/ai/AiChat.vue`：剧场状态 `.pill.cool` + 手写 `.dot` → `Tag(tone="info", dot)`，局部样式选择器改 `:deep(.ui-tag-dot)`
+  - `views/IndexView.vue`、`components/sidebar/SharesSidebar.vue`、`components/pipeline/PipelineRunView.vue`：`.pill` 状态标签 → `Tag`（s / cool / hot / ok 映射为 neutral / info / err / ok）
+  - `views/PipelineRunsView.vue`：状态 / 模拟标签 → `Tag`（`statusCls` 的 ok/bad 映射到 ok/err，`.ri-dot` 保持原类名），刷新 / 返回按钮 → `Button`；删除文件内重复的 `.pill` / `.pill.ok` / `.pill.bad` / `.pill.accent` 局部样式
+  - `components/sidebar/ExplorerSidebar.vue`：头部上传 / 刷新 `.icon-btn` → `IconButton size="sm"`（保持 24px 头部尺寸）
+  - `components/pipeline/PipelineBoard.vue`：内联 JSON 编辑 `<textarea class="form-input mono">` → `Textarea(mono)`
+  - `components/pipeline/PipelineSimDialog.vue`、`components/pipeline/PipelineJsonDialog.vue`、`views/InboxView.vue`、`views/RunView.vue`：底部 / 顶栏 `.btn` / `.btn-primary` → `Button`（primary / 默认）；`RunView` 的 `router-link.btn` 改 `Button` + `router.push('/runs')`
+  - 文档同步：`docs/11-ui-design-system.md` §8 M3 进度追加批 8 与剩余清单；`docs/README.md` `docs v2.94` 记录
+  - 校验：`pnpm build`（`vue-tsc --noEmit` + `vite build`）通过；14 个文件不再出现全局 `.btn` / `.icon-btn` / `.pill` / `.form-input` 类（`FileViewer` 的 `btn-download` 链接、页面自有 `.pv-btn` / `.ai-icon-btn` / `.pc-btn` 属自研控件，待后续批次处理）
+
+- **M3 批 7b：`desktop.css` 收尾去硬编码 + 删除旧变量别名层 `legacy/aliases.css`**
+  - `styles/desktop.css`（3096 行）：旧通用变量与 `--dw-*` 全量换成语义令牌并去掉新令牌的冗余 fallback；`--dw-hl-*` → `--hl-*`、`--dw-doc-*` → `--md-*`；`rgba(var(--dw-w), a)` → `color-mix(--c-text)`；主色 / 状态色 / 信息色的 `rgba(...)` 与十六进制值统一映射为 `--c-accent` / `--c-accent-alt` / `--c-err` / `--c-ok` / `--c-warn` / `--c-accent-hot` / `--c-accent-warm` 的 `color-mix()` 或对应 `-bg` 令牌；头像 / 用户圆角渐变改 `--skin-avatar-grad` / `--skin-avatar-fg`；阴影统一 `--sh-card` / `--sh-modal` / `--sh-panel`；`#fab-dock` Teleport 选择器保持原样
+  - 全仓扫描确认无任何文件再引用旧变量（`--dw-*` / `--bg` / `--text` / `--border` / `--glass` 等 52 + 22 项），删除 `frontend/src/styles/legacy/aliases.css`，并从 `main.ts` 移除对应导入与注释（加载顺序变为 tokens → themes → style → todo → ai-chat → mobile → desktop）
+  - 文档同步：`docs/11-ui-design-system.md` 更新头部状态、§1 现状说明、§2.2 目标树、§2.3 现行加载顺序、§3.2 映射表、§8 M3 进度追加批 7b；`docs/README.md` `docs v2.93` 记录
+  - 校验：`pnpm build`（`vue-tsc --noEmit` + `vite build`）通过；5 个全局样式表（`style.css` / `desktop.css` / `mobile.css` / `todo.css` / `ai-chat.css`）与全部 `.vue` 扫描 `#hex` / `rgb()` / `--dw-` 为 0（`lib/print.ts` 打印专用浅色覆盖不在换肤层，未改）；旧变量全仓引用为 0
+
+- **M3 批 7a：小型全局样式表去硬编码（`style.css` / `mobile.css` / `todo.css` / `ai-chat.css`）**
+  - 机械迁移：四个样式表的旧通用变量与 `--dw-*` 全部换成语义令牌，并去掉新令牌后的冗余 fallback；`rgba(var(--dw-w))` 已在先前批次处理，剩余 `rgba(...)` 全部改 `color-mix()` 或语义令牌
+  - `style.css`：滚动条 / 标签关闭 / 编辑器滚动条改 `--c-border` / `--c-text-mute`；JSON viewer 着色改 `--hl-key/str/num/type` + `--c-text-dim/mute`；表格滚动阴影改 `--c-scroll-shadow`；下载 / 主 / 危险按钮前景改 `--c-text-on-accent`，active/hover 用 `filter: brightness()` 代替暗色硬编码；移动端侧栏遮罩 / 抽屉阴影改 `--c-backdrop` / `--c-backdrop-soft` / `--sh-modal`
+  - `mobile.css`：磁贴 / 胶囊 / 空态错误色改 `--c-ok` / `--c-warn` / `--c-err` / `--c-accent` 混色；Markdown 链接 / 表格 hover 改 `--c-accent` 混色；highlight.js 移动端配色改 `--c-code-body` / `--hl-*`
+  - `todo.css`：任务弹窗浮层阴影、附件 chip hover、重复规则按钮前景、延期提示改 `--sh-modal` / `--c-err-bg` / `--c-text-on-accent` / `--c-warn-bg`
+  - `ai-chat.css`：气泡 / 发送按钮 / 缩放控件前景改 `--c-text-on-accent`；工具卡片 / 审批态 / 按钮态改语义混色；RAG 引用 hover 改 `--c-accent` 混色；横向滚动遮罩改 `var(--c-text)`；SVG 预览底 / 图片缩放底 / 遮罩改 `--c-bg-panel` / `--c-backdrop-strong`；`mark` 高亮改 `color-mix(--c-warn)`
+  - 新增 L2 令牌：`--c-backdrop`、`--c-backdrop-soft`、`--c-backdrop-strong`、`--c-scroll-shadow`（`styles/tokens/components.css`）
+  - 文档同步：`docs/11-ui-design-system.md` §8 M3 进度追加批 7a；`docs/README.md` `docs v2.92` 记录
+  - 校验：`pnpm build`（`vue-tsc --noEmit` + `vite build`）通过；四个样式表 grep `#hex` / `rgb()` / 旧 `--dw-*` / 旧通用变量均为 0
+
+- **M3 批 6：移动端 + 首页 / 登录 / 管理页去硬编码（11 个文件；`.vue` 层颜色字面量与旧令牌清零）**
+  - 机械迁移：`views/mobile/{MobileLayout,MHome,MFiles,MAI,MTodo,MInbox,MProfile,MShareView}.vue`、`views/{HomeView,LoginView,AdminView}.vue` 的旧通用变量 / `--dw-*` 全量换成语义令牌，并去掉新令牌冗余 fallback；`body` 内的渐变 / 阴影 / 内联 style 颜色同步迁移
+  - 移动端：`MobileLayout` 未读角标改 `--c-accent-hot` / `--c-text-on-accent`；`MAI` 模型状态点 `--c-ok`、面板遮罩 `--c-overlay`、拖拽把手 `--sh-sheet`、玻璃卡阴影 `--sh-soft` / `--sh-modal`、mark 高亮 `color-mix(--c-warn)` + `--c-text`；`MTodo` 分段条 / 勾选圆点 / 状态按钮 / 上传按钮改 `--c-border` / `--c-ok` / `--c-warn` / `--c-accent`；`MInbox` 分段与标签改 `--c-err-bg` / `--c-ok`；`MHome` / `MFiles` / `MProfile` / `MShareView` 的强调底、绿色图标、密码按钮与错误色改语义令牌
+  - 首页 / 登录 / 管理：`HomeView` 卡片渐变、头像、orb、进度条全部改 `--skin-grad` / `--skin-avatar-*` / `--skin-hero-*` / `--skin-prompt` / `--skin-float` 或 `color-mix()`，脚本内走势渐变字符串改 `var(--c-accent-warm)` / `var(--c-ok)`；`LoginView` 背景光斑、登录卡、错误条、提交按钮改语义令牌混色；`AdminView` 概览卡片色对象（`bg` / `color` 字符串）改 `color-mix()` 与令牌、开关滑块改 `--c-text-on-accent` / `--sh-thumb`、头像渐变改 `--skin-avatar-grad`、角色标签改 `--c-err` / `--c-warn` 浅底
+  - 新增 L2 阴影令牌 `--sh-soft: 0 1px 2px rgba(0, 0, 0, .08)`（`styles/tokens/components.css`）
+  - 文档同步：`docs/11-ui-design-system.md` §8 M3 进度追加批 6；`docs/README.md` `docs v2.91` 记录
+  - 校验：`pnpm build`（`vue-tsc --noEmit` + `vite build`）通过；上述 11 个文件 grep `#hex` / `rgb()` / 旧 `--dw-*` / 旧通用变量均为 0；全仓 `.vue` 剩余匹配仅 `#fab-dock` Teleport 目标与 `#todo-app` 选择器
+
+- **M3 批 5：编辑器与 Markdown 域去硬编码与令牌迁移（8 个组件）**
+  - `components/editor/{EditorArea,CodePreview,FileViewer,XmlNode,JsonNode,XmlViewer,JsonViewer}.vue` 与 `components/markdown/MarkdownToc.vue`：旧通用变量 / `--dw-*` 换成语义令牌并去掉新令牌的冗余 fallback 色
+  - JSON / XML 语法着色：`--dw-hl-key/fn/str/num` 改直接消费 `--hl-key` / `--hl-fn` / `--hl-str` / `--hl-num`；`CodePreview` 查找命中高亮改 `color-mix(in srgb, var(--c-warn) 28%, transparent)`
+  - 媒体与预览：`FileViewer` 媒体舞台 `#000` 抽为皮肤令牌 `--skin-media-bg`（`themes/aurora/skin.css`）、iframe 预览底色 `#fff` → `--c-bg-panel`、媒体图标内白点 → `--c-text-on-accent`；`EditorArea` 关联任务状态 chip 底色 → `--c-warn-bg` / `--c-ok-bg`、浮层阴影 → `--sh-modal`
+  - `MarkdownToc` 悬浮按钮 / 面板阴影 → `--sh-card` / `--sh-modal`；`lib/print.ts` 打印专用浅色覆盖（强制定白底）不在换肤层内，未改动
+  - 文档同步：`docs/11-ui-design-system.md` §8 M3 进度追加批 5；`docs/README.md` `docs v2.90` 记录
+  - 校验：`pnpm build`（`vue-tsc --noEmit` + `vite build`）通过；`components/editor/` 与 `components/markdown/` grep `#hex` / `rgb()` / 旧 `--dw-*` / 旧通用变量均为 0
+
+- **M3 批 4：定时任务 / 管线编辑器 / Todo 去硬编码与令牌迁移（8 个文件）**
+  - 机械迁移：`views/AiJobsView.vue`、`components/pipeline/{PipelineBoard,PipelineGraph,PipelineStepEditor,PipelineSimDialog,PipelineJsonDialog}.vue`、`components/todo/TaskConflictCard.vue`、`views/TodoView.vue` 的旧通用变量 / `--dw-*` 换成语义令牌并去掉新令牌的冗余 fallback；`rgba(var(--dw-w), a)` 改 `color-mix(--c-text)`
+  - 颜色 / 阴影映射：强调 / 错误 / 成功 / 警告 / 信息 / 条件色统一走 `--c-accent` / `--c-err` / `--c-ok` / `--c-warn` / `--c-info` / `--pipe-cat-condition` 的 `color-mix()` 或对应 `-bg` 令牌；阴影改 `--sh-card` / `--sh-modal` / `--sh-thumb` / `--sh-drop`；步骤类别色板 `k-file/api/model/decision/map/mail/task/other` 在 `PipelineBoard` / `PipelineStepEditor` / `PipelineReplayInspector` 三处统一复用 L2 令牌 `--pipe-kind-*-fg/bg`（原重复内联色值删除）；流程图节点 / 端口类别色抽成 L2 令牌 `--pipe-cat-tool/api/llm/transform/condition/muted`；新增 `--sh-thumb`（开关滑块阴影）与 `--sh-drop`（SVG 节点 hover 投影）到 `styles/tokens/components.css`
+  - `AiJobsView`：新工作台 / 列表页（`.jw-*` / `.ajl-*`）的 pill、callout、状态点、警告条、自定义开关、tab 选中阴影、卡片边框阴影、`--bg-soft` / `--accent-soft` 私有 fallback 全部令牌化；`TodoView` 指标圆点内联 `#8f93a8` → `var(--c-text-mute)`；`TaskConflictCard` 冲突行底色 → `--c-warn-bg`、对勾色 → `--c-text-on-accent`
+  - 文档同步：`docs/11-ui-design-system.md` §8 M3 进度追加批 4；`docs/README.md` `docs v2.89` 记录
+  - 校验：`pnpm build`（`vue-tsc --noEmit` + `vite build`）通过；上述 8 个文件 grep `#hex` / `rgb()` / 旧 `--dw-*` / 旧通用变量均为 0（`#todo-app` 为选择器、`Teleport to="#fab-dock"` 为目标节点 id）
+
+- **M3 批 3：AI / 收件箱 / 审计 / 运行视图去硬编码与令牌迁移（13 个组件 / 视图）**
+  - 机械迁移（脚本校验替换）：13 个文件里的旧通用变量与 `--dw-*` 全部换成对应语义令牌（`--c-*` / `--skin-*` / `--sh-*` / `--font-mono` / `--page-*`），并去掉新令牌后的冗余 fallback 色值（`var(--c-bg-active, #e4e6f1)` 等 → `var(--c-bg-active)`）；`rgba(var(--dw-w), a)` → `color-mix(in srgb, var(--c-text) a%, transparent)`
+  - 硬编码色映射：`rgba(124,92,255,a)` → `color-mix(--c-accent)`、`rgba(255,77,157,a)` → `--c-err` / `--c-err-bg` / 混色、`rgba(52,211,153,a)` / `(43,150,114,a)` → `--c-ok` / `--c-ok-bg`、`rgba(34,211,238,a)` → `--c-accent-alt`、`rgba(255,176,32,a)` / `(207,154,58,a)` → `--c-warn` / `--c-warn-bg`、灰阶 `rgba(127,127,127,a)` / `rgba(0,0,0,a)` → `color-mix(--c-text)`；状态色 `#2b9672` → `--c-ok`、`#c8575d` / `#a5224a` → `--c-err`、`#9aa8a2` / `#b7c5be` / `#9e9e9e` → `--c-text-mute`、`#10a37f` → `--c-ok`；`#fff` → `--c-text-on-accent`
+  - AI 域：`AiChat` / `AiComposer` 的主按钮 / 品牌渐变改 `--skin-ai-grad`（`themes/aurora/skin.css` 新增），浮层 / 面板阴影改 `--sh-modal` / `--sh-panel`；`AiSettingsPopover` 的 hover 改用 `--c-bg-hover`（删 `--hover-bg` 私有 fallback）；`RagRefTooltip` 阴影改 `--sh-modal`；`AiRailPanel` 用户角色徽标、删除按钮 hover 改语义令牌
+  - 收件箱 / 审计：`InboxPane` / `AuditPane` 的状态徽标、分类徽标、证据标签边框 / 底色全部改语义令牌或 `color-mix()`，err 统一改 `--c-err`
+  - 运行视图：`PipelineRunView`（拖拽分隔线聚焦环、日志行底色、错误输出块、跳过状态点、tab 标记）、`PipelineReplayInspector`（callout、状态点、pill）、`views/PipelineRunsView.vue`（列表 pill、tab 计数、状态点、选中态阴影）去色值；步骤类别色板 `k-file/api/model/decision/map/mail/task/other` 的 `--tone` / `--tint` 抽成 L2 令牌 `--pipe-kind-*-fg/bg`（`styles/tokens/components.css`），组件内改用 `var(--pipe-kind-*-fg/bg)`（`PipelineBoard` / `PipelineStepEditor` 待批次 4 同步复用）
+  - 文档同步：`docs/11-ui-design-system.md` §8 M3 进度追加批 3；`docs/README.md` `docs v2.88` 记录
+  - 校验：`pnpm build`（`vue-tsc --noEmit` + `vite build`）通过；13 个文件 grep `#hex` / `rgb()` / 旧 `--dw-*` / 旧通用变量均为 0（剩余 `#fab-dock` 为 Teleport 选择器、非颜色）
+
+- **M3 批 2：弹层存量去硬编码 + 迁移到基础组件（`components/modal/`）**
+  - `FilePickerModal.vue`：关闭按钮改 `IconButton`、底部取消 / 确定改 `Button`（secondary / primary），删除 `.fp-close` / `.fp-btn*` 局部样式；把手 / 分隔线 / 文字 / 选中态 / 勾选态全部改语义令牌（`--c-border-soft` / `--c-text*` / `--c-accent-bg` / `--c-accent` / `--c-bg-panel` / `--c-accent-text` / `--font-mono`）
+  - `QuickSearchModal.vue`：遮罩改 `--c-overlay` + 模糊（与桌面弹窗一致）、`z-index: var(--z-modal)`、面板 `--c-bg-panel` / `--c-border` / `--sh-panel`；条目 / 分类徽标 / 边框 / 文字改语义令牌与 `color-mix()`（file = `--c-code-text` + `--c-accent-alt` 混色、task = `--c-accent-text` + `--c-accent`、session = `--c-err`）
+  - `TaskPickerModal.vue`：底部按钮改 `Button`（取消 secondary / 挂载 primary），删除局部 `.btn` / `.btn-primary` 重复皮肤；提示、代码块、列表项、状态徽标、已关联标签颜色改语义令牌
+  - `SharePasswordModal.vue`：输入框改 `Input`（`ref` 直接调用 `defineExpose` 的 `focus`）+ 取消 / 确认改 `Button`（secondary / primary），删除自写 `input` / `button` 样式，仅保留 `.error`（`--c-err`）
+  - `ShareModal.vue`：桌面表单密码开关改 `Switch`（`togglePassword` 接受目标值）、桌面底部取消 / 提交改 `Button`（ghost / primary + `loading`）、移动端内联色 `--dw-mute` → `--c-text-mute`；关闭按钮沿用 `icon-btn sd-close`（受弹窗全局样式控制）、移动端表单仍用 `el-*`（13 处，归 M4 DatePicker / Select 包装回收）
+  - 文档同步：`docs/11-ui-design-system.md` §8 M3 进度追加批 2；`docs/README.md` `docs v2.87` 记录
+  - 校验：`pnpm build`（`vue-tsc --noEmit` + `vite build`）通过；`components/modal/` 全量 grep `#hex` / `rgb()` / 旧令牌 为 0；`<el-*>` 仅剩 `ShareModal.vue`（13 处）与 `TodoView.vue`（3 处，M4）
+
+- **M3 批 1：外壳 / 侧栏 / 全局浮层去硬编码（颜色 / 渐变 / 阴影全部改语义令牌或 `color-mix()`，旧令牌引用清零）**
+  - 改动文件：`App.vue`（`.form-required` `#e53935` → `--c-err`）、`layouts/DefaultLayout.vue`（侧栏头部 / 徽标 / 关闭按钮 / 用户徽标 / 账户弹窗 / 角色标签 / 组织列表 / kv 列表 / 退出按钮；头像装饰改 `--skin-avatar-fg|grad|shadow`）、`components/sidebar/{FileSidebar,InboxSidebar,AiJobsSidebar,AdminSidebar,AuditSidebar,ExplorerSidebar}.vue`、`components/shell/NotificationCenter.vue`、`components/tab/TabBar.vue`、`components/menu/FileContextMenu.vue`、`components/ui/ConfirmHost.vue`（按钮从 `.btn` / `.btn-primary` / `.btn-danger` 改为 `<Button variant="secondary | danger | primary">`）
+  - `themes/aurora/skin.css` 承接装饰 / 玻璃表面令牌：`--skin-avatar-fg` / `--skin-avatar-grad` / `--skin-avatar-shadow`（用户头像）、`--skin-btn-new-grad` / `--skin-btn-new-shadow`（管理侧栏新建按钮）、`--ntf-*` 通知中心玻璃令牌（原散落在 `NotificationCenter.vue` 组件内，含明暗两套 + 新增 `--ntf-pill-shadow` / `--ntf-foot-shadow`，NotificationCenter 组件内局部令牌块删除）
+  - 替换规则：`rgba(var(--dw-w), a)` → `color-mix(in srgb, var(--c-text) a%, transparent)`；`rgba(124,92,255,a)` → `color-mix(in srgb, var(--c-accent) a%, transparent)`；`--dw-*` / 旧通用变量 → 对应语义令牌（`--c-*` / `--skin-*` / `--font-mono` / `--sh-card` 等）；`AdminSidebar` 头像渐变用 `color-mix(--c-accent|warm|hot 55%, --c-text-on-accent)` 派生，避免硬编码浅色端点；`FileContextMenu` 阴影改 `--sh-card`、危险项 hover 底色改 `--c-err-bg`
+  - 文档同步：`docs/11-ui-design-system.md` §4.1 `ConfirmHost` 行更新、§8 M3 标为进行中并记录批 1 进度；`docs/README.md` `docs v2.85` 记录
+  - 校验：`pnpm build`（`vue-tsc --noEmit` + `vite build`）通过；上述 12 个组件文件 grep `#hex` / `rgb()` / 旧 `--dw-*` / 旧通用变量 均为 0
+
+- **M1 令牌收口：设计系统令牌迁入 `styles/tokens/` + `styles/themes/`，旧变量名走兼容别名层（视觉零变化）**
+  - 新增 `frontend/src/styles/tokens/contract.css`（L1 语义令牌契约清单，只声明名称不赋值）、`tokens/scales.css`（间距 / 圆角 / 字体 / 字号 / 行高 / 字重 / 两套阴影 / 动效 / 8 个 `--z-*` 层级）、`tokens/layout.css`（`--page-x/y/rail`、控件高度、图标四档）
+  - 新增 `frontend/src/styles/themes/index.css`（唯一主题入口，`@import` 顺序 light → dark → mobile → skin）与 `themes/aurora/{light,dark,mobile,skin}.css`、`meta.ts`：`light.css` 承接原 `desktop.css` 浅色 `:root` 并赋值全部 32 个 L1 颜色令牌 + 文档域 `--md-*`、语法高亮 `--hl-*`、Todo 月视图 `--td-ev-*`；`dark.css` 承接原深色媒体块并覆盖全部 L1 令牌与深色阴影；`mobile.css` 承接原 `mobile.css` 的 `.m-app, .aurora-theme` 移动色板（只覆盖原改动过的令牌，`--dw-*` 继续按桌面值解析，保持移动端混用行为一致）；`skin.css` 承接 `--skin-*` 装饰 / 表面令牌（grad / rail / side / topbar / hero / prompt / float / ai-input / glass / ring / header-bg / preview-bg / code-bg / tab-active-bg）
+  - 新增 `frontend/src/styles/legacy/aliases.css`：旧名兼容别名（52 个 `--dw-*` = 全局 49 + `.d-shell` 作用域 3，22 个通用旧变量，移动端作用域局部重声明 `--bg/--text/--accent/--grad/--glass*/--ring` 等；`--dw-w` 保留明暗两值），M3 清零后整文件删除
+  - `style.css` 删除原 `:root` 旧变量与层级块；`desktop.css` 删除整段主题令牌 / 重映射 / 深色块与 `.d-shell` 骨架变量（仅保留外壳与覆盖规则）；`mobile.css` 删除整段令牌块（仅留 `.m-app, .aurora-theme { color: var(--text) }`）
+  - `main.ts` 加载顺序改为 `tokens/contract → tokens/scales → tokens/layout → themes/index → legacy/aliases → style → todo → ai-chat → mobile → desktop`；`index.html` 的 `<html>` 挂 `data-theme="aurora"`
+  - 文档同步：`docs/11-ui-design-system.md` M1 标为已完成并按实际落地修订（移动端色板先以作用域分支承接，`ModalShell` 的 `.aurora-theme` 补丁推迟到 M3 统一色板后删除）；`docs/README.md` `docs v2.82` 记录
+  - 校验：`pnpm build`（`vue-tsc --noEmit` + `vite build`）通过，产物 `index-*.css` 含新令牌 / 皮肤 / 别名层；无头 Chrome 对比改动前后 99 个旧变量 × 5 种 DOM 作用域（login / desktop / desktop-modal / mobile / mobile-modal）× 浅色 / 深色，共 3366 个 `getComputedStyle` 计算值，`diffs=0`
+
+- **MCP 只读工具免逐次审批 + 超长结果改为截断而不是报错**
+  - 审批策略：新增 `mcpToolNeedsApproval`——服务配置 `read_only: true`（`ai.mcp.servers[]`）或 `tools/list` 自带 `readOnlyHint=true` 时 `NeedApproval=false`，搜索/抓取这类只读服务不再每个查询都弹确认；未声明只读的服务保持逐次审批。示例配置为 `exa-websearch` / `tavily` 打开 `read_only`（需重启生效）
+  - 结果降级：`degradeToolResult` 新增单字段字符串截断——按 rune 二分出 16KB 预算内的前缀，保留原字段名并附 `truncated` / `bytes` / `note`。MCP 的 `{"result": "..."}` 大结果不再返回 `tool result too large` 让模型反复换词重试；数组截断与深层嵌套兜底行为不变
+  - 文档：`02`（对话工具与审批）、`03`（跨请求状态与断连语义）、`05`（配置表）、`06`（安全边界）、`07`（能力现状）同步
+  - 校验：新增 `TestMCPToolNeedsApproval`、`TestDegradeToolResultClipsLongString`；`TestDegradeToolResultFallsBackToPrefix` 改用深层嵌套形状；`go test -tags sqlite_fts5 ./internal/server/ ./internal/config/ ./internal/mcpclient/` 全绿
+
 - **`/jobs` 列表的任务图标改为按目标类型区分**：原来一律是「上涨折线图」，与定时任务语义无关
   - `pipeline` 任务 → 流程图节点（两个圆角方块 + 连线），青色底
   - `ai` 任务 → 星芒（一大一小两个四角星），紫色底
@@ -158,6 +666,18 @@
 
 ### Fixed
 
+- **AI 对话：断连后审批卡片不再出现，手机端对话莫名失败**
+  - 现象：手机端锁屏 / 切换 App / Wi-Fi 与蜂窝切换后，对话看起来仍在生成，但需要确认的工具卡片迟迟不出现；5 分钟后工具被判未确认，两次审批耗尽上游预算，run 以「对话未完成（上游错误或运行中断）」失败
+  - 根因：`approval_request` / `approval_resolved` 只走 SSE、不写 `ai_runs.events`；断连后前端改用 `GET /api/ai/runs/{id}` 轮询恢复，`applyRunSnapshot` 只能重建 tool_call / tool_result，卡片没有 pending 态。服务端又只在写 socket 报错时才置 `disconnected`，半开连接下仍往死管道推审批
+  - 事件落库：新增 `aiRunState.emit` / `Server.emitRunEvent` 统一出口（写 SSE + 立即落一次 running 快照），`run_id` / `rag_hits` / `tool_call` / `tool_result` / `approval_request` / `approval_resolved` / `error` 全部改走它；断连作废审批也补一条 `approval_resolved(declined)`，卡片不会永远停在待确认
+  - 事件游标：`GET /api/ai/runs/{id}` 支持 `?events=<已消费条数>`，只回增量事件并返回 `eventsOffset`（`splitRunEvents`），轮询不再每 300ms 重传历史工具结果
+  - 时间预算：上游流超时由整次运行共用一个 10 分钟窗口改为每轮各 10 分钟（审批等待不再挤占后续轮次）；run 总预算 15 → 30 分钟，客户端轮询上限同步 35 分钟
+  - 前端：`applyRunSnapshot` 回放审批事件恢复 pending / remembered；`AiMessage.processOpen` 在存在 pending 审批时强制展开过程块；非可恢复失败时未决卡片定格为已拒绝
+  - 连接存活：AI 对话 SSE 每 15 秒发一帧 `: ping`（首次建流、响应头已发出后启动，handler 退出前等待心跳 goroutine 结束，写路径加锁串行）；客户端 45 秒收不到任何字节判半开连接已死，取消流并转 `pollRun` 恢复（`frontend/src/lib/sse.ts`）
+  - 审批与连接解耦：等待只受 run 上下文约束（原先是请求上下文），客户端断连——包括上面的主动取消——不再中止审批，决定可从轮询恢复的页面提交；删除「断连即跳过写工具」的快捷路径与 `aiRunState.disconnected` 标记
+  - 失败原因：run 失败时 `err_msg` 记录具体阶段（上游返回 4xx/5xx、上游请求失败、上游响应超时、对话运行超时、请求组装失败），不再一律落到通用兜底；消息末尾新增一行「⚠ 原因」（`ChatMessage.error`，随会话 extras 落库），SSE 失败与轮询失败共用同一展示
+  - 校验：新增 `TestSplitRunEvents`、`TestAIApprovalPendingPersistedWhileWaiting`、`TestRunToolWithApproval_RequestCancelKeepsWaiting`、`TestSSEStreamWriter_Ping`、`TestHandleAIChat_UpstreamErrorReason`；`TestAIWriteToolApprovalFlow` 增加 run 快照含审批事件与事件游标增量断言；`go test -tags sqlite_fts5 ./internal/server/ ./internal/db/` 全绿，`vue-tsc --noEmit` 通过
+
 - **`/jobs` 执行记录行在窄侧栏下「运行中」被压成竖排**：
   - 根因：`AiJobsView.vue` 模板里有 `.aijob-run-live`，但样式里没有这条规则，它作为 flex 子项参与收缩，中文逐字换行；`.aijob-run-head` 也没有换行能力，同一行的时间同时被挤成两行
   - 修复：补 `.aijob-run-live`（`flex-shrink: 0; white-space: nowrap;`，11px 主色加粗）；`.aijob-run-head` 加 `flex-wrap: wrap; row-gap: 6px`；`.aijob-run-time` 由 `flex: 1` 改为 `flex: 0 0 auto; white-space: nowrap; margin-right: auto`
@@ -165,6 +685,18 @@
   - 校验：`npm run build`（`vue-tsc --noEmit` + `vite build`）通过
 
 ### Removed
+
+- **清理原型与已完成的设计/建议文档**：原型统一收归 `frontend/prototype/`
+  - 移动 7 个原型：`docs/{inbox,run-view,notify-email,admin-sidebar,member-features,jobs-list-redesign,pipeline-studio-redesign}-prototype.html` → `frontend/prototype/`；`docs/` 不再存放原型
+  - 删除已被 `pipeline-studio-redesign.html` 取代的 `docs/pipeline-editor-prototype.html`
+  - 删除已全部落地的 `docs/pipeline-primitive-components-design.md`（P0–P2 均已实现并并入 `02`/`03`）与 `docs/platform-improvement-suggestions.md`（A/B/C 项均已完成）
+  - 同步引用：`docs/02-functional-guide.md`、`docs/03-design.md`、`docs/10-inbox-design.md`、`docs/11-ui-design-system.md`、`docs/README.md`（目录树/清单/`docs v2.85`）以及 `internal/notify/email_template.go`、`frontend/src/lib/pipelineSimulator.ts` 注释路径
+  - 命名统一：7 个原型去掉 `-prototype` 后缀（`inbox.html` / `run-view.html` / `notify-email.html` / `admin-sidebar.html` / `member-features.html` / `jobs-list-redesign.html` / `pipeline-studio-redesign.html`），原型间互跳链接一并更新
+  - 总览页：`frontend/prototype/index.html` 重写为轻量分组导航页（全局视觉 / 定时任务与编排 / 收件箱与通知 / Todo / 用户管理 / 文档），取代原 955 KB 内联合并页；根 `README.md` 原型说明同步
+  - 新增 `frontend/prototype/README.md` **原型规范**：以 `jobs-list-redesign.html` 为样板，约定存放与命名、单文件头部与零依赖、视觉令牌、真实外壳与无障碍交互、响应式断点、元信息标注、总览维护与交付自检清单；`index.html` 增加规范入口，`docs/11-ui-design-system.md` §9 与 `docs/README.md` 同步链接
+  - 按规范统一存量原型：`doctype` 小写统一、补齐缺失的 `viewport`、在 `<title>` 后加「目的 / 对照实现」注释块；除两个全屏工作台外统一在右下角加「← 原型总览」入口（工作台原型在顶栏加「原型总览」）；`index.html` 卡片补「现行 / 已落地」状态标注
+  - 移动端原型去重：删除已被 v2 取代的旧 Aurora Glass 稿 `mobile-ui.html` / `mobile-ui-light.html`，`mobile-ui-v2.html` 重命名为 `mobile-ui.html`（注释修正为 `frontend/src/views/mobile/`，状态「已落地」）；桌面 `desktop-ui.html` / `desktop-ui-light.html` 仍为现行基线，状态由「历史」更正为「现行」；根 `README.md` 截图说明同步
+  - 原型分层口径：`desktop-ui*.html` 定位为全站视觉基线（通用页面，不追写专题改版），12-10 后的改版以 `jobs-list-redesign.html` / `pipeline-studio-redesign.html` / `run-view.html` / `inbox.html` / `admin-sidebar.html` 等独立专题原型为准；已写入 `frontend/prototype/README.md`、两份桌面原型注释与 `index.html`
 
 - **列表页去掉内联运行日志 console**：`/jobs` 列表底部的「运行日志」区块连同它的 LIVE 订阅链一起删除，运行证据只留独立运行页 `/runs/:id`
   - 前端：`AiJobsView.vue` 删 `.aj-console` 模板块与 `listLiveRunId` / `listLiveSteps` / `stopListStream` / `followListRun` / `maybeFollowListRun`，以及 `watch([hoverJobId, selected])` 这个订阅触发点；不再需要的 `streamPipelineRun` / `PipelineStepResult` 导入一并移除

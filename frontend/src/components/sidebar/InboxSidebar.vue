@@ -40,17 +40,17 @@ const onInboxTab = computed(() => {
 </template>
 
 <style scoped>
-.inbox-sidebar { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
-.inb-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.inbox-sidebar { padding: var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2); }
+.inb-nums { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); }
 .inb-nums .n {
-  display: flex; flex-direction: column; gap: 2px; padding: 8px 10px;
-  border-radius: 10px; background: var(--hover, #f4f5f7); border: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2) var(--sp-2);
+  border-radius: var(--r-lg); background: var(--c-bg-hover); border: 1px solid var(--c-border);
 }
-.inb-nums b { font-size: 15px; font-weight: 650; color: var(--text); font-family: var(--mono, monospace); }
-.inb-nums span { font-size: 9.5px; color: var(--text-dim); }
+.inb-nums b { font-size: var(--fs-4); font-weight: var(--fw-semibold); color: var(--c-text); font-family: var(--font-mono); }
+.inb-nums span { font-size: var(--fs-code); color: var(--c-text-dim); }
 .inb-section {
-  margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--border);
-  font-size: 9px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-dim);
+  margin-top: var(--sp-1); padding-top: var(--sp-2); border-top: 1px solid var(--c-border);
+  font-size: var(--fs-code); letter-spacing: .1em; text-transform: uppercase; color: var(--c-text-dim);
 }
-.inb-list { margin: 0; padding-left: 16px; font-size: 10.5px; line-height: 1.9; color: var(--text-dim); }
+.inb-list { margin: 0; padding-left: var(--sp-4); font-size: var(--fs-code); line-height: 1.9; color: var(--c-text-dim); }
 </style>

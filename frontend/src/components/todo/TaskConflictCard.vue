@@ -89,75 +89,75 @@ function submit() {
 
 <style scoped>
 .tcc-hint {
-  font-size: 13px;
-  color: var(--text-dim);
+  font-size: var(--fs-3);
+  color: var(--c-text-dim);
   line-height: 1.6;
-  margin-bottom: 12px;
+  margin-bottom: var(--sp-3);
 }
 .tcc-table {
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
   overflow: hidden;
 }
 .tcc-row {
   display: grid;
   grid-template-columns: 90px 1fr 1fr 130px;
   align-items: center;
-  font-size: 13px;
-  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-3);
+  border-bottom: 1px solid var(--c-border);
   min-height: 40px;
 }
 .tcc-row:last-child { border-bottom: none; }
 .tcc-head {
-  background: var(--sidebar-bg);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-dim);
+  background: var(--c-bg-panel);
+  font-size: var(--fs-1);
+  font-weight: var(--fw-semibold);
+  color: var(--c-text-dim);
   min-height: 32px;
 }
 /* 差异行：半透明琥珀叠色，明暗主题都不必另配一份 */
-.tcc-row.diff { background: rgba(255, 176, 32, .12); }
-.tcc-field { padding: 0 10px; color: var(--text-dim); }
+.tcc-row.diff { background: color-mix(in srgb, var(--c-warn) 12%, transparent); }
+.tcc-field { padding: 0 var(--sp-2); color: var(--c-text-dim); }
 .tcc-col {
-  padding: 6px 8px;
-  color: var(--text);
+  padding: var(--sp-2) var(--sp-2);
+  color: var(--c-text);
   word-break: break-word;
   max-height: 120px;
   overflow-y: auto;
 }
 .tcc-col.sel {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--c-accent);
   outline-offset: -2px;
-  border-radius: 4px;
-  font-weight: 500;
+  border-radius: var(--r-sm);
+  font-weight: var(--fw-medium);
 }
 .tcc-op {
   display: flex;
-  gap: 8px;
-  padding: 0 8px;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-2);
 }
 .tcc-radio {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  font-size: 12px;
+  gap: var(--sp-1);
+  font-size: var(--fs-2);
   cursor: pointer;
-  color: var(--text-dim);
+  color: var(--c-text-dim);
 }
-.tcc-radio input { accent-color: var(--accent); }
-.tcc-same { font-size: 12px; color: var(--text-muted); }
+.tcc-radio input { accent-color: var(--c-accent); }
+.tcc-same { font-size: var(--fs-2); color: var(--c-text-mute); }
 .tcc-btn {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--text);
-  font-size: 13px;
-  padding: 7px 16px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  background: var(--c-bg-screen);
+  color: var(--c-text);
+  font-size: var(--fs-3);
+  padding: var(--sp-2) var(--sp-4);
   cursor: pointer;
 }
 .tcc-btn.tcc-primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--c-accent);
+  border-color: var(--c-accent);
+  color: var(--c-text-on-accent);
 }
 </style>

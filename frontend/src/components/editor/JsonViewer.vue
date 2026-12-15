@@ -6,6 +6,7 @@ import { copyToClipboard, showToast } from '../../lib/common'
 import { useEditorActionsHost } from '../../composables/useEditorActionsHost'
 import JsonNode from './JsonNode.vue'
 import CodePreview from './CodePreview.vue'
+import Button from '../ui/Button.vue'
 
 const props = defineProps<{ text: string }>()
 
@@ -42,15 +43,15 @@ function onCopy() {
     <CodePreview v-if="mode === 'code'" :text="text" ext="json">
       <template #actions>
         <span v-if="parseError" class="json-invalid">Invalid JSON</span>
-        <button class="pv-btn" :disabled="!!parseError" @click="mode = 'tree'">Tree view</button>
+        <Button size="sm" :disabled="!!parseError" @click="mode = 'tree'">Tree view</Button>
       </template>
     </CodePreview>
 
     <template v-else>
       <Teleport :to="actionsHost ?? '#editor-actions'" :disabled="!actionsHost">
         <div class="pv-actions">
-          <button class="pv-btn" @click="onCopy">Copy</button>
-          <button class="pv-btn" @click="mode = 'code'">Code view</button>
+          <Button size="sm" @click="onCopy">Copy</Button>
+          <Button size="sm" @click="mode = 'code'">Code view</Button>
         </div>
       </Teleport>
       <div class="json-content">
@@ -66,7 +67,7 @@ function onCopy() {
 <style scoped>
 .json-container { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .json-content { flex: 1; overflow: auto; }
-.json-viewer { padding: 8px 0; }
-.viewer-error { padding: 20px; color: var(--dw-err); }
-.json-invalid { color: var(--dw-err); font-size: 12px; }
+.json-viewer { padding: var(--sp-2) 0; }
+.viewer-error { padding: var(--sp-5); color: var(--c-err); }
+.json-invalid { color: var(--c-err); font-size: var(--fs-2); }
 </style>

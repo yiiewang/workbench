@@ -95,16 +95,20 @@ ai:
     judge_model: "${AI_EMBEDDING_JUDGE_MODEL:-deepseek-flash}"  # LLM 相关性预判（可选）：距离阈值后批量过滤无关命中，留空关闭
     digest_model: "${AI_EMBEDDING_DIGEST_MODEL:-deepseek-flash}" # 文件级摘要卡（可选）：索引时 LLM 生成语义摘要与原文块一起向量化，
     #                               # 宏观问题命中摘要（省 token），细节走原文；文件变更时才重新生成
-  # MCP 外部工具（HTTP 型无状态服务）：启动时 tools/list 拉取，工具以 mcp_<name>_<tool> 暴露；
-  # 外部系统操作一律逐次弹审批、不参与「本会话内允许」放行；url 与 headers 都支持 ${ENV_VAR} 展开。
+  # MCP 外部工具（HTTP 型无状态服务）：启动时 tools/list 拉取，工具以 mcp_<name>_<tool> 暴露。
+  # 默认逐次弹审批；工具在 tools/list 里自带 readOnlyHint=true，或整服务标记 read_only: true
+  # 时免审批（搜索/抓取这类只读服务建议打开，避免每个查询都点确认）。
+  # url 与 headers 都支持 ${ENV_VAR} 展开。
   mcp:
     servers:
       - name: exa-websearch
         url: "${MCP_EXA_URL:-https://mcp.exa.ai/mcp}"
+        read_only: true   # 只读检索服务：工具直接执行
         headers:
           x-api-key: "${EXA_API_KEY}"  # Exa 托管服务认 x-api-key（也支持 Authorization: Bearer / ?exaApiKey=）
       - name: tavily
         url: "${MCP_TAVILY_URL:-https://mcp.tavily.com/mcp/}"
+        read_only: true   # 只读检索服务：工具直接执行
         headers:
           Authorization: "Bearer ${TVLY_API_KEY}"  # 整个 url / header 都走 ${VAR}，凭据不落仓库
   # run_code 沙箱（docker）：模型提交的 Python/Node 脚本在一次性容器里跑。

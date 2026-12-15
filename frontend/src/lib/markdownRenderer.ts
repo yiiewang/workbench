@@ -5,6 +5,8 @@
 import { marked } from 'marked'
 // hljs 实例与语言注册统一在 highlighter.ts（与 CodePreview 文件预览共用一份）
 import { hljs } from './highlighter'
+// 宽块（表格 / 代码块 / mermaid）统一套横向滚动容器：窄栏排版的后处理阶段
+import { wrapWideBlocks } from './markdownBlocks'
 
 let configured = false
 
@@ -57,15 +59,18 @@ export function configureMarked(): void {
 /**
  * markdown → 安全 HTML：AI 对话消息、移动端任务详情等 v-html 场景共用。
  * 剔除脚本类标签与内联事件兜底（marked 默认不转义原始 HTML）。
+ * 最后一步是排版后处理：给 table / pre 套横向滚动容器（见 markdownBlocks.ts），
+ * 否则窄栏（剧场模式 / 浮动面板 / 移动端）里的宽表、长代码行会被压扁。
  */
 export function renderMarkdown(text: string): string {
   if (!text) return ''
   configureMarked()
   try {
-    return (marked.parse(text, { async: false }) as string)
+    const html = (marked.parse(text, { async: false }) as string)
       .replace(/<script[\s\S]*?<\/script>/gi, '')
       .replace(/<iframe[\s\S]*?<\/iframe>/gi, '')
       .replace(/\son\w+="[^"]*"/gi, '')
+    return wrapWideBlocks(html)
   } catch {
     return ''
   }

@@ -1,0 +1,75 @@
+/* ============================================================
+   主题 aurora（Aurora Glass）· 浅色桌面色板
+   - 本文件赋值 L1 语义颜色令牌（须覆盖 tokens/contract.css 全部 --c-* 名称），
+     并附带文档域 --md-*、语法高亮 --hl-*、Todo 月视图 --td-ev-* 色板。
+   - 取值承接原 desktop.css :root 浅色令牌；桌面端与移动端共用基础值，
+     移动端差异由 themes/aurora/mobile.css 覆盖。
+   - 深色值见 themes/aurora/dark.css。
+   ============================================================ */
+:root {
+  color-scheme: light;
+
+  /* ---- L1 语义颜色（浅色） ---- */
+  --c-bg-page: #eaeef8;
+  --c-bg-screen: #f7f8fd;
+  --c-bg-raised: #ffffff;
+  --c-bg-panel: #ffffff;
+  --c-bg-sunken: rgba(16, 24, 45, .045);
+  --c-bg-hover: rgba(16, 24, 45, .045);
+  --c-bg-active: rgba(124, 92, 255, .12);
+  --c-text: #101528;
+  --c-text-dim: rgba(16, 21, 40, .68);
+  --c-text-mute: rgba(16, 21, 40, .46);
+  --c-text-on-accent: #ffffff;
+  --c-border: rgba(16, 24, 45, .11);
+  --c-border-soft: rgba(16, 24, 45, .07);
+  --c-border-strong: rgba(124, 92, 255, .45);
+  --c-accent: #7c5cff;
+  --c-accent-text: #5b46c9;
+  --c-accent-bg: rgba(124, 92, 255, .12);
+  --c-accent-alt: #22d3ee;
+  --c-accent-hot: #ff4d9d;
+  --c-accent-warm: #ffb020;
+  --c-ok: #0b7a55;
+  --c-ok-bg: rgba(16, 185, 129, .14);
+  --c-warn: #8a5a00;
+  --c-warn-bg: rgba(255, 176, 32, .14);
+  --c-err: #b3245c;
+  --c-err-bg: rgba(236, 46, 116, .12);
+  --c-info: #0e7490;
+  --c-info-bg: rgba(34, 211, 238, .12);
+  --c-overlay: rgba(223, 229, 243, .66);
+  --c-focus-ring: rgba(124, 92, 255, .45);
+  --c-code-text: #0d6b78;
+  --c-code-body: #2c3a63;
+
+  /* ---- 文档域令牌（Markdown 排版，随主题交付） ---- */
+  --md-text: rgba(16, 21, 40, .68);
+  --md-head: #101528;
+  --md-code: #0d6b78;
+  --md-code-bg: rgba(34, 211, 238, .09);
+  --md-code-line: rgba(34, 211, 238, .14);
+  --md-pre-bg: rgba(16, 24, 45, .045);
+
+  /* ---- 语法高亮色板（独立于换肤语义，随主题交付） ---- */
+  --hl-key: #5b46c9;
+  --hl-fn: #0e7490;
+  --hl-str: #8a5a00;
+  --hl-num: #b3245c;
+  --hl-com: rgba(16, 21, 40, .35);
+  --hl-type: #0b7a55;
+
+  /* ---- Todo 月视图事件配色（浅色底用深字 + 低饱和底，保证对比度） ---- */
+  --td-ev-text: #3b4256;
+  --td-ev-bg: rgba(120, 130, 150, .18);
+  --td-ev-dot: #6b7280;
+  --td-ev-progress-text: #4b32c3;
+  --td-ev-progress-bg: rgba(124, 92, 255, .14);
+  --td-ev-progress-dot: #6d4aff;
+  --td-ev-done-text: #0f7a52;
+  --td-ev-done-bg: rgba(16, 185, 129, .14);
+  --td-ev-done-dot: #0ea86e;
+  --td-ev-overdue-text: #a3124a;
+  --td-ev-overdue-bg: rgba(236, 46, 116, .12);
+  --td-ev-overdue-dot: #e01e6b;
+}

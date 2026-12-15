@@ -8,6 +8,7 @@
 import { ref, watch } from 'vue'
 import type { ToolCallView } from '../../api/ai'
 import { prettyJson } from '../../lib/common'
+import Button from '../ui/Button.vue'
 
 const props = defineProps<{ calls: ToolCallView[] }>()
 // 审批决定回调（useAIChat 注入）：allowSession = 本会话内允许该工具
@@ -99,14 +100,15 @@ function approvalBadge(c: ToolCallView): string {
       <!-- 待确认：批准 / 拒绝 / 本会话内允许 -->
       <div v-if="c.approval === 'pending'" class="ai-tool-confirm">
         <span class="ai-tool-confirm-tip">此操作将修改你的数据</span>
-        <button
+        <Button
           v-if="c.rememberable"
-          class="ai-tool-btn is-allow"
+          size="sm"
+          variant="secondary"
           title="本会话内不再询问该工具"
           @click="emit('approve', c.id, true, true)"
-        >本会话内允许</button>
-        <button class="ai-tool-btn is-ok" @click="emit('approve', c.id, true)">批准</button>
-        <button class="ai-tool-btn is-no" @click="emit('approve', c.id, false)">拒绝</button>
+        >本会话内允许</Button>
+        <Button size="sm" variant="primary" @click="emit('approve', c.id, true)">批准</Button>
+        <Button size="sm" variant="danger-ghost" @click="emit('approve', c.id, false)">拒绝</Button>
       </div>
       <!-- 参数：AI 真实传入的完整 arguments，展开后原样展示 -->
       <pre v-show="open.has(i)" class="ai-tool-args-full">{{ argsText(c.arguments) }}</pre>

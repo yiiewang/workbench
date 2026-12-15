@@ -5,26 +5,27 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kataras/iris/v12"
 )
 
 func TestAIRunWriter_DisconnectKeepsLoopAlive(t *testing.T) {
-	run := &aiRunState{}
-	w := &sseStreamWriter{w: errWriter{}, state: run, alive: true}
+	w := &sseStreamWriter{w: errWriter{}, alive: true}
 
 	first := "data: hi\n\n"
 	if n, err := io.WriteString(w, first); err != nil || n != len(first) {
 		t.Fatalf("first write = (%d, %v), want success so the loop continues", n, err)
 	}
-	if w.alive || !run.disconnected {
-		t.Fatal("write failure must mark writer/run disconnected")
+	if w.alive {
+		t.Fatal("write failure must mark the stream dead")
 	}
 	later := "data: later\n\n"
 	if n, err := io.WriteString(w, later); err != nil || n != len(later) {
@@ -35,13 +36,28 @@ func TestAIRunWriter_DisconnectKeepsLoopAlive(t *testing.T) {
 
 func TestAIRunWriter_Normal(t *testing.T) {
 	var buf bytes.Buffer
-	run := &aiRunState{}
-	w := &sseStreamWriter{w: &buf, state: run, alive: true}
+	w := &sseStreamWriter{w: &buf, alive: true}
 	if _, err := io.WriteString(w, "hello"); err != nil || buf.String() != "hello" {
 		t.Fatalf("normal write failed: buf=%q err=%v", buf.String(), err)
 	}
-	if !w.alive || run.disconnected {
-		t.Fatal("normal write must not mark disconnected")
+	if !w.alive {
+		t.Fatal("normal write must keep the stream alive")
+	}
+}
+
+// 心跳注释帧：正常连接写 ": ping"，写失败后置 dead 并停止后续写入
+func TestSSEStreamWriter_Ping(t *testing.T) {
+	var buf bytes.Buffer
+	w := &sseStreamWriter{w: &buf, alive: true}
+	w.ping()
+	if buf.String() != ": ping\n\n" {
+		t.Fatalf("ping frame = %q, want comment frame", buf.String())
+	}
+
+	dead := &sseStreamWriter{w: errWriter{}, alive: true}
+	dead.ping()
+	if dead.alive {
+		t.Fatal("ping failure must mark the stream dead")
 	}
 }
 
@@ -62,15 +78,16 @@ func TestAIRunState_Events(t *testing.T) {
 	}
 }
 
-// 断连后写类工具直接跳过审批，不再阻塞后台循环
-func TestRunToolWithApproval_DisconnectedSkipsWriteTool(t *testing.T) {
+// 请求连接断开不再等于放弃审批：等待只受 run 上下文约束，
+// 客户端可以断连后从轮询恢复的页面（另一条连接）提交决定。
+func TestRunToolWithApproval_RequestCancelKeepsWaiting(t *testing.T) {
 	s := &Server{}
 	app := iris.New()
-	var got any
+	done := make(chan any, 1)
 	app.Post("/t", func(ctx iris.Context) {
-		run := &aiRunState{disconnected: true}
-		ctx.Values().Set(aiRunStateKey, run)
-		got = s.runToolWithApproval(ctx, &flushBuffer{}, aiToolCall{
+		// 后台 run 的上下文与请求连接解耦（真实链路由 handleAIChat 注入）
+		ctx.Values().Set(aiRunCtxKey, context.Background())
+		done <- s.runToolWithApproval(ctx, &flushBuffer{}, aiToolCall{
 			ID:       "call-1",
 			Function: aiToolCallFunction{Name: "write_file", Arguments: `{"path":"/a.md","content":"x"}`},
 		})
@@ -78,10 +95,32 @@ func TestRunToolWithApproval_DisconnectedSkipsWriteTool(t *testing.T) {
 	if err := app.Build(); err != nil {
 		t.Fatal(err)
 	}
-	app.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/t", nil))
-	res, ok := got.(map[string]any)
-	if !ok || res["error"] != "用户已断开连接，写操作已跳过" {
-		t.Fatalf("write tool should be skipped after disconnect, got %+v", got)
+
+	req := httptest.NewRequest(http.MethodPost, "/t", nil)
+	reqCtx, cancel := context.WithCancel(req.Context())
+	go app.ServeHTTP(httptest.NewRecorder(), req.WithContext(reqCtx))
+	cancel() // 模拟客户端断开：请求上下文立刻取消
+
+	// 等审批登记完成再提交决定（未登记时 resolve 返回 false，重试）
+	var resolved bool
+	for i := 0; i < 400 && !resolved; i++ {
+		if _, ok := s.aiApprovals.resolve("call-1", 0, aiApprovalDecline); ok {
+			resolved = true
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !resolved {
+		t.Fatal("approval was never registered")
+	}
+	select {
+	case got := <-done:
+		res, _ := got.(map[string]any)
+		if res["error"] != "user declined this operation" {
+			t.Fatalf("request cancel must not abort approval, got %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("approval wait did not finish")
 	}
 }
 
@@ -106,6 +145,51 @@ func TestSplitRunResult(t *testing.T) {
 			t.Fatalf("splitRunResult(%q, %d) = (%q, %d), want (%q, %d)",
 				c.result, c.offset, delta, next, c.wantDelta, c.wantNext)
 		}
+	}
+}
+
+// 事件游标按条数切分：只返回新事件；越界钳到尾部，非法 JSON 原样返回
+func TestSplitRunEvents(t *testing.T) {
+	raw := json.RawMessage(`[{"event":"a"},{"event":"b"},{"event":"c"}]`)
+	cases := []struct{ from, wantLen, wantNext int }{
+		{0, 3, 3},
+		{2, 1, 3},
+		{3, 0, 3},
+		{9, 0, 3},
+		{-1, 3, 3},
+	}
+	for _, c := range cases {
+		got, next := splitRunEvents(raw, c.from)
+		var events []json.RawMessage
+		if err := json.Unmarshal(got, &events); err != nil {
+			t.Fatalf("from=%d unmarshal: %v", c.from, err)
+		}
+		if len(events) != c.wantLen || next != c.wantNext {
+			t.Fatalf("from=%d → len=%d next=%d, want %d/%d", c.from, len(events), next, c.wantLen, c.wantNext)
+		}
+	}
+	bad := json.RawMessage(`not-json`)
+	if got, next := splitRunEvents(bad, 2); string(got) != string(bad) || next != 2 {
+		t.Fatalf("invalid json must pass through: got=%s next=%d", got, next)
+	}
+}
+
+// 待确认计数：approval_request 入、approval_resolved 出；坏 JSON 按 0
+func TestPendingApprovalCount(t *testing.T) {
+	events := json.RawMessage(`[
+		{"event":"tool_call","data":{"id":"c1"}},
+		{"event":"approval_request","data":{"id":"c1"}},
+		{"event":"approval_resolved","data":{"id":"c1"}},
+		{"event":"approval_request","data":{"id":"c2"}}
+	]`)
+	if got := pendingApprovalCount(events); got != 1 {
+		t.Fatalf("pending = %d, want 1", got)
+	}
+	if got := pendingApprovalCount(json.RawMessage(`not-json`)); got != 0 {
+		t.Fatalf("invalid json pending = %d, want 0", got)
+	}
+	if got := pendingApprovalCount(nil); got != 0 {
+		t.Fatalf("empty pending = %d, want 0", got)
 	}
 }
 

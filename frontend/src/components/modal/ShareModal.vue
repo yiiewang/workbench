@@ -8,6 +8,12 @@ import {
   closeShareModal, notifySharesChanged,
 } from '../../composables/useShare'
 import ModalShell from '../ui/ModalShell.vue'
+import Button from '../ui/Button.vue'
+import IconButton from '../ui/IconButton.vue'
+import Switch from '../ui/Switch.vue'
+import Field from '../ui/Field.vue'
+import Input from '../ui/Input.vue'
+import DatePicker from '../ui/DatePicker.vue'
 
 const maxAccessCount = ref(0)
 const password = ref('')
@@ -67,9 +73,9 @@ function toIso(local: string): string {
   return isNaN(t.getTime()) ? '' : t.toISOString()
 }
 
-function togglePassword() {
-  needPassword.value = !needPassword.value
-  if (!needPassword.value) password.value = ''
+function togglePassword(next = !needPassword.value) {
+  needPassword.value = next
+  if (!next) password.value = ''
 }
 
 async function submit() {
@@ -124,7 +130,7 @@ function formatShareText(url: string, pwd: string, rem: string) {
           <div class="sub">创建后自动复制「链接 + 密码 + 备注」</div>
         </div>
         <span class="spacer"></span>
-        <button class="icon-btn sd-close" type="button" title="关闭" @click="closeShareModal">×</button>
+        <IconButton label="关闭" class="sd-close" @click="closeShareModal">×</IconButton>
       </div>
     </template>
 
@@ -184,38 +190,41 @@ function formatShareText(url: string, pwd: string, rem: string) {
           <div class="n">需要密码访问</div>
           <div class="s">密码明文仅保存在本机，用于复制；服务端存 bcrypt 哈希</div>
         </div>
-        <button
-          class="switch"
-          :class="{ on: needPassword }"
-          type="button"
-          :aria-pressed="needPassword"
-          aria-label="需要密码访问"
-          @click="togglePassword"
-        ></button>
+        <Switch
+          :model-value="needPassword"
+          label="需要密码访问"
+          @update:model-value="togglePassword"
+        />
       </div>
     </template>
 
-    <!-- 移动端（≤900px）：保持原有表单，不受桌面改版影响 -->
-    <el-form v-else label-position="top" @submit.prevent>
-      <el-form-item label="Resource path">
-        <el-input :model-value="activeTabPath" readonly></el-input>
-        <div style="font-size:11px;color:var(--dw-mute);margin-top:3px;">
-          Type: {{ shareResourceType === 'dir' ? 'Folder' : 'File' }}
-        </div>
-      </el-form-item>
-      <div style="display:flex;gap:12px;">
-        <el-form-item label="Max access (0=unlimited)" style="flex:1;">
-          <el-input-number v-model="maxAccessCount" :min="0" :step="1" controls-position="right" style="width:100%;"></el-input-number>
-        </el-form-item>
-        <el-form-item label="Password (optional)" style="flex:1;">
-          <el-input v-model="password" placeholder="Leave empty for no password" clearable></el-input>
-        </el-form-item>
+    <!-- 移动端（≤900px）：与桌面同走基础组件，表单控件统一由 components/ui 提供 -->
+    <div v-else class="share-mobile-form">
+      <Field
+        label="Resource path"
+        :hint="`Type: ${shareResourceType === 'dir' ? 'Folder' : 'File'}`"
+      >
+        <Input :model-value="activeTabPath" readonly />
+      </Field>
+      <div class="share-mobile-row">
+        <Field label="Max access (0=unlimited)">
+          <Input
+            :model-value="maxAccessCount"
+            type="number"
+            min="0"
+            step="1"
+            @update:model-value="v => (maxAccessCount = Number(v) || 0)"
+          />
+        </Field>
+        <Field label="Password (optional)">
+          <Input v-model="password" placeholder="Leave empty for no password" />
+        </Field>
       </div>
-      <el-form-item label="Remark (optional)">
-        <el-input v-model="remark" placeholder="Included when copying link" clearable maxlength="200" show-word-limit></el-input>
-      </el-form-item>
-      <el-form-item label="Time range (optional)">
-        <el-date-picker
+      <Field label="Remark (optional)">
+        <Input v-model="remark" placeholder="Included when copying link" maxlength="200" />
+      </Field>
+      <Field label="Time range (optional)">
+        <DatePicker
           v-model="dateRange"
           type="datetimerange"
           range-separator="to"
@@ -223,20 +232,32 @@ function formatShareText(url: string, pwd: string, rem: string) {
           end-placeholder="Expires"
           format="YYYY-MM-DD HH:mm"
           value-format="X"
-          style="width:100%;">
-        </el-date-picker>
-      </el-form-item>
-    </el-form>
+          style="width: 100%"
+        />
+      </Field>
+    </div>
 
     <template #actions>
-      <template v-if="isWide">
-        <button class="btn btn-ghost" type="button" @click="closeShareModal">取消</button>
-        <button class="btn btn-primary" type="button" :disabled="submitting" @click="submit">创建并复制</button>
-      </template>
-      <template v-else>
-        <el-button @click="closeShareModal">Cancel</el-button>
-        <el-button type="primary" :loading="submitting" @click="submit">Create</el-button>
-      </template>
+      <Button v-if="isWide" variant="ghost" @click="closeShareModal">取消</Button>
+      <Button v-if="isWide" variant="primary" :loading="submitting" @click="submit">创建并复制</Button>
+      <Button v-if="!isWide" variant="secondary" @click="closeShareModal">Cancel</Button>
+      <Button v-if="!isWide" variant="primary" :loading="submitting" @click="submit">Create</Button>
     </template>
   </ModalShell>
 </template>
+
+<style scoped>
+.share-mobile-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.share-mobile-row {
+  display: flex;
+  gap: var(--sp-3);
+}
+.share-mobile-row > * {
+  flex: 1;
+  min-width: 0;
+}
+</style>

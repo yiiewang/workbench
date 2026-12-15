@@ -92,16 +92,31 @@ export async function getUserDashboard(id: number): Promise<UserDashboard> {
 // 成员功能配置（user_org_feature，per-user-per-org）
 // ============================================================
 
-// 功能状态（对应后端 db.UserOrgFeature）
-export interface UserOrgFeature {
-  userId: number
-  orgId: number
-  featureCode: string
+// 功能分组元数据（对应后端 db.FeatureGroup）
+export interface FeatureGroup {
+  key: string
+  label: string
+  order: number
+}
+
+// 功能项（后端下发定义元数据 + 启用状态；前端只按元数据渲染）
+export interface UserFeature {
+  code: string
+  label: string
+  description: string
+  icon: string
+  group: string
+  order: number
   enabled: boolean
 }
 
-// 列出某成员在当前组织的全部功能及启用状态（GET /api/admin/users/{id}/features）
-export async function listUserFeatures(userId: number): Promise<{ features: UserOrgFeature[] }> {
+export interface UserFeaturesResponse {
+  features: UserFeature[]
+  groups: FeatureGroup[]
+}
+
+// 列出某成员在当前组织的全部分组、功能元数据及启用状态（GET /api/admin/users/{id}/features）
+export async function listUserFeatures(userId: number): Promise<UserFeaturesResponse> {
   return apiCall(`/api/admin/users/${userId}/features`)
 }
 

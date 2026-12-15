@@ -28,6 +28,27 @@ const pipelineStreamHeartbeat = 15 * time.Second
 // 逐块写 SSE 会把一秒钟拆成几十个事件；攒 200ms 批量下发。
 const pipelineLogFlushInterval = 200 * time.Millisecond
 
+// pipelineSkipEvent SSE `skip` 事件：某一步被 if / when / 上游失败关掉时推一次。
+// 进度快照里同样带 skippedBy / skipReason，这里让订阅方不必自己做差集。
+type pipelineSkipEvent struct {
+	Step      string `json:"step"`
+	Uses      string `json:"uses,omitempty"`
+	SkippedBy string `json:"skippedBy"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+// emitSkipEvents 把新出现的 skipped 步骤推成 skip 事件（按步骤去重），
+// 中途接入的订阅方也能从当前快照补齐「哪条路被关掉」。
+func emitSkipEvents(w aiStreamWriter, steps []pipeline.StepResult, seen map[string]bool) {
+	for _, s := range steps {
+		if s.Status != "skipped" || s.SkippedBy == "" || seen[s.ID] {
+			continue
+		}
+		seen[s.ID] = true
+		sseWriteEvent(w, "skip", pipelineSkipEvent{Step: s.ID, Uses: s.Uses, SkippedBy: s.SkippedBy, Reason: s.SkipReason})
+	}
+}
+
 func parsePipelineDefinition(raw string) (pipeline.Definition, error) {
 	var def pipeline.Definition
 	if err := json.Unmarshal([]byte(raw), &def); err != nil {
@@ -96,9 +117,13 @@ func (s *Server) handlePipelineRunStream(ctx iris.Context) {
 	ctx.Header("Cache-Control", "no-cache")
 	ctx.Header("X-Accel-Buffering", "no")
 	ctx.StatusCode(iris.StatusOK)
-	w := newSSEStreamWriter(ctx.ResponseWriter(), nil)
+	w := newSSEStreamWriter(ctx.ResponseWriter())
 	if !live {
 		sseWriteEvent(w, "progress", archived)
+		var archivedSteps []pipeline.StepResult
+		if err := json.Unmarshal(archived.Steps, &archivedSteps); err == nil {
+			emitSkipEvents(w, archivedSteps, map[string]bool{})
+		}
 		if archived.Status != "running" {
 			sseWriteEvent(w, "end", map[string]string{"status": archived.Status})
 			return
@@ -117,8 +142,11 @@ func (s *Server) handlePipelineRunStream(ctx iris.Context) {
 		defer cancelLog()
 	}
 
-	// 连接建立先推一份当前进度（叠加历史 run 时立即有状态可显示）
+	// 连接建立先推一份当前进度（叠加历史 run 时立即有状态可显示），
+	// 再把快照里已关掉的步骤补成 skip 事件
 	sseWriteEvent(w, "progress", pipelineRunSnapshot(runID, snap))
+	skipped := make(map[string]bool)
+	emitSkipEvents(w, snap.Steps, skipped)
 	replayLog := func(stepID, text string) {
 		if text != "" {
 			sseWriteEvent(w, "log", pipelineLogEvent{Step: stepID, Text: text, Reset: true})
@@ -176,11 +204,21 @@ func (s *Server) handlePipelineRunStream(ctx iris.Context) {
 			}
 		case next := <-ch:
 			flush()
-			sseWriteEvent(w, "progress", pipelineRunSnapshot(runID, next))
 			if next.Status != "running" {
+				// 终态补全归档字段：内存快照只有 status/steps，save() 先于 finish()
+				// 落库，此刻读库即可拿到 name / definition / error / startedAt；
+				// 前端拿到不完整的终态会把定义与名称冲掉
+				var payload any = pipelineRunSnapshot(runID, next)
+				if full, ok, err := s.db.GetPipelineRun(ctx.Request().Context(), orgID, userID, runID); err == nil && ok {
+					payload = full
+				}
+				sseWriteEvent(w, "progress", payload)
+				emitSkipEvents(w, next.Steps, skipped)
 				sseWriteEvent(w, "end", map[string]string{"status": next.Status})
 				return
 			}
+			sseWriteEvent(w, "progress", pipelineRunSnapshot(runID, next))
+			emitSkipEvents(w, next.Steps, skipped)
 		}
 	}
 }

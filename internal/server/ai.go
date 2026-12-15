@@ -41,8 +41,10 @@ const aiMaxBodyBytes = 512 * 1024
 // aiStreamTimeout 单次对话上游流式响应的最长等待时间。
 const aiStreamTimeout = 10 * time.Minute
 
-// aiRunTimeout 一次后台对话运行的总超时（多轮工具执行 + 上游生成）。
-const aiRunTimeout = 15 * time.Minute
+// aiRunTimeout 一次后台对话运行的总超时（多轮工具执行 + 上游生成 + 人工审批）。
+// 上游请求按轮单独计时（见 handleAIChat），这里的总预算只兜住失控循环；
+// 若仍按旧的 15 分钟，两次未确认的审批（各 5 分钟）就会把后续轮次直接判死。
+const aiRunTimeout = 30 * time.Minute
 
 // 后台运行的上下文与状态存入 iris Values 的 key：工具执行器与写工具审批读取
 const (
@@ -54,22 +56,43 @@ const (
 // 能按游标持续拿到新文本，又不会每个 token 都写一次 SQLite。
 const aiRunFlushInterval = 300 * time.Millisecond
 
-// aiRunState 一次对话运行的状态：结构化事件、累积回复、断连标记。
+// aiRunState 一次对话运行的状态：结构化事件、累积回复与落库节流时间。
 // 由单个 handleAIChat 循环串行读写，无需加锁。
 type aiRunState struct {
-	id           string
-	orgID        int64
-	userID       int64
-	events       []any
-	content      strings.Builder
-	disconnected bool
-	lastFlush    time.Time
+	id        string
+	orgID     int64
+	userID    int64
+	events    []any
+	content   strings.Builder
+	lastFlush time.Time
 	// sessionID 前端会话 ID：写工具「本会话内允许」的放行键（见 aiapproval.go）
 	sessionID string
 }
 
 func (r *aiRunState) addEvent(name string, data any) {
 	r.events = append(r.events, map[string]any{"event": name, "data": data})
+}
+
+// emit 追加一条客户端可见事件并立即落一次 running 快照。
+// SSE 是实时通道，快照是断连后的唯一数据源：工具调用/审批事件发生在
+// 没有正文增量的静默期（审批最长等 5 分钟），不即时落库的话，
+// 轮询恢复既拿不到待确认卡片，也看不到「正在执行哪个工具」。
+// 先落库再推送：客户端一旦看到事件，就保证能从轮询里重新读到。
+func (r *aiRunState) emit(s *Server, w aiStreamWriter, name string, data any) {
+	r.addEvent(name, data)
+	r.lastFlush = time.Now()
+	r.flush(s, "running", "")
+	sseWriteEvent(w, name, data)
+}
+
+// emitRunEvent 客户端可见事件的统一出口：有后台 run 时同时写快照，
+// 无 run 的合成上下文（测试等）只发 SSE。
+func (s *Server) emitRunEvent(w aiStreamWriter, run *aiRunState, name string, data any) {
+	if run == nil {
+		sseWriteEvent(w, name, data)
+		return
+	}
+	run.emit(s, w, name, data)
 }
 
 // flush 把当前快照写入 ai_runs。收尾写用 background context：
@@ -208,6 +231,9 @@ type aiChatRequest struct {
 	QAId string `json:"qaId,omitempty"`
 	// SessionId 会话 ID：一个会话（面板打开/清空为一个周期）内多次提问复用（透传为 X-Session-Id）
 	SessionId string `json:"sessionId,omitempty"`
+	// DBSessionID 该对话所属的数据库会话（ai_sessions.id，0 = 未知）：
+	// 会话列表据此标记运行中/待确认，断连或换设备后可按会话找回 run
+	DBSessionID int64 `json:"dbSessionId,omitempty"`
 	// MaxTokens 单次回答的输出上限（0 = 用网关默认）
 	MaxTokens int `json:"maxTokens,omitempty"`
 	// ReasoningEffort 推理强度（low/medium/high/max）；上游不支持时忽略
@@ -261,6 +287,21 @@ func (s *Server) handleAISessionsList(ctx iris.Context) {
 	}
 	if sessions == nil {
 		sessions = []db.AISession{}
+	}
+	// 运行中的对话：带出 run id 与待确认审批数，换设备/刷新后据此恢复轮询与显示徽标
+	if running, rerr := s.db.ListRunningAIRuns(ctx.Request().Context(), currentOrgID(ctx), currentUserID(ctx), 35); rerr == nil {
+		latest := make(map[int64]db.RunningAIRun, len(running)) // 已按 updated_at 倒序
+		for _, r := range running {
+			if _, ok := latest[r.DBSessionID]; !ok {
+				latest[r.DBSessionID] = r
+			}
+		}
+		for i := range sessions {
+			if r, ok := latest[sessions[i].ID]; ok {
+				sessions[i].RunningRunID = r.ID
+				sessions[i].PendingApprovals = pendingApprovalCount(r.Events)
+			}
+		}
 	}
 	writeOK(ctx, map[string]any{"sessions": sessions})
 }
@@ -529,6 +570,9 @@ type aiRunDetail struct {
 	db.AIRun
 	Delta  string `json:"delta"`
 	Offset int    `json:"offset"`
+	// EventsOffset 本次返回事件在全量事件中的结束位置：客户端下次带
+	// ?events=<n> 只取后续事件，避免轮询反复传输历史工具结果与审批事件。
+	EventsOffset int `json:"eventsOffset"`
 }
 
 // splitRunResult 按 rune 而非字节切增量：中文/emoji 在前后端口径一致。
@@ -542,6 +586,51 @@ func splitRunResult(result string, offset int) (string, int) {
 		offset = len(runes)
 	}
 	return string(runes[offset:]), len(runes)
+}
+
+// splitRunEvents 按事件条数切事件数组：from 为客户端已消费的事件数，
+// 返回剩余事件与下一游标。事件只追加不改写，条数即天然游标。
+// JSON 非法或游标越界时原样返回（宁重不漏，前端按 id 去重后仍幂等）。
+func splitRunEvents(raw json.RawMessage, from int) (json.RawMessage, int) {
+	var events []json.RawMessage
+	if err := json.Unmarshal(raw, &events); err != nil {
+		return raw, from
+	}
+	if from < 0 {
+		from = 0
+	}
+	if from > len(events) {
+		from = len(events)
+	}
+	tail, err := json.Marshal(events[from:])
+	if err != nil {
+		return raw, from
+	}
+	return tail, len(events)
+}
+
+// pendingApprovalCount 运行事件里尚未收到决定的审批数：approval_request 入、
+// approval_resolved 出。只用于会话列表徽标，解析失败按 0 处理。
+func pendingApprovalCount(raw json.RawMessage) int {
+	var events []struct {
+		Event string `json:"event"`
+		Data  struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &events); err != nil {
+		return 0
+	}
+	pending := make(map[string]struct{}, 2)
+	for _, e := range events {
+		switch e.Event {
+		case "approval_request":
+			pending[e.Data.ID] = struct{}{}
+		case "approval_resolved":
+			delete(pending, e.Data.ID)
+		}
+	}
+	return len(pending)
 }
 
 func (s *Server) handleAIRunGet(ctx iris.Context) {
@@ -563,7 +652,11 @@ func (s *Server) handleAIRunGet(ctx iris.Context) {
 	offset, _ := strconv.Atoi(rawOffset)
 	delta, next := splitRunResult(run.Result, offset)
 	run.Result = ""
-	writeOK(ctx, aiRunDetail{AIRun: run, Delta: delta, Offset: next})
+	// 事件游标：客户端首次传 events=0 拿全量，之后只增量取新事件
+	eventsFrom, _ := strconv.Atoi(ctx.URLParam("events"))
+	eventsTail, eventsNext := splitRunEvents(run.Events, eventsFrom)
+	run.Events = eventsTail
+	writeOK(ctx, aiRunDetail{AIRun: run, Delta: delta, Offset: next, EventsOffset: eventsNext})
 }
 
 // ============================================================
@@ -602,7 +695,8 @@ func normalizeMaxRounds(v int) int {
 // aiSystemPrompt Agent 模式的系统提示：角色 + 当前时间 + 思考/执行协议。
 // 只放模型无法从工具描述获得的约束：任务时间参数在 create_task/update_task，
 // allowWrite 语义在 create_job，片段编号格式在 RAG 注入块，避免同一知识
-// 常驻 system 并在每轮被重复自检。
+// 常驻 system 并在每轮被重复自检。跨工具的工作流约束（如「已完成的事一次建好，
+// 不要建完再 update」）拿不到单一工具描述里，留在这里。
 func aiSystemPrompt(now time.Time) string {
 	local := now.Format("2006-01-02 15:04") + " " + []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}[now.Weekday()]
 	return "你是 Workbench 个人开发平台的 AI 助手，可调用工具帮助用户管理文件、Todo 任务、定时任务与通知。\n" +
@@ -616,7 +710,8 @@ func aiSystemPrompt(now time.Time) string {
 		"6. 回答只给结论与依据，不复述已排除的方案，不编造。\n" +
 		"7. 查询 Todo 任务时默认只看未完成（status=open）；只有用户明确要求回顾、统计、核对已完成任务时才传 status=done/all，非必要不要把已完成任务拉进上下文。\n" +
 		"8. 长期记忆由 remember / recall / forget 维护，跨会话跨任务共享：用户说\"记住\"、表达偏好或做出决定时调用 remember；不确定以前记过什么先用 recall；不要凭记忆编造未记过的内容。\n" +
-		"创建 Todo 任务时，用户没说截止时间就按「计划开始 + 1 小时」取默认值（开始也没说则从当前时刻起算），并在回复里点明这是默认。\n"
+		"创建 Todo 任务时，用户没说截止时间就按「计划开始 + 1 小时」取默认值（开始也没说则从当前时刻起算），并在回复里点明这是默认。\n" +
+		"用户说某件事已经做完、要补一条已完成记录时，创建任务直接传 status=done 一次落地，不要先建待办再 update_task——同一件事不要为状态多花一次写操作。\n"
 }
 
 // sanitizeToolCalls 把无法解析的 arguments 置为 {}：模型输出被 max_tokens
@@ -631,6 +726,29 @@ func sanitizeToolCalls(calls []aiToolCall) []aiToolCall {
 		}
 	}
 	return out
+}
+
+// sanitizeHistoryToolCalls 就地修复入站历史里不合法的工具调用参数，返回修好的条数。
+// 与 sanitizeToolCalls 的分工：那个修本轮模型输出（返回副本用于回灌），这个修前端
+// 重放的历史。背景：模型输出被 max_tokens 截断时 arguments 可能是半截 JSON，
+// 前端会连同消息一起存下来；下次发问原样重放，上游校验 arguments 必须是合法 JSON，
+// 直接整轮 400（unexpected end of data）。对应工具结果本来就在历史里（执行时已报
+// invalid arguments），把参数降级成 {} 即可让调用 / 结果序列自洽，不必删消息。
+func sanitizeHistoryToolCalls(msgs []aiMessage) int {
+	fixed := 0
+	for i := range msgs {
+		for j := range msgs[i].ToolCalls {
+			args := strings.TrimSpace(msgs[i].ToolCalls[j].Function.Arguments)
+			if args == "" || !json.Valid([]byte(args)) {
+				args = "{}"
+			}
+			if msgs[i].ToolCalls[j].Function.Arguments != args {
+				msgs[i].ToolCalls[j].Function.Arguments = args
+				fixed++
+			}
+		}
+	}
+	return fixed
 }
 
 // oneLine 把多行用户消息压成单行，避免日志出现换行与连续空白。
@@ -1061,8 +1179,11 @@ func (s *Server) handleAIJobRuns(ctx iris.Context) {
 //
 //	tool_call 事件先发（前端立即建卡片）→ 本会话已放行该工具则直接执行
 //	→ 否则 approval_request 事件（卡片进入待确认态）
-//	→ 阻塞等待 POST /api/ai/approval 的决定（或超时/断开）
+//	→ 阻塞等待 POST /api/ai/approval 的决定（或超时/运行结束）
 //	→ approval_resolved 事件（卡片定格）→ 执行或跳过
+//
+// 客户端断连不会中止等待：断连后前端转为轮询恢复，审批仍可从另一条连接提交
+// （审批事件已落 ai_runs.events，见 aiRunState.emit）。
 //
 // 返回值即 tool 消息内容：拒绝/超时返回说明性结果，由模型向用户解释。
 func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call aiToolCall) any {
@@ -1071,11 +1192,6 @@ func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call ai
 		return s.execAITool(ctx, call) // 读类工具或未知工具直接走原路径
 	}
 	run, _ := ctx.Values().Get(aiRunStateKey).(*aiRunState)
-	// 客户端已断开：无人能点确认，跳过写工具并把原因回传给模型自行收尾，
-	// 后台循环的剩余步骤（含最终回复）继续执行。
-	if run != nil && run.disconnected {
-		return map[string]any{"error": "用户已断开连接，写操作已跳过"}
-	}
 
 	userID := currentUserID(ctx)
 	scope := ""
@@ -1084,7 +1200,7 @@ func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call ai
 	}
 	// 本会话已放行该工具：不再打扰用户，但仍推一条 resolved 事件让卡片定格
 	if s.aiApprovals.allowed(scope, call.Function.Name) {
-		sseWriteEvent(w, "approval_resolved", map[string]any{
+		s.emitRunEvent(w, run, "approval_resolved", map[string]any{
 			"id":         call.ID,
 			"outcome":    "approved",
 			"remembered": true,
@@ -1094,7 +1210,7 @@ func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call ai
 
 	// 审批 ID 直接复用 tool_call ID（一次对话内上游保证唯一）
 	ch := s.aiApprovals.create(call.ID, userID, scope, call.Function.Name)
-	sseWriteEvent(w, "approval_request", map[string]any{
+	s.emitRunEvent(w, run, "approval_request", map[string]any{
 		"id":           call.ID,
 		"name":         call.Function.Name,
 		"arguments":    call.Function.Arguments,
@@ -1113,18 +1229,20 @@ func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call ai
 	case <-time.After(aiApprovalTimeout):
 		s.aiApprovals.remove(call.ID)
 		decision, outcome = aiApprovalDecline, "timeout"
-	case <-ctx.Request().Context().Done():
-		// 等待期间断开：作废审批、不执行写工具，循环继续收尾
+	case <-aiToolRunCtx(ctx).Done():
+		// 运行超时/取消：作废审批、不执行写工具，循环继续收尾。
+		// 仍落一条 resolved：恢复轮询的客户端不能把卡片永远停在待确认。
 		s.aiApprovals.remove(call.ID)
-		slog.Info("ai approval aborted", "tool", call.Function.Name, "reason", "client disconnected")
-		return map[string]any{"error": "用户已断开连接，写操作已跳过"}
+		slog.Info("ai approval aborted", "tool", call.Function.Name, "reason", "run ended")
+		s.emitRunEvent(w, run, "approval_resolved", map[string]any{"id": call.ID, "outcome": "declined"})
+		return map[string]any{"error": "运行已结束，写操作已跳过"}
 	}
 
 	resolved := map[string]any{"id": call.ID, "outcome": outcome}
 	if decision == aiApprovalAllowSession && scope != "" {
 		resolved["remembered"] = true
 	}
-	sseWriteEvent(w, "approval_resolved", resolved)
+	s.emitRunEvent(w, run, "approval_resolved", resolved)
 
 	if decision == aiApprovalDecline {
 		switch outcome {

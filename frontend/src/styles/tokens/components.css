@@ -1,0 +1,87 @@
+/* ============================================================
+   L2 组件令牌（docs/11-ui-design-system.md §2.1）
+   - 仅基础组件 / 外壳组件消费；值承接迁移前的固定视觉参数。
+   - 组件令牌不得被业务页面直接引用。
+   ============================================================ */
+:root {
+  /* 弹层 / 抽屉 / 下拉阴影 */
+  --sh-sheet: 0 -14px 40px rgba(22, 25, 34, .18);
+  --sh-drawer: -12px 0 32px rgba(0, 0, 0, .32);
+  --sh-popover: 0 14px 36px rgba(15, 20, 40, .18);
+
+  /* Toast 反色表面 */
+  --toast-bg: #333333;
+  --toast-fg: #ffffff;
+  --sh-toast: 0 4px 12px rgba(0, 0, 0, .15);
+
+  /* 编排步骤类别色板（PipelineBoard / PipelineStepEditor / PipelineReplayInspector 共用） */
+  --pipe-kind-file-fg: #1d6b65;
+  --pipe-kind-file-bg: #dff1ed;
+  --pipe-kind-api-fg: #2f5fa0;
+  --pipe-kind-api-bg: #e6effa;
+  --pipe-kind-model-fg: #6545a8;
+  --pipe-kind-model-bg: #efe9fb;
+  --pipe-kind-decision-fg: #a06615;
+  --pipe-kind-decision-bg: #fdf1d6;
+  --pipe-kind-map-fg: #3a5bb5;
+  --pipe-kind-map-bg: #e8effd;
+  --pipe-kind-mail-fg: #a24766;
+  --pipe-kind-mail-bg: #fbe8ef;
+  --pipe-kind-task-fg: #12705d;
+  --pipe-kind-task-bg: #e1f2ec;
+  --pipe-kind-other-fg: #4c6160;
+  --pipe-kind-other-bg: #ebf1ef;
+
+  /* 编排流程图节点 / 端口类别色（PipelineGraph 原内联值） */
+  --pipe-cat-tool: #3b82f6;
+  --pipe-cat-api: #8b5cf6;
+  --pipe-cat-llm: #10a37f;
+  --pipe-cat-transform: #f59e0b;
+  --pipe-cat-condition: #06b6d4;
+  --pipe-cat-muted: #9e9e9e;
+
+  /* 小控件 / 下拉阴影 */
+  --sh-soft: 0 1px 2px rgba(0, 0, 0, .08);
+  --sh-thumb: 0 1px 2px rgba(0, 0, 0, .2);
+  --sh-drop: 0 6px 12px rgba(0, 0, 0, .16);
+
+  /* 遮罩 / 滚动阴影（基础样式表旧字面量收编） */
+  --c-backdrop: rgba(0, 0, 0, .4);
+  --c-backdrop-soft: rgba(0, 0, 0, .35);
+  --c-backdrop-strong: rgba(0, 0, 0, .72);
+  --c-scroll-shadow: rgba(0, 0, 0, .18);
+
+  /* 展示型大标题字号（登录品牌 / 首页 hero / 移动端页头 / 空态图标；超出 L1 --fs-1..7 刻度） */
+  --fs-display-sm: 28px;
+  --fs-display-md: 32px;
+  --fs-display-lg: 38px;
+
+  /* 底部抽屉上圆角（ModalShell sheet / 移动端抽屉） */
+  --modal-sheet-r: 26px;
+
+  /* 页面级大留白（Hero / 登录页 / 目录缩进 / 空态；超出 L1 --sp-1..8 的 40px 上限） */
+  --sp-lg-1: 48px;
+  --sp-lg-2: 56px;
+  --sp-lg-3: 64px;
+  --sp-lg-4: 72px;
+  --sp-lg-5: 80px;
+
+  /* 组件内部局部层叠层级（相对层叠，区别于全局 --z-* 浮层表；业务禁止再写裸数字） */
+  --z-local-1: 1;
+  --z-local-2: 2;
+  --z-local-3: 3;
+  --z-local-4: 4;
+  --z-local-5: 5;
+  --z-local-6: 6;
+  --z-local-8: 8;
+  --z-local-9: 9;
+  --z-local-10: 10;
+  --z-local-30: 30;
+  --z-local-40: 40;
+  --z-local-60: 60;
+  --z-local-61: 61;
+  --z-local-100: 100;
+  --z-local-1499: 1499;
+  --z-local-1500: 1500;
+  --z-local-1600: 1600;
+}

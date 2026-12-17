@@ -502,3 +502,37 @@
 .ai-md a { color: var(--c-accent); }
 .ai-md mark { background: color-mix(in srgb, var(--c-warn) 28%, transparent); padding: 0 var(--sp-1); border-radius: var(--r-sm); }
 .ai-md hr { border: none; border-top: 1px solid var(--c-border); margin: var(--sp-2) 0; }
+
+/* ---- 输入区上方的待确认条：审批卡片滚出视口时仍能直接确认 ---- */
+.ai-approval-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0 var(--sp-3) var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--c-warn);
+  border-radius: var(--r-lg);
+  background: var(--c-warn-bg);
+  font-size: var(--fs-2);
+  line-height: 1.5;
+}
+.ai-approval-bar-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--c-warn);
+  animation: ai-tool-blink 1.2s ease-in-out infinite;
+}
+.ai-approval-bar-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-approval-bar-text b {
+  font-family: var(--font-mono);
+  font-weight: var(--fw-semibold);
+}

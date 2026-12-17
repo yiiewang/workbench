@@ -1,6 +1,53 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
-import { resolve } from 'path'
+import { resolve, extname, sep } from 'path'
+import { createReadStream, existsSync, statSync } from 'fs'
+
+// 仅开发服务器：从 gitignore 的 frontend/.local/sprite-pet-pets/ 提供本地临时 8×9 素材，
+// 供 pet2d-lab.html 本地验证使用。apply: 'serve' 保证不会进入生产构建或 dist。
+function pet2dLocalAssets(): Plugin {
+  const baseDir = resolve(__dirname, '.local/sprite-pet-pets')
+  const mime: Record<string, string> = {
+    '.json': 'application/json; charset=utf-8',
+    '.webp': 'image/webp',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.svg': 'image/svg+xml',
+  }
+  return {
+    name: 'pet2d-local-assets',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const rawUrl = req.url || ''
+        if (!rawUrl.startsWith('/pet2d-local/')) return next()
+        let rel: string
+        try {
+          rel = decodeURIComponent(rawUrl.slice('/pet2d-local/'.length).split('?')[0])
+        } catch {
+          res.statusCode = 400
+          res.end('Bad Request')
+          return
+        }
+        const filePath = resolve(baseDir, rel)
+        if (filePath !== baseDir && !filePath.startsWith(baseDir + sep)) {
+          res.statusCode = 403
+          res.end('Forbidden')
+          return
+        }
+        if (!existsSync(filePath) || !statSync(filePath).isFile()) {
+          res.statusCode = 404
+          res.end('Not Found')
+          return
+        }
+        res.setHeader('Content-Type', mime[extname(filePath).toLowerCase()] || 'application/octet-stream')
+        res.setHeader('Cache-Control', 'no-store')
+        createReadStream(filePath).pipe(res)
+      })
+    },
+  }
+}
 
 // Vite 单页应用构建配置：
 //   - 入口 index.html → 主界面（Vue Router 接管所有路由）
@@ -9,7 +56,7 @@ import { resolve } from 'path'
 const API_TARGET = process.env.VITE_API_TARGET || 'http://localhost:8001'
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), pet2dLocalAssets()],
   base: '/',
   resolve: {
     alias: {

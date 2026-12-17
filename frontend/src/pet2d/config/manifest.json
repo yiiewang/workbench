@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "defaultCharacter": "calico-cat",
+  "characters": {
+    "calico-cat": {
+      "label": "三花小猫",
+      "note": "基于用户 2026-12-16 参考图制作的 Q 版三花小猫专属 2D 角色（assets/calico-cat）；当前正式默认角色"
+    }
+  },
+  "behavior": {
+    "sleepAfterMs": 30000,
+    "autonomousIntervalMs": [
+      4500,
+      9000
+    ],
+    "autonomousBehaviors": [
+      {
+        "behavior": "walk",
+        "minMs": 2400,
+        "maxMs": 4200
+      },
+      {
+        "behavior": "run",
+        "minMs": 1400,
+        "maxMs": 2400
+      },
+      {
+        "behavior": "sit",
+        "minMs": 2600,
+        "maxMs": 4200
+      },
+      {
+        "behavior": "groom",
+        "minMs": 2400,
+        "maxMs": 3800
+      },
+      {
+        "behavior": "look",
+        "minMs": 1800,
+        "maxMs": 3000
+      },
+      {
+        "behavior": "idle",
+        "minMs": 1500,
+        "maxMs": 2600
+      }
+    ],
+    "hoverBehavior": "look",
+    "clickBehavior": "click",
+    "doubleClickBehavior": "jump",
+    "oneShotBehaviors": [
+      "jump",
+      "paw",
+      "stretch",
+      "click"
+    ],
+    "transientDurationMs": {
+      "idle": 2000,
+      "walk": 3200,
+      "run": 2000,
+      "jump": 1400,
+      "sit": 3200,
+      "sleep": 6000,
+      "stretch": 2500,
+      "groom": 2600,
+      "look": 2500,
+      "paw": 1100,
+      "drag": 1500,
+      "thrown": 1500,
+      "click": 1100
+    },
+    "nearBehavior": "look"
+  }
+}

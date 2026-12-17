@@ -3,6 +3,11 @@
 // 由原 static/js/common.js 改造为 ES module：所有顶层声明加 export。
 // ============================================================
 import { showToast as toastShow } from '../composables/useToast'
+import {
+  beginBusinessAction,
+  completeBusinessActionFailure,
+  completeBusinessActionSuccess,
+} from '../platform/events/business'
 
 // 统一的 localStorage key
 export const STORAGE_KEY_TOKEN = 'workbench_auth_token';
@@ -136,26 +141,36 @@ export async function apiCall(url: string, opts: any = {}) {
     init.headers = { 'Content-Type': 'application/json', ...(init.headers || {}) };
     init.body = JSON.stringify(json);
   }
-  const resp = await authFetch(url, init);
-  // 401 全局拦截：跳转登录页（排除 /api/login、/api/me 自身，避免循环；
-  // 排除 /api/share——分享需要密码/密码错误时后端也返回 401，应走下方业务码分支弹密码框而非跳登录）
-  if (resp.status === 401 && !url.startsWith('/api/login') && !url.startsWith('/api/me') && !url.startsWith('/api/share')) {
-    handleUnauthorized();
-    const err: any = new Error('Unauthorized');
-    err.status = 401;
+  // 中性业务事件桥：仅在已注册观察者且命中白名单路由模板时生效；
+  // 只传白名单动作标识/状态等安全元数据，不读取请求体、响应体、headers、query 或错误文本。
+  const actionHandle = beginBusinessAction(String(init.method || 'GET').toUpperCase(), url);
+  try {
+    const resp = await authFetch(url, init);
+    // 401 全局拦截：跳转登录页（排除 /api/login、/api/me 自身，避免循环；
+    // 排除 /api/share——分享需要密码/密码错误时后端也返回 401，应走下方业务码分支弹密码框而非跳登录）
+    if (resp.status === 401 && !url.startsWith('/api/login') && !url.startsWith('/api/me') && !url.startsWith('/api/share')) {
+      handleUnauthorized();
+      const err: any = new Error('Unauthorized');
+      err.status = 401;
+      throw err;
+    }
+    let body: any = {};
+    try { body = await resp.json(); } catch (_) { /* 非 JSON 响应 */ }
+    if (!resp.ok || body.code !== API_CODE.OK) {
+      const err: any = new Error(body.msg || `HTTP ${resp.status}`);
+      err.code = body.code;
+      err.msg = body.msg;
+      err.status = resp.status;
+      err.data = body.data;
+      throw err;
+    }
+    completeBusinessActionSuccess(actionHandle, resp.status);
+    return body.data;
+  } catch (err: any) {
+    const status = err && typeof err.status === 'number' ? err.status : 0;
+    completeBusinessActionFailure(actionHandle, status, err);
     throw err;
   }
-  let body: any = {};
-  try { body = await resp.json(); } catch (_) { /* 非 JSON 响应 */ }
-  if (!resp.ok || body.code !== API_CODE.OK) {
-    const err: any = new Error(body.msg || `HTTP ${resp.status}`);
-    err.code = body.code;
-    err.msg = body.msg;
-    err.status = resp.status;
-    err.data = body.data;
-    throw err;
-  }
-  return body.data;
 }
 
 // ============================================================
@@ -230,7 +245,7 @@ export function prettyJson(v: any): string {
   return JSON.stringify(v, null, 2);
 }
 
-/** base64 → Uint8Array */
+/** base64 解码为 Uint8Array */
 export function base64ToBytes(b64: string) {
   const binary = atob(b64);
   const bytes = new Uint8Array(binary.length);

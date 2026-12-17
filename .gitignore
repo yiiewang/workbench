@@ -35,8 +35,12 @@ vendor/
 
 # 前端依赖与构建产物（均不入库：node_modules + dist）
 # frontend/dist 由 make frontend/all 生成，fresh clone 需先 make all 才能 go build/check
-/frontend/node_modules/
-/frontend/dist/
+*/node_modules/
+*/dist/
 
 # Vite 临时文件（配置文件变更时偶发生成，进程异常退出会残留）
 *.timestamp-*.mjs
+
+# pet2d 本地临时第三方素材（仅本地开发验证；未获授权不得入库/构建/分发）
+/frontend/.local/
+/frontend/public/pet2d-local/

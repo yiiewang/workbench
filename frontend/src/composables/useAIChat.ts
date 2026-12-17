@@ -275,6 +275,19 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
     visibleCount.value += LOAD_MORE_STEP
   }
 
+  // 当前会话里最新一个待确认的工具调用：输入区上方的确认条用它，
+  // 避免审批卡片在长对话 / 已滚动视图里被错过；无待确认时为 null
+  const pendingApproval = computed<ToolCallView | null>(() => {
+    const msgs = current.value?.messages || []
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const calls = msgs[i].toolCalls || []
+      for (let j = calls.length - 1; j >= 0; j--) {
+        if (calls[j].approval === 'pending') return calls[j]
+      }
+    }
+    return null
+  })
+
   // 当前会话的压缩摘要（空 = 未压缩）；summaryCovered 为被摘要替代的消息条数
   const sessionSummary = computed(() => current.value?.summary || '')
   const summaryCovered = computed(() => {
@@ -1204,7 +1217,7 @@ export function useAIChat(onScrollBottom?: (force?: boolean) => void) {
 
   return {
     aiEnabled, aiModel, currentModel, gateways, modelSettings, updateModelSettings, messages, input, streaming,
-    visibleMessages, hiddenCount, showMore, sessionSummary, summaryCovered,
+    visibleMessages, hiddenCount, showMore, pendingApproval, sessionSummary, summaryCovered,
     pendingCtxFiles, showFilePicker,
     dbSessionId, streamingSessions, sessions, sessionsOpen, sessionsLoading,
     fetchStatus, maybeRestoreLastSession,

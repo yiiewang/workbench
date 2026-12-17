@@ -8,6 +8,7 @@ import FilePickerModal from '../../components/modal/FilePickerModal.vue'
 import AiMessage from '../../components/ai/AiMessage.vue'
 import AiSummary from '../../components/ai/AiSummary.vue'
 import AiSettingsPopover from '../../components/ai/AiSettingsPopover.vue'
+import AiApprovalBar from '../../components/ai/AiApprovalBar.vue'
 import RagRefTooltip from '../../components/ai/RagRefTooltip.vue'
 import IconButton from '../../components/ui/IconButton.vue'
 
@@ -147,6 +148,9 @@ onMounted(() => {
       </button>
       <AiMessage v-for="(m, i) in visibleMessages" :key="i" :message="m" :index="i" />
     </div>
+
+    <!-- 待确认审批：固定在输入区上方，卡片滚出视口也能确认 -->
+    <AiApprovalBar />
 
     <!-- 输入区 -->
     <div class="mai-input-wrap">

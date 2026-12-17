@@ -3,6 +3,7 @@
 // 仅包裹需要应用界面的路由；/login 等独立页面不走此布局。
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { KeepAlivePageBoundary, getPageComponentCacheKey } from '../living-pet/awareness/KeepAlivePageBoundary'
 import { dsMode, shareRootPath, activeTabPath } from '../stores/indexStore'
 import { resetIdentityScopedState } from '../stores/identityReset'
 import {
@@ -274,10 +275,16 @@ async function onSwitchOrg(orgId: number) {
      必须位于 .main 之前：RouterView 内组件初始挂载时 Teleport 目标需已存在 -->
 <div id="fab-dock" class="fab-dock"></div>
 
-<div class="main">
-  <RouterView v-slot="{ Component }">
+<!-- 几何布局边界标记：仅布局壳，不包含内部内容采集授权；内部区域仍需显式安全标记 -->
+<div class="main" data-living-pet-world-id="layout-main-content" data-living-pet-role="container">
+  <RouterView v-slot="{ Component, route: pageRoute }">
     <KeepAlive>
-      <component :is="Component" />
+      <KeepAlivePageBoundary
+        v-if="Component"
+        :key="getPageComponentCacheKey(Component)"
+        :component="Component"
+        :route="pageRoute"
+      />
     </KeepAlive>
   </RouterView>
 </div>

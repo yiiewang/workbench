@@ -1,27 +1,73 @@
 <script setup lang="ts">
-// 桌面宠物 M1：全局悬浮层（Three.js + GLB 3D 渲染、全视口漫游、点击/拖拽/菜单交互、设置开关）。
-// 行为与原型 frontend/prototype/pet.html 对齐；AI 自主思考留到 M2（POST /api/pet/think）。
+// 桌面宠物：全局悬浮层（统一 2D 桌宠，正式接入 Pet2D 引擎）。
+// 分层：
+// - PetLayer：唯一位置/物理/行为状态协调者 —— 启用开关、设置/菜单/音效、位置与位置记忆、
+//   自主漫游、拖拽、抛掷重力与边界碰撞、AI 面板/FAB 避让、窗口尺寸适配。
+// - Pet2D（controlled 受控模式）：素材加载、Canvas 渲染、动画播放/交叉淡入、朝向/视线/按压表现；
+//   不创建内部行为机、不绑定指针监听、不控制位置，避免双重状态/位置控制。
+// 历史：交互与物理逻辑保留自原 PetLayer；3D 引擎（Three.js/GLB/水豚/小熊旧引擎）已退役。
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { loggedIn } from '../../stores/auth'
+import { openPetSettings, petSettingsOpen } from '../../composables/usePetUi'
+import { playMeow, stopMeow } from '../../lib/petSound'
 import ModalShell from '../ui/ModalShell.vue'
 import Switch from '../ui/Switch.vue'
 import Button from '../ui/Button.vue'
-import { createPetEngine, type PetRenderer } from '../../lib/petEngine'
-import petGlbUrl from '../../assets/pet/pet.glb?url'
+import Segmented from '../ui/Segmented.vue'
+import Pet2D from '../../pet2d/components/Pet2D.vue'
+import { PetAIController, DEFAULT_PET_AI_CONFIG } from '../../pet2d/ai/PetAIController'
+import { PetIntentExecutor } from '../../pet2d/ai/PetIntentExecutor'
+import type { PetAIProvider } from '../../pet2d/ai/PetAIProvider'
+import { HttpPetAIProvider } from '../../pet2d/ai/HttpPetAIProvider'
+import { choosePetLocalDecision } from '../../pet2d/ai/PetLocalRules'
+import { createPetLayerAdapter } from '../../living-pet/adapter/PetLayerAdapter'
+import { registerPetLayerAdapter } from '../../living-pet/adapter/registry'
+import { takePetBehaviorProposal } from '../../living-pet/behavior/PetBehaviorCoordinator'
+import type { PetBehaviorHostSnapshot } from '../../living-pet/behavior/PetBehaviorProposal'
+import {
+  createUIWorldFeatureConsentConsumer,
+  createUIWorldMoveConsumer,
+  type UIWorldMoveRefreshOutcome,
+  type UIWorldMoveSuggestion,
+  type UIWorldFeatureFlagsState,
+} from '../../living-pet/world/UIWorldMoveSuggestion'
+import { CALICO_CAT_PERSONALITY } from '../../pet2d/ai/PetPersonality'
+import { isHostEligibleForPetAI, type PetAIHostSnapshot } from '../../pet2d/ai/PetContext'
+import type { PetIntent } from '../../pet2d/ai/PetIntent'
+import { CHARACTER_REGISTRY, DEFAULT_CHARACTER } from '../../pet2d/core/appConfig'
+import type { CharacterMeta, PetBehavior, PetFacing } from '../../pet2d/core/types'
 
-type PetState = 'idle' | 'walk' | 'run' | 'jump' | 'think' | 'sleep' | 'drag' | 'thrown' | 'touch'
+type PetState = 'idle' | 'walk' | 'run' | 'jump' | 'sit' | 'sleep' | 'stretch' | 'groom' | 'look' | 'paw' | 'think' | 'drag' | 'thrown' | 'touch' | 'puff' | 'pounce'
 type PetMood = 'neutral' | 'happy' | 'worried' | 'sleepy' | 'love'
 
 interface PetSettings {
   enabled: boolean
   roam: boolean
   muted: boolean
+  /** 内置角色 id（frontend/src/pet2d/assets/<id>）；开发模式可为 local:<id> 本地临时角色 */
+  character: string
+  /** AI 自主思考开关（默认关闭；关闭后立即取消 AI 请求/定时器，完全使用本地规则） */
+  aiEnabled: boolean
+}
+
+interface PetCharacterOption {
+  label: string
+  value: string
+}
+
+interface LocalPetEntry {
+  id: string
+  displayName: string
+  description?: string
+  manifest: string
 }
 
 const STORAGE_KEY = 'wb-pet-settings'
-const PET_W = 148
-const PET_H = 154
+const POSITION_KEY = 'wb-pet-position'
+const LOCAL_CHARACTER_PREFIX = 'local:'
+const PET_W = 44
+const PET_H = 45.5
 const EDGE_PAD = 10
 const TOP_SAFE = 84
 const GRAVITY = 2400
@@ -44,16 +90,48 @@ const TOUCH_LINES = [
 const LAND_LINES = ['晕了晕了…', '落地成功！', '下次轻点扔…']
 const WAKE_LINES = ['嗯…我醒了。', '叫我干嘛，我在呢。']
 
+// 旧语义状态 → Pet2D 标准行为状态（其余状态名与 Pet2D 标准行为一致）
+const STATE_TO_PET2D: Partial<Record<PetState, PetBehavior>> = {
+  pounce: 'jump',
+  puff: 'idle',
+  think: 'look',
+  touch: 'paw',
+}
+
+function toPet2DBehavior(value: PetState): PetBehavior {
+  return (STATE_TO_PET2D[value] ?? value) as PetBehavior
+}
+
+function isLocalCharacterId(value: string): boolean {
+  return value.startsWith(LOCAL_CHARACTER_PREFIX)
+}
+
+/** 设置兼容：旧版角色 id（bear/capybara/cat 等）已退役，自动回退当前默认角色；生产环境的本地测试角色也回退默认。 */
+function sanitizeCharacter(raw: unknown): string {
+  const value = typeof raw === 'string' ? raw : ''
+  if (!value) return DEFAULT_CHARACTER
+  if (isLocalCharacterId(value)) return import.meta.env.DEV ? value : DEFAULT_CHARACTER
+  return value in CHARACTER_REGISTRY ? value : DEFAULT_CHARACTER
+}
+
 function loadSettings(): PetSettings {
-  const fallback: PetSettings = { enabled: false, roam: true, muted: false }
+  const fallback: PetSettings = {
+    enabled: false,
+    roam: true,
+    muted: false,
+    character: DEFAULT_CHARACTER,
+    aiEnabled: false,
+  }
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return fallback
-    const parsed = JSON.parse(raw) as Partial<PetSettings>
+    const parsed = JSON.parse(raw) as Partial<PetSettings> & { bearMigrated?: boolean }
     return {
       enabled: parsed.enabled === true,
       roam: parsed.roam !== false,
       muted: parsed.muted === true,
+      character: sanitizeCharacter(parsed.character),
+      aiEnabled: parsed.aiEnabled === true,
     }
   } catch {
     return fallback
@@ -69,29 +147,72 @@ const hostVisible = computed(() => loggedIn.value
   && !route.path.startsWith('/m'))
 
 const petEl = ref<HTMLDivElement | null>(null)
-const canvasEl = ref<HTMLCanvasElement | null>(null)
 const menuEl = ref<HTMLDivElement | null>(null)
+const pet2dRef = ref<InstanceType<typeof Pet2D> | null>(null)
 
 const state = ref<PetState>('idle')
 const mood = ref<PetMood>('neutral')
-const facing = ref(-1)
+const pet2dReady = ref(false)
+const pet2dError = ref<string | null>(null)
+const pet2dLabel = ref('')
 const speech = ref<{ text: string; cls: string } | null>(null)
 const menuOpen = ref(false)
 const menuX = ref(0)
 const menuY = ref(0)
-const settingsOpen = ref(false)
-const engineFailed = ref(false)
+const facing = ref<PetFacing | null>(null)
+const lookX = ref(0)
+const lookY = ref(0)
+const pressed = ref(false)
+const localPets = ref<LocalPetEntry[]>([])
 
-const reduceMotion = typeof window !== 'undefined'
-  && typeof window.matchMedia === 'function'
-  && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+const reducedMotionMedia = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+  ? window.matchMedia('(prefers-reduced-motion: reduce)')
+  : null
+const reduceMotion = ref(reducedMotionMedia?.matches === true)
+
+const builtinCharacterOptions = computed<PetCharacterOption[]>(() => {
+  const entries = Object.entries(CHARACTER_REGISTRY)
+  if (entries.length === 0) return [{ label: DEFAULT_CHARACTER, value: DEFAULT_CHARACTER }]
+  return entries.map(([id, entry]) => ({
+    label: (entry.label || id).split(' · ')[0] || id,
+    value: id,
+  }))
+})
+
+const localPetMap = computed(() => new Map(localPets.value.map((pet) => [`${LOCAL_CHARACTER_PREFIX}${pet.id}`, pet])))
+
+const characterOptions = computed<PetCharacterOption[]>(() => {
+  const list = [...builtinCharacterOptions.value]
+  if (import.meta.env.DEV) {
+    for (const pet of localPets.value) {
+      list.push({ label: `本地·${pet.displayName}`, value: `${LOCAL_CHARACTER_PREFIX}${pet.id}` })
+    }
+  }
+  return list
+})
+
+const isLocalCharacter = computed(() => isLocalCharacterId(settings.character))
+const currentCharacterLabel = computed(() => characterOptions.value.find((item) => item.value === settings.character)?.label || settings.character)
+const characterDescription = computed(() => isLocalCharacter.value
+  ? '本地临时测试素材（仅开发验证，不入库、不打包）；正式发布前替换为原创 2D 素材。'
+  : '基于用户参考图制作的 Q 版三花小猫专属角色（Canvas 2D，Pet2D 引擎，manifest 驱动）。')
+
+const pet2dBehavior = computed<PetBehavior>(() => toPet2DBehavior(state.value))
+
+function setCharacter(value: string | number) {
+  const next = String(value)
+  if (characterOptions.value.some((item) => item.value === next)) {
+    settings.character = next
+  }
+}
 
 const moodLabel = computed(() => moodLabels[mood.value])
 const menuSleepLabel = computed(() => state.value === 'sleep' ? '叫醒它' : '让它休息')
+const menuSitLabel = computed(() => state.value === 'sit' ? '站起来' : '坐下')
 const menuRoamLabel = computed(() => settings.roam ? '停止漫游' : '继续漫游')
 const menuMuteLabel = computed(() => settings.muted ? '取消静音' : '静音')
 
-// 高频位置数据放普通对象，避免每帧触发 Vue 响应式重渲染
+// 高频位置数据放普通对象，避免每帧触发 Vue 响应式重渲染；位置唯一控制者为 PetLayer。
 const pos = {
   x: 0,
   y: 0,
@@ -107,20 +228,192 @@ const pos = {
   lastInteract: 0,
 }
 
-let engine: PetRenderer | null = null
-let engineLoading = false
+type TargetOwner = 'none' | 'floor' | 'world'
+interface ActiveWorldMove {
+  suggestion: UIWorldMoveSuggestion
+  validatedRevision: number
+  validatedCapturedAt: number
+}
+let targetOwner: TargetOwner = 'none'
+let activeWorldMove: ActiveWorldMove | null = null
+
+// 阶段 9.2B：独立只读 Consumer/Consent Port；PetLayer 不直接依赖 Host/UIWorldObserver/FeatureFlags。
+const worldMovePort = createUIWorldMoveConsumer()
+const worldFeatureConsentPort = createUIWorldFeatureConsentConsumer()
+const worldGeometryEnabled = ref(false)
+const worldMoveEnabled = ref(false)
+const worldFeatureConsentAvailable = ref(false)
+let unsubscribeWorldFeatureConsent: (() => void) | null = null
+const worldGeometryEnabledModel = computed<boolean>({
+  get: () => worldGeometryEnabled.value,
+  set: (value) => setWorldGeometryEnabled(value === true),
+})
+const worldMoveEnabledModel = computed<boolean>({
+  get: () => worldMoveEnabled.value,
+  set: (value) => setWorldMoveEnabled(value === true),
+})
+
 let rafId = 0
 let lastT = 0
 let nextTimer: ReturnType<typeof setTimeout> | null = null
+interface PendingWorldRefresh {
+  readonly token: number
+  readonly requestId: number
+  outcome: UIWorldMoveRefreshOutcome | null
+}
+let pendingWorldRefresh: PendingWorldRefresh | null = null
+let worldRefreshToken = 0
 let speechTimer: ReturnType<typeof setTimeout> | null = null
 let clickTimer: ReturnType<typeof setTimeout> | null = null
-let touchTimer: ReturnType<typeof setTimeout> | null = null
-let chatStubTimer: ReturnType<typeof setTimeout> | null = null
+let actionTimer: ReturnType<typeof setTimeout> | null = null
+let wakeSpeechTimer: ReturnType<typeof setTimeout> | null = null
+let posSaveTimer: ReturnType<typeof setTimeout> | null = null
 let busy = false
+let initializing = true
+// 阶段 7.3：仅在 PetLayer 消费行为策略建议时短暂放行本地建议意图门卫；
+// 不改变 AI 意图的 settings.aiEnabled 要求，也不绕过 PetIntentExecutor 白名单与宿主其他门卫。
+let allowLocalBehaviorIntent = false
+let lastSavedPos = { x: Number.NaN, y: Number.NaN }
+const mouse = { x: -9999, y: -9999, inside: false }
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a)
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
 const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)]
+
+/* ---------- 独立 AI 行为层（Mock 阶段；仅通过只读快照 + 窄端口与 PetLayer 通信） ---------- */
+function getAIHostSnapshot(): PetAIHostSnapshot {
+  const width = typeof window !== 'undefined' ? Math.max(1, window.innerWidth) : 1
+  const centerX = pos.x + PET_W / 2
+  const zone: PetAIHostSnapshot['zone'] = centerX < width * 0.33 ? 'left' : centerX > width * 0.67 ? 'right' : 'center'
+  return {
+    characterId: settings.character,
+    characterLabel: currentCharacterLabel.value,
+    state: state.value,
+    mood: mood.value,
+    enabled: settings.enabled,
+    hostVisible: hostVisible.value,
+    documentHidden: typeof document !== 'undefined' ? document.hidden : false,
+    roam: settings.roam,
+    reducedMotion: reduceMotion.value,
+    menuOpen: menuOpen.value,
+    dragging: pos.dragging,
+    busy,
+    idleMs: Math.max(0, performance.now() - pos.lastInteract),
+    zone,
+  }
+}
+
+/** 阶段 7.3：构造行为策略只读宿主快照（字段严格最少，不含坐标/ref/DOM/AI 内部状态）。 */
+function getBehaviorHostSnapshot(): PetBehaviorHostSnapshot {
+  const snap = getAIHostSnapshot()
+  return {
+    enabled: snap.enabled,
+    hostVisible: snap.hostVisible,
+    documentHidden: snap.documentHidden,
+    roam: snap.roam,
+    reducedMotion: snap.reducedMotion,
+    menuOpen: snap.menuOpen,
+    dragging: snap.dragging,
+    busy: snap.busy,
+    state: snap.state,
+    hasTarget: !!pos.target,
+    now: Date.now(),
+  }
+}
+
+/** 宿主最终权限/状态校验（AI 意图执行前必须经过；拖动/一次性/菜单/隐藏/睡眠/关闭漫游等一票否决）。 */
+function canExecutePetIntent(_intent: PetIntent): boolean {
+  if (!settings.enabled) return false
+  if (!settings.aiEnabled && !allowLocalBehaviorIntent) return false
+  if (!isHostEligibleForPetAI(getAIHostSnapshot())) return false
+  if (!settings.roam || reduceMotion.value) return false
+  if (pos.dragging || menuOpen.value || busy) return false
+  if (state.value !== 'idle' || pos.target) return false
+  return true
+}
+
+/** 将已校验的 AI 意图交给现有受保护方法执行；不接收坐标/目标点，目标点由本地 safeTarget 决定。 */
+function executePetIntent(intent: PetIntent): boolean {
+  if (!canExecutePetIntent(intent)) return false
+  const action = intent.action
+  if (action === 'idle') {
+    setState('idle')
+    setMood('neutral')
+    return true
+  }
+  if (action === 'walk' || action === 'run') {
+    refreshObstacles(performance.now())
+    const target = safeTarget()
+    const dist = Math.hypot(target.x - pos.x, target.y - pos.y)
+    if (!Number.isFinite(dist)) return false
+    activeWorldMove = null
+    targetOwner = 'floor'
+    pos.target = { x: target.x, y: target.y }
+    pos.speed = action === 'run' ? 235 : 100
+    if (target.x !== pos.x) facing.value = target.x < pos.x ? 'left' : 'right'
+    setState(action)
+    setMood(action === 'run' ? 'happy' : 'neutral')
+    return true
+  }
+  if (action === 'look') {
+    const duration = Math.min(5000, Math.max(800, Math.round(intent.duration)))
+    playAction('look', duration, undefined, false)
+    return state.value === 'look'
+  }
+  if (action === 'sit' || action === 'groom') {
+    const duration = Math.min(8000, Math.max(1500, Math.round(intent.duration)))
+    playAction(action, duration, undefined, false)
+    return state.value === action
+  }
+  if (action === 'stretch' || action === 'paw' || action === 'jump') {
+    const fallback = action === 'stretch' ? 2333 : action === 'paw' ? 1000 : 1300
+    playAction(action, actionDurationFor(action, fallback), undefined, false)
+    return state.value === action
+  }
+  return false
+}
+
+const petAIExecutor = new PetIntentExecutor({
+  canExecutePetIntent: (intent) => canExecutePetIntent(intent),
+  executePetIntent: (intent) => executePetIntent(intent),
+})
+// 真实 AI 接入（阶段 6-3）：默认使用后端独立接口 POST /api/pet/think（复用现有 AI 网关，不接触 API Key）；
+// 失败/超时/未登录/未配置时由控制器自动回退本地规则。DEV 下保留 window.__petAI.setProvider 供 Mock 测试注入。
+const defaultPetAIProvider: PetAIProvider = new HttpPetAIProvider()
+const aiController = new PetAIController({
+  provider: defaultPetAIProvider,
+  personality: CALICO_CAT_PERSONALITY,
+  config: DEFAULT_PET_AI_CONFIG,
+})
+aiController.setEnabled(settings.aiEnabled)
+
+// 阶段 7.1：仅通过窄 Adapter 向 Runtime 暴露生命周期/只读可见性快照；
+// 不暴露 ref/坐标/物理，最终位置/交互/AI 控制仍由 PetLayer 持有。
+let petLayerMounted = false
+const petLayerAdapter = createPetLayerAdapter({
+  getSnapshot: () => ({
+    mounted: petLayerMounted,
+    hostVisible: hostVisible.value,
+    enabled: settings.enabled,
+    pageVisible: hostVisible.value && (typeof document === 'undefined' ? false : !document.hidden),
+  }),
+  onPause: () => {
+    // Runtime 暂停时转接既有 AI suspend；不控制位置/物理/动画。
+    aiController.suspend()
+  },
+  onResume: () => {
+    // 与既有生命周期一致，恢复仅作用于已启用的 AI 控制器；物理/交互保持 PetLayer 自主。
+    aiController.resume()
+  },
+})
+
+if (import.meta.env.DEV && typeof window !== 'undefined') {
+  ;(window as unknown as Record<string, unknown>).__petAI = {
+    setProvider: (provider: PetAIProvider) => aiController.setProvider(provider),
+    getStats: () => aiController.getStats(),
+    getEmotion: () => aiController.getEmotion(),
+  }
+}
 
 function bounds() {
   return {
@@ -137,15 +430,420 @@ function applyTransform() {
   el.style.transform = `translate3d(${pos.x.toFixed(2)}px,${pos.y.toFixed(2)}px,0)`
 }
 
-function resetPosition() {
-  const b = bounds()
-  pos.x = clamp(window.innerWidth - PET_W - 90, b.minX, b.maxX)
-  pos.y = b.maxY
-  pos.target = null
-  facing.value = -1
-  applyTransform()
+/* ---------- 位置记忆 ---------- */
+function savePositionNow(): void {
+  if (!settings.enabled) return
+  const x = Math.round(pos.x * 100) / 100
+  const y = Math.round(pos.y * 100) / 100
+  if (x === lastSavedPos.x && y === lastSavedPos.y) return
+  lastSavedPos = { x, y }
+  try {
+    localStorage.setItem(POSITION_KEY, JSON.stringify({ version: 1, x, y }))
+  } catch {
+    /* 忽略存储异常 */
+  }
 }
 
+function scheduleSavePosition(): void {
+  if (!settings.enabled || posSaveTimer) return
+  posSaveTimer = setTimeout(() => {
+    posSaveTimer = null
+    savePositionNow()
+  }, 400)
+}
+
+function readSavedPosition(): { x: number; y: number } | null {
+  try {
+    const raw = localStorage.getItem(POSITION_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { x?: unknown; y?: unknown }
+    if (
+      typeof parsed.x !== 'number'
+      || typeof parsed.y !== 'number'
+      || !Number.isFinite(parsed.x)
+      || !Number.isFinite(parsed.y)
+    ) {
+      return null
+    }
+    return { x: parsed.x, y: parsed.y }
+  } catch {
+    return null
+  }
+}
+
+function clampPosition(): void {
+  const b = bounds()
+  pos.x = clamp(pos.x, b.minX, b.maxX)
+  pos.y = clamp(pos.y, b.minY, b.maxY)
+  if (pos.target && targetOwner !== 'world') {
+    pos.target.x = clamp(pos.target.x, b.minX, b.maxX)
+    pos.target.y = clamp(pos.target.y, b.minY, b.maxY)
+  }
+}
+
+function resetPosition(): void {
+  refreshObstacles(performance.now(), true)
+  const b = bounds()
+  const preferred = { x: clamp(window.innerWidth * 0.36, b.minX, b.maxX), y: b.maxY }
+  const spot = intersects(preferred.x, preferred.y) ? safeTarget() : preferred
+  pos.x = spot.x
+  pos.y = spot.y
+  clearPosTarget()
+  applyTransform()
+  savePositionNow()
+}
+
+function restorePosition(): void {
+  refreshObstacles(performance.now(), true)
+  const saved = readSavedPosition()
+  if (!saved) {
+    resetPosition()
+    return
+  }
+  const b = bounds()
+  pos.x = clamp(saved.x, b.minX, b.maxX)
+  pos.y = clamp(saved.y, b.minY, b.maxY)
+  clearPosTarget()
+  if (intersects(pos.x, pos.y)) {
+    const spot = safeTarget()
+    pos.x = spot.x
+    pos.y = spot.y
+  }
+  applyTransform()
+  savePositionNow()
+}
+
+/* ---------- 障碍/AI 面板避让 ---------- */
+interface ObstacleRect { left: number; top: number; right: number; bottom: number }
+let obstacles: ObstacleRect[] = []
+let obstacleTs = 0
+let lastAvoidSpeech = -Infinity
+
+// AI 对话面板 / 右下角 FAB 区 / 移动端抽屉等避让区域（200ms 刷新一次）
+function refreshObstacles(now: number, force = false) {
+  if (!force && now - obstacleTs < 200) return
+  obstacleTs = now
+  const rects: ObstacleRect[] = []
+  document.querySelectorAll('.ai-panel, #fab-dock').forEach((el) => {
+    if (!(el instanceof HTMLElement)) return
+    const cs = getComputedStyle(el)
+    if (cs.display === 'none' || cs.visibility === 'hidden') return
+    const r = el.getBoundingClientRect()
+    if (r.width <= 0 || r.height <= 0) return
+    rects.push({ left: r.left - 8, top: r.top - 8, right: r.right + 8, bottom: r.bottom + 8 })
+  })
+  obstacles = rects
+}
+
+function intersects(posX: number, posY: number) {
+  const right = posX + PET_W
+  const bottom = posY + PET_H
+  return obstacles.some((o) => posX < o.right && right > o.left && posY < o.bottom && bottom > o.top)
+}
+
+function safeTarget() {
+  const b = bounds()
+  for (let i = 0; i < 28; i++) {
+    const x = rand(b.minX, b.maxX)
+    const full = Math.random() < 0.25
+    const y = full ? rand(b.minY, b.maxY) : rand(Math.max(b.minY, b.maxY - 130), b.maxY)
+    if (!intersects(x, y)) return { x, y }
+  }
+  for (let x = b.minX; x <= b.maxX; x += 48) {
+    if (!intersects(x, b.maxY)) return { x, y: b.maxY }
+  }
+  return { x: b.minX, y: b.maxY }
+}
+
+// 宠物落在避让区内时，推到最近的空白位置
+function nudgeOutOfObstacles(): boolean {
+  if (!intersects(pos.x, pos.y)) return false
+  const b = bounds()
+  const candidates: { x: number; y: number }[] = []
+  for (const o of obstacles) {
+    candidates.push({ x: o.left - PET_W - 2, y: pos.y })
+    candidates.push({ x: o.right + 2, y: pos.y })
+    candidates.push({ x: pos.x, y: o.top - PET_H - 2 })
+    candidates.push({ x: pos.x, y: o.bottom + 2 })
+  }
+  let best: { x: number; y: number; d: number } | null = null
+  for (const c of candidates) {
+    const x = clamp(c.x, b.minX, b.maxX)
+    const y = clamp(c.y, b.minY, b.maxY)
+    if (intersects(x, y)) continue
+    const d = Math.hypot(x - pos.x, y - pos.y)
+    if (!best || d < best.d) best = { x, y, d }
+  }
+  if (best) {
+    pos.x = best.x
+    pos.y = best.y
+  } else {
+    const fallback = safeTarget()
+    pos.x = fallback.x
+    pos.y = fallback.y
+  }
+  clearPosTarget()
+  if (state.value === 'walk' || state.value === 'run') {
+    setState('idle')
+    scheduleNext()
+  }
+  return true
+}
+
+/* ---------- 阶段 9.2B：世界移动目标所有权/消费/校验 ---------- */
+let lastWorldMoveEvent: { type: 'start' | 'cancel' | 'invalid'; reason: string; at: number } | null = null
+
+function clearPosTarget(): void {
+  pos.target = null
+  activeWorldMove = null
+  targetOwner = 'none'
+}
+
+/** 清除按需刷新 pending；必须无条件调用（包括 cancelWorldMove 无 world 目标的早退路径）。 */
+function invalidateWorldRefreshPending(): void {
+  worldRefreshToken += 1
+  if (pendingWorldRefresh) pendingWorldRefresh = null
+}
+
+function cancelWorldMove(reason = 'cancel'): boolean {
+  invalidateWorldRefreshPending()
+  const hadWorld = activeWorldMove !== null || targetOwner === 'world'
+  if (!hadWorld) return false
+  activeWorldMove = null
+  if (pos.target) pos.target = null
+  targetOwner = 'none'
+  if (state.value === 'walk' || state.value === 'run') {
+    setState('idle')
+    setMood('neutral')
+  }
+  lastWorldMoveEvent = { type: 'cancel', reason, at: Date.now() }
+  return true
+}
+
+function refreshWorldFeatureConsentState(): UIWorldFeatureFlagsState {
+  const stateValue = worldFeatureConsentPort.getState()
+  worldFeatureConsentAvailable.value = worldFeatureConsentPort.isAvailable()
+  worldGeometryEnabled.value = stateValue.geometryEnabled === true
+  worldMoveEnabled.value = stateValue.moveEnabled === true
+  return stateValue
+}
+
+function handleWorldFeatureConsentChange(stateValue: UIWorldFeatureFlagsState): void {
+  worldGeometryEnabled.value = stateValue.geometryEnabled === true
+  worldMoveEnabled.value = stateValue.moveEnabled === true
+  if (!worldGeometryEnabled.value || !worldMoveEnabled.value) {
+    cancelWorldMove('feature-disabled')
+  }
+}
+
+function setWorldGeometryEnabled(enabled: boolean): void {
+  worldFeatureConsentPort.setGeometryEnabled(enabled === true)
+  refreshWorldFeatureConsentState()
+  if (!worldGeometryEnabled.value) cancelWorldMove('geometry-disabled')
+}
+
+function setWorldMoveEnabled(enabled: boolean): void {
+  worldFeatureConsentPort.setMoveEnabled(enabled === true)
+  refreshWorldFeatureConsentState()
+  if (!worldMoveEnabled.value) cancelWorldMove('move-disabled')
+}
+
+function initWorldFeatureConsent(): void {
+  refreshWorldFeatureConsentState()
+  if (!unsubscribeWorldFeatureConsent && worldFeatureConsentPort.isAvailable()) {
+    unsubscribeWorldFeatureConsent = worldFeatureConsentPort.subscribe((stateValue) => {
+      handleWorldFeatureConsentChange(stateValue)
+    })
+  }
+}
+
+function disposeWorldFeatureConsent(): void {
+  if (unsubscribeWorldFeatureConsent) {
+    try {
+      unsubscribeWorldFeatureConsent()
+    } catch {
+      // 取消订阅异常隔离
+    }
+    unsubscribeWorldFeatureConsent = null
+  }
+  worldFeatureConsentPort.dispose()
+  worldMovePort.dispose()
+}
+
+function isWorldMoveEligible(): boolean {
+  return petLayerMounted
+    && settings.enabled
+    && settings.roam
+    && !reduceMotion.value
+    && hostVisible.value
+    && typeof document !== 'undefined' && !document.hidden
+    && !pos.dragging
+    && !menuOpen.value
+    && !busy
+    && state.value === 'idle'
+    && !pos.target
+    && targetOwner === 'none'
+    && worldGeometryEnabled.value
+    && worldMoveEnabled.value
+}
+
+function isTargetWithinBounds(x: number, y: number): boolean {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false
+  const b = bounds()
+  return x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY
+}
+
+function fallbackFloorWalk(): void {
+  refreshObstacles(performance.now())
+  const target = safeTarget()
+  startWalk(target.x, target.y)
+}
+
+function beginWorldRefreshPending(requestId: number, completion: Promise<UIWorldMoveRefreshOutcome>): boolean {
+  if (!shouldLoop() || pendingWorldRefresh) return false
+  worldRefreshToken += 1
+  const token = worldRefreshToken
+  pendingWorldRefresh = { token, requestId, outcome: null }
+  try {
+    completion.then(
+      (outcome) => {
+        if (!petLayerMounted) return
+        const current = pendingWorldRefresh
+        if (!current || current.token !== token) return
+        current.outcome = outcome && typeof outcome === 'object'
+          ? outcome
+          : { status: 'failed', requestId, reason: 'error' }
+      },
+      () => {
+        if (!petLayerMounted) return
+        const current = pendingWorldRefresh
+        if (!current || current.token !== token) return
+        current.outcome = { status: 'failed', requestId, reason: 'error' }
+      },
+    )
+  } catch {
+    pendingWorldRefresh = null
+    return false
+  }
+  // P-LOOP：仅复用现有唯一 loop，确保其在有效运行条件下活动；不新建第二 rAF。
+  syncLoop()
+  return pendingWorldRefresh !== null
+}
+
+function startLocalWalkDecision(): void {
+  if (!worldGeometryEnabled.value || !worldMoveEnabled.value || !isWorldMoveEligible()) {
+    fallbackFloorWalk()
+    return
+  }
+  const decision = worldMovePort.requestRefreshIfStale({ now: Date.now() })
+  if (decision.status === 'refresh') {
+    if (beginWorldRefreshPending(decision.requestId, decision.completion)) return
+    if (pendingWorldRefresh || !shouldLoop() || !isWorldMoveEligible()) return
+    fallbackFloorWalk()
+    return
+  }
+  if (decision.status === 'fresh' && tryStartWorldMoveSuggestion()) return
+  fallbackFloorWalk()
+}
+
+function tryStartWorldMoveSuggestion(): boolean {
+  if (!worldGeometryEnabled.value || !worldMoveEnabled.value) return false
+  if (!isWorldMoveEligible()) return false
+  const now = Date.now()
+  const suggestion = worldMovePort.takeSuggestion({
+    now,
+    petWidth: PET_W,
+    petHeight: PET_H,
+    padding: EDGE_PAD,
+  })
+  if (!suggestion) return false
+  const finalNow = Date.now()
+  const validation = worldMovePort.validateSuggestion(suggestion, {
+    mode: 'start',
+    now: finalNow,
+    petWidth: PET_W,
+    petHeight: PET_H,
+    padding: EDGE_PAD,
+  })
+  if (!validation.ok) return false
+  const target = suggestion.target
+  if (!isTargetWithinBounds(target.x, target.y)) return false
+  refreshObstacles(performance.now(), true)
+  if (intersects(target.x, target.y)) return false
+  const dist = Math.hypot(target.x - pos.x, target.y - pos.y)
+  const running = dist > 420
+  const speed = running ? 235 : 100
+  const remaining = suggestion.expiresAt - finalNow
+  if (!(remaining > 0) || (dist / speed) * 1000 > remaining) return false
+  activeWorldMove = {
+    suggestion,
+    validatedRevision: validation.revision,
+    validatedCapturedAt: validation.capturedAt,
+  }
+  if (!startWalk(target.x, target.y, 'world')) {
+    clearPosTarget()
+    return false
+  }
+  if (targetOwner !== 'world' || !activeWorldMove || !pos.target
+    || (state.value !== 'walk' && state.value !== 'run')) {
+    clearPosTarget()
+    return false
+  }
+  lastWorldMoveEvent = { type: 'start', reason: 'world', at: Date.now() }
+  return true
+}
+
+/** 返回 null 表示有效；返回字符串表示失效原因（调用方先清理旧目标再决定回退）。 */
+function validateActiveWorldMove(): string | null {
+  if (!activeWorldMove || targetOwner !== 'world' || !pos.target) return 'missing-active-world-target'
+  if (!worldGeometryEnabled.value || !worldMoveEnabled.value) return 'feature-disabled'
+  if (!settings.enabled || !settings.roam || reduceMotion.value || !hostVisible.value
+    || (typeof document !== 'undefined' && document.hidden) || pos.dragging || menuOpen.value || busy) {
+    return 'user-or-lifecycle-gate'
+  }
+  if (state.value !== 'walk' && state.value !== 'run') return 'state-not-moving'
+  const now = Date.now()
+  const result = worldMovePort.validateSuggestion(activeWorldMove.suggestion, {
+    mode: 'move',
+    acceptedRevision: activeWorldMove.validatedRevision,
+    now,
+    petWidth: PET_W,
+    petHeight: PET_H,
+    padding: EDGE_PAD,
+  })
+  if (!result.ok) return result.reason
+  const target = activeWorldMove.suggestion.target
+  if (!isTargetWithinBounds(target.x, target.y)) return 'target-outside-bounds'
+  if (intersects(target.x, target.y)) return 'target-intersects-obstacle'
+  activeWorldMove.validatedRevision = result.revision
+  activeWorldMove.validatedCapturedAt = result.capturedAt
+  return null
+}
+
+if (import.meta.env.DEV && typeof window !== 'undefined') {
+  ;(window as unknown as Record<string, unknown>).__petWorldMove = {
+    getState: () => ({
+      targetOwner,
+      hasTarget: !!pos.target,
+      hasActiveWorldMove: !!activeWorldMove,
+      validatedRevision: activeWorldMove?.validatedRevision ?? null,
+      validatedCapturedAt: activeWorldMove?.validatedCapturedAt ?? null,
+      geometryEnabled: worldGeometryEnabled.value,
+      moveEnabled: worldMoveEnabled.value,
+      consentAvailable: worldFeatureConsentAvailable.value,
+      reducedMotion: reduceMotion.value,
+      state: state.value,
+      pos: { x: pos.x, y: pos.y },
+      target: pos.target ? { x: pos.target.x, y: pos.target.y } : null,
+      lastEvent: lastWorldMoveEvent,
+      hasPendingRefresh: pendingWorldRefresh !== null,
+      pendingRefreshRequestId: pendingWorldRefresh?.requestId ?? null,
+      pendingRefreshOutcome: pendingWorldRefresh?.outcome?.status ?? null,
+    }),
+  }
+}
+
+/* ---------- 气泡与状态 ---------- */
 function showSpeech(text: string, ms = 3200) {
   if (settings.muted) return
   const cls = pos.x < 170 ? 'align-left' : pos.x > window.innerWidth - PET_W - 170 ? 'align-right' : ''
@@ -176,12 +874,77 @@ function clearNextTimer() {
   nextTimer = null
 }
 
+function clearClickTimer() {
+  if (clickTimer) clearTimeout(clickTimer)
+  clickTimer = null
+}
+
+function clearActionTimer() {
+  if (actionTimer) clearTimeout(actionTimer)
+  actionTimer = null
+}
+
+function clearWakeSpeechTimer() {
+  if (wakeSpeechTimer) clearTimeout(wakeSpeechTimer)
+  wakeSpeechTimer = null
+}
+
+/** 结束当前一次性动作并释放 busy，用于新的用户操作/菜单指令抢占（避免旧计时器迟到覆盖新状态） */
+function resetTransientAction() {
+  clearActionTimer()
+  busy = false
+}
+
+/** 路由/登录态隐藏宿主时：清理交互与临时动作，保持位置，回到稳定的 idle（不控制位置之外的状态机） */
+function resetInteractionState() {
+  clearClickTimer()
+  clearActionTimer()
+  clearWakeSpeechTimer()
+  busy = false
+  cancelWorldMove('reset-interaction')
+  clearPosTarget()
+  pos.dragging = false
+  pos.dragMoved = false
+  pos.vx = 0
+  pos.vy = 0
+  pressed.value = false
+  lookX.value = 0
+  lookY.value = 0
+  setState('idle')
+  setMood('neutral')
+}
+
+function suspendForHostHidden() {
+  cancelWorldMove('host-hidden')
+  aiController.suspend()
+  closeMenu()
+  hideSpeech()
+  clearNextTimer()
+  stopLoop()
+  stopMeow()
+  suspendPetState()
+  if (petSettingsOpen.value) petSettingsOpen.value = false
+  savePositionNow()
+}
+
+function suspendPetState() {
+  resetInteractionState()
+  pet2dReady.value = false
+  pet2dError.value = null
+}
+
+/* ---------- 自主漫游 / 停留 / 睡眠 ---------- */
+function actionDurationFor(next: PetState, fallbackMs: number): number {
+  const clipMs = pet2dRef.value?.getBehaviorClipDurationMs(toPet2DBehavior(next)) ?? 0
+  return clipMs > 0 ? Math.max(400, clipMs) : fallbackMs
+}
+
 function scheduleNext() {
   clearNextTimer()
-  if (!settings.enabled || !hostVisible.value) return
+  if (!petLayerMounted || pendingWorldRefresh || !settings.enabled || !hostVisible.value || document.hidden) return
   nextTimer = setTimeout(() => {
     nextTimer = null
-    if (!settings.enabled || !hostVisible.value || pos.dragging) return
+    if (!petLayerMounted || pendingWorldRefresh || !settings.enabled || !hostVisible.value || pos.dragging || document.hidden) return
     if (state.value === 'sleep') return
     if (state.value !== 'idle') return
     const idleFor = performance.now() - pos.lastInteract
@@ -189,93 +952,204 @@ function scheduleNext() {
       goSleep()
       return
     }
-    if (!settings.roam || reduceMotion) {
+    if (!settings.roam || reduceMotion.value) {
       // 原地待机，稍后再判一次是否进入睡眠
       nextTimer = setTimeout(() => {
         nextTimer = null
-        if (state.value === 'idle' && !pos.dragging) scheduleNext()
+        if (petLayerMounted && state.value === 'idle' && !pos.dragging && !document.hidden) scheduleNext()
       }, 1800)
       return
     }
-    const b = bounds()
-    const full = Math.random() < 0.25
-    const ty = full ? rand(b.minY, b.maxY) : rand(Math.max(b.minY, b.maxY - 130), b.maxY)
-    startWalk(rand(b.minX, b.maxX), ty)
+    // 自主行为唯一调度入口：先消费 AI 已就绪的合法意图；无则严格走本地规则（原概率 62/16/11/11）。
+    // AI 请求由控制器异步发起，不在此处等待；AI 关闭/不可用/失败/无效/冷却时全部由本地规则接管。
+    if (settings.aiEnabled) {
+      const aiIntent = aiController.nextAutonomousIntent(getAIHostSnapshot())
+      if (aiIntent) {
+        const result = petAIExecutor.execute(aiIntent)
+        if (result.executed) {
+          aiController.notifyIntentExecuted(aiIntent)
+          if (aiIntent.action === 'idle') scheduleNext()
+          return
+        }
+      }
+    }
+    // 阶段 7.3：事件行为建议只在自然调度边界消费（P4），低于 AI 就绪意图（P3）、高于原本地随机规则（P5）；
+    // 不依赖 settings.aiEnabled，最终仍经 PetIntentExecutor 白名单与宿主门卫校验。
+    const behaviorProposal = takePetBehaviorProposal(getBehaviorHostSnapshot())
+    if (behaviorProposal) {
+      const behaviorIntent: PetIntent = {
+        action: behaviorProposal.action,
+        reason: behaviorProposal.reasonCode,
+        priority: 'low',
+        duration: behaviorProposal.durationMs,
+        interruptible: true,
+      }
+      allowLocalBehaviorIntent = true
+      try {
+        const result = petAIExecutor.execute(behaviorIntent)
+        if (result.executed) return
+      } finally {
+        allowLocalBehaviorIntent = false
+      }
+    }
+    const localDecision = choosePetLocalDecision(Math.random())
+    if (localDecision.type === 'walk') {
+      startLocalWalkDecision()
+    } else if (localDecision.action === 'sit') {
+      playAction('sit', rand(3200, 4800), undefined, false)
+    } else if (localDecision.action === 'stretch') {
+      playAction('stretch', actionDurationFor('stretch', 2333), undefined, false)
+    } else {
+      playAction('groom', actionDurationFor('groom', 2600), undefined, false)
+    }
   }, rand(800, 1800))
 }
 
-function startWalk(tx: number, ty: number) {
-  if (!settings.enabled || !settings.roam || reduceMotion) return
+function startWalk(tx: number, ty: number, owner: TargetOwner = 'floor'): boolean {
+  if (!settings.enabled || !settings.roam || reduceMotion.value) return false
   const dist = Math.hypot(tx - pos.x, ty - pos.y)
   const running = dist > 420
+  if (owner !== 'world') activeWorldMove = null
+  targetOwner = owner
   pos.target = { x: tx, y: ty }
   pos.speed = running ? 235 : 100
+  if (tx !== pos.x) facing.value = tx < pos.x ? 'left' : 'right'
   setState(running ? 'run' : 'walk')
   setMood(running ? 'happy' : 'neutral')
+  return true
 }
 
 function arrived() {
-  pos.target = null
+  clearPosTarget()
   setState('idle')
   if (mood.value !== 'sleepy') setMood('neutral')
+  savePositionNow()
   scheduleNext()
 }
 
-function wake() {
+function wake(options: { speak?: boolean } = {}): boolean {
   pos.lastInteract = performance.now()
-  if (state.value === 'sleep') {
-    setState('idle')
-    setMood('neutral')
-    showSpeech(pick(WAKE_LINES), 2400)
+  if (state.value !== 'sleep') return false
+  aiController.notifyInteraction('wake')
+  // 慢慢醒来：先切 Idle（Pet2D 0.14s 交叉淡入）；仅当仍停留在 idle 时才补一句醒来气泡，避免覆盖后续动作气泡
+  setState('idle')
+  setMood('neutral')
+  clearWakeSpeechTimer()
+  if (options.speak !== false && !settings.muted) {
+    wakeSpeechTimer = setTimeout(() => {
+      wakeSpeechTimer = null
+      if (settings.enabled && hostVisible.value && state.value === 'idle' && !settings.muted) {
+        showSpeech(pick(WAKE_LINES), 2400)
+      }
+    }, 420)
   }
+  return true
 }
 
 function goSleep() {
   if (busy || pos.dragging) return
-  pos.target = null
+  invalidateWorldRefreshPending()
+  aiController.invalidateContext('sleep')
+  closeMenu()
+  clearNextTimer()
+  clearPosTarget()
   setState('sleep')
   setMood('sleepy')
   hideSpeech()
 }
 
 function touch() {
-  if (busy) return
+  if (busy || pos.dragging) return
+  invalidateWorldRefreshPending()
+  aiController.notifyInteraction('click')
   pos.lastInteract = performance.now()
   if (state.value === 'sleep') wake()
-  setState('touch')
+  clearNextTimer()
+  clearPosTarget()
+  busy = true
+  setState('paw')
   setMood('happy')
   showSpeech(pick(TOUCH_LINES))
-  if (touchTimer) clearTimeout(touchTimer)
-  touchTimer = setTimeout(() => {
-    touchTimer = null
-    if (!busy && !pos.dragging && state.value === 'touch') {
+  playMeow(settings.muted)
+  clearActionTimer()
+  actionTimer = setTimeout(() => {
+    actionTimer = null
+    busy = false
+    if (state.value === 'paw' && !pos.dragging) {
       setState('idle')
       setMood('neutral')
       scheduleNext()
     }
-  }, 460)
+  }, actionDurationFor('paw', 1000))
 }
 
-function openChatStub() {
+function playAction(next: PetState, duration: number, say?: string, recordActivity = true) {
+  if (busy || pos.dragging) return
+  invalidateWorldRefreshPending()
+  // 睡眠中触发动作：静默唤醒（不额外排醒来气泡，避免覆盖动作自己的气泡）
+  if (state.value === 'sleep') wake({ speak: false })
+  // 自主行为（记录活动=false）不重置用户无操作睡眠计时；仅用户交互/菜单动作刷新
+  if (recordActivity) pos.lastInteract = performance.now()
+  clearNextTimer()
+  clearPosTarget()
+  busy = true
+  setState(next)
+  if (next === 'puff') setMood('worried')
+  else setMood('happy')
+  if (say) showSpeech(say, 1600)
+  clearActionTimer()
+  actionTimer = setTimeout(() => {
+    actionTimer = null
+    busy = false
+    if (state.value === next) {
+      setState('idle')
+      setMood('neutral')
+      scheduleNext()
+    }
+  }, Math.max(200, duration))
+}
+
+function doJump() { playAction('jump', actionDurationFor('jump', 1300)) }
+function doPounce() { playAction('pounce', actionDurationFor('pounce', 1300)) }
+function doSit() {
+  if (state.value === 'sit') {
+    clearActionTimer()
+    busy = false
+    setState('idle')
+    setMood('neutral')
+    scheduleNext()
+    return
+  }
+  resetTransientAction()
+  playAction('sit', 4200)
+}
+function doStretch() { playAction('stretch', actionDurationFor('stretch', 2333)) }
+function doGroom() { playAction('groom', actionDurationFor('groom', 2600)) }
+function doPuff() {
+  resetTransientAction()
+  playAction('puff', 1400, '喵——！')
+}
+
+function happyJump() {
+  if (pos.dragging) return
+  aiController.notifyInteraction('double-click')
   pos.lastInteract = performance.now()
-  if (state.value === 'sleep') wake()
+  if (state.value === 'sleep') wake({ speak: false })
   if (state.value === 'walk' || state.value === 'run') {
-    pos.target = null
+    clearPosTarget()
     setState('idle')
   }
-  setMood('love')
-  showSpeech('对话与自主思考会在 M2 接入，先单击摸头或者拖拽我吧。', 2800)
-  if (chatStubTimer) clearTimeout(chatStubTimer)
-  chatStubTimer = setTimeout(() => {
-    chatStubTimer = null
-    if (mood.value === 'love' && state.value !== 'sleep') setMood('neutral')
-  }, 2000)
+  playMeow(settings.muted)
+  playAction('jump', actionDurationFor('jump', 1300), pick(['喵！好开心～', '跳一个！', '嘿嘿，再双击一次？']))
 }
 
-/* ---------- 指针交互 ---------- */
+/* ---------- 指针交互（位置/拖拽/抛掷唯一入口） ---------- */
 function onPointerDown(e: PointerEvent) {
   if (e.button !== 0) return
   e.preventDefault()
+  // 用户按下立即失效 AI 旧上下文、取消在途请求并丢弃待执行意图；后续 click/drag-end 按 debounce 重新触发。
+  cancelWorldMove('user-drag')
+  aiController.invalidateContext('pointer-down')
   pos.lastInteract = performance.now()
   if (state.value === 'sleep') wake()
   const el = petEl.value
@@ -283,13 +1157,15 @@ function onPointerDown(e: PointerEvent) {
   const rect = el.getBoundingClientRect()
   pos.dragging = true
   pos.dragMoved = false
-  busy = false
-  pos.target = null
+  resetTransientAction()
+  clearPosTarget()
+  clearNextTimer()
   pos.dragStart = { x: e.clientX, y: e.clientY }
   pos.dragOffset = { x: e.clientX - rect.left, y: e.clientY - rect.top }
   pos.lastPointer = { x: e.clientX, y: e.clientY, t: performance.now() }
   pos.vx = 0
   pos.vy = 0
+  pressed.value = true
   try {
     if (e.pointerId) el.setPointerCapture(e.pointerId)
   } catch { /* 忽略无效 pointerId */ }
@@ -302,38 +1178,46 @@ function onPointerMove(e: PointerEvent) {
   const dy = e.clientY - pos.dragStart.y
   if (!pos.dragMoved && Math.hypot(dx, dy) > 5) {
     pos.dragMoved = true
+    aiController.invalidateContext('drag-start')
+    clearClickTimer()
+    clearNextTimer()
+    pressed.value = false
+    hideSpeech()
     setState('drag')
     setMood('neutral')
-    hideSpeech()
-    clearNextTimer()
+    if (dx !== 0) facing.value = dx < 0 ? 'left' : 'right'
   }
   const t = performance.now()
   if (pos.lastPointer) {
     const dt = (t - pos.lastPointer.t) / 1000
     if (dt > 0.001) {
-      pos.vx = (e.clientX - pos.lastPointer.x) / dt
-      pos.vy = (e.clientY - pos.lastPointer.y) / dt
+      const pvx = (e.clientX - pos.lastPointer.x) / dt
+      const pvy = (e.clientY - pos.lastPointer.y) / dt
+      pos.vx = pvx
+      pos.vy = pvy
+      if (pos.dragMoved && Math.abs(pvx) > 30) facing.value = pvx < 0 ? 'left' : 'right'
     }
   }
   pos.lastPointer = { x: e.clientX, y: e.clientY, t }
   pos.x = clamp(e.clientX - pos.dragOffset.x, -20, window.innerWidth - PET_W + 20)
   pos.y = clamp(e.clientY - pos.dragOffset.y, 12, window.innerHeight - PET_H + 10)
   applyTransform()
+  scheduleSavePosition()
 }
 
 function onPointerUp() {
   if (!pos.dragging) return
   pos.dragging = false
   pos.lastInteract = performance.now()
+  pressed.value = false
   if (!pos.dragMoved) {
     if (clickTimer) {
-      clearTimeout(clickTimer)
-      clickTimer = null
-      openChatStub()
+      clearClickTimer()
+      happyJump()
     } else {
       clickTimer = setTimeout(() => {
         clickTimer = null
-        touch()
+        if (!pos.dragging) touch()
       }, 220)
     }
     return
@@ -343,6 +1227,7 @@ function onPointerUp() {
     pos.vx = clamp(pos.vx, -1600, 1600)
     pos.vy = clamp(pos.vy, -1600, 1600)
     setState('thrown')
+    if (Math.abs(pos.vx) > 40) facing.value = pos.vx < 0 ? 'left' : 'right'
   } else if (pos.y < bounds().maxY - 40) {
     pos.vx = 0
     pos.vy = 200
@@ -351,15 +1236,28 @@ function onPointerUp() {
     pos.y = bounds().maxY
     setState('idle')
     setMood('neutral')
+    savePositionNow()
     scheduleNext()
   }
+  aiController.notifyInteraction('drag-end')
+  scheduleSavePosition()
 }
 
 function onPointerCancel() {
   if (!pos.dragging) return
   pos.dragging = false
-  pos.y = bounds().maxY
+  pos.dragMoved = false
+  pos.vx = 0
+  pos.vy = 0
+  pressed.value = false
+  aiController.invalidateContext('pointer-cancel')
+  clearClickTimer()
+  resetTransientAction()
+  clampPosition()
+  applyTransform()
   setState('idle')
+  setMood('neutral')
+  savePositionNow()
   scheduleNext()
 }
 
@@ -390,41 +1288,63 @@ function closeMenu() {
 
 function onContextMenu(e: MouseEvent) {
   e.preventDefault()
+  cancelWorldMove('menu-open')
+  // 右键仅打开菜单，不自动唤醒：睡眠时菜单显示“叫醒它”，避免菜单显示与实际状态不一致。
+  // 选择“叫醒它”或其他动作时才真正唤醒宠物；关闭菜单则保持原状态。
+  aiController.invalidateContext('menu-open')
   pos.lastInteract = performance.now()
-  if (state.value === 'sleep') wake()
   openMenu(e.clientX, e.clientY)
 }
 
 function closePet() {
+  cancelWorldMove('pet-disabled')
   closeMenu()
   hideSpeech()
   clearNextTimer()
-  pos.target = null
-  pos.dragging = false
-  setState('idle')
-  setMood('neutral')
+  stopMeow()
+  resetInteractionState()
+  savePositionNow()
   settings.enabled = false
 }
 
 function onMenuAction(action: string) {
   closeMenu()
   if (action === 'touch') {
+    resetTransientAction()
     touch()
+  } else if (action === 'jump') {
+    resetTransientAction()
+    doJump()
+  } else if (action === 'pounce') {
+    resetTransientAction()
+    doPounce()
+  } else if (action === 'sit') {
+    doSit()
+  } else if (action === 'stretch') {
+    resetTransientAction()
+    doStretch()
+  } else if (action === 'groom') {
+    resetTransientAction()
+    doGroom()
+  } else if (action === 'puff') {
+    resetTransientAction()
+    doPuff()
   } else if (action === 'sleep') {
     if (state.value === 'sleep') wake()
-    else goSleep()
+    else {
+      resetTransientAction()
+      goSleep()
+    }
   } else if (action === 'roam') {
     settings.roam = !settings.roam
-    if (!settings.roam && pos.target) {
-      pos.target = null
-      if (state.value === 'walk' || state.value === 'run') setState('idle')
-    }
-    if (settings.roam) scheduleNext()
   } else if (action === 'mute') {
     settings.muted = !settings.muted
-    if (settings.muted) hideSpeech()
+    if (settings.muted) {
+      hideSpeech()
+      stopMeow()
+    }
   } else if (action === 'settings') {
-    settingsOpen.value = true
+    openPetSettings()
   } else if (action === 'close') {
     closePet()
   }
@@ -441,30 +1361,138 @@ function onGlobalKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && menuOpen.value) closeMenu()
 }
 
-/* ---------- 3D 引擎 ---------- */
-async function ensureEngine() {
-  if (engine || engineLoading || engineFailed.value) return
-  await nextTick()
-  const canvas = canvasEl.value
-  if (!canvas) return
-  engineLoading = true
-  try {
-    engine = await createPetEngine(canvas, petGlbUrl)
-  } catch (err) {
-    console.warn('[pet] 3D 引擎初始化失败，降级为平面角色', err)
-    engineFailed.value = true
-  } finally {
-    engineLoading = false
+function onGlobalPointerMove(e: PointerEvent) {
+  mouse.x = e.clientX
+  mouse.y = e.clientY
+  mouse.inside = true
+}
+
+function onGlobalPointerLeave() {
+  mouse.inside = false
+}
+
+/* ---------- Pet2D 受控模式桥接 ---------- */
+function onPet2DReady(meta: CharacterMeta): void {
+  pet2dReady.value = true
+  pet2dError.value = null
+  pet2dLabel.value = meta.label
+}
+
+function onPet2DError(message: string): void {
+  pet2dError.value = message
+  const snap = pet2dRef.value?.getSnapshot()
+  pet2dReady.value = snap?.ready === true
+  console.warn('[pet] 2D 桌宠素材加载失败：', message)
+}
+
+async function loadSelectedCharacter(): Promise<void> {
+  const comp = pet2dRef.value
+  if (!comp || !settings.enabled || !hostVisible.value) return
+  pet2dError.value = null
+  facing.value = null
+  const value = settings.character
+  // 本地临时测试角色仅在开发服务器可用；生产构建彻底移除本地加载分支
+  const local = import.meta.env.DEV ? localPetMap.value.get(value) : undefined
+  if (local) {
+    await comp.loadCodexFromUrl(`/pet2d-local/${local.manifest}`)
+  } else {
+    const id = value in CHARACTER_REGISTRY ? value : DEFAULT_CHARACTER
+    if (settings.character !== id) {
+      settings.character = id
+      return
+    }
+    await comp.setCharacter(id)
   }
 }
 
-/* ---------- 主循环 ---------- */
-function loop(now: number) {
+async function fetchLocalCharacters(): Promise<void> {
+  if (!import.meta.env.DEV) return
+  try {
+    const res = await fetch('/pet2d-local/index.json', { cache: 'no-store' })
+    if (!res.ok) return
+    const data = (await res.json()) as { pets?: unknown }
+    if (!Array.isArray(data.pets)) return
+    const entries: LocalPetEntry[] = []
+    for (const item of data.pets) {
+      if (typeof item !== 'object' || item === null) continue
+      const rec = item as Record<string, unknown>
+      if (typeof rec.id !== 'string' || typeof rec.displayName !== 'string' || typeof rec.manifest !== 'string') continue
+      entries.push({
+        id: rec.id,
+        displayName: rec.displayName,
+        manifest: rec.manifest,
+        ...(typeof rec.description === 'string' ? { description: rec.description } : {}),
+      })
+    }
+    localPets.value = entries
+  } catch {
+    /* 本地未配置临时素材时静默忽略 */
+  }
+}
+
+/* ---------- 主循环（唯一位置/物理循环） ---------- */
+function shouldLoop(): boolean {
+  return petLayerMounted && !document.hidden && hostVisible.value && settings.enabled
+}
+
+function startLoop(): void {
+  if (rafId || !shouldLoop()) return
+  lastT = 0
   rafId = requestAnimationFrame(loop)
-  const dt = Math.min(0.05, (now - lastT) / 1000)
-  lastT = now
-  if (!hostVisible.value || !settings.enabled) return
+}
+
+function stopLoop(): void {
+  invalidateWorldRefreshPending()
+  if (rafId) {
+    cancelAnimationFrame(rafId)
+    rafId = 0
+  }
+  lastT = 0
+}
+
+function syncLoop(): void {
+  if (shouldLoop()) startLoop()
+  else stopLoop()
+}
+
+function setLook(x: number, y: number): void {
+  const nx = Math.round(clamp(x, -1, 1) * 1000) / 1000
+  const ny = Math.round(clamp(y, -1, 1) * 1000) / 1000
+  if (Math.abs(lookX.value - nx) > 0.002) lookX.value = nx
+  if (Math.abs(lookY.value - ny) > 0.002) lookY.value = ny
+}
+
+function loop(now: number) {
+  rafId = 0
+  if (!shouldLoop()) {
+    stopLoop()
+    return
+  }
   if (!lastT) lastT = now
+  const dt = Math.min(0.05, Math.max(0, (now - lastT) / 1000))
+  lastT = now
+  refreshObstacles(now)
+
+  let skipIdleSchedule = false
+  if (pendingWorldRefresh) {
+    skipIdleSchedule = true
+    const pending = pendingWorldRefresh
+    if (pending.outcome !== null) {
+      // 先清空 pending，再执行动作，保证同一 outcome 只能消费一次且不可重入。
+      pendingWorldRefresh = null
+      if (petLayerMounted && pending.token === worldRefreshToken && pending.outcome) {
+        const outcome = pending.outcome
+        if (isWorldMoveEligible()) {
+          if (outcome.status === 'refreshed') {
+            if (!tryStartWorldMoveSuggestion()) fallbackFloorWalk()
+          } else if (outcome.status === 'failed') {
+            fallbackFloorWalk()
+          }
+          // cancelled/superseded：只清 pending，不调用 Provider/startWalk/scheduleNext
+        }
+      }
+    }
+  }
 
   if (pos.dragging) {
     // 位置在 pointermove 中更新
@@ -497,32 +1525,173 @@ function loop(now: number) {
         setState('idle')
         setMood('neutral')
         if (Math.random() < 0.45) showSpeech(pick(LAND_LINES), 2400)
+        savePositionNow()
         scheduleNext()
       }
     }
   } else if (pos.target && (state.value === 'walk' || state.value === 'run')) {
-    const dx = pos.target.x - pos.x
-    const dy = pos.target.y - pos.y
-    const dist = Math.hypot(dx, dy)
-    const step = pos.speed * dt
-    if (Math.abs(dx) > 4) {
-      const next = dx >= 0 ? 1 : -1
-      if (facing.value !== next) facing.value = next
-    }
-    if (dist <= step + 2) {
-      pos.x = pos.target.x
-      pos.y = pos.target.y
-      arrived()
+    const worldInvalidReason = (activeWorldMove || targetOwner === 'world') ? validateActiveWorldMove() : null
+    if (worldInvalidReason) {
+      lastWorldMoveEvent = { type: 'invalid', reason: worldInvalidReason, at: Date.now() }
+      cancelWorldMove(worldInvalidReason)
+      if (settings.enabled && settings.roam && !reduceMotion.value && hostVisible.value
+        && !document.hidden && !pos.dragging && !pos.target && !nextTimer) {
+        scheduleNext()
+      }
     } else {
-      pos.x += dx / dist * step
-      pos.y += dy / dist * step
+      const dx = pos.target.x - pos.x
+      const dy = pos.target.y - pos.y
+      const dist = Math.hypot(dx, dy)
+      const step = pos.speed * dt
+      if (Math.abs(dx) > 1) facing.value = dx < 0 ? 'left' : 'right'
+      if (dist <= step + 2) {
+        pos.x = pos.target.x
+        pos.y = pos.target.y
+        arrived()
+      } else {
+        pos.x += dx / dist * step
+        pos.y += dy / dist * step
+      }
     }
-  } else if (state.value === 'idle' && !nextTimer && !pos.target) {
+  } else if (state.value === 'idle' && !nextTimer && !pos.target && !pendingWorldRefresh && !skipIdleSchedule) {
     scheduleNext()
   }
 
+  // 避让 AI 对话面板 / FAB 区：拖拽与抛飞中暂不强制，落点后再让位
+  if (!pos.dragging && state.value !== 'thrown' && nudgeOutOfObstacles()) {
+    if (!settings.muted && now - lastAvoidSpeech > 12000) {
+      lastAvoidSpeech = now
+      showSpeech('我挪一下，不挡你聊天。', 2400)
+    }
+    savePositionNow()
+  }
+
+  // 鼠标靠近：Look 状态 + 视线偏移 / 朝向（Pet2D 负责绘制倾斜与视线）
+  let gx = 0
+  let gy = 0
+  const el = petEl.value
+  if (el && mouse.inside) {
+    const r = el.getBoundingClientRect()
+    const cx = r.left + r.width / 2
+    const cy = r.top + r.height / 2
+    const mdx = mouse.x - cx
+    const mdy = mouse.y - cy
+    const mdist = Math.hypot(mdx, mdy)
+    if (mdist < 360) {
+      gx = clamp(mdx / 250, -1, 1)
+      gy = clamp(mdy / 190, -1, 1)
+    }
+    if (!pos.dragging && !busy) {
+      if (state.value === 'idle' && mdist < 230) {
+        invalidateWorldRefreshPending()
+        clearNextTimer()
+        setState('look')
+        if (Math.abs(mdx) > 14) facing.value = mdx < 0 ? 'left' : 'right'
+      } else if (state.value === 'look') {
+        if (mdist > 360) {
+          setState('idle')
+          scheduleNext()
+        } else if (mdist > 8 && Math.abs(mdx) > 14) {
+          facing.value = mdx < 0 ? 'left' : 'right'
+        }
+      }
+    }
+  } else if (state.value === 'look' && !busy) {
+    // 悬停 look 在鼠标离开后恢复 idle；但 AI 发起的定时 look（busy=true）必须保持到动作计时结束
+    setState('idle')
+    scheduleNext()
+  }
+  setLook(gx, gy)
+
   applyTransform()
-  if (engine && engine.ok) engine.render(state.value, now / 1000, facing.value, mood.value)
+  if (Math.abs(pos.x - lastSavedPos.x) > 0.5 || Math.abs(pos.y - lastSavedPos.y) > 0.5) {
+    scheduleSavePosition()
+  }
+  if (shouldLoop()) rafId = requestAnimationFrame(loop)
+}
+
+/* ---------- 窗口/页面可见性/位置持久化 ---------- */
+function onWindowResize(): void {
+  cancelWorldMove('resize')
+  refreshObstacles(performance.now(), true)
+  clampPosition()
+  if (intersects(pos.x, pos.y)) nudgeOutOfObstacles()
+  applyTransform()
+  savePositionNow()
+}
+
+function onVisibilityChange(): void {
+  if (document.hidden) {
+    cancelWorldMove('document-hidden')
+    aiController.suspend()
+    stopLoop()
+    clearNextTimer()
+    // 页面隐藏时若正处于拖动中，及时收尾为 idle，避免恢复后停在 drag 状态
+    if (pos.dragging) {
+      pos.dragging = false
+      pos.dragMoved = false
+      pos.vx = 0
+      pos.vy = 0
+      pressed.value = false
+      clampPosition()
+      applyTransform()
+      setState('idle')
+      setMood('neutral')
+    }
+    savePositionNow()
+  } else {
+    lastT = 0
+    if (settings.enabled && hostVisible.value) {
+      if (settings.aiEnabled) aiController.resume()
+      syncLoop()
+      if (state.value === 'idle' && !nextTimer && !pos.target) scheduleNext()
+    }
+  }
+}
+
+function onPageHide(): void {
+  cancelWorldMove('page-hide')
+  aiController.suspend()
+  savePositionNow()
+}
+
+function handleReducedMotionChange(event?: MediaQueryListEvent): void {
+  const next = typeof event?.matches === 'boolean'
+    ? event.matches
+    : (reducedMotionMedia?.matches === true)
+  const changed = reduceMotion.value !== next
+  reduceMotion.value = next
+  if (!changed) return
+  if (next) {
+    cancelWorldMove('reduced-motion')
+    if (pos.target) clearPosTarget()
+    if (state.value === 'walk' || state.value === 'run') {
+      setState('idle')
+      setMood('neutral')
+    }
+    clearNextTimer()
+  } else if (settings.enabled && hostVisible.value && !document.hidden
+    && state.value === 'idle' && !pos.target && !nextTimer) {
+    scheduleNext()
+  }
+}
+
+function addReducedMotionListener(): void {
+  if (!reducedMotionMedia) return
+  if (typeof reducedMotionMedia.addEventListener === 'function') {
+    reducedMotionMedia.addEventListener('change', handleReducedMotionChange)
+  } else if (typeof reducedMotionMedia.addListener === 'function') {
+    reducedMotionMedia.addListener(handleReducedMotionChange)
+  }
+}
+
+function removeReducedMotionListener(): void {
+  if (!reducedMotionMedia) return
+  if (typeof reducedMotionMedia.removeEventListener === 'function') {
+    reducedMotionMedia.removeEventListener('change', handleReducedMotionChange)
+  } else if (typeof reducedMotionMedia.removeListener === 'function') {
+    reducedMotionMedia.removeListener(handleReducedMotionChange)
+  }
 }
 
 /* ---------- 设置保存与联动 ---------- */
@@ -534,72 +1703,188 @@ watch(settings, () => {
   } catch { /* 忽略存储异常 */ }
 }, { deep: true })
 
+// 阶段 8.2-R1：桌宠启用状态变化仅以布尔值同步通知 Adapter，确保关闭即时门控；
+// 初始状态由 Adapter 订阅时读取 getSnapshot().enabled 同步，不依赖此 watcher 首次触发。
+watch(() => settings.enabled, (enabled) => {
+  if (!enabled) cancelWorldMove('pet-disabled')
+  petLayerAdapter.notifyEnabledChange(enabled)
+}, { flush: 'sync' })
+
 watch(() => settings.enabled, (enabled) => {
   if (!saveReady) return
   if (enabled) {
-    resetPosition()
-    pos.lastInteract = performance.now()
-    ensureEngine()
-    scheduleNext()
+    void (async () => {
+      await nextTick()
+      if (!petLayerMounted) return
+      if (!settings.enabled || !hostVisible.value) return
+      restorePosition()
+      pos.lastInteract = performance.now()
+      pet2dError.value = null
+      await loadSelectedCharacter()
+      if (!petLayerMounted) return
+      if (settings.aiEnabled) aiController.resume()
+      scheduleNext()
+      syncLoop()
+    })()
   } else {
+    aiController.suspend()
     clearNextTimer()
     closeMenu()
     hideSpeech()
-    pos.target = null
-    pos.dragging = false
-    setState('idle')
-    setMood('neutral')
+    stopMeow()
+    suspendPetState()
+    pet2dLabel.value = ''
+    stopLoop()
   }
+})
+
+watch(() => settings.character, () => {
+  if (!saveReady || initializing || !settings.enabled || !hostVisible.value) return
+  cancelWorldMove('character-change')
+  aiController.invalidateContext('character-change')
+  hideSpeech()
+  clearClickTimer()
+  resetTransientAction()
+  clearPosTarget()
+  pressed.value = false
+  if (state.value !== 'idle' && state.value !== 'sleep') setState('idle')
+  void loadSelectedCharacter()
 })
 
 watch(() => settings.roam, (roam) => {
-  if (!roam && pos.target) {
-    pos.target = null
-    if (state.value === 'walk' || state.value === 'run') setState('idle')
+  if (!roam) {
+    cancelWorldMove('roam-off')
+    aiController.invalidateContext('roam-off')
+    clearNextTimer()
+    if (pos.target) {
+      clearPosTarget()
+      if (state.value === 'walk' || state.value === 'run') setState('idle')
+    }
+    return
   }
-  if (roam && settings.enabled) scheduleNext()
+  if (roam && settings.enabled && hostVisible.value) {
+    if (settings.aiEnabled) aiController.resume()
+    scheduleNext()
+  }
 })
 
 watch(() => settings.muted, (muted) => {
-  if (muted) hideSpeech()
+  if (muted) {
+    hideSpeech()
+    stopMeow()
+  }
+})
+
+watch(() => settings.aiEnabled, (enabled) => {
+  aiController.setEnabled(enabled)
+  if (enabled && settings.enabled && hostVisible.value && !document.hidden) {
+    aiController.resume()
+  }
 })
 
 watch(hostVisible, (visible) => {
   if (!visible) {
-    closeMenu()
-    hideSpeech()
+    // 路由切换/登出/登录页：暂停并清理交互、临时动作与设置弹窗，保留位置与设置，回到稳定 idle
+    suspendForHostHidden()
   } else if (settings.enabled) {
-    ensureEngine()
-    scheduleNext()
+    void (async () => {
+      await nextTick()
+      if (!petLayerMounted) return
+      if (!hostVisible.value || !settings.enabled) return
+      clampPosition()
+      applyTransform()
+      await loadSelectedCharacter()
+      if (!petLayerMounted) return
+      if (settings.aiEnabled) aiController.resume()
+      scheduleNext()
+      syncLoop()
+    })()
   }
+})
+
+watch(() => route.fullPath, () => {
+  cancelWorldMove('route-change')
 })
 
 onMounted(() => {
+  petLayerMounted = true
+  registerPetLayerAdapter(petLayerAdapter)
+  initWorldFeatureConsent()
+  addReducedMotionListener()
   saveReady = true
+  // 启动时把清洗后的设置（旧角色 id 统一回退当前默认角色）写回，保证旧设置一次性迁移并落盘
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
+  } catch { /* 忽略存储异常 */ }
   pos.lastInteract = performance.now()
   window.addEventListener('pointerdown', onGlobalPointerDown, true)
+  window.addEventListener('pointermove', onGlobalPointerMove, true)
+  window.addEventListener('pointerleave', onGlobalPointerLeave)
   window.addEventListener('keydown', onGlobalKeydown)
-  if (settings.enabled && hostVisible.value) {
-    nextTick(() => {
-      resetPosition()
-      ensureEngine()
-      scheduleNext()
-    })
-  }
-  rafId = requestAnimationFrame(loop)
+  window.addEventListener('resize', onWindowResize)
+  window.addEventListener('pagehide', onPageHide)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+
+  void (async () => {
+    if (import.meta.env.DEV) {
+      await fetchLocalCharacters()
+      if (!petLayerMounted) return
+      if (isLocalCharacterId(settings.character) && !localPetMap.value.has(settings.character)) {
+        settings.character = DEFAULT_CHARACTER
+      }
+    }
+    if (settings.enabled && hostVisible.value) {
+      await nextTick()
+      if (!petLayerMounted) return
+      if (settings.enabled && hostVisible.value) {
+        restorePosition()
+        pos.lastInteract = performance.now()
+        await loadSelectedCharacter()
+        if (!petLayerMounted) return
+        if (settings.aiEnabled) aiController.resume()
+        scheduleNext()
+        syncLoop()
+      }
+    }
+    initializing = false
+  })()
 })
 
 onUnmounted(() => {
-  cancelAnimationFrame(rafId)
+  petLayerMounted = false
+  invalidateWorldRefreshPending()
+  cancelWorldMove('unmounted')
+  clearPosTarget()
+  disposeWorldFeatureConsent()
+  removeReducedMotionListener()
+  petLayerAdapter.dispose()
+  aiController.dispose()
+  if (import.meta.env.DEV && typeof window !== 'undefined') {
+    delete (window as unknown as Record<string, unknown>).__petAI
+    delete (window as unknown as Record<string, unknown>).__petWorldMove
+  }
+  stopLoop()
   clearNextTimer()
-  if (speechTimer) clearTimeout(speechTimer)
-  if (clickTimer) clearTimeout(clickTimer)
-  if (touchTimer) clearTimeout(touchTimer)
-  if (chatStubTimer) clearTimeout(chatStubTimer)
+  clearClickTimer()
+  clearActionTimer()
+  clearWakeSpeechTimer()
+  if (speechTimer) {
+    clearTimeout(speechTimer)
+    speechTimer = null
+  }
+  if (posSaveTimer) {
+    clearTimeout(posSaveTimer)
+    posSaveTimer = null
+  }
+  stopMeow()
+  savePositionNow()
   window.removeEventListener('pointerdown', onGlobalPointerDown, true)
+  window.removeEventListener('pointermove', onGlobalPointerMove, true)
+  window.removeEventListener('pointerleave', onGlobalPointerLeave)
   window.removeEventListener('keydown', onGlobalKeydown)
-  engine?.dispose()
-  engine = null
+  window.removeEventListener('resize', onWindowResize)
+  window.removeEventListener('pagehide', onPageHide)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>
 
@@ -611,7 +1896,7 @@ onUnmounted(() => {
       type="button"
       class="pet-launcher"
       aria-label="打开桌面伙伴设置"
-      @click="settingsOpen = true"
+      @click="openPetSettings"
     >
       <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="4" y="6" width="12" height="10" rx="4" />
@@ -627,9 +1912,11 @@ onUnmounted(() => {
         class="pet"
         :data-state="state"
         :data-mood="mood"
+        :data-character="settings.character"
+        :data-ready="pet2dReady ? 'true' : 'false'"
         role="button"
         tabindex="0"
-        aria-label="桌面宠物：单击互动，双击对话，拖拽移动，右键打开菜单"
+        aria-label="桌面宠物：单击互动，双击开心跳，拖拽移动，右键打开菜单"
         @pointerdown="onPointerDown"
         @pointermove="onPointerMove"
         @pointerup="onPointerUp"
@@ -639,27 +1926,21 @@ onUnmounted(() => {
         @keydown="onPetKeydown"
       >
         <div class="pet-shadow" aria-hidden="true"></div>
-        <canvas
-          ref="canvasEl"
+        <Pet2D
+          ref="pet2dRef"
           class="pet-canvas"
-          :class="{ 'is-hidden': engineFailed }"
-          width="296"
-          height="296"
-          aria-hidden="true"
-        ></canvas>
-        <svg
-          v-if="engineFailed"
-          class="pet-fallback"
-          viewBox="0 0 120 120"
-          aria-hidden="true"
-        >
-          <rect x="20" y="27" width="80" height="76" rx="28" fill="var(--c-accent-bg)" stroke="var(--c-border-strong)" stroke-width="2" />
-          <rect x="32" y="42" width="56" height="42" rx="17" fill="var(--c-accent)" />
-          <circle cx="48" cy="60" r="4.5" fill="var(--c-text-on-accent)" />
-          <circle cx="72" cy="60" r="4.5" fill="var(--c-text-on-accent)" />
-          <path d="M54 70q6 4 12 0" stroke="var(--c-text-on-accent)" stroke-width="2.4" fill="none" stroke-linecap="round" />
-          <path d="M28 34l4-15 13 9zM92 34l-4-15-13 9z" fill="var(--c-accent-bg)" stroke="var(--c-border-strong)" stroke-width="2" stroke-linejoin="round" />
-        </svg>
+          :size="44"
+          :auto-load="false"
+          controlled
+          :behavior="pet2dBehavior"
+          :facing="facing ?? undefined"
+          :look-x="lookX"
+          :look-y="lookY"
+          :pressed="pressed"
+          :reduced-motion="reduceMotion"
+          @ready="onPet2DReady"
+          @error="onPet2DError"
+        />
         <div v-if="speech" class="pet-speech" :class="speech.cls">{{ speech.text }}</div>
       </div>
 
@@ -672,6 +1953,12 @@ onUnmounted(() => {
         @pointerdown.stop
       >
         <button type="button" role="menuitem" @click="onMenuAction('touch')">摸摸头</button>
+        <button type="button" role="menuitem" @click="onMenuAction('jump')">跳一下</button>
+        <button type="button" role="menuitem" @click="onMenuAction('pounce')">扑一下</button>
+        <button type="button" role="menuitem" @click="onMenuAction('sit')">{{ menuSitLabel }}</button>
+        <button type="button" role="menuitem" @click="onMenuAction('stretch')">伸懒腰</button>
+        <button type="button" role="menuitem" @click="onMenuAction('groom')">洗脸</button>
+        <button type="button" role="menuitem" @click="onMenuAction('puff')">炸毛</button>
         <button type="button" role="menuitem" @click="onMenuAction('sleep')">{{ menuSleepLabel }}</button>
         <button type="button" role="menuitem" @click="onMenuAction('roam')">{{ menuRoamLabel }}</button>
         <button type="button" role="menuitem" @click="onMenuAction('mute')">{{ menuMuteLabel }}</button>
@@ -682,18 +1969,30 @@ onUnmounted(() => {
     </div>
 
     <ModalShell
-      v-if="settingsOpen"
+      v-if="petSettingsOpen"
       title="桌面伙伴"
       width="420px"
-      @close="settingsOpen = false"
+      @close="petSettingsOpen = false"
     >
       <div class="pet-settings">
         <div class="pet-row">
           <div class="pet-row-text">
             <b>启用桌面宠物</b>
-            <p>在页面内自由漫游的 3D 小伙伴（默认关闭）</p>
+            <p>在页面内自由漫游的 2D 小伙伴（默认关闭）</p>
           </div>
           <Switch v-model="settings.enabled" label="启用桌面宠物" />
+        </div>
+        <div class="pet-row">
+          <div class="pet-row-text">
+            <b>角色</b>
+            <p>{{ characterDescription }}</p>
+          </div>
+          <Segmented
+            :model-value="settings.character"
+            :options="characterOptions"
+            size="sm"
+            @update:model-value="setCharacter"
+          />
         </div>
         <div class="pet-row">
           <div class="pet-row-text">
@@ -704,19 +2003,50 @@ onUnmounted(() => {
         </div>
         <div class="pet-row">
           <div class="pet-row-text">
+            <b>页面几何感知</b>
+            <p>允许桌宠读取当前页面内容区的脱敏布局几何（仅布局边界，沿用现有白名单，不读取文本、表单或业务数据）；默认关闭。</p>
+          </div>
+          <Switch
+            v-model="worldGeometryEnabledModel"
+            :disabled="!worldFeatureConsentAvailable"
+            label="页面几何感知"
+          />
+        </div>
+        <div class="pet-row">
+          <div class="pet-row-text">
+            <b>内容区自主移动</b>
+            <p>允许桌宠在当前页面内容区域内选择单个安全目标移动；不读取文本/业务数据，不扩大几何采集，需同时开启“页面几何感知”；默认关闭。</p>
+          </div>
+          <Switch
+            v-model="worldMoveEnabledModel"
+            :disabled="!worldFeatureConsentAvailable"
+            label="内容区自主移动"
+          />
+        </div>
+        <div class="pet-row">
+          <div class="pet-row-text">
+            <b>AI 自主思考</b>
+            <p>开启后由 AI 结合桌宠状态与时间决定行为；不可用或失败时自动使用本地规则（默认关闭）</p>
+          </div>
+          <Switch v-model="settings.aiEnabled" label="AI 自主思考" />
+        </div>
+        <div class="pet-row">
+          <div class="pet-row-text">
             <b>静音</b>
-            <p>不显示文字气泡，动作与 3D 动画保留</p>
+            <p>不显示文字气泡与猫叫，动作与 2D 动画保留</p>
           </div>
           <Switch v-model="settings.muted" label="静音" />
         </div>
         <div class="pet-note">
-          <span>当前状态：{{ state }} · {{ moodLabel }}</span>
-          <span>M1 提供 Three.js + GLB 渲染、漫游与互动；AI 自主思考将在 M2 接入。</span>
+          <span>当前状态：{{ state }} · {{ moodLabel }} · 角色：{{ currentCharacterLabel }}</span>
+          <span>Canvas 2D 精灵动画（Pet2D 引擎）；AI 自主思考开启后由 AI 决策，失败时自动回退本地规则。</span>
+          <span v-if="worldMoveEnabled && !worldGeometryEnabled">内容区自主移动需要同时开启“页面几何感知”后才会生效；未开启时仍使用原有漫游。</span>
+          <span v-if="isLocalCharacter">本地临时测试素材，仅开发验证，不入库、不打包。</span>
         </div>
       </div>
       <template #actions>
         <Button @click="resetPosition">重置位置</Button>
-        <Button variant="primary" @click="settingsOpen = false">完成</Button>
+        <Button variant="primary" @click="petSettingsOpen = false">完成</Button>
       </template>
     </ModalShell>
   </div>
@@ -730,7 +2060,8 @@ onUnmounted(() => {
 /* ---------- 入口按钮 ---------- */
 .pet-launcher {
   position: fixed;
-  right: var(--sp-4);
+  /* 避开右下角 AI 助手 FAB（38px + 16px 边距），点击设置仍可从 AI 对话头部进入 */
+  right: calc(var(--sp-4) + var(--sp-7) + var(--sp-3));
   bottom: var(--sp-4);
   z-index: var(--z-pet);
   display: inline-flex;
@@ -771,8 +2102,8 @@ onUnmounted(() => {
   position: absolute;
   left: 0;
   top: 0;
-  width: 148px;
-  height: 154px;
+  width: 44px;
+  height: 45.5px;
   pointer-events: auto;
   cursor: grab;
   user-select: none;
@@ -789,8 +2120,8 @@ onUnmounted(() => {
   position: absolute;
   left: 50%;
   bottom: var(--sp-1);
-  width: 84px;
-  height: 18px;
+  width: 24px;
+  height: 5px;
   transform: translateX(-50%);
   border-radius: var(--r-pill);
   background: radial-gradient(closest-side, var(--c-backdrop-soft), transparent);
@@ -805,30 +2136,9 @@ onUnmounted(() => {
 .pet-canvas {
   position: relative;
   display: block;
-  width: 148px;
-  height: 148px;
-  filter: drop-shadow(0 8px 12px var(--c-backdrop-soft));
-  animation: pet-bob 2.6s ease-in-out infinite;
-}
-.pet-canvas.is-hidden {
-  display: none;
-}
-.pet[data-state="walk"] .pet-canvas,
-.pet[data-state="run"] .pet-canvas {
-  animation-duration: .5s;
-}
-.pet[data-state="sleep"] .pet-canvas {
-  animation-duration: 3.4s;
-}
-.pet-fallback {
-  display: block;
-  width: 148px;
-  height: 148px;
-  animation: pet-bob 2.6s ease-in-out infinite;
-}
-@keyframes pet-bob {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-3px); }
+  width: 44px;
+  height: 44px;
+  filter: drop-shadow(0 2px 3px var(--c-backdrop-soft));
 }
 
 /* 气泡 */
@@ -951,7 +2261,6 @@ onUnmounted(() => {
 
 @media (prefers-reduced-motion: reduce) {
   .pet-canvas,
-  .pet-fallback,
   .pet-shadow,
   .pet-launcher {
     animation: none;

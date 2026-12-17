@@ -7,6 +7,7 @@ import { showToast, errMsg } from '../../lib/common'
 import { hasOpenModal } from '../../lib/modalEsc'
 import { getAIIndexStatus, type AIIndexStatus } from '../../api/ai'
 import { useAIChat, aiChatKey } from '../../composables/useAIChat'
+import { openPetSettings } from '../../composables/usePetUi'
 import { useStickyScroll } from '../../composables/useStickyScroll'
 import FilePickerModal from '../modal/FilePickerModal.vue'
 import Tag from '../ui/Tag.vue'
@@ -16,6 +17,7 @@ import AiSummary from './AiSummary.vue'
 import AiRailPanel from './AiRailPanel.vue'
 import AiSettingsPopover from './AiSettingsPopover.vue'
 import AiComposer from './AiComposer.vue'
+import AiApprovalBar from './AiApprovalBar.vue'
 import RagRefTooltip from './RagRefTooltip.vue'
 import { type IndexGroup, type RailTab } from './rail'
 
@@ -307,6 +309,12 @@ function onResizeStart(e: MouseEvent) {
         </div>
         <div class="ai-header-actions">
           <Tag tone="info" dot class="ai-theater-status">{{ streaming ? '流式生成中' : '就绪' }}</Tag>
+          <IconButton v-if="!isMobile" label="桌面宠物设置" @click="openPetSettings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="7" width="16" height="12" rx="5"/>
+              <path d="M12 3v4M9 12h.01M15 12h.01M9.5 15.5c1.5 1 3.5 1 5 0"/>
+            </svg>
+          </IconButton>
           <IconButton
             v-if="!isMobile"
             :label="theater ? '退出剧场模式' : '剧场模式'"
@@ -374,6 +382,8 @@ function onResizeStart(e: MouseEvent) {
 
       <!-- 输入卡片：与 header / body 并列（原型 ap > ap-head + ap-body + ap-input） -->
       <div class="ai-composer-area">
+        <!-- 待确认审批：固定在输入区上方，卡片滚出视口也能确认 -->
+        <AiApprovalBar />
         <!-- 模型设置弹层：由输入区模型 pill 触发，向上浮出 -->
         <AiSettingsPopover
           v-if="settingsOpen"

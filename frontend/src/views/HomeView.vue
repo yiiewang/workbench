@@ -304,7 +304,8 @@ async function saveProfile() {
           </div>
         </div>
         <div class="hero-right">
-          <div class="orb"></div>
+          <!-- 显式安全几何标记：纯装饰节点，无文本/子节点/交互；变更内容或交互前必须重新评审 -->
+          <div class="orb" data-living-pet-world-id="home-hero-orb" data-living-pet-role="surface"></div>
           <span class="float-pill a"><span class="dot"></span>{{ rootCount }} 个条目已索引</span>
           <span class="float-pill b"><span class="dot" style="background:var(--c-ok);box-shadow:0 0 8px var(--c-ok)"></span>{{ openCount }} 项任务进行中</span>
         </div>

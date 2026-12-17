@@ -1,0 +1,39 @@
+/* 独立测试页基础样式：使用 Workbench 设计令牌，不引入业务全局样式 */
+html,
+body,
+#app {
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  background-color: var(--c-bg-page);
+  background-image: radial-gradient(
+      1100px 620px at 15% -10%,
+      color-mix(in srgb, var(--c-accent) 14%, transparent),
+      transparent 62%
+    ),
+    radial-gradient(
+      900px 600px at 100% 0%,
+      color-mix(in srgb, var(--c-accent-alt) 10%, transparent),
+      transparent 55%
+    );
+  background-attachment: fixed;
+  color: var(--c-text);
+  font-family: var(--font-sans);
+  font-size: var(--fs-3);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+select,
+input {
+  font-family: inherit;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}

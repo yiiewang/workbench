@@ -7,6 +7,12 @@
 
 ### Fixed
 
+- **桌面宠物关闭后 UIWorldObserver 仍持续采集页面几何信息（阶段 8.2-R1）**
+  - 修复：扩展窄 Adapter 状态通知（`PetLayerAdapter.subscribeEnabled/notifyEnabledChange` + `registry.subscribePetLayerAdapter`），`PetLayer` 仅在 `settings.enabled` 变化时以同步 watcher 传布尔值，不传 DOM/坐标/页面内容、无轮询、不重建 Runtime；`PetRuntimeHost` 订阅适配器注册/启用状态并转发 `world.sync()`，初始状态由订阅时立即读取 `getSnapshot().enabled` 同步
+  - Observer 门控：`UIWorldObserver` 新增窄布尔 `getPetEnabled` 门控并统一接入 `sync/getSnapshot/scheduleRefresh/flush` 及 RO/IO/scroll/resize/visibility/route/page 回调；关闭桌宠立即 `teardownAll()`：取消 100ms 合并定时器、断开 RO/IO、移除 scroll/resize/visibility 与 EventBus 订阅、清空快照/DOM 引用；用 `gateEpoch` + `observationGeneration` 隔离关闭前已排队回调（关闭后立即重开也不会写入过期快照）
+  - 恢复与双开关：重新开启仅按 `uiWorldGeometry` + Runtime 状态 + 当前路由策略重新 `sync()`，等待 Runtime pause 恢复后才启动；关闭/开启桌宠不改 `uiWorldGeometry` 值、持久化位置或默认值，其他 FeatureFlag 语义不变
+  - 校验：R1 核心测试 84/84（含双开关四组合、20 项竞态/清理场景、快速交替开关、Runtime dispose 全清理、路由+pause+Flag 同时变化、Adapter/Registry/Host 接线）与无头 Chrome 前端 App UI 集成测试 23/23（业务 API mock）；阶段 7.1/7.2/7.3、8.2 核心/UI 回归全通过；`vue-tsc --noEmit`、UI Token 门禁、`pnpm build` 通过；最终自审补清 `teardownAll()` 中 `eventRoutePath` 残留；详见 `frontend/src/pet2d/docs/STAGE8_2_R1_FIX_REPORT.md`
+
 - **文件浏览器侧栏根目录行与其他目录行样式不一致**
   - 根目录行 `/` 原先缺少展开箭头、名称被特殊加粗白色（`.explorer-root .nm`），并单独加了 `margin-top: 2px`，与普通目录行视觉不统一
   - 修复（`ExplorerSidebar.vue`）：补齐与 `TreeNode` 相同的展开箭头（`rootExpanded` 默认展开）；点击整行与普通目录行一样切换展开/收起（展开时选中根目录，收起保持选中态），箭头不再单独拦截点击；选中态补齐右侧 `.dot-live` 指示点；移除 `desktop.css` 中 `.d-shell .explorer-root .nm` 覆盖与组件内 `margin-top`，名称、缩进、悬停/选中态完全复用 `.tree-row` 规则
@@ -65,6 +71,53 @@
   - 校验：`npm run build`（含 `vue-tsc --noEmit`）通过；UI 由 `embed.go` 编译期打包，需 `vite build` + `go build` 并重启后生效
 
 ### Added
+
+- **AI 审批确认条固定在输入区上方**：审批卡片在长对话 / 已滚动视图里容易被错过（手机端尤其明显），补一条始终可见的确认条
+  - `useAIChat` 新增 `pendingApproval` 计算属性：取当前会话最新一个 `approval === 'pending'` 的工具调用，随消息响应式更新；无待确认时为 `null`
+  - 新增 `components/ai/AiApprovalBar.vue`（PC 面板与移动端共用，经 `inject(aiChatKey)` 走同一个 `approveToolCall`）：显示「AI 等待确认：<工具名>」+ 本会话内允许（`rememberable` 时）/ 批准 / 拒绝
+  - 位置：`AiChat.vue` 的 `.ai-composer-area` 顶部、`MAI.vue` 的消息列表与输入区之间；样式 `.ai-approval-bar` 全部走设计令牌（`--c-warn` / `--c-warn-bg` / `--sp-*` / `--r-lg` / `--fs-2`）
+  - 校验：`npm run build`（`check-ui-tokens.mjs` + `vue-tsc --noEmit` + `vite build`）通过
+
+- **桌面宠物 P0 行为与交互升级（对齐灰白虎斑猫规格，过渡模型）**
+  - 动画：`rig-cat-glb.py` 扩展为 16 段剪辑——新增 `Sit`（坐姿）、`Stretch`（伸懒腰）、`Groom`（洗脸）、`Look`（好奇张望）、`Paw`（伸爪挥动），`Lie` 更名 `Sleep`，`Pounce` 去除前进位移改为原地；引擎状态映射更新、新增 `paw/stretch` 一次性剪辑配置
+  - 交互：鼠标靠近宠物（<230px）自动进入 `look` 并 360° 转身朝向鼠标，`Neck/Head` 骨骼叠加 yaw/pitch 视线追踪（离开 >360px 回 idle）；单击 → `paw` 伸爪 + 气泡 + Web Audio 合成猫叫（`lib/petSound.ts`，静音联动）；双击 → 开心跳跃（`jump`）+ 猫叫；入睡后点击缓慢醒来再说话；随机活动扩展为走动 / 坐下 / 伸懒腰 / 洗脸
+  - 菜单：右键菜单新增「坐下 / 伸懒腰 / 洗脸」（含站起切换）
+  - 说明：当前 `pet-cat-rigged.glb` 仍为过渡模型（棕虎斑、22 骨、无耳/下颌与 BlendShape）；灰白虎斑猫 `Cat_Pet.glb` 按 Blender 规格后续替换
+  - 校验：`pnpm build` 通过；无头 Chrome 验证 Look / Paw / Sit / Stretch / Groom 姿态与状态切换正常、无 JS/控制台报错
+- **桌面宠物 M1.5：写实小猫骨骼动画 + 360° 朝向 + 检视模式**
+  - 资产：新增 `frontend/scripts/rig-cat-glb.py`，基于 CC0 `pet-cat.glb` 程序化注入 22 根骨骼（Root/Hips/Spine/Chest/Neck/Head/尾×4/四肢各 3 节）、蒙皮权重（腿/尾/头颈/躯干分区 + 平滑过渡）与 11 段动画（Idle / Walk / Run / Jump / Lie / Touch / Drag / Fall / Bump / Puff / Pounce），产出 `pet-cat-rigged.glb`（2.5 MB；本机无 Blender，等效实现决策 B 的绑骨 + 关键帧；原静态文件保留）
+  - 引擎 `lib/petEngine.ts`：检测 SkinnedMesh/动画后接 `AnimationMixer`，按状态映射剪辑并 0.18s 交叉淡入，一次性剪辑 `LoopOnce + clampWhenFinished`；`render` 参数改为任意 `heading`（弧度）；炸毛时整体轻微膨胀；无骨骼模型继续走原有顶点形变/PBR 路径
+  - 交互 `PetLayer.vue`：小猫角色切到 `pet-cat-rigged.glb`；移动方向 → `heading = atan2(dx, dy)` 最短路径 360° 转向（上/背对、下/朝向镜头、左右侧身）；骨骼模型禁用旧 CSS 晃动避免叠加；右键菜单新增「360° 检视」（拖拽旋转模型查看全身）、「跳一下」「扑一下」「炸毛」；休息/睡眠改用卧姿 `Lie` 剪辑
+  - 校验：`pnpm build` 通过；无头 Chrome 加载骨骼小猫（`has-skel`）截图验证待机 / 行走（四肢摆动、尾巴竖起）/ 趴卧 / 腾空跳跃 / 炸毛 / 扑击姿态正常，无 JS/控制台报错
+  - 文档：`docs/12-pet-design.md` 状态、M1.5 行、资产清单与决策 B 实现方式同步；`CREDITS.md` 记录派生来源
+- **桌面宠物设计完备化（docs/12）**：补齐 360° 写实小猫骨骼动画规格（Blender 绑骨 + 动画剪辑清单：跑/走/跳/趴/卧/睡/扑/摸头/拖拽/炸毛/剧幕）、视口边缘屏幕震动、DOM 组件碰撞歪斜回弹（独立 CSS 变换属性 + 弹簧回正，淘气程度 calm/normal/chaos）、剧幕系统（撕屏离场/回归、屏幕长树跳下、炸毛/裂痕/粒子/互斥锁）、AI 行为剧本协议与 M1.5–M5 分期；确认骨骼模型走 B（现有写实猫绑骨）、剧幕随机触发但仅 M4 AI 思考上线后由 AI 决策触发（此前仅调试面板手动）、组件碰撞默认 normal 档
+
+- **桌面宠物写实模型肢体动画：顶点着色器程序化骨骼形变**
+  - 小猫（`rig: 'quadruped'`）：在 `lib/petEngine.ts` 通过 `onBeforeCompile` 注入顶点形变——对角步四足步态（前/后腿按区域绕髋部旋转摆动、前摆抬爪）、尾巴侧摆/下垂、头颈转向与点头（避开前腿顶点）、胸腔呼吸；身体起伏/左右倾改由步态相位驱动，与腿相位同步，`walk / run` 幅度与频率不同；参数平滑过渡（进出移动不跳变）
+  - 水豚（`rig: 'sit'`）：坐姿头颈转动/点头与呼吸微动，避免拉扯坐姿身体
+  - 机器人仍走原节点级动画；`PetLayer` 按角色传入 `rig` 选项
+  - 校验：`pnpm build` 通过；无头 Chrome 验证着色器编译通过、无 JS/Shader 报错，小猫行走截图确认腿部/尾巴姿态变化且无破面
+- **桌面宠物写实化：CC0 写实小猫 / 水豚 GLB + PBR 写实渲染**
+  - 模型：接入 Mint（mint.gg）CC0 1.0 写实模型（无需署名、可商用，来源记录 `frontend/src/assets/pet/CREDITS.md`）：`pet-cat.glb`（Realistic Kitten，19,846 面 / 2.1 MB，内嵌 PBR 贴图，默认角色）、`pet-capybara.glb`（Sitting Capybara，19,280 面 / 2.4 MB）；程序化水豚输出改名 `pet-capybara-proc.glb` 且脚本默认不再生成，避免覆盖写实模型
+  - 角色选项改为「小猫 / 水豚 / 机器人」，默认小猫；`PetLayer` 画布/命中区由 148 放大到 176px（`PET_W 176 / PET_H 182`）
+  - 引擎升级 `lib/petEngine.ts`：RoomEnvironment 程序化环境反射（PMREM）、ACES Filmic 色调映射、PCF 方向光阴影 + `ShadowMaterial` 接地阴影、轮廓光；写实单网格模型自动居中/按高度归一化/脚底对齐并做整体姿态动画（转向、行走起伏、前倾、呼吸、按压、抛飞晃动）；检测 `PetRoot/Head` 节点时仍走占位机器人节点级动画；Three.js 阴影类型改用 `PCFShadowMap`（r187 移除 PCFSoftShadowMap）
+  - 校验：`pnpm build` 通过；无头 Chrome 分别加载小猫 / 水豚角色截图确认写实渲染、朝向与阴影正常，无 JS 报错；`docs/12-pet-design.md` 同步角色表与渲染说明
+- **桌面宠物 M1：正式前端内嵌 Three.js + GLB 3D 伙伴**
+  - 依赖：新增 `three`（运行时按需动态加载，独立 chunk）与 `@types/three`（dev）
+  - 模型：`frontend/src/assets/pet/pet.glb`（程序化占位 3D 机器人，约 155 KB；由 `frontend/scripts/gen-pet-glb.py` 生成，节点按 `PetRoot/Body/Head/ArmL/ArmR/FootL/FootR/EyeL/...` 命名，替换为真实猫模型时保留同名节点即可复用眨眼/摆臂/迈步/歪头动画）
+  - 组件：`components/pet/PetLayer.vue` 挂到 `App.vue`；`lib/petEngine.ts` 负责 Three.js 场景、GLB 加载、PBR 材质光照与节点动画；无 WebGL / 加载失败降级为平面 SVG 角色
+  - 行为：全视口漫游（walk/run/idle/睡眠）、点击摸头、拖拽抛出（重力/回弹/碰边）、双击占位提示（AI 对话 M2 接入）、右键菜单（摸摸头 / 休息 / 漫游 / 静音 / 设置 / 关闭宠物）、键盘 Enter/Space；不拦截页面操作（层 `pointer-events:none`，仅宠物本体接收事件）
+  - 设置：默认关闭；关闭态右下角「桌面伙伴」入口，弹窗内可开关启用 / 允许漫游 / 静音、重置位置；配置持久化 `localStorage['wb-pet-settings']`
+  - 令牌：`--z-pet: 930`（高于侧栏、低于通知与弹窗）；组件样式全部走语义/刻度令牌，通过 `check-ui-tokens` 门禁
+  - 校验：`pnpm build`（令牌门禁 + `vue-tsc` + `vite build`）通过；构建产物启动静态服务 + 无头 Chrome 实测启用/3D 渲染/点击/菜单/关闭/持久化通过、无 JS 报错；`docs/12-pet-design.md` 与 `docs/README.md` 同步
+- **桌面宠物新角色：水豚吉他手占位 GLB + 设置角色切换**
+  - 模型：`frontend/src/assets/pet/pet-capybara.glb`（由 `gen-pet-glb.py` 程序化生成，暖棕水豚抱吉他；沿用 `PetRoot/Head/ArmL/ArmR/FootL/FootR/EyeL/...` 节点约定，眨眼/摆臂/迈步/歪头/嘴型切换均可复用）
+  - 角色选择：`PetSettings` 新增 `character: 'robot' | 'capybara'`（存 `wb-pet-settings`），设置弹窗「角色」分段切换；切换时销毁旧 WebGL 引擎并按角色 GLB 重建画布，旧请求竞态用 generation 丢弃
+  - 文档：`docs/12-pet-design.md` 新增角色候选表（忍者猫 / 水豚吉他手 / 机器人）与皮肤切换说明
+
+- **桌面宠物入口调整与 AI 对话避让**
+  - 新增 `composables/usePetUi.ts` 共享 `petSettingsOpen`；`AiChat.vue` 头部动作区新增「桌面宠物设置」`IconButton`（剧场/新对话/收起旁，桌面端），点击打开桌面伙伴设置弹窗；原右下角入口与右键菜单保留
+  - 解决与 AI Chat 重叠：`--z-pet` 由 930 调到 890（低于 FAB dock 898 与弹窗），宠物层不再盖住 AI 面板/悬浮按钮；`PetLayer` 新增避让区（`.ai-panel` 与 `#fab-dock`，200ms 刷新），漫游选点与每帧移动均避开，AI 面板打开时宠物自动挪到最近空白位置（节流提示「我挪一下，不挡你聊天」）；默认出生点改为视口 36% 处；关闭态「桌面伙伴」入口右移避开 AI FAB
 
 - **新增桌面宠物 M0 行为原型 `frontend/prototype/pet.html`**：单文件零依赖（符合 `frontend/prototype/README.md` 规范），**内置迷你 WebGL 引擎实时渲染 3D 机器人**（球/柱/圆锥程序化几何、Blinn-Phong 光照、眨眼/摆臂/迈步/歪头/思考脉动，无 WebGL 降级 SVG）+ 全视口漫游状态机；单击摸头、拖拽抛出（重力/回弹/碰边）、双击本地模拟对话、右键菜单（休息/漫游/静音/隐藏）；HUD 原型控制面板支持主动程度（安静/正常/活跃）、模拟事件（站内信/任务成败/待办到期）触发思考流程与状态日志；背景模拟页面验证宠物层不拦截页面点击与输入；已用无头 Chrome 验证 3D 渲染、点击/拖拽/对话/菜单、移动端无横向溢出且无 JS 报错。`docs/12-pet-design.md` 状态与 M0 行同步
 
@@ -431,6 +484,9 @@
   - 校验：`TestExtractMemoriesAppliesOps`（update/add/delete 全路径 + 空白 op 丢弃 + 输入带 id）、`TestExtractMemoriesIgnoresJunkReply`、`TestAsyncExtractSkipsTrivialTurn`、`TestHandleAIChatTriggersMemoryExtract`（端到端接线：对话后库里真多一条 `source=auto`）；HTTP 用例默认关抽取（`setupTestServerWith` / `aiApprovalTestServer`），避免上游调用计数被多打一次；`go test -tags sqlite_fts5 ./...` 全绿
 
 ### Changed
+
+- **桌面宠物尺寸缩小到原来的 1/4**
+  - `PetLayer.vue` 的 `PET_W/PET_H` 由 `176/182` 调整为 `44/45.5`，位置边界、拖拽、碰撞避让及 World 目标尺寸随之同步；`.pet` 改为 `44px × 45.5px`，`.pet-canvas` 与 `<Pet2D :size>` 改为 `44`，接地阴影缩放为 `24px × 5px` 并同步缩小画布投影
 
 - **M5：换皮肤验证（新增 `slate` 主题 + 主题注册表 / 切换器 + 明暗属性完整支持）**
   - 新增验证主题 `frontend/src/styles/themes/slate/`：

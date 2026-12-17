@@ -92,6 +92,8 @@ func (s *Server) registerAIAPIRoutes(api iris.Party, auth iris.Handler) {
 	// AI 对话 API（需鉴权；未配置 ai 段时 status 返回 enabled=false、chat 返回 50301）
 	api.Get("/ai/status", auth, s.handleAIStatus)
 	api.Post("/ai/chat", auth, s.handleAIChat)
+	// 桌宠行为 AI：独立接口，不启用工具/RAG/记忆、不写运行记录/业务审计/聊天记录（V2.1 ADR-01/02）
+	api.Post("/pet/think", auth, s.handlePetThink)
 	// 写类工具审批决定（Agent 模式，Human-in-the-loop）
 	api.Post("/ai/approval", auth, s.handleAIApproval)
 	// 手动触发当前用户文件全量重建向量索引（RAG 未启用时 50301）

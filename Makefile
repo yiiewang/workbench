@@ -63,6 +63,11 @@ lint:
 test:
 	CGO_ENABLED=1 go test -tags "$(GO_TAGS)" ./...
 
+# 桌宠测试（Stage 9.2A，仓库内迁移的 7.1/7.2/7.3/8.2/8.2-R1 核心/UI 测试）
+.PHONY: test-pet
+test-pet:
+	python3 frontend/tests/pet/run_pet_tests.py $(PET_TEST_ARGS)
+
 .PHONY: check
 check: vet lint test
 
@@ -141,6 +146,7 @@ help:
 	@echo "  vet          运行 go vet"
 	@echo "  lint         运行 golangci-lint"
 	@echo "  test         运行 go test"
+	@echo "  test-pet     运行桌宠测试（仓库内迁移的 7.1/7.2/7.3/8.2/8.2-R1 核心/UI 测试）"
 	@echo "  check        一键检查：vet + lint + test"
 	@echo ""
 	@echo "Release:"

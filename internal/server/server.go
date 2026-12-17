@@ -50,6 +50,8 @@ type Server struct {
 	// pipelineLive 编排运行态（内存）：运行中进度只在这里，终态才归档到
 	// pipeline_runs（见 pipeline_live.go）
 	pipelineLive pipelineLiveHub
+	// petThinkLimiter 桌宠行为 AI 用户级内存限流（仅 /api/pet/think；不依赖 SQLite）
+	petThinkLimiter petThinkRateLimiter
 }
 
 // New 创建 Server 实例

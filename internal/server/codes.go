@@ -34,8 +34,15 @@ const (
 	// 5xx 服务端错误
 	CodeInternalError = 50000 // 内部错误
 
+	// 502 上游/模型响应错误（桌宠行为 AI）
+	CodeAIUpstreamError = 50201 // 上游 AI 网关请求失败
+	CodeAIInvalidOutput = 50202 // 上游 AI 返回不符合约定 JSON schema
+
 	// 503 服务不可用
 	CodeAINotConfigured = 50301 // AI 功能未配置（config.yaml ai 段缺失 api_key/base_url）
+
+	// 504 上游超时（桌宠行为 AI）
+	CodeAIUpstreamTimeout = 50401 // 上游 AI 服务超时
 
 	// 409 冲突
 	CodeTaskConflict   = 40901 // 任务乐观锁冲突（baseRevision 落后于服务端 revision）
@@ -69,7 +76,10 @@ var errMsgMap = map[int]string{
 	CodeShareLimitReached:  "Access limit reached",
 	CodeTooManyRequests:    "Too many failed attempts, try later",
 	CodeInternalError:      "Internal server error",
+	CodeAIUpstreamError:    "AI upstream error",
+	CodeAIInvalidOutput:    "AI invalid response",
 	CodeAINotConfigured:    "AI service not configured",
+	CodeAIUpstreamTimeout:  "AI upstream timeout",
 	CodeTaskConflict:       "Task conflict: outdated baseRevision, server copy returned",
 	CodeReindexRunning:     "Reindex already running",
 }

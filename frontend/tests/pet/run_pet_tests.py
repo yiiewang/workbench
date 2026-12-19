@@ -79,6 +79,16 @@ TESTS: tuple[TestCase, ...] = (
              "stage9_2_r5/test_stage9_2_r5_s4_ui.py", "stage9_2_r5_s4_ui_result.json", 8),
     TestCase("9.2R5:s5", "Stage 9.2B-R5 S5 late old request isolation", "stage9_2_r5", "ui",
              "stage9_2_r5/test_stage9_2_r5_s5_ui.py", "stage9_2_r5_s5_ui_result.json", 9),
+    TestCase("10.2:ui", "Stage 10.2 feature flag controls UI", "stage10_2", "ui",
+             "stage10_2/test_stage10_2_controls_ui.py", "stage10_2_controls_ui_result.json", 12),
+    TestCase("10.3:core", "Stage 10.3 natural behavior core", "stage10_3", "core",
+             "stage10_3/test_stage10_3_natural_behavior_core.py", "stage10_3_natural_behavior_core_result.json", 15),
+    TestCase("10.4:core", "Stage 10.4 business reminders core", "stage10_4", "core",
+             "stage10_4/test_stage10_4_business_reminders_core.py", "stage10_4_business_reminders_core_result.json", 11),
+    TestCase("10.5:core", "Stage 10.5 AI governance core", "stage10_5", "core",
+             "stage10_5/test_stage10_5_ai_governance_core.py", "stage10_5_ai_governance_core_result.json", 8),
+    TestCase("10.6:core", "Stage 10.6 visual interaction core", "stage10_6", "core",
+             "stage10_6/test_stage10_6_visual_interaction_core.py", "stage10_6_visual_interaction_core_result.json", 9),
 )
 
 

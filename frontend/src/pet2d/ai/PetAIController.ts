@@ -6,11 +6,13 @@
 import { buildPetContext, isHostEligibleForPetAI, petContextKey } from './PetContext'
 import type { PetAIEmotion, PetAIHostSnapshot, PetContext } from './PetContext'
 import {
+  isAllowedPetIntentAction,
   parseAndValidatePetIntent,
   PET_INTENT_DEFAULTS,
   type PetAIIntentAction,
   type PetIntent,
 } from './PetIntent'
+import { getPetIntentRejectionCooldownMs, type PetIntentRejectionReason } from './PetIntentExecutor'
 import type { PetAIProvider } from './PetAIProvider'
 import { CALICO_CAT_PERSONALITY, type PetPersonality } from './PetPersonality'
 
@@ -65,6 +67,8 @@ export interface PetAIStats {
   consumed: number
   executed: number
   failures: number
+  rejections: number
+  rejectionCooldownActive: number
   inFlightPeak: number
 }
 
@@ -84,6 +88,7 @@ export interface PetAIRuntimeSnapshot {
   lastRequestAt: number
   lastProactiveAt: number
   lastAction: PetAIIntentAction | null
+  rejectionCooldowns: Readonly<Partial<Record<PetAIIntentAction, number>>>
   cache: {
     key: string
     version: number
@@ -136,6 +141,7 @@ export class PetAIController {
   private backoffUntil = 0
   private lastProactiveAt = Number.NEGATIVE_INFINITY
   private lastAction: PetAIIntentAction | null = null
+  private readonly rejectionCooldowns = new Map<PetAIIntentAction, number>()
 
   private inFlight: InFlightRequest | null = null
   private requestSeq = 0
@@ -153,6 +159,8 @@ export class PetAIController {
     consumed: 0,
     executed: 0,
     failures: 0,
+    rejections: 0,
+    rejectionCooldownActive: 0,
     inFlightPeak: 0,
   }
 
@@ -179,6 +187,7 @@ export class PetAIController {
       this.contextVersion++
       this.cancelInFlight()
       this.clearCache()
+      this.rejectionCooldowns.clear()
       this.eventThinkDueAt = null
       this.nextRegularAt = Number.POSITIVE_INFINITY
       this.failureCount = 0
@@ -190,6 +199,7 @@ export class PetAIController {
     this.contextVersion++
     this.cancelInFlight()
     this.clearCache()
+    this.rejectionCooldowns.clear()
     this.failureCount = 0
     this.backoffUntil = 0
     const now = this.now()
@@ -217,6 +227,11 @@ export class PetAIController {
         this.cache = null
       } else {
         const intent = this.cache.intent
+        if (this.isActionInRejectionCooldown(intent.action, now)) {
+          this.cache.consumed = true
+          this.stats.suppressedProactive++
+          return null
+        }
         if (
           this.personality.conspicuousActions.includes(intent.action)
           && now - this.lastProactiveAt < this.config.proactiveCooldownMs
@@ -291,6 +306,18 @@ export class PetAIController {
     }
   }
 
+  /** 宿主拒绝 AI 意图后的针对性冷却；只作用于 AI 建议，不新增定时器。 */
+  notifyIntentRejected(intent: PetIntent, reason: PetIntentRejectionReason): void {
+    if (this.disposed) return
+    this.stats.rejections++
+    if (reason === 'host_error' || !isAllowedPetIntentAction(intent.action)) return
+    const now = this.now()
+    this.rejectionCooldowns.set(intent.action, now + getPetIntentRejectionCooldownMs(reason))
+    if (this.cache && this.cache.intent && this.cache.intent.action === intent.action) {
+      this.cache.consumed = true
+    }
+  }
+
   /** 仅在该意图真正由 PetLayer 执行成功后调用：更新情绪与显眼主动动作冷却。 */
   notifyIntentExecuted(intent: PetIntent): void {
     if (this.disposed) return
@@ -309,6 +336,7 @@ export class PetAIController {
     this.contextVersion++
     this.cancelInFlight()
     this.clearCache()
+    this.rejectionCooldowns.clear()
     this.eventThinkDueAt = null
     this.nextRegularAt = Number.POSITIVE_INFINITY
   }
@@ -330,6 +358,7 @@ export class PetAIController {
       lastRequestAt: this.lastRequestAt,
       lastProactiveAt: this.lastProactiveAt,
       lastAction: this.lastAction,
+      rejectionCooldowns: Object.freeze(Object.fromEntries(this.rejectionCooldowns)),
       cache: this.cache
         ? {
             key: this.cache.key,
@@ -349,6 +378,14 @@ export class PetAIController {
     const min = Math.max(0, this.config.regularIntervalMinMs)
     const max = Math.max(min, this.config.regularIntervalMaxMs)
     return min + this.random() * (max - min)
+  }
+
+  private isActionInRejectionCooldown(action: PetAIIntentAction, now: number): boolean {
+    const until = this.rejectionCooldowns.get(action)
+    if (typeof until !== 'number' || !Number.isFinite(until)) return false
+    if (now < until) return true
+    this.rejectionCooldowns.delete(action)
+    return false
   }
 
   private clearCache(): void {
@@ -389,6 +426,10 @@ export class PetAIController {
 
     const context = this.buildContext(snapshot, now)
     const key = petContextKey(context)
+    if (this.cache && this.cache.intent && this.isActionInRejectionCooldown(this.cache.intent.action, now)) {
+      this.cache.consumed = true
+      return
+    }
     if (this.cache && this.cache.key === key && now - this.cache.cachedAt < this.config.cacheTtlMs) {
       if (dueEvent) this.eventThinkDueAt = null
       if (dueRegular) this.nextRegularAt = now + this.nextRegularDelay()
@@ -508,6 +549,11 @@ export class PetAIController {
       return
     }
     this.stats.validResponses++
+    if (this.isActionInRejectionCooldown(intent.action, now)) {
+      this.stats.suppressedProactive++
+      this.cache = { key: request.contextKey, version: request.version, intent: null, cachedAt: now, consumed: true }
+      return
+    }
     this.cache = {
       key: request.contextKey,
       version: request.version,

@@ -11,8 +11,10 @@ import type {
 import type { PetFeatureFlags } from '../runtime/FeatureFlags'
 import type { PetRuntimeState } from '../runtime/types'
 import { isEligibleLivingPetRoute } from '../awareness/routeEligibility'
+import type { PetLocalDecision } from '../../pet2d/ai/PetLocalRules'
 import {
   normalizePetBehaviorConfig,
+  type PetBehaviorAction,
   type PetBehaviorConfig,
   type PetBehaviorHostSnapshot,
   type PetBehaviorProposal,
@@ -24,6 +26,7 @@ import {
   createInitialBehaviorCooldownState,
   deriveBehaviorCandidate,
   evaluateBehaviorProposal,
+  evaluateNaturalSequence,
   isBehaviorProposalExpired,
   normalizeBehaviorEvent,
   toIdleMsBucket,
@@ -32,8 +35,17 @@ import {
   type IdleMsBucket,
   type PetBehaviorCandidate,
   type PetBehaviorCooldownState,
+  type NaturalSequenceInput,
   type StatusClass,
 } from './PetBehaviorPolicy'
+import {
+  chooseWeightedLocalDecision,
+  getNaturalLocalWeightRanges,
+  getNaturalLocalWeights,
+  toPetDaypart,
+  type PetDaypart,
+} from '../../pet2d/ai/PetLocalRules'
+import type { PetPersonalityTraits } from '../../pet2d/ai/PetPersonality'
 
 export const PET_BEHAVIOR_CONTEXT_TTL_MS = Object.freeze({
   userActive: 5 * 60_000,
@@ -48,6 +60,8 @@ export const PET_BEHAVIOR_CONTEXT_TTL_MS = Object.freeze({
 
 const MAX_IN_FLIGHT_REQUESTS = 8
 const MAX_RECENT_TERMINALS = 32
+
+type NaturalPetAction = 'walk' | 'sit' | 'stretch' | 'groom'
 
 type SubscribedEventType =
   | 'route:changed'
@@ -77,6 +91,9 @@ export interface PetBehaviorCoordinatorOptions {
   readonly getRuntimeState: () => PetRuntimeState
   readonly now?: () => number
   readonly config?: Partial<PetBehaviorConfig>
+  readonly getNowHour?: () => number
+  readonly traits?: Partial<PetPersonalityTraits> | null
+  readonly random?: () => number
 }
 
 export interface PetBehaviorContextSnapshot {
@@ -124,6 +141,7 @@ export interface PetBehaviorDiagnostics {
   readonly behaviorPolicyEnabled: boolean
   readonly sourceActivityEnabled: boolean
   readonly sourceBusinessEnabled: boolean
+  readonly sourceBusinessRemindersEnabled: boolean
   readonly routeEligible: boolean
   readonly subscriptions: {
     readonly route: number
@@ -134,10 +152,18 @@ export interface PetBehaviorDiagnostics {
   }
   readonly pending: PetBehaviorPendingSummary
   readonly pendingCount: number
+  readonly naturalSequence: {
+    readonly daypart: PetDaypart
+    readonly lastProposalAction: PetBehaviorAction | null
+    readonly lastNaturalAction: NaturalPetAction | null
+    readonly lastProposalAt: number | null
+  }
 }
 
 export interface PetBehaviorProposalProvider {
   takeProposal(snapshot: PetBehaviorHostSnapshot): PetBehaviorProposal | null
+  takeNaturalProposal?(snapshot: PetBehaviorHostSnapshot): PetBehaviorProposal | null
+  chooseNaturalLocalDecision?(): PetLocalDecision | null
 }
 
 let activeBehaviorProvider: PetBehaviorProposalProvider | null = null
@@ -162,6 +188,28 @@ export function takePetBehaviorProposal(snapshot: PetBehaviorHostSnapshot): PetB
   if (!provider) return null
   try {
     return provider.takeProposal(snapshot)
+  } catch {
+    return null
+  }
+}
+
+/** 10.3：由唯一调度器在同一自然窗口拉取自然序列建议；异常/未注册时安全返回 null。 */
+export function takeNaturalPetBehaviorProposal(snapshot: PetBehaviorHostSnapshot): PetBehaviorProposal | null {
+  const provider = activeBehaviorProvider
+  if (!provider || typeof provider.takeNaturalProposal !== 'function') return null
+  try {
+    return provider.takeNaturalProposal(snapshot)
+  } catch {
+    return null
+  }
+}
+
+/** PetLayer 唯一调度器的本地动作选择端口；未注册、策略关闭或异常时返回 null，由旧本地规则兜底。 */
+export function chooseNaturalPetLocalDecision(): PetLocalDecision | null {
+  const provider = activeBehaviorProvider
+  if (!provider || typeof provider.chooseNaturalLocalDecision !== 'function') return null
+  try {
+    return provider.chooseNaturalLocalDecision()
   } catch {
     return null
   }
@@ -232,7 +280,10 @@ export class PetBehaviorCoordinator implements PetBehaviorProposalProvider {
   private readonly getRoute: () => RouteDescriptor
   private readonly getRuntimeState: () => PetRuntimeState
   private readonly now: () => number
+  private readonly getNowHour: () => number
   private readonly config: PetBehaviorConfig
+  private readonly traits: Partial<PetPersonalityTraits> | null
+  private readonly random: () => number
 
   private readonly subscriptions = new Map<SubscribedEventType, () => void>()
   private readonly handlers: Record<SubscribedEventType, (payload: unknown) => void>
@@ -249,6 +300,10 @@ export class PetBehaviorCoordinator implements PetBehaviorProposalProvider {
   private pending: PetBehaviorProposal | null = null
   private cooldown: PetBehaviorCooldownState = createInitialBehaviorCooldownState()
   private proposalSequence = 1
+  private daypart: PetDaypart = 'night'
+  private lastProposalAction: PetBehaviorAction | null = null
+  private lastProposalAt: number | null = null
+  private lastNaturalAction: NaturalPetAction | null = null
 
   constructor(options: PetBehaviorCoordinatorOptions) {
     this.events = options.events
@@ -256,7 +311,11 @@ export class PetBehaviorCoordinator implements PetBehaviorProposalProvider {
     this.getRoute = options.getRoute
     this.getRuntimeState = options.getRuntimeState
     this.now = options.now ?? (() => Date.now())
+    this.getNowHour = options.getNowHour ?? (() => new Date(this.now()).getHours())
     this.config = normalizePetBehaviorConfig(options.config)
+    this.traits = options.traits ?? null
+    this.random = options.random ?? Math.random
+    this.daypart = toPetDaypart(this.getNowHour())
     this.handlers = {
       'route:changed': (payload) => this.handleRouteChanged(payload),
       'page:activated': (payload) => this.handlePageActivated(payload),
@@ -355,6 +414,7 @@ export class PetBehaviorCoordinator implements PetBehaviorProposalProvider {
 
     const now = this.now()
     this.pruneExpired(now)
+    this.syncDaypart(now)
     const proposal = this.pending
     if (!proposal) return null
     if (isBehaviorProposalExpired(proposal, now)) {
@@ -372,23 +432,139 @@ export class PetBehaviorCoordinator implements PetBehaviorProposalProvider {
       return null
     }
     this.pending = null
+    if (proposal.priority !== 'natural-sequence') {
+      this.lastProposalAction = proposal.action
+      this.lastProposalAt = now
+    }
     return proposal
+  }
+
+  /**
+   * 10.3：由 PetLayer.scheduleNext() 在同一自然调度窗口主动申请。
+   * 仅在无 pending、无冷却阻断时产生候选；不创建定时器，也不进入 AI 或业务事件来源。
+   */
+  takeNaturalProposal(snapshot: PetBehaviorHostSnapshot): PetBehaviorProposal | null {
+    if (this.disposed || !this.isPolicyActive() || !this.routeEligible) return null
+    const now = this.now()
+    this.pruneExpired(now)
+    this.syncDaypart(now)
+    if (this.pending) {
+      return canConsumeBehaviorProposal(this.pending, snapshot, now) ? this.takeProposal(snapshot) : null
+    }
+    if (this.cooldown.lastProposalAt !== null && now - this.cooldown.lastProposalAt < this.config.globalCooldownMs) {
+      return null
+    }
+    if (this.cooldown.recentProposalTimes.length >= this.config.maxProposalsPer10Min) return null
+    const weights = getNaturalLocalWeights(this.daypart, this.traits)
+    const ranges = getNaturalLocalWeightRanges(weights)
+    const candidateForGate: PetBehaviorProposal = {
+      proposalId: 'natural-gate',
+      action: 'look',
+      reasonCode: this.daypart === 'night' ? 'daypart-transition' : 'natural-sequence',
+      sourceEventType: 'natural:sequence',
+      priority: 'natural-sequence',
+      durationMs: this.config.lookDurationMs + this.config.sequenceLookBiasMs,
+      interruptible: true,
+      createdAt: now,
+      expiresAt: now + this.config.pendingTtlMs,
+    }
+    if (!canConsumeBehaviorProposal(candidateForGate, snapshot, now)) return null
+    const candidate: PetBehaviorCandidate = {
+      action: 'look',
+      reasonCode: candidateForGate.reasonCode,
+      sourceEventType: 'natural:sequence',
+      source: 'activity',
+      eventTimestamp: now,
+      natural: true,
+    }
+    const nextPetAction = this.selectNaturalAction(weights)
+    if (!nextPetAction) return null
+    const input: NaturalSequenceInput = {
+      candidate,
+      lastProposalAction: this.lastProposalAction,
+      weights,
+      config: this.config,
+      petActionWeight: nextPetAction === 'walk'
+        ? ranges.walkBelow
+        : nextPetAction === 'sit'
+          ? ranges.sitBelow - ranges.walkBelow
+          : nextPetAction === 'stretch'
+            ? ranges.stretchBelow - ranges.sitBelow
+            : 1 - ranges.stretchBelow,
+    }
+    const result = evaluateNaturalSequence(input)
+    if (!result.accepted) return null
+    this.pending = result.proposal
+    this.lastProposalAction = candidate.action
+    this.lastProposalAt = now
+    if (!canConsumeBehaviorProposal(this.pending, snapshot, now)) {
+      this.pending = null
+      return null
+    }
+    const accepted = this.pending
+    this.pending = null
+    return accepted
+  }
+
+  /** 10.3：本地自然动作选择也复用同一权重与相邻动作去重；关闭行为策略时由 PetLayer 回退旧规则。 */
+  chooseNaturalLocalDecision(): PetLocalDecision | null {
+    if (this.disposed || !this.isPolicyActive() || !this.routeEligible) return null
+    const now = this.now()
+    this.pruneExpired(now)
+    this.syncDaypart(now)
+    const weights = getNaturalLocalWeights(this.daypart, this.traits)
+    const action = this.selectNaturalAction(weights)
+    if (!action) return null
+    this.lastNaturalAction = action
+    if (action === 'walk') return { type: 'walk' }
+    return { type: 'action', action }
+  }
+
+  private selectNaturalAction(weights: ReturnType<typeof getNaturalLocalWeights>): NaturalPetAction | null {
+    const preferred = chooseWeightedLocalDecision(weights, this.random())
+    const preferredAction: NaturalPetAction = preferred.type === 'walk' ? 'walk' : preferred.action
+    if (preferredAction !== this.lastNaturalAction) return preferredAction
+    const alternatives: NaturalPetAction[] = (['walk', 'sit', 'stretch', 'groom'] as const)
+      .filter((action) => action !== this.lastNaturalAction)
+    const adjusted = { ...weights }
+    adjusted[preferredAction] = 0
+    const second = chooseWeightedLocalDecision(adjusted, this.random())
+    if (second.type === 'walk' && adjusted.walk > 0) return 'walk'
+    if (second.type === 'action' && adjusted[second.action] > 0) return second.action
+    return alternatives[0] ?? null
+  }
+
+  private syncDaypart(now: number): void {
+    if (!Number.isFinite(now) || now < 0) return
+    const next = toPetDaypart(this.getNowHour())
+    if (next !== this.daypart) {
+      this.daypart = next
+      this.lastProposalAction = null
+    }
   }
 
   /** 只读诊断计数（含 pending 摘要，无任何敏感内容），供生命周期/泄漏测试使用。 */
   getDiagnostics(): PetBehaviorDiagnostics {
     const now = this.now()
     this.pruneExpired(now)
+    this.syncDaypart(now)
     return {
       active: this.isPolicyActive() && this.routeEligible,
       disposed: this.disposed,
       behaviorPolicyEnabled: this.safeFlag('behaviorPolicy'),
       sourceActivityEnabled: this.safeFlag('activity'),
       sourceBusinessEnabled: this.safeFlag('businessEvents'),
+      sourceBusinessRemindersEnabled: this.safeFlag('businessReminders'),
       routeEligible: this.routeEligible,
       subscriptions: this.subscriptionCounts(),
       pending: this.getPendingSummary(),
       pendingCount: this.pending ? 1 : 0,
+      naturalSequence: {
+        daypart: this.daypart,
+        lastProposalAction: this.lastProposalAction,
+        lastNaturalAction: this.lastNaturalAction,
+        lastProposalAt: this.lastProposalAt,
+      },
     }
   }
 
@@ -415,7 +591,7 @@ export class PetBehaviorCoordinator implements PetBehaviorProposalProvider {
     return this.safeFlag('behaviorPolicy') && this.safeRuntimeRunning()
   }
 
-  private safeFlag(feature: 'activity' | 'businessEvents' | 'behaviorPolicy'): boolean {
+  private safeFlag(feature: 'activity' | 'businessEvents' | 'businessReminders' | 'behaviorPolicy'): boolean {
     try {
       return this.flags.getFlag(feature) === true
     } catch {
@@ -454,6 +630,7 @@ export class PetBehaviorCoordinator implements PetBehaviorProposalProvider {
     return {
       activity: this.safeFlag('activity'),
       businessEvents: this.safeFlag('businessEvents'),
+      businessReminders: this.safeFlag('businessReminders'),
     }
   }
 
@@ -463,6 +640,7 @@ export class PetBehaviorCoordinator implements PetBehaviorProposalProvider {
   ): boolean {
     if (proposal.sourceEventType === 'user:returned') return availability.activity === true
     if (proposal.sourceEventType === 'business:ui-signal') return availability.businessEvents === true
+    if (proposal.sourceEventType === 'business:action-succeeded') return availability.businessReminders === true
     return false
   }
 
@@ -474,7 +652,9 @@ export class PetBehaviorCoordinator implements PetBehaviorProposalProvider {
     }
     if (!this.routeEligible) this.sync()
     if (!this.routeEligible) return false
-    return this.safeFlag(source)
+    if (!this.safeFlag(source)) return false
+    if (source === 'businessEvents' && !this.safeFlag('behaviorPolicy')) return false
+    return true
   }
 
   private canHandleLifecycleEvent(): boolean {
@@ -815,6 +995,8 @@ export class PetBehaviorCoordinator implements PetBehaviorProposalProvider {
       this.business.lastOutcome = 'failed'
       this.business.lastErrorCategory = event.errorCategory
     }
-    // 业务动作事件仅更新上下文，绝不产生可见行为/pending/AI 请求
+    if (event.kind === 'action-succeeded') {
+      this.considerCandidate(deriveBehaviorCandidate(event) as PetBehaviorCandidate, now)
+    }
   }
 }

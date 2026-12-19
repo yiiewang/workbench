@@ -210,7 +210,7 @@ async def main():
             and enabled['behavior']['subscriptions']['route'] == 1 and enabled['behavior']['subscriptions']['page'] == 2
             and enabled['behavior']['subscriptions']['user'] == 3 and enabled['behavior']['subscriptions']['business'] == 4
             and enabled['listenerCount'] == baseline_listeners + 3 + 1 + 10
-            and stored['flags'] == {'activity': True, 'businessEvents': True, 'behaviorPolicy': True, 'uiWorldGeometry': False, 'uiWorldMove': False}
+            and stored['flags'] == {'activity': True, 'businessEvents': True, 'behaviorPolicy': True, 'businessReminders': False, 'uiWorldGeometry': False, 'uiWorldMove': False, 'visualPlayfulness': False}
             and enabled['ai']['enabled'] is False and enabled['ai']['requests'] == 0,
             {'flags': enabled['flags'], 'activity': enabled['activity'], 'business': enabled['business'],
              'behavior': enabled['behavior'], 'listeners': enabled['listenerCount'], 'stored': enabled['stored']})

@@ -98,7 +98,7 @@
         && ['user:activity', 'user:idle', 'user:returned', 'business:action-started', 'business:action-succeeded',
           'business:action-failed', 'business:ui-signal', 'runtime:feature-changed'].every((t) => PET_EVENT_TYPES.includes(t)),
         PET_EVENT_TYPES);
-      check('feature_keys_exact', PET_FEATURE_KEYS.join(',') === 'activity,businessEvents,behaviorPolicy,uiWorldGeometry,uiWorldMove', PET_FEATURE_KEYS);
+      check('feature_keys_exact', PET_FEATURE_KEYS.join(',') === 'activity,businessEvents,behaviorPolicy,businessReminders,uiWorldGeometry,uiWorldMove,visualPlayfulness', PET_FEATURE_KEYS);
 
       const bus = new PetEventBus();
       const seen = [];
@@ -151,7 +151,7 @@
       const flags = new PetFeatureFlags({ storage: mem });
       check('featureflags_default_off', flags.getFlag('activity') === false && flags.getFlag('businessEvents') === false
         && flags.getFlag('behaviorPolicy') === false && flags.getFlag('uiWorldGeometry') === false
-        && json(flags.getState()) === json({ version: 1, flags: { activity: false, businessEvents: false, behaviorPolicy: false, uiWorldGeometry: false, uiWorldMove: false } }), flags.getState());
+        && json(flags.getState()) === json({ version: 1, flags: { activity: false, businessEvents: false, behaviorPolicy: false, businessReminders: false, uiWorldGeometry: false, uiWorldMove: false, visualPlayfulness: false } }), flags.getState());
       const changes = [];
       const onChange = (f, e) => changes.push([f, e]);
       let unsub1 = flags.subscribe(onChange);
@@ -166,7 +166,7 @@
       const parsed = JSON.parse(raw);
       check('featureflags_persist_versioned_format', parsed.version === 1 && parsed.flags.activity === true
         && parsed.flags.businessEvents === true && Object.keys(parsed).sort().join(',') === 'flags,version'
-        && Object.keys(parsed.flags).sort().join(',') === 'activity,behaviorPolicy,businessEvents,uiWorldGeometry,uiWorldMove'
+        && Object.keys(parsed.flags).sort().join(',') === 'activity,behaviorPolicy,businessEvents,businessReminders,uiWorldGeometry,uiWorldMove,visualPlayfulness'
         && parsed.flags.behaviorPolicy === false && parsed.flags.uiWorldGeometry === false, raw);
       unsub1(); unsubDup();
       flags.setFlag('activity', false);

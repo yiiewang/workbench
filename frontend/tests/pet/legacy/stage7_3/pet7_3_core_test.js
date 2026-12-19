@@ -96,7 +96,9 @@
         && DEFAULT_PET_BEHAVIOR_CONFIG.lookCooldownMs === 60000
         && DEFAULT_PET_BEHAVIOR_CONFIG.maxProposalsPer10Min === 3
         && DEFAULT_PET_BEHAVIOR_CONFIG.proposalFrequencyWindowMs === 600000
-        && DEFAULT_PET_BEHAVIOR_CONFIG.lookDurationMs === 1600, DEFAULT_PET_BEHAVIOR_CONFIG);
+        && DEFAULT_PET_BEHAVIOR_CONFIG.lookDurationMs === 1600
+        && DEFAULT_PET_BEHAVIOR_CONFIG.sequenceLookBiasMs === 1200
+        && DEFAULT_PET_BEHAVIOR_CONFIG.sequenceActionBiasMs === 2000, DEFAULT_PET_BEHAVIOR_CONFIG);
       check('behavior_policy_actions_only_look', proposalMod.PET_BEHAVIOR_ACTIONS.join(',') === 'look', proposalMod.PET_BEHAVIOR_ACTIONS);
       const normalizedCfg = normalizePetBehaviorConfig({ pendingTtlMs: -5, globalCooldownMs: NaN, sameActionCooldownMs: 1000, maxProposalsPer10Min: 0, lookCooldownMs: Infinity });
       check('behavior_policy_config_normalize_fallback', normalizedCfg.pendingTtlMs === 15000 && normalizedCfg.globalCooldownMs === 20000
@@ -139,7 +141,7 @@
         ['business:ui-signal', uiSignal('ai-panel-opened', 4), true],
         ['business:ui-signal', uiSignal('ai-jobs-changed', 5), false],
         ['business:action-started', startedPayload('biz-1', 6), false],
-        ['business:action-succeeded', succeededPayload('biz-1', 7), false],
+        ['business:action-succeeded', succeededPayload('biz-1', 7), true],
         ['business:action-failed', failedPayload('biz-2', 8), false],
         ['route:changed', routeChanged('/file', '/todo', 9), false],
         ['page:activated', pagePayload('/todo', '/todo', 10), false],
@@ -163,10 +165,11 @@
       }
       const returnedCandidate = deriveBehaviorCandidate(normalizeBehaviorEvent('user:returned', userReturned(3)));
       const uiCandidate = deriveBehaviorCandidate(normalizeBehaviorEvent('business:ui-signal', uiSignal('ai-panel-opened', 4)));
-      check('behavior_candidates_only_two_allowed_events', candidateTableOk
+      check('behavior_candidates_only_expected_events', candidateTableOk
         && returnedCandidate.reasonCode === 'user-returned' && returnedCandidate.source === 'activity'
         && uiCandidate.reasonCode === 'ai-panel-opened' && uiCandidate.source === 'businessEvents'
-        && returnedCandidate.action === 'look' && uiCandidate.action === 'look',
+        && returnedCandidate.action === 'look' && uiCandidate.action === 'look'
+        && !candidateChecks.some(([type, payload, expected]) => type === 'business:action-succeeded' && expected && !('status' in payload && payload.status < 400)),
         { returnedCandidate, uiCandidate });
 
       const malformed = [
@@ -199,20 +202,20 @@
         && !json(cand).includes('SENTINEL') && Object.keys(norm).sort().join(',') === 'activityKind,idleMs,kind,timestamp',
         { norm, cand });
 
-      check('behavior_candidate_source_authorization', !isBehaviorCandidateAuthorized(returnedCandidate, { activity: false, businessEvents: true })
-        && isBehaviorCandidateAuthorized(returnedCandidate, { activity: true, businessEvents: false })
-        && !isBehaviorCandidateAuthorized(uiCandidate, { activity: true, businessEvents: false })
-        && isBehaviorCandidateAuthorized(uiCandidate, { activity: false, businessEvents: true })
-        && !isBehaviorCandidateAuthorized(null, { activity: true, businessEvents: true }));
+      check('behavior_candidate_source_authorization', !isBehaviorCandidateAuthorized(returnedCandidate, { activity: false, businessEvents: true, businessReminders: false })
+        && isBehaviorCandidateAuthorized(returnedCandidate, { activity: true, businessEvents: false, businessReminders: false })
+        && !isBehaviorCandidateAuthorized(uiCandidate, { activity: true, businessEvents: false, businessReminders: false })
+        && isBehaviorCandidateAuthorized(uiCandidate, { activity: false, businessEvents: true, businessReminders: false })
+        && !isBehaviorCandidateAuthorized(null, { activity: true, businessEvents: true, businessReminders: false }));
     }
 
     // ================= 3. 纯策略冷却/去重/pending/频率 =================
     {
       const returnedCandidate = deriveBehaviorCandidate(normalizeBehaviorEvent('user:returned', userReturned(0)));
       const uiCandidate = deriveBehaviorCandidate(normalizeBehaviorEvent('business:ui-signal', uiSignal('ai-panel-opened', 0)));
-      const availBoth = { activity: true, businessEvents: true };
-      const availActivity = { activity: true, businessEvents: false };
-      const availBusiness = { activity: false, businessEvents: true };
+      const availBoth = { activity: true, businessEvents: true, businessReminders: false };
+      const availActivity = { activity: true, businessEvents: false, businessReminders: false };
+      const availBusiness = { activity: false, businessEvents: true, businessReminders: false };
       const initCooldown = createInitialBehaviorCooldownState();
       const cfg = DEFAULT_PET_BEHAVIOR_CONFIG;
 
@@ -261,22 +264,22 @@
       check('behavior_policy_rejects_unauthorized_nocandidate_badtime', unauth.reason === 'unauthorized-source'
         && noCand.reason === 'no-candidate' && badTime.reason === 'invalid-time', { unauth, noCand, badTime });
 
-      const globalCooldownState = { lastProposalAt: 1000, lastActionAt: {}, lastLookAt: null, recentProposalTimes: [] };
+      const globalCooldownState = { lastProposalAt: 1000, lastActionAt: {}, lastLookAt: null, lastBusinessReminderAt: null, recentProposalTimes: [] };
       const g1 = evaluateBehaviorProposal({ candidate: returnedCandidate, availability: availBoth, pending: null, cooldown: globalCooldownState, now: 20999, nextProposalSequence: 1, config: cfg });
       const g2 = evaluateBehaviorProposal({ candidate: returnedCandidate, availability: availBoth, pending: null, cooldown: globalCooldownState, now: 21000, nextProposalSequence: 1, config: cfg });
       check('behavior_policy_global_cooldown_boundary', g1.accepted === false && g1.reason === 'global-cooldown' && g2.accepted === true, { g1, g2 });
 
-      const sameActionState = { lastProposalAt: null, lastActionAt: { look: 1000 }, lastLookAt: null, recentProposalTimes: [] };
+      const sameActionState = { lastProposalAt: null, lastActionAt: { look: 1000 }, lastLookAt: null, lastBusinessReminderAt: null, recentProposalTimes: [] };
       const s1 = evaluateBehaviorProposal({ candidate: returnedCandidate, availability: availBoth, pending: null, cooldown: sameActionState, now: 120999, nextProposalSequence: 1, config: cfg });
       const s2 = evaluateBehaviorProposal({ candidate: returnedCandidate, availability: availBoth, pending: null, cooldown: sameActionState, now: 121000, nextProposalSequence: 1, config: cfg });
       check('behavior_policy_same_action_cooldown_boundary', s1.accepted === false && s1.reason === 'same-action-cooldown' && s2.accepted === true, { s1, s2 });
 
-      const lookCooldownState = { lastProposalAt: null, lastActionAt: {}, lastLookAt: 1000, recentProposalTimes: [] };
+      const lookCooldownState = { lastProposalAt: null, lastActionAt: {}, lastLookAt: 1000, lastBusinessReminderAt: null, recentProposalTimes: [] };
       const l1 = evaluateBehaviorProposal({ candidate: returnedCandidate, availability: availBoth, pending: null, cooldown: lookCooldownState, now: 60999, nextProposalSequence: 1, config: cfg });
       const l2 = evaluateBehaviorProposal({ candidate: returnedCandidate, availability: availBoth, pending: null, cooldown: lookCooldownState, now: 61000, nextProposalSequence: 1, config: cfg });
       check('behavior_policy_look_cooldown_boundary', l1.accepted === false && l1.reason === 'look-cooldown' && l2.accepted === true, { l1, l2 });
 
-      const freqState = { lastProposalAt: null, lastActionAt: {}, lastLookAt: null, recentProposalTimes: [0, 1, 2] };
+      const freqState = { lastProposalAt: null, lastActionAt: {}, lastLookAt: null, lastBusinessReminderAt: null, recentProposalTimes: [0, 1, 2] };
       const f1 = evaluateBehaviorProposal({ candidate: returnedCandidate, availability: availBoth, pending: null, cooldown: freqState, now: 3, nextProposalSequence: 1, config: cfg });
       const f2 = evaluateBehaviorProposal({ candidate: returnedCandidate, availability: availBoth, pending: null, cooldown: freqState, now: 600000, nextProposalSequence: 1, config: cfg });
       check('behavior_policy_frequency_limit_3_per_10min', f1.accepted === false && f1.reason === 'frequency-limit'
@@ -302,7 +305,7 @@
     {
       const candidate = deriveBehaviorCandidate(normalizeBehaviorEvent('user:returned', userReturned(0)));
       const ev = evaluateBehaviorProposal({
-        candidate, availability: { activity: true, businessEvents: true }, pending: null,
+        candidate, availability: { activity: true, businessEvents: true, businessReminders: false }, pending: null,
         cooldown: createInitialBehaviorCooldownState(), now: 0, nextProposalSequence: 1,
         config: DEFAULT_PET_BEHAVIOR_CONFIG,
       });
@@ -349,15 +352,15 @@
 
     // ================= 6. FeatureFlags behaviorPolicy =================
     {
-      check('featureflags_keys_include_behaviorPolicy', PET_FEATURE_KEYS.join(',') === 'activity,businessEvents,behaviorPolicy,uiWorldGeometry,uiWorldMove', PET_FEATURE_KEYS);
+      check('featureflags_keys_include_behaviorPolicy', PET_FEATURE_KEYS.join(',') === 'activity,businessEvents,behaviorPolicy,businessReminders,uiWorldGeometry,uiWorldMove,visualPlayfulness', PET_FEATURE_KEYS);
       const mem = new FakeStorage();
       const flags = new PetFeatureFlags({ storage: mem });
       check('featureflags_behaviorPolicy_default_false', flags.getFlag('behaviorPolicy') === false
         && flags.getFlag('activity') === false && flags.getFlag('businessEvents') === false
         && flags.getFlag('uiWorldGeometry') === false
-        && json(flags.getState().flags) === json({ activity: false, businessEvents: false, behaviorPolicy: false, uiWorldGeometry: false, uiWorldMove: false }), flags.getState());
+        && json(flags.getState().flags) === json({ activity: false, businessEvents: false, behaviorPolicy: false, businessReminders: false, uiWorldGeometry: false, uiWorldMove: false, visualPlayfulness: false }), flags.getState());
       // 旧 v1 数据缺 behaviorPolicy 时兼容为 false
-      const old = new PetFeatureFlags({ storage: new FakeStorage({ [PET_FEATURE_STORAGE_KEY]: JSON.stringify({ version: 1, flags: { activity: true, businessEvents: true } }) }) });
+      const old = new PetFeatureFlags({ storage: new FakeStorage({ [PET_FEATURE_STORAGE_KEY]: JSON.stringify({ version: 1, flags: { activity: true, businessEvents: true, businessReminders: false } }) }) });
       check('featureflags_legacy_v1_missing_behaviorPolicy_false', old.getFlag('activity') === true && old.getFlag('businessEvents') === true
         && old.getFlag('behaviorPolicy') === false, old.getState());
       // 严格布尔
@@ -371,7 +374,7 @@
       check('featureflags_behaviorPolicy_persist_versioned', changed === true && raw.version === 1
         && raw.flags.behaviorPolicy === true && raw.flags.activity === false && raw.flags.businessEvents === false
         && raw.flags.uiWorldGeometry === false
-        && Object.keys(raw.flags).sort().join(',') === 'activity,behaviorPolicy,businessEvents,uiWorldGeometry,uiWorldMove', raw);
+        && Object.keys(raw.flags).sort().join(',') === 'activity,behaviorPolicy,businessEvents,businessReminders,uiWorldGeometry,uiWorldMove,visualPlayfulness', raw);
       // EventBus 接受 behaviorPolicy 的 feature-changed；拒绝未知 feature
       const bus = new PetEventBus();
       const seen = [];
@@ -493,7 +496,7 @@
           && c.coordinator.getDiagnostics().pendingCount === 0);
       }
 
-      // 7.4 仅开 businessEvents：仅 ai-panel-opened 产生 look；job 三态/ai-jobs-changed 只更新上下文
+      // 7.4 仅开 businessEvents：ai-panel-opened 产生 look；job 三态/ai-jobs-changed 只更新上下文（10.4 业务提醒另需 businessReminders）
       {
         const c = buildCoordinator({ flags: ['behaviorPolicy', 'businessEvents'] });
         c.coordinator.sync();

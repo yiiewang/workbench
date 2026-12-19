@@ -23,7 +23,15 @@ import { HttpPetAIProvider } from '../../pet2d/ai/HttpPetAIProvider'
 import { choosePetLocalDecision } from '../../pet2d/ai/PetLocalRules'
 import { createPetLayerAdapter } from '../../living-pet/adapter/PetLayerAdapter'
 import { registerPetLayerAdapter } from '../../living-pet/adapter/registry'
-import { takePetBehaviorProposal } from '../../living-pet/behavior/PetBehaviorCoordinator'
+import {
+  createPetFeatureConsentConsumer,
+  PET_FEATURE_CONSENT_KEYS,
+  normalizePetVisualPlayfulnessState,
+  type PetFeatureConsentKey,
+  type PetFeatureConsentState,
+  type PetVisualPlayfulnessState,
+} from '../../living-pet/runtime/PetFeatureConsent'
+import { chooseNaturalPetLocalDecision, takeNaturalPetBehaviorProposal, takePetBehaviorProposal } from '../../living-pet/behavior/PetBehaviorCoordinator'
 import type { PetBehaviorHostSnapshot } from '../../living-pet/behavior/PetBehaviorProposal'
 import {
   createUIWorldFeatureConsentConsumer,
@@ -41,6 +49,8 @@ import type { CharacterMeta, PetBehavior, PetFacing } from '../../pet2d/core/typ
 type PetState = 'idle' | 'walk' | 'run' | 'jump' | 'sit' | 'sleep' | 'stretch' | 'groom' | 'look' | 'paw' | 'think' | 'drag' | 'thrown' | 'touch' | 'puff' | 'pounce'
 type PetMood = 'neutral' | 'happy' | 'worried' | 'sleepy' | 'love'
 
+type PetVisualPlayfulnessIntensity = 'low' | 'medium' | 'high'
+
 interface PetSettings {
   enabled: boolean
   roam: boolean
@@ -49,6 +59,8 @@ interface PetSettings {
   character: string
   /** AI 自主思考开关（默认关闭；关闭后立即取消 AI 请求/定时器，完全使用本地规则） */
   aiEnabled: boolean
+  /** 视觉恶作剧强度；默认 low，仍需独立 visualPlayfulness 开关开启才播放 */
+  visualPlayfulnessIntensity: PetVisualPlayfulnessIntensity
 }
 
 interface PetCharacterOption {
@@ -121,6 +133,7 @@ function loadSettings(): PetSettings {
     muted: false,
     character: DEFAULT_CHARACTER,
     aiEnabled: false,
+    visualPlayfulnessIntensity: 'low',
   }
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
@@ -132,6 +145,11 @@ function loadSettings(): PetSettings {
       muted: parsed.muted === true,
       character: sanitizeCharacter(parsed.character),
       aiEnabled: parsed.aiEnabled === true,
+      visualPlayfulnessIntensity: parsed.visualPlayfulnessIntensity === 'high'
+        ? 'high'
+        : parsed.visualPlayfulnessIntensity === 'medium'
+          ? 'medium'
+          : 'low',
     }
   } catch {
     return fallback
@@ -156,6 +174,8 @@ const pet2dReady = ref(false)
 const pet2dError = ref<string | null>(null)
 const pet2dLabel = ref('')
 const speech = ref<{ text: string; cls: string } | null>(null)
+const visualCopy = ref<{ x: number; y: number; facing: PetFacing; behavior: PetBehavior; startedAt: number; durationMs: number } | null>(null)
+let visualCopyGateAt = 0
 const menuOpen = ref(false)
 const menuX = ref(0)
 const menuY = ref(0)
@@ -240,10 +260,27 @@ let activeWorldMove: ActiveWorldMove | null = null
 // 阶段 9.2B：独立只读 Consumer/Consent Port；PetLayer 不直接依赖 Host/UIWorldObserver/FeatureFlags。
 const worldMovePort = createUIWorldMoveConsumer()
 const worldFeatureConsentPort = createUIWorldFeatureConsentConsumer()
+const petFeatureConsentPort = createPetFeatureConsentConsumer()
 const worldGeometryEnabled = ref(false)
 const worldMoveEnabled = ref(false)
 const worldFeatureConsentAvailable = ref(false)
 let unsubscribeWorldFeatureConsent: (() => void) | null = null
+type PetFeatureConsentDraft = { -readonly [K in keyof PetFeatureConsentState]: PetFeatureConsentState[K] }
+const petFeatureConsent = reactive<PetFeatureConsentDraft>({
+  activity: false,
+  businessEvents: false,
+  behaviorPolicy: false,
+  businessReminders: false,
+  visualPlayfulness: false,
+})
+const petFeatureConsentAvailable = ref(false)
+let unsubscribePetFeatureConsent: (() => void) | null = null
+const visualPlayfulness = computed(
+  (): PetVisualPlayfulnessState => normalizePetVisualPlayfulnessState({
+    enabled: petFeatureConsent.visualPlayfulness === true,
+    intensity: settings.visualPlayfulnessIntensity,
+  }),
+)
 const worldGeometryEnabledModel = computed<boolean>({
   get: () => worldGeometryEnabled.value,
   set: (value) => setWorldGeometryEnabled(value === true),
@@ -252,6 +289,36 @@ const worldMoveEnabledModel = computed<boolean>({
   get: () => worldMoveEnabled.value,
   set: (value) => setWorldMoveEnabled(value === true),
 })
+const activityEnabledModel = computed<boolean>({
+  get: () => petFeatureConsent.activity,
+  set: (value) => setPetFeatureConsent('activity', value === true),
+})
+const businessEventsEnabledModel = computed<boolean>({
+  get: () => petFeatureConsent.businessEvents,
+  set: (value) => setPetFeatureConsent('businessEvents', value === true),
+})
+const behaviorPolicyEnabledModel = computed<boolean>({
+  get: () => petFeatureConsent.behaviorPolicy,
+  set: (value) => setPetFeatureConsent('behaviorPolicy', value === true),
+})
+const businessRemindersEnabledModel = computed<boolean>({
+  get: () => petFeatureConsent.businessReminders,
+  set: (value) => setPetFeatureConsent('businessReminders', value === true),
+})
+const visualPlayfulnessEnabledModel = computed<boolean>({
+  get: () => petFeatureConsent.visualPlayfulness,
+  set: (value) => setPetFeatureConsent('visualPlayfulness', value === true),
+})
+const visualIntensityOptions: { label: string; value: PetVisualPlayfulnessIntensity }[] = [
+  { label: '低', value: 'low' },
+  { label: '中', value: 'medium' },
+  { label: '高', value: 'high' },
+]
+function setVisualIntensity(value: string | number): void {
+  const next = value === 'high' || value === 'medium' ? value : 'low'
+  settings.visualPlayfulnessIntensity = next
+  clearVisualPlayfulness('intensity-changed')
+}
 
 let rafId = 0
 let lastT = 0
@@ -657,6 +724,45 @@ function initWorldFeatureConsent(): void {
   }
 }
 
+function refreshPetFeatureConsentState(): PetFeatureConsentState {
+  const stateValue = petFeatureConsentPort.getState()
+  petFeatureConsentAvailable.value = petFeatureConsentPort.isAvailable()
+  for (const feature of PET_FEATURE_CONSENT_KEYS) {
+    petFeatureConsent[feature] = stateValue[feature] === true
+  }
+  if (visualPlayfulness.value.enabled !== true) clearVisualPlayfulness('feature-disabled')
+  return stateValue
+}
+
+function setPetFeatureConsent(feature: PetFeatureConsentKey, enabled: boolean): void {
+  petFeatureConsentPort.setFlag(feature, enabled === true)
+  refreshPetFeatureConsentState()
+}
+
+function initPetFeatureConsent(): void {
+  refreshPetFeatureConsentState()
+  if (!unsubscribePetFeatureConsent && petFeatureConsentPort.isAvailable()) {
+    unsubscribePetFeatureConsent = petFeatureConsentPort.subscribe((stateValue) => {
+      for (const feature of PET_FEATURE_CONSENT_KEYS) {
+        petFeatureConsent[feature] = stateValue[feature] === true
+      }
+      refreshPetFeatureConsentState()
+    })
+  }
+}
+
+function disposePetFeatureConsent(): void {
+  if (unsubscribePetFeatureConsent) {
+    try {
+      unsubscribePetFeatureConsent()
+    } catch {
+      // 取消订阅异常隔离
+    }
+    unsubscribePetFeatureConsent = null
+  }
+  petFeatureConsentPort.dispose()
+}
+
 function disposeWorldFeatureConsent(): void {
   if (unsubscribeWorldFeatureConsent) {
     try {
@@ -968,31 +1074,35 @@ function scheduleNext() {
         const result = petAIExecutor.execute(aiIntent)
         if (result.executed) {
           aiController.notifyIntentExecuted(aiIntent)
+          triggerVisualPlayfulness('ai', facing.value ?? 'right')
           if (aiIntent.action === 'idle') scheduleNext()
           return
         }
+        if (result.reason === 'blocked_by_host' || result.reason === 'host_rejected' || result.reason === 'host_error') {
+          aiController.notifyIntentRejected(aiIntent, result.reason)
+        }
       }
     }
-    // 阶段 7.3：事件行为建议只在自然调度边界消费（P4），低于 AI 就绪意图（P3）、高于原本地随机规则（P5）；
-    // 不依赖 settings.aiEnabled，最终仍经 PetIntentExecutor 白名单与宿主门卫校验。
+    // 阶段 7.3/10.3：事件或自然序列建议只在调度边界消费，低于 AI 就绪意图、高于原本地随机规则。
+    // 不依赖 settings.aiEnabled，最终仍经 PetIntentExecutor 白名单与宿主门卫校验，不新增调度器。
     const behaviorProposal = takePetBehaviorProposal(getBehaviorHostSnapshot())
-    if (behaviorProposal) {
+    const proposal = behaviorProposal ?? takeNaturalPetBehaviorProposal(getBehaviorHostSnapshot())
+    if (proposal) {
       const behaviorIntent: PetIntent = {
-        action: behaviorProposal.action,
-        reason: behaviorProposal.reasonCode,
+        action: proposal.action,
+        reason: proposal.reasonCode,
         priority: 'low',
-        duration: behaviorProposal.durationMs,
+        duration: proposal.durationMs,
         interruptible: true,
       }
       allowLocalBehaviorIntent = true
       try {
-        const result = petAIExecutor.execute(behaviorIntent)
-        if (result.executed) return
+        if (petAIExecutor.execute(behaviorIntent).executed) return
       } finally {
         allowLocalBehaviorIntent = false
       }
     }
-    const localDecision = choosePetLocalDecision(Math.random())
+    const localDecision = chooseNaturalPetLocalDecision() ?? choosePetLocalDecision(Math.random())
     if (localDecision.type === 'walk') {
       startLocalWalkDecision()
     } else if (localDecision.action === 'sit') {
@@ -1133,6 +1243,7 @@ function doPuff() {
 function happyJump() {
   if (pos.dragging) return
   aiController.notifyInteraction('double-click')
+  triggerVisualPlayfulness('celebrate', facing.value ?? 'right')
   pos.lastInteract = performance.now()
   if (state.value === 'sleep') wake({ speak: false })
   if (state.value === 'walk' || state.value === 'run') {
@@ -1147,6 +1258,7 @@ function happyJump() {
 function onPointerDown(e: PointerEvent) {
   if (e.button !== 0) return
   e.preventDefault()
+  clearVisualPlayfulness('pointer-down')
   // 用户按下立即失效 AI 旧上下文、取消在途请求并丢弃待执行意图；后续 click/drag-end 按 debounce 重新触发。
   cancelWorldMove('user-drag')
   aiController.invalidateContext('pointer-down')
@@ -1288,6 +1400,7 @@ function closeMenu() {
 
 function onContextMenu(e: MouseEvent) {
   e.preventDefault()
+  clearVisualPlayfulness('menu-open')
   cancelWorldMove('menu-open')
   // 右键仅打开菜单，不自动唤醒：睡眠时菜单显示“叫醒它”，避免菜单显示与实际状态不一致。
   // 选择“叫醒它”或其他动作时才真正唤醒宠物；关闭菜单则保持原状态。
@@ -1462,6 +1575,58 @@ function setLook(x: number, y: number): void {
   if (Math.abs(lookY.value - ny) > 0.002) lookY.value = ny
 }
 
+function clearVisualPlayfulness(_reason: string): void {
+  if (visualCopy.value !== null) visualCopy.value = null
+  visualCopyGateAt = 0
+}
+
+function canPlayVisualPlayfulness(): boolean {
+  return petLayerMounted
+    && settings.enabled
+    && hostVisible.value
+    && settings.roam
+    && !document.hidden
+    && !reduceMotion.value
+    && !pos.dragging
+    && !menuOpen.value
+    && visualPlayfulness.value.enabled
+}
+
+function triggerVisualPlayfulness(kind: 'celebrate' | 'notice' | 'local' | 'ai', sourceFacing: PetFacing = facing.value ?? 'right'): void {
+  if (!canPlayVisualPlayfulness()) return
+  const now = performance.now()
+  if (now < visualCopyGateAt) return
+  const intensity = visualPlayfulness.value.intensity
+  const durationMs = kind === 'celebrate' ? (intensity === 'high' ? 1800 : intensity === 'medium' ? 1400 : 1000) : (intensity === 'high' ? 1400 : intensity === 'medium' ? 1100 : 800)
+  const gapMs = intensity === 'low' ? 9000 : intensity === 'medium' ? 6000 : 4000
+  visualCopyGateAt = now + durationMs + gapMs
+  const behavior: PetBehavior = kind === 'celebrate' ? 'jump' : 'look'
+  visualCopy.value = {
+    x: clamp(pos.x + PET_W + 8, 4, Math.max(4, window.innerWidth - 68)),
+    y: clamp(pos.y - 10, TOP_SAFE, Math.max(TOP_SAFE, window.innerHeight - PET_H - EDGE_PAD)),
+    facing: sourceFacing === 'left' ? 'right' : 'left',
+    behavior,
+    startedAt: now,
+    durationMs,
+  }
+}
+
+function updateVisualPlayfulness(now: number): void {
+  const active = visualCopy.value
+  if (!active) return
+  if (!canPlayVisualPlayfulness() || now - active.startedAt >= active.durationMs) {
+    clearVisualPlayfulness('finished')
+    return
+  }
+  const progress = Math.min(1, (now - active.startedAt) / active.durationMs)
+  const arc = Math.sin(progress * Math.PI) * (visualPlayfulness.value.intensity === 'high' ? 18 : visualPlayfulness.value.intensity === 'medium' ? 12 : 7)
+  visualCopy.value = {
+    ...active,
+    x: clamp(active.x + arc * 0.35, 4, Math.max(4, window.innerWidth - 68)),
+    y: clamp(active.y - arc, TOP_SAFE, Math.max(TOP_SAFE, window.innerHeight - PET_H - EDGE_PAD)),
+  }
+}
+
 function loop(now: number) {
   rafId = 0
   if (!shouldLoop()) {
@@ -1472,6 +1637,7 @@ function loop(now: number) {
   const dt = Math.min(0.05, Math.max(0, (now - lastT) / 1000))
   lastT = now
   refreshObstacles(now)
+  updateVisualPlayfulness(now)
 
   let skipIdleSchedule = false
   if (pendingWorldRefresh) {
@@ -1810,6 +1976,7 @@ onMounted(() => {
   petLayerMounted = true
   registerPetLayerAdapter(petLayerAdapter)
   initWorldFeatureConsent()
+  initPetFeatureConsent()
   addReducedMotionListener()
   saveReady = true
   // 启动时把清洗后的设置（旧角色 id 统一回退当前默认角色）写回，保证旧设置一次性迁移并落盘
@@ -1856,6 +2023,7 @@ onUnmounted(() => {
   cancelWorldMove('unmounted')
   clearPosTarget()
   disposeWorldFeatureConsent()
+  disposePetFeatureConsent()
   removeReducedMotionListener()
   petLayerAdapter.dispose()
   aiController.dispose()
@@ -1945,6 +2113,26 @@ onUnmounted(() => {
       </div>
 
       <div
+        v-if="visualCopy"
+        class="pet-visual-copy"
+        aria-hidden="true"
+        :data-visual-kind="visualCopy.behavior"
+        :style="{ left: visualCopy.x + 'px', top: visualCopy.y + 'px' }"
+      >
+        <Pet2D
+          class="pet-visual-copy-canvas"
+          :size="44"
+          controlled
+          :behavior="visualCopy.behavior"
+          :facing="visualCopy.facing"
+          :look-x="0"
+          :look-y="0"
+          :pressed="false"
+          :reduced-motion="true"
+        />
+      </div>
+
+      <div
         v-if="menuOpen"
         ref="menuEl"
         class="pet-menu"
@@ -2001,6 +2189,54 @@ onUnmounted(() => {
           </div>
           <Switch v-model="settings.roam" label="允许自由漫游" />
         </div>
+        <div class="pet-settings-group" role="group" aria-label="感知与行为建议">
+          <div class="pet-settings-group-title">感知与行为建议</div>
+          <p class="pet-settings-group-note">独立开关默认关闭；只使用脱敏事件类型，不读取页面文本、表单或输入内容。</p>
+          <div class="pet-row">
+            <div class="pet-row-text">
+              <b>活动感知</b>
+              <p>识别粗略活跃、空闲与返回状态；不记录按键、坐标或目标元素</p>
+            </div>
+            <Switch
+              v-model="activityEnabledModel"
+              :disabled="!petFeatureConsentAvailable"
+              label="活动感知"
+            />
+          </div>
+          <div class="pet-row">
+            <div class="pet-row-text">
+              <b>业务界面信号</b>
+              <p>只接收现有白名单界面事件与任务执行状态；不读取业务正文</p>
+            </div>
+            <Switch
+              v-model="businessEventsEnabledModel"
+              :disabled="!petFeatureConsentAvailable"
+              label="业务界面信号"
+            />
+          </div>
+          <div class="pet-row">
+            <div class="pet-row-text">
+              <b>行为建议策略</b>
+              <p>允许桌宠基于已开启的感知提出有限的本地动作建议；由桌宠统一决定是否执行</p>
+            </div>
+            <Switch
+              v-model="behaviorPolicyEnabledModel"
+              :disabled="!petFeatureConsentAvailable"
+              label="行为建议策略"
+            />
+          </div>
+          <div class="pet-row">
+            <div class="pet-row-text">
+              <b>业务提醒</b>
+              <p>仅允许任务成功等匿名结果触发低频提醒；关闭后不生成业务结果表达</p>
+            </div>
+            <Switch
+              v-model="businessRemindersEnabledModel"
+              :disabled="!petFeatureConsentAvailable"
+              label="业务提醒"
+            />
+          </div>
+        </div>
         <div class="pet-row">
           <div class="pet-row-text">
             <b>页面几何感知</b>
@@ -2036,6 +2272,33 @@ onUnmounted(() => {
             <p>不显示文字气泡与猫叫，动作与 2D 动画保留</p>
           </div>
           <Switch v-model="settings.muted" label="静音" />
+        </div>
+        <div class="pet-settings-group" role="group" aria-label="视觉表现">
+          <div class="pet-settings-group-title">视觉表现</div>
+          <p class="pet-settings-group-note">视觉副本只在桌宠自己的浮层内绘制；不改动页面内容，不拦截点击。</p>
+          <div class="pet-row">
+            <div class="pet-row-text">
+              <b>视觉恶作剧</b>
+              <p>允许轻量视觉副本跟随桌宠做短暂表现；默认关闭</p>
+            </div>
+            <Switch
+              v-model="visualPlayfulnessEnabledModel"
+              :disabled="!petFeatureConsentAvailable"
+              label="视觉恶作剧"
+            />
+          </div>
+          <div class="pet-row">
+            <div class="pet-row-text">
+              <b>表现强度</b>
+              <p>控制视觉副本的持续时间与间隔；减少动态效果开启时不播放</p>
+            </div>
+            <Segmented
+              :model-value="settings.visualPlayfulnessIntensity"
+              :options="visualIntensityOptions"
+              size="sm"
+              @update:model-value="setVisualIntensity"
+            />
+          </div>
         </div>
         <div class="pet-note">
           <span>当前状态：{{ state }} · {{ moodLabel }} · 角色：{{ currentCharacterLabel }}</span>
@@ -2139,6 +2402,21 @@ onUnmounted(() => {
   width: 44px;
   height: 44px;
   filter: drop-shadow(0 2px 3px var(--c-backdrop-soft));
+}
+.pet-visual-copy {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  pointer-events: none;
+  opacity: .72;
+  z-index: var(--z-local-1);
+  filter: drop-shadow(0 3px 5px var(--c-backdrop-soft));
+}
+.pet-visual-copy-canvas {
+  display: block;
+  width: 44px;
+  height: 44px;
+  pointer-events: none;
 }
 
 /* 气泡 */
@@ -2245,6 +2523,25 @@ onUnmounted(() => {
   margin: 0;
   color: var(--c-text-mute);
   font-size: var(--fs-2);
+  line-height: var(--lh-base);
+}
+.pet-settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+}
+.pet-settings-group-title {
+  color: var(--c-text);
+  font-size: var(--fs-2);
+  font-weight: var(--fw-medium);
+}
+.pet-settings-group-note {
+  margin: 0;
+  color: var(--c-text-mute);
+  font-size: var(--fs-1);
   line-height: var(--lh-base);
 }
 .pet-note {

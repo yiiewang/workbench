@@ -8,27 +8,37 @@
 frontend/tests/pet/
 ├── README.md
 ├── run_pet_tests.py                  # 统一测试入口（启动/清理 Vite + 无头 Chrome）
-└── legacy/
-    ├── stage7_1/                     # 阶段 7.1 Runtime 基础
-    │   ├── pet7_runtime_test.js
-    │   ├── run_pet7_runtime_test.py
-    │   └── test_pet7_runtime_ui.py
-    ├── stage7_2/                     # 阶段 7.2 Activity/Business 感知
-    │   ├── pet7_2_core_test.js
-    │   ├── run_pet7_2_core_test.py
-    │   └── test_pet7_2_ui.py
-    ├── stage7_3/                     # 阶段 7.3 Behavior 建议协调
-    │   ├── pet7_3_core_test.js
-    │   ├── run_pet7_3_core_test.py
-    │   └── test_pet7_3_ui.py
-    ├── stage8_2/                     # 阶段 8.2 UIWorldObserver / 只读世界几何
-    │   ├── pet8_2_core_test.js
-    │   ├── run_pet8_2_core_test.py
-    │   └── test_pet8_2_ui.py
-    └── stage8_2_r1/                  # 阶段 8.2-R1 关闭桌宠门控与资源清理
-        ├── pet8_2_r1_core_test.js
-        ├── run_pet8_2_r1_core_test.py
-        └── test_pet8_2_r1_ui.py
+├── legacy/
+│   ├── stage7_1/                     # 阶段 7.1 Runtime 基础
+│   │   ├── pet7_runtime_test.js
+│   │   ├── run_pet7_runtime_test.py
+│   │   └── test_pet7_runtime_ui.py
+│   ├── stage7_2/                     # 阶段 7.2 Activity/Business 感知
+│   │   ├── pet7_2_core_test.js
+│   │   ├── run_pet7_2_core_test.py
+│   │   └── test_pet7_2_ui.py
+│   ├── stage7_3/                     # 阶段 7.3 Behavior 建议协调
+│   │   ├── pet7_3_core_test.js
+│   │   ├── run_pet7_3_core_test.py
+│   │   └── test_pet7_3_ui.py
+│   ├── stage8_2/                     # 阶段 8.2 UIWorldObserver / 只读世界几何
+│   │   ├── pet8_2_core_test.js
+│   │   ├── run_pet8_2_core_test.py
+│   │   └── test_pet8_2_ui.py
+│   └── stage8_2_r1/                  # 阶段 8.2-R1 关闭桌宠门控与资源清理
+│       ├── pet8_2_r1_core_test.js
+│       ├── run_pet8_2_r1_core_test.py
+│       └── test_pet8_2_r1_ui.py
+├── stage10_2/                    # 阶段 10.2 感知开关控制面 UI
+│   └── test_stage10_2_controls_ui.py
+├── stage10_3/                    # 阶段 10.3 自然行为核心契约
+│   └── test_stage10_3_natural_behavior_core.py
+├── stage10_4/                    # 阶段 10.4 业务互动核心契约
+│   └── test_stage10_4_business_reminders_core.py
+├── stage10_5/                    # 阶段 10.5 AI 建议治理核心契约
+│   └── test_stage10_5_ai_governance_core.py
+└── stage10_6/                    # 阶段 10.6 视觉互动核心契约
+    └── test_stage10_6_visual_interaction_core.py
 ```
 
 ## 运行方式
@@ -105,6 +115,8 @@ python3 frontend/tests/pet/run_pet_tests.py --timeout 240
 | 8.2-R1 | UI | `/tmp/test_pet8_2_r1_ui.py` | `legacy/stage8_2_r1/` | 23 |
 | **合计** | 10 个测试 | 15 个原 `/tmp` 文件 | — | **470** |
 
+阶段 10.2 新增 `10.2:ui`（12 个断言）；阶段 10.3 新增 `10.3:core`（15 个断言）；阶段 10.4 新增 `10.4:core`（11 个断言）；阶段 10.5 新增 `10.5:core`（8 个断言）；阶段 10.6 新增 `10.6:core`（9 个断言）。五者由同一 runner 按 `--only` 或全量运行；预期断言总数为 667。
+
 **迁移变更边界**：JS 测试断言文件逐字节保持原样；迁移的 Python 脚本仅做三类基础设施适配：① JS 路径改为相对脚本目录定位（不再读取 `/tmp`）；② result JSON 输出目录改为 `PET_TEST_RESULT_DIR`（缺省系统临时目录）；③ 失败/异常时返回非零退出码（核心：`ok!==true`/`total<=0`/`failed!=0`；UI：`ok!==true`/无检查项/失败列表非空/console errors/exceptions）。未修改任何业务代码、测试断言、FeatureFlags、设置、依赖或 CI 配置。
 
 ## 测试性质边界
@@ -112,3 +124,10 @@ python3 frontend/tests/pet/run_pet_tests.py --timeout 240
 - **Core 测试**：在无头 Chrome 中加载 `pet2d-lab.html` 夹具与前端真实源码，使用假时钟/假观察器/DOM fixture 做核心契约验证。
 - **UI 测试**：无头 Chrome 加载 Vite 真实前端 App（真实 DOM/路由/PetLayer/RuntimeHost），业务 `/api/*` 请求使用 fetch mock；**不是**真实 Go/SQLite 后端端到端测试，也不是人工桌面浏览器验收。
 - 本阶段（9.2A）仅迁移并验证既有测试，不包含阶段 9.2B 世界移动/双开关功能测试。
+- `10.2:ui` 检查设置面板的 FeatureFlag 控件、关闭后的资源计数与事件投递、键盘可达性及 reducedMotion 门禁；使用既有 fetch mock，不等于真实 Go/SQLite 后端 E2E 或人工桌面验收。
+- `10.3:core` 检查粗粒度时段桶、性格权重归一化、相邻动作去重、reducedMotion 门禁、Runtime 生命周期、AI 白名单不变；在 `pet2d-lab.html` 中加载真实源码模块，不做真实后端或人工桌面验收。
+- `10.4:core` 检查业务提醒开关、旧 v1 缺字段默认关闭、匿名 job.run 成功候选、独立频率预算、非白名单拒绝、业务上下文无敏感字段与 AI 白名单不变；使用事件/模块级验证，不等于真实后端 E2E。
+- `10.5:core` 检查 AI 9 动作白名单与 `sleep`/坐标拒绝、单飞与缓存消费、宿主拒绝冷却、Executor 放行前二次校验、冷却策略与 `dispose()` 清理；使用模块/事件级验证，不等于真实后端 E2E、真实用户拒绝或人工桌面验收。
+- `10.5:core` 的拒绝冷却只覆盖 AI 建议路径；用户主动动作和本地自然行为仍由既有门卫处理，本测试不替代长跑采样。
+- `10.6:core` 检查视觉恶作剧默认关闭、强度归一化、设置控件、非交互副本与点击穿透、关闭后立即清理、reducedMotion 下不播放；使用真实 Vite/Chrome DOM 验证，不等于人工视觉审美或真实面板边缘对齐验收。
+- `10.3:core` 与 `10.4:core` 中的长跑无新增 timer/rAF 属于 `UNKNOWN`：当前仅通过源码审查确认自然行为没有新增调度器或行为层循环，未执行 2h/8h 长跑采样。

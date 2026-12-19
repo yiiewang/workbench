@@ -25,6 +25,11 @@ import {
   type UIWorldMoveRefreshOutcome,
 } from '../world/UIWorldMoveSuggestion'
 import { PetFeatureFlags } from './FeatureFlags'
+import { CALICO_CAT_PERSONALITY } from '../../pet2d/ai/PetPersonality'
+import {
+  createPetFeatureConsentProvider,
+  registerPetFeatureConsentProvider,
+} from './PetFeatureConsent'
 import { PetRuntime } from './PetRuntime'
 
 export interface PetRuntimeHost {
@@ -44,6 +49,18 @@ const hostFeatureCleanups = new WeakMap<PetRuntimeHost, () => void>()
 const hostBehaviorProviderCleanups = new WeakMap<PetRuntimeHost, () => void>()
 const hostPetStateCleanups = new WeakMap<PetRuntimeHost, () => void>()
 const hostWorldMoveCleanups = new WeakMap<PetRuntimeHost, () => void>()
+const hostFeatureConsentCleanups = new WeakMap<PetRuntimeHost, () => void>()
+
+function disposeHostFeatureConsent(host: PetRuntimeHost): void {
+  const cleanup = hostFeatureConsentCleanups.get(host)
+  if (!cleanup) return
+  hostFeatureConsentCleanups.delete(host)
+  try {
+    cleanup()
+  } catch {
+    // 感知开关 Provider 注销异常隔离
+  }
+}
 
 function disposeHostWorldMoveResources(host: PetRuntimeHost): void {
   const cleanup = hostWorldMoveCleanups.get(host)
@@ -96,6 +113,7 @@ export function ensurePetRuntimeHost(router: Router): PetRuntimeHost {
   }
   if (currentHost) {
     disposeHostWorldMoveResources(currentHost)
+    disposeHostFeatureConsent(currentHost)
     disposeHostFeatureSubscription(currentHost)
     disposeHostBehaviorProvider(currentHost)
     disposeHostPetStateSubscription(currentHost)
@@ -120,6 +138,7 @@ export function ensurePetRuntimeHost(router: Router): PetRuntimeHost {
     flags: features,
     getRoute,
     getRuntimeState,
+    traits: CALICO_CAT_PERSONALITY.traits,
   })
   const activity = new ActivityObserver({
     events,
@@ -291,6 +310,11 @@ export function ensurePetRuntimeHost(router: Router): PetRuntimeHost {
       }
     }),
   })
+  const featureConsentProvider = createPetFeatureConsentProvider({
+    getFlag: (feature) => features.getFlag(feature),
+    setFlag: (feature, enabled) => features.setFlag(feature, enabled),
+    subscribe: (listener) => features.subscribe(listener),
+  })
   runtime = new PetRuntime({
     events,
     routeObserver,
@@ -323,6 +347,14 @@ export function ensurePetRuntimeHost(router: Router): PetRuntimeHost {
   hostBehaviorProviderCleanups.set(host, unregisterBehaviorProvider)
   const moveProviderRegistration = registerUIWorldMoveSuggestionProvider(worldMoveProvider)
   const featureConsentRegistration = registerUIWorldFeatureConsentProvider(worldFeatureConsentProvider)
+  const petFeatureConsentRegistration = registerPetFeatureConsentProvider(featureConsentProvider)
+  hostFeatureConsentCleanups.set(host, () => {
+    try {
+      petFeatureConsentRegistration.unregister()
+    } catch {
+      // 细粒度开关 Provider 注销异常隔离
+    }
+  })
   hostWorldMoveCleanups.set(host, () => {
     try {
       moveProviderRegistration.unregister()
@@ -407,6 +439,7 @@ export function destroyPetRuntimeHost(host: PetRuntimeHost | null = currentHost)
   if (!host) return
   if (currentHost === host) currentHost = null
   disposeHostWorldMoveResources(host)
+  disposeHostFeatureConsent(host)
   disposeHostFeatureSubscription(host)
   disposeHostBehaviorProvider(host)
   disposeHostPetStateSubscription(host)

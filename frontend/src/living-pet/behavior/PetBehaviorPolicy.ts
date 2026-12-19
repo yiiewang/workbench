@@ -18,6 +18,7 @@ import {
   type PetBehaviorSourceEventType,
   type PetBehaviorSourceKind,
 } from './PetBehaviorProposal'
+import type { PetNaturalLocalWeights } from '../../pet2d/ai/PetLocalRules'
 
 const USER_ACTIVITY_KINDS: readonly UserActivityKind[] = [
   'pointer', 'key', 'wheel', 'scroll', 'touch', 'focus', 'visibility', 'page',
@@ -59,17 +60,28 @@ export interface PetBehaviorCandidate {
   readonly sourceEventType: PetBehaviorSourceEventType
   readonly source: PetBehaviorSourceKind
   readonly eventTimestamp: number
+  readonly natural?: boolean
+}
+
+export interface NaturalSequenceInput {
+  readonly candidate: PetBehaviorCandidate | null
+  readonly lastProposalAction: PetBehaviorAction | null
+  readonly weights: PetNaturalLocalWeights
+  readonly config: PetBehaviorConfig
+  readonly petActionWeight: number
 }
 
 export interface BehaviorSourceAvailability {
   readonly activity: boolean
   readonly businessEvents: boolean
+  readonly businessReminders: boolean
 }
 
 export interface PetBehaviorCooldownState {
   readonly lastProposalAt: number | null
   readonly lastActionAt: Readonly<Partial<Record<PetBehaviorAction, number>>>
   readonly lastLookAt: number | null
+  readonly lastBusinessReminderAt: number | null
   readonly recentProposalTimes: readonly number[]
 }
 
@@ -81,7 +93,9 @@ export type BehaviorProposalRejectReason =
   | 'global-cooldown'
   | 'same-action-cooldown'
   | 'look-cooldown'
+  | 'business-reminder-cooldown'
   | 'frequency-limit'
+  | 'repetition-limit'
 
 export interface EvaluateProposalInput {
   readonly candidate: PetBehaviorCandidate | null
@@ -225,7 +239,7 @@ export function normalizeBehaviorEvent(type: PetEventType | string, payload: unk
   return null
 }
 
-/** V1 仅两类事件产生 look 候选；其余事件即使归一化成功也不产生行为建议。 */
+/** 仅少量白名单事件产生低显露 look 候选；其余事件即使归一化成功也不产生行为建议。 */
 export function deriveBehaviorCandidate(event: NormalizedBehaviorEvent | null): PetBehaviorCandidate | null {
   if (!event) return null
   if (event.kind === 'user-returned') {
@@ -246,7 +260,47 @@ export function deriveBehaviorCandidate(event: NormalizedBehaviorEvent | null): 
       eventTimestamp: event.timestamp,
     }
   }
+  if (event.kind === 'action-succeeded' && event.actionKey === 'job.run' && event.status < 400) {
+    return {
+      action: 'look',
+      reasonCode: 'job-run-succeeded',
+      sourceEventType: 'business:action-succeeded',
+      source: 'businessEvents',
+      eventTimestamp: event.timestamp,
+    }
+  }
   return null
+}
+
+/** 10.4 业务互动只把匿名 job.run 成功终态映射为低显露 look 候选；started/failed 只更新上下文。 */
+export function evaluateNaturalSequence(input: NaturalSequenceInput): EvaluateProposalResult {
+  const { candidate, lastProposalAction, config } = input
+  if (!candidate) return { accepted: false, reason: 'no-candidate' }
+  if (lastProposalAction === candidate.action) return { accepted: false, reason: 'repetition-limit' }
+  const { petActionWeight } = input
+  if (!Number.isFinite(petActionWeight) || petActionWeight <= 0) {
+    return { accepted: false, reason: 'repetition-limit' }
+  }
+  const now = candidate.eventTimestamp
+  if (!isTimestamp(now)) return { accepted: false, reason: 'invalid-time' }
+  const duration = config.lookDurationMs + config.sequenceLookBiasMs
+  const proposal: PetBehaviorProposal = {
+    proposalId: `natural-${now}-${candidate.action}`,
+    action: 'look',
+    reasonCode: candidate.reasonCode,
+    priority: 'natural-sequence',
+    durationMs: duration,
+    interruptible: true,
+    createdAt: now,
+    expiresAt: now + config.pendingTtlMs,
+    sourceEventType: candidate.sourceEventType,
+  }
+  return {
+    accepted: true,
+    proposal,
+    cooldown: createInitialBehaviorCooldownState(),
+    nextProposalSequence: 1,
+  }
 }
 
 /** 来源开关未授权时，对应来源候选不得生成/执行建议。 */
@@ -255,8 +309,12 @@ export function isBehaviorCandidateAuthorized(
   availability: BehaviorSourceAvailability,
 ): boolean {
   if (!candidate) return false
+  if (candidate.natural === true) return true
   if (candidate.source === 'activity') return availability.activity === true
-  if (candidate.source === 'businessEvents') return availability.businessEvents === true
+  if (candidate.source === 'businessEvents') {
+    if (candidate.sourceEventType === 'business:action-succeeded') return availability.businessReminders === true
+    return availability.businessEvents === true
+  }
   return false
 }
 
@@ -265,6 +323,7 @@ export function createInitialBehaviorCooldownState(): PetBehaviorCooldownState {
     lastProposalAt: null,
     lastActionAt: {},
     lastLookAt: null,
+    lastBusinessReminderAt: null,
     recentProposalTimes: [],
   }
 }
@@ -323,6 +382,14 @@ export function evaluateBehaviorProposal(input: EvaluateProposalInput): Evaluate
   if (recent.length >= config.maxProposalsPer10Min) {
     return { accepted: false, reason: 'frequency-limit' }
   }
+  if (
+    candidate.sourceEventType === 'business:action-succeeded'
+    && cooldown.lastBusinessReminderAt !== null
+    && Number.isFinite(cooldown.lastBusinessReminderAt)
+    && now - cooldown.lastBusinessReminderAt < config.businessReminderCooldownMs
+  ) {
+    return { accepted: false, reason: 'business-reminder-cooldown' }
+  }
 
   const sequence = Number.isInteger(nextProposalSequence) && nextProposalSequence > 0 ? nextProposalSequence : 1
   const createdAt = now
@@ -345,6 +412,9 @@ export function evaluateBehaviorProposal(input: EvaluateProposalInput): Evaluate
       [candidate.action]: now,
     },
     lastLookAt: candidate.action === 'look' ? now : cooldown.lastLookAt,
+    lastBusinessReminderAt: candidate.sourceEventType === 'business:action-succeeded'
+      ? now
+      : cooldown.lastBusinessReminderAt,
     recentProposalTimes: nextRecent,
   }
   return {

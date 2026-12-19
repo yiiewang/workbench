@@ -5,11 +5,11 @@ export const PET_BEHAVIOR_ACTIONS = ['look'] as const
 
 export type PetBehaviorAction = (typeof PET_BEHAVIOR_ACTIONS)[number]
 
-export type PetBehaviorReasonCode = 'user-returned' | 'ai-panel-opened'
+export type PetBehaviorReasonCode = 'user-returned' | 'ai-panel-opened' | 'job-run-succeeded' | 'natural-sequence' | 'daypart-transition'
 
-export type PetBehaviorPriority = 'event-suggestion'
+export type PetBehaviorPriority = 'event-suggestion' | 'natural-sequence'
 
-export type PetBehaviorSourceEventType = 'user:returned' | 'business:ui-signal'
+export type PetBehaviorSourceEventType = 'user:returned' | 'business:ui-signal' | 'business:action-succeeded' | 'natural:sequence'
 
 export type PetBehaviorSourceKind = 'activity' | 'businessEvents'
 
@@ -47,9 +47,12 @@ export interface PetBehaviorConfig {
   readonly globalCooldownMs: number
   readonly sameActionCooldownMs: number
   readonly lookCooldownMs: number
+  readonly businessReminderCooldownMs: number
   readonly maxProposalsPer10Min: number
   readonly proposalFrequencyWindowMs: number
   readonly lookDurationMs: number
+  readonly sequenceLookBiasMs: number
+  readonly sequenceActionBiasMs: number
 }
 
 export const DEFAULT_PET_BEHAVIOR_CONFIG: PetBehaviorConfig = Object.freeze({
@@ -57,9 +60,12 @@ export const DEFAULT_PET_BEHAVIOR_CONFIG: PetBehaviorConfig = Object.freeze({
   globalCooldownMs: 20_000,
   sameActionCooldownMs: 120_000,
   lookCooldownMs: 60_000,
+  businessReminderCooldownMs: 120_000,
   maxProposalsPer10Min: 3,
   proposalFrequencyWindowMs: 600_000,
   lookDurationMs: 1_600,
+  sequenceLookBiasMs: 1_200,
+  sequenceActionBiasMs: 2_000,
 })
 
 /** 规范化配置：非法/缺失字段回退保守默认值。 */
@@ -76,11 +82,23 @@ export function normalizePetBehaviorConfig(partial?: Partial<PetBehaviorConfig>)
     globalCooldownMs: pickPositive(partial?.globalCooldownMs, DEFAULT_PET_BEHAVIOR_CONFIG.globalCooldownMs),
     sameActionCooldownMs: pickPositive(partial?.sameActionCooldownMs, DEFAULT_PET_BEHAVIOR_CONFIG.sameActionCooldownMs),
     lookCooldownMs: pickPositive(partial?.lookCooldownMs, DEFAULT_PET_BEHAVIOR_CONFIG.lookCooldownMs),
+    businessReminderCooldownMs: pickPositive(
+      partial?.businessReminderCooldownMs,
+      DEFAULT_PET_BEHAVIOR_CONFIG.businessReminderCooldownMs,
+    ),
     maxProposalsPer10Min: maxProposals,
     proposalFrequencyWindowMs: pickPositive(
       partial?.proposalFrequencyWindowMs,
       DEFAULT_PET_BEHAVIOR_CONFIG.proposalFrequencyWindowMs,
     ),
     lookDurationMs: pickPositive(partial?.lookDurationMs, DEFAULT_PET_BEHAVIOR_CONFIG.lookDurationMs),
+    sequenceLookBiasMs: pickPositive(
+      partial?.sequenceLookBiasMs,
+      DEFAULT_PET_BEHAVIOR_CONFIG.sequenceLookBiasMs,
+    ),
+    sequenceActionBiasMs: pickPositive(
+      partial?.sequenceActionBiasMs,
+      DEFAULT_PET_BEHAVIOR_CONFIG.sequenceActionBiasMs,
+    ),
   }
 }

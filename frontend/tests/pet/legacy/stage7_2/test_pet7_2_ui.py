@@ -165,7 +165,7 @@ async def main():
         stored_ok = False
         try:
             parsed = json.loads(act_state['stored'])
-            stored_ok = parsed.get('version') == 1 and parsed.get('flags') == {'activity': True, 'businessEvents': False, 'behaviorPolicy': False, 'uiWorldGeometry': False, 'uiWorldMove': False}
+            stored_ok = parsed.get('version') == 1 and parsed.get('flags') == {'activity': True, 'businessEvents': False, 'behaviorPolicy': False, 'businessReminders': False, 'uiWorldGeometry': False, 'uiWorldMove': False, 'visualPlayfulness': False}
         except Exception:
             stored_ok = False
         check('app_enable_activity_independent', enabled_activity is True and act_state['flags']['activity'] is True

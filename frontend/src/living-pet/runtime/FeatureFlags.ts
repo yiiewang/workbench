@@ -21,8 +21,10 @@ export const DEFAULT_PET_FEATURE_FLAGS: Readonly<PetFeatureFlagsState> = Object.
     activity: false,
     businessEvents: false,
     behaviorPolicy: false,
+    businessReminders: false,
     uiWorldGeometry: false,
     uiWorldMove: false,
+    visualPlayfulness: false,
   }),
 })
 
@@ -52,8 +54,10 @@ function createDefaultFlags(): PetFeatureFlagMap {
     activity: DEFAULT_PET_FEATURE_FLAGS.flags.activity,
     businessEvents: DEFAULT_PET_FEATURE_FLAGS.flags.businessEvents,
     behaviorPolicy: DEFAULT_PET_FEATURE_FLAGS.flags.behaviorPolicy,
+    businessReminders: DEFAULT_PET_FEATURE_FLAGS.flags.businessReminders,
     uiWorldGeometry: DEFAULT_PET_FEATURE_FLAGS.flags.uiWorldGeometry,
     uiWorldMove: DEFAULT_PET_FEATURE_FLAGS.flags.uiWorldMove,
+    visualPlayfulness: DEFAULT_PET_FEATURE_FLAGS.flags.visualPlayfulness,
   }
 }
 

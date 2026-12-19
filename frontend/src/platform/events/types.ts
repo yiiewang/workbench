@@ -119,10 +119,13 @@ export interface BusinessUiSignalPayload {
   readonly timestamp: number
 }
 
-/** 功能开关 key（阶段 7.2：activity/businessEvents；阶段 7.3 新增 behaviorPolicy；阶段 8.2 新增 uiWorldGeometry；阶段 9.2B 新增 uiWorldMove；后续能力按阶段评审追加）。 */
-export const PET_FEATURE_KEYS = ['activity', 'businessEvents', 'behaviorPolicy', 'uiWorldGeometry', 'uiWorldMove'] as const
+/** 功能开关 key（阶段 7.2：activity/businessEvents；阶段 7.3 新增 behaviorPolicy；阶段 10.4 新增 businessReminders；阶段 8.2 新增 uiWorldGeometry；阶段 9.2B 新增 uiWorldMove；后续能力按阶段评审追加）。 */
+export const PET_FEATURE_KEYS = ['activity', 'businessEvents', 'behaviorPolicy', 'businessReminders', 'uiWorldGeometry', 'uiWorldMove', 'visualPlayfulness'] as const
 
 export type PetFeatureKey = (typeof PET_FEATURE_KEYS)[number]
+
+/** 视觉恶作剧表现强度：只影响纯视觉副本，默认关闭。 */
+export type PetVisualPlayfulnessIntensity = 'low' | 'medium' | 'high'
 
 /** 功能开关变更事件载荷：仅开关 key、布尔值、时间戳。 */
 export interface RuntimeFeatureChangedPayload {

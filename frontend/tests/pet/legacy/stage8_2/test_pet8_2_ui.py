@@ -160,7 +160,7 @@ async def main():
           };
         })()""")
         snap = enabled['snapshot']
-        expected_flags = {'activity': False, 'businessEvents': False, 'behaviorPolicy': False, 'uiWorldGeometry': True, 'uiWorldMove': False}
+        expected_flags = {'activity': False, 'businessEvents': False, 'behaviorPolicy': False, 'businessReminders': False, 'uiWorldGeometry': True, 'uiWorldMove': False, 'visualPlayfulness': False}
         check('app_enable_world_collects_root_safe_region_and_layout',
             enabled['path'] == '/' and enabled['flags'] == expected_flags
             and enabled['world']['active'] is True and enabled['world']['routeMode'] == 'whitelist'
@@ -300,7 +300,7 @@ async def main():
             and off['world']['visibilityListenerActive'] is False
             and off['world']['hasSnapshot'] is False and off['snapshot'] is None
             and off['listenerCount'] == baseline_listeners
-            and stored_off['flags'] == {'activity': False, 'businessEvents': False, 'behaviorPolicy': False, 'uiWorldGeometry': False, 'uiWorldMove': False},
+            and stored_off['flags'] == {'activity': False, 'businessEvents': False, 'behaviorPolicy': False, 'businessReminders': False, 'uiWorldGeometry': False, 'uiWorldMove': False, 'visualPlayfulness': False},
             {'off': off})
         await ev("window.__petRuntime.setFeatureFlag('uiWorldGeometry', true); true")
         await asyncio.sleep(0.32)

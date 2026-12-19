@@ -421,7 +421,7 @@ async def main():
         check('ui_dual_switch_geometry_only_collects_floor_no_world',
             r_geo.get('error') is None and r_geo.get('after') == 'true'
             and s_geo_only['flags']['uiWorldGeometry'] is True and s_geo_only['flags']['uiWorldMove'] is False
-            and stored_geo_only.get('flags') == {'activity': False, 'businessEvents': False, 'behaviorPolicy': False, 'uiWorldGeometry': True, 'uiWorldMove': False}
+            and stored_geo_only.get('flags') == {'activity': False, 'businessEvents': False, 'behaviorPolicy': False, 'businessReminders': False, 'uiWorldGeometry': True, 'uiWorldMove': False, 'visualPlayfulness': False}
             and s_geo_only['world']['active'] is True and s_geo_only['snapshot'] is not None
             and s_geo_only['petWorld']['geometryEnabled'] is True and s_geo_only['petWorld']['moveEnabled'] is False
             and all(x and x['active'] is False and x['owner'] != 'world' for x in samples_geo)
@@ -446,7 +446,7 @@ async def main():
             r_geo_off.get('error') is None and r_geo_off.get('after') == 'false'
             and r_move_on.get('error') is None and r_move_on.get('after') == 'true'
             and s_move_only['flags']['uiWorldMove'] is True and s_move_only['flags']['uiWorldGeometry'] is False
-            and stored_move_only.get('flags') == {'activity': False, 'businessEvents': False, 'behaviorPolicy': False, 'uiWorldGeometry': False, 'uiWorldMove': True}
+            and stored_move_only.get('flags') == {'activity': False, 'businessEvents': False, 'behaviorPolicy': False, 'businessReminders': False, 'uiWorldGeometry': False, 'uiWorldMove': True, 'visualPlayfulness': False}
             and '需要同时开启“页面几何感知”' in (ui_move_only['settingsText'] or '')
             and s_move_only['world']['active'] is False and s_move_only['world']['hasSnapshot'] is False
             and s_move_only['snapshot'] is None

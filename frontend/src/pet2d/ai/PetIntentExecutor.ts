@@ -3,12 +3,20 @@
 
 import { isAllowedPetIntentAction, type PetIntent } from './PetIntent'
 
+export type PetIntentRejectionReason = 'blocked_by_host' | 'host_rejected' | 'host_error'
+
 export type PetIntentExecutionReason =
   | 'executed'
   | 'invalid_intent'
   | 'blocked_by_host'
   | 'host_rejected'
   | 'host_error'
+
+export const PET_INTENT_REJECTION_COOLDOWN_MS: Readonly<Record<PetIntentRejectionReason, number>> = Object.freeze({
+  blocked_by_host: 10 * 60_000,
+  host_rejected: 10 * 60_000,
+  host_error: 60_000,
+})
 
 export interface PetIntentExecutionResult {
   executed: boolean
@@ -19,6 +27,10 @@ export interface PetIntentExecutionResult {
 export interface PetIntentHostPort {
   canExecutePetIntent(intent: PetIntent): boolean
   executePetIntent(intent: PetIntent): boolean
+}
+
+export function getPetIntentRejectionCooldownMs(reason: PetIntentRejectionReason): number {
+  return PET_INTENT_REJECTION_COOLDOWN_MS[reason] || PET_INTENT_REJECTION_COOLDOWN_MS.host_error
 }
 
 export class PetIntentExecutor {

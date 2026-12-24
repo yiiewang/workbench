@@ -45,6 +45,7 @@
 | DEL-029 | stage10-1 | TASK-007 | BASELINE | stage10-1 阶段基线记录（BASELINE-STAGE10-1-V1） | `.project-execution/stages/stage10/stage10-1/baseline/STAGE10-1_BASELINE_DELIVERABLES_V1.md` | Maintainer | V1 | VERIFIED |
 | DEL-030 | stage10-1 | TASK-007 | BASELINE | 项目级基线索引（BASELINE.md） | `.project-execution/project-management/BASELINE.md` | Maintainer | V1 | VERIFIED |
 | DEL-031 | stage10-1 | TASK-007 | ANALYSIS | 已接受已知项整改方案与授权范围草案（DRAFT FOR USER DECISION） | `.project-execution/stages/stage10/stage10-1/analysis/STAGE10-1_ANALYSIS_REMEDIATION_PLAN_V1.md` | Analyst（Maintainer 兼任） | V1 | VERIFIED |
+| DEL-032 | stage10-1 | TASK-008 | DECISION_RECORD | 剩余已知项不修复决策记录（不继续整改/方案B取消） | `.project-execution/stages/stage10/stage10-1/decisions/STAGE10-1_DECISION_RECORD_NO_REMEDIATION_V1.md` | Maintainer | V1 | VERIFIED |
 
 ## 产物详情
 
@@ -792,17 +793,41 @@
 - Updated At：2026-12-24
 - Blockers / Notes：仅文档分析，不构成设计批准、实施授权或整改执行。
 
+### DEL-032
+
+- Deliverable ID：`DEL-032`
+- Stage ID：`stage10-1`
+- Task ID：`TASK-008`
+- Agent Task ID：无（单实例会话内直接执行）
+- Artifact Type：`DECISION_RECORD`
+- Artifact Name：剩余已知项不修复决策记录（不继续整改/方案B取消）
+- Purpose：记录用户决定不修复所有剩余已知偏差/发现项（`DEL-010` §6 的 D-01～D-11、`DEL-020` LOW-3/INFO-2、`DEL-025` LOW-1 + 5 INFO），取消此前 LOW-3 方案 B 与 `DEL-031` 整改草案的实施，保持为已知限制
+- Relative Path：`.project-execution/stages/stage10/stage10-1/decisions/STAGE10-1_DECISION_RECORD_NO_REMEDIATION_V1.md`
+- Expected Format：Markdown 文档
+- Completion Criteria：包含完整 Decision Record 字段（DEC-20261224-007）、明确不修复范围、取消 LOW-3 方案 B/整改草案执行、不修改代码/测试/配置/冻结基线
+- Owner Role：Maintainer
+- Version：`V1`
+- Status：`VERIFIED`
+- Depends On：DEL-010 V3、DEL-020 V1、DEL-025 V1、DEL-027 V1、DEL-031 V1
+- Review Reference：不适用（本文件即用户决策记录）
+- Acceptance Reference：不适用（本文件即用户决策记录）
+- Supersedes：无
+- Superseded By：无
+- Created At：2026-12-24
+- Updated At：2026-12-24
+- Blockers / Notes：Decision Timestamp 平台未提供具体时刻，按日期记录并注明；仅记录决策与 Manifest 更新，不修改任何代码/测试/配置/已冻结基线产物；`DEL-031` 草案不执行；`DEL-020` LOW-3 方案 B 一并取消。
+
 ## 本阶段缺失或未登记产物
 
-- 无（必需产物均已创建并登记；基线记录 `BASELINE-STAGE10-1-V1` 已创建并冻结，见 `DEL-029`/`DEL-030`）。
+- 无（必需产物均已创建并登记；基线记录 `BASELINE-STAGE10-1-V1` 已创建并冻结，见 `DEL-029`/`DEL-030`；剩余已知项已决定不修复，见 `DEL-032`）。
 
-待决条件（非未登记产物）：基线已冻结 `BASELINE-STAGE10-1-V1`（`DEL-029`/`DEL-030`，`DEC-20261224-002`）；已接受已知项整改方案草案 `DEL-031` 已起草，待用户选择批次/具体项及配套授权；Git Commit 与 Git Push 授权见 `DEC-20261224-004/005`，部署授权见 `DEC-20261224-006`（目标环境/主机/方式/命令待补充，未执行）；已冻结版本后续任何变更须新版本、重新审查/验收并形成新基线。
+待决条件（非未登记产物）：无待决事项；基线已冻结 `BASELINE-STAGE10-1-V1`（`DEL-029`/`DEL-030`）；用户决定全部剩余已知项不修复并取消 LOW-3 方案 B 与 `DEL-031` 草案实施（`DEC-20261224-007`，`DEL-032`）；Git Commit `0b48c1a` 已完成并推送 `origin/main`；部署已按用户命令 `set -a; source .env; set +a && make run` 在 `VM-196-89-tencentos`（`/data/workspace/workbench`）执行成功（监听 `:8001`）；无新待授权操作。
 
 ## 阶段结束更新
 
-- 必需产物数量：本次追溯阶段已登记 31 项产物（DEL-001～DEL-031）；基线记录已创建并冻结（`BASELINE-STAGE10-1-V1`）；整改方案草案 `DEL-031` 待用户决定；部署目标参数待补充
-- 已验证 / 已接受数量：`BASELINED` 23 项（DEL-001、DEL-002、DEL-005、DEL-006、DEL-009、DEL-010、DEL-011、DEL-012、DEL-013、DEL-014、DEL-015、DEL-016、DEL-017、DEL-018、DEL-019、DEL-020、DEL-021、DEL-022、DEL-023、DEL-024、DEL-025、DEL-026、DEL-027）；`VERIFIED` 4 项（DEL-028、DEL-029、DEL-030、DEL-031）；`ARCHIVED` 4 项（DEL-003 V1、DEL-004 V1、DEL-007 V2、DEL-008 V2，分别被 V2/V3 替代）；`ACCEPTED` 0 项；`NOT_CREATED` 0 项；`UNDER_REVIEW` 0 项
-- 缺失或阻塞产物：无缺失必需产物；基线记录已创建并冻结（`DEL-029`/`DEL-030`，`BASELINE-STAGE10-1-V1`）；整改方案草案 `DEL-031` 待用户决定；部署目标参数 `UNKNOWN`（未执行）；Git Commit/Push 授权见 `DEC-20261224-004/005`
+- 必需产物数量：本次追溯阶段已登记 32 项产物（DEL-001～DEL-032）；基线记录已创建并冻结（`BASELINE-STAGE10-1-V1`）；用户决定全部剩余已知项不修复（`DEC-20261224-007`）；无待整改/发布/部署事项
+- 已验证 / 已接受数量：`BASELINED` 23 项（DEL-001、DEL-002、DEL-005、DEL-006、DEL-009、DEL-010、DEL-011、DEL-012、DEL-013、DEL-014、DEL-015、DEL-016、DEL-017、DEL-018、DEL-019、DEL-020、DEL-021、DEL-022、DEL-023、DEL-024、DEL-025、DEL-026、DEL-027）；`VERIFIED` 5 项（DEL-028、DEL-029、DEL-030、DEL-031、DEL-032）；`ARCHIVED` 4 项（DEL-003 V1、DEL-004 V1、DEL-007 V2、DEL-008 V2，分别被 V2/V3 替代）；`ACCEPTED` 0 项；`NOT_CREATED` 0 项；`UNDER_REVIEW` 0 项
+- 缺失或阻塞产物：无缺失必需产物；基线记录已创建并冻结（`DEL-029`/`DEL-030`，`BASELINE-STAGE10-1-V1`）；用户决定全部剩余已知项不修复（`DEC-20261224-007`）；无待整改/发布/部署事项
 - 完整性验证时间：2026-12-24
 - 完整性验证证据（文件存在、可读、路径与 Manifest 一致）：
   - `DEL-001`：`.project-execution/stages/stage10/stage10-1/discovery/STAGE10-1_DISCOVERY_PET_E2E_HARNESS_V1.md`（91 行 / 8992 字节 / SHA-256 `3bf963c931fd005b16dbdf06eb5b39bb70fb1beb3c83ddc27fd1075e31f898e6`）
@@ -836,7 +861,8 @@
   - `DEL-029`：`.project-execution/stages/stage10/stage10-1/baseline/STAGE10-1_BASELINE_DELIVERABLES_V1.md`（58 行 / 5526 字节 / SHA-256 `3b0435467edb052e2a55a0e987138cf001c6032d73ff1c83eebccee8ded45938`）
   - `DEL-030`：`.project-execution/project-management/BASELINE.md`（31 行 / 1903 字节 / SHA-256 `f221e301cbd6e4ecb5023bcb584731d29cfbeff12446272150395121c72630c8`）
   - `DEL-031`：`.project-execution/stages/stage10/stage10-1/analysis/STAGE10-1_ANALYSIS_REMEDIATION_PLAN_V1.md`（62 行 / 10541 字节 / SHA-256 `be63b87e6494f238ca84e1b7ab1fe1040f8eaa6428fbdc90b40ce08edfcab724`）
-- 本次追溯阶段状态：用户验收通过（`DEC-20261224-001`，`DEL-026`/`DEL-027`，接受已知项）；基线已冻结 `BASELINE-STAGE10-1-V1`（`DEL-029`/`DEL-030`，`DEC-20261224-002`）；当前非归档产物 `DEL-001`～`DEL-027` 为 `BASELINED`、归档 4 项；整改方案草案 `DEL-031` 仅为草案待用户选择；部署待补充目标信息；Git Commit/Push 授权见 `DEL-028`（`DEC-20261224-004/005`）。
+  - `DEL-032`：`.project-execution/stages/stage10/stage10-1/decisions/STAGE10-1_DECISION_RECORD_NO_REMEDIATION_V1.md`（33 行 / 2728 字节 / SHA-256 `335eb22252d74a8c122b6ddbde308edfaa36eced749aea2267a3f5edfa7ef5a0`）
+- 本次追溯阶段状态：用户验收通过（`DEC-20261224-001`，`DEL-026`/`DEL-027`，接受已知项）；基线已冻结 `BASELINE-STAGE10-1-V1`（`DEL-029`/`DEL-030`）；剩余已知项决定不修复（`DEC-20261224-007`，`DEL-032`）；Commit `0b48c1a` 已推送 `origin/main`；部署已成功执行（`VM-196-89-tencentos`，`:8001`）；阶段工作收尾，无待办。
 
 ## 使用规则
 
@@ -845,4 +871,5 @@
 3. 本会话授权范围为：在 `.project-execution/project-management/` 与 `.project-execution/stages/` 下新建/维护追溯、审查、测试、决策记录与实施报告产物（其中治理产物由 `docs/project-management/`、`docs/stages/` 迁移至标准根目录 `.project-execution/`，见 `DEC-20261223-010`），执行验证性测试，以及按 `DEC-20261223-009` 仅对 F-01 修改 `cmd/workbench/main.go`、新增/修改对应 `*_test.go`、更新 `CHANGELOG.md`（授权记录：DEC-20261223-002、003、004、005、006、008、009、010、011）；DEC-20261223-007 为现有实现处置策略选择（保留并继续审查）；不包含 F-02～F-07 或设计已披露偏差的整改、遗留文档修改、用户验收、基线冻结、Commit、Push 或部署授权。
 4. 自 `DEC-20261223-012`（2026-12-23）起运行模式为 `FLEXIBLE`；设计批准见 `DEC-20261223-013`（`DEL-010` V3）；当前有效任务授权为 `TA-001`（`DEL-022`，范围确认 `DEC-20261223-014`），仅覆盖 `TASK-005` R1 明确列出的文件与 `L1`/`L2-DOC`/`L2-PROD`/`L2-TEST`/`L2-TEST-REMEDIATE`/`L2-TEST-EXEC` 操作；旧授权（`DEC-20261223-002`～`011`）自模式切换起不再用于后续修改；设计已披露偏差、L3、用户验收、基线冻结、Commit、Push 与部署仍须另行明确授权。
 5. 用户最终验收已于 2026-12-24 通过（`DEC-20261224-001`，`DEL-026`/`DEL-027`，接受已知项）；验收新增 Decision Record 与 ACCEPTANCE 产物已登记。
-6. 基线冻结 `BASELINE-STAGE10-1-V1` 已于 2026-12-24 生效（`DEL-029`/`DEL-030`，`DEC-20261224-002`）；冻结后不得原地改写；已接受已知项整改方案草案见 `DEL-031`（未授权实施）；Git Commit、Git Push、部署已分别授权于 `DEC-20261224-004`/`005`/`006`（部署目标参数待补充，未执行）。
+6. 基线冻结 `BASELINE-STAGE10-1-V1` 已于 2026-12-24 生效（`DEL-029`/`DEL-030`，`DEC-20261224-002`）；冻结后不得原地改写；已接受已知项整改方案草案见 `DEL-031`（未授权实施）。
+7. 用户已决定全部剩余已知项不修复（`DEC-20261224-007`，`DEL-032`），取消 `DEL-020` LOW-3 方案 B 与 `DEL-031` 草案实施；Git Commit `0b48c1a`、Git Push `origin/main` 与部署（`make run`，VM-196-89-tencentos，`:8001`）均已完成；当前无待执行操作，如后续变更需重新授权并按流程处理。

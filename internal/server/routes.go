@@ -9,6 +9,7 @@ import (
 func (s *Server) App() *iris.Application {
 	app := s.app // New 中已创建，cron 触发时不依赖 App() 的调用时机
 
+	app.Use(s.e2eGuardMiddleware())
 	app.Use(s.compressionMiddleware())
 	app.Use(s.loggingMiddleware())
 	app.Use(s.securityHeadersMiddleware())
@@ -28,6 +29,15 @@ func (s *Server) registerAPIRoutes(app *iris.Application) {
 	// 公开 API（无需鉴权）
 	api.Post("/login", s.handleLogin)
 	api.Post("/set-password", s.handleSetPassword)
+
+	// E2E 只读发现/探针：仅在配置 nonce 后注册；请求仍须匹配 nonce。
+	if s.e2eProbeEnabled() {
+		api.Get("/__e2e/routes", s.handleE2ERoutes)
+		api.Get("/__e2e/route-probe", s.handleE2ERouteProbe)
+		if s.e2eIdentityEnabled() {
+			api.Get("/__e2e/identity", s.handleE2EIdentity)
+		}
+	}
 
 	// 分享数据 API（无需鉴权，密码由 handler 校验）
 	api.Get("/share/{token}", s.handleShareData)

@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
@@ -246,5 +248,141 @@ schedule:
 	}
 	if cfg.Schedule.Enabled {
 		t.Fatal("nested default for bool should parse as false")
+	}
+}
+
+func TestE2EConfigValidate(t *testing.T) {
+	nonce := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	valid := E2EConfig{
+		Enabled:          true,
+		RunID:            "run-1",
+		InstanceNonce:    nonce,
+		InitGuard:        true,
+		ExpectedDBDev:    1,
+		ExpectedDBIno:    2,
+		ExpectedDBDirDev: 3,
+		ExpectedDBDirIno: 4,
+	}
+	if err := valid.Validate("127.0.0.1"); err != nil {
+		t.Fatalf("valid e2e config rejected: %v", err)
+	}
+	if err := valid.Validate("::1"); err != nil {
+		t.Fatalf("valid e2e config rejected on ::1: %v", err)
+	}
+	disabled := valid
+	disabled.Enabled = false
+	if err := disabled.Validate(""); err != nil {
+		t.Fatalf("disabled e2e config should validate with any host: %v", err)
+	}
+	if err := valid.Validate("0.0.0.0"); err == nil {
+		t.Fatal("non-loopback host should be rejected")
+	}
+	cases := map[string]func(*E2EConfig){
+		"empty run id":    func(c *E2EConfig) { c.RunID = "" },
+		"short nonce":     func(c *E2EConfig) { c.InstanceNonce = "abcd" },
+		"non-hex nonce":   func(c *E2EConfig) { c.InstanceNonce = "zz" + nonce[2:] },
+		"init guard off":  func(c *E2EConfig) { c.InitGuard = false },
+		"missing dev":     func(c *E2EConfig) { c.ExpectedDBDev = 0 },
+		"missing dir ino": func(c *E2EConfig) { c.ExpectedDBDirIno = 0 },
+	}
+	for name, mutate := range cases {
+		c := valid
+		mutate(&c)
+		if err := c.Validate("127.0.0.1"); err == nil {
+			t.Fatalf("%s: expected validation error", name)
+		}
+	}
+}
+
+func TestLoad_E2EMerge(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	raw := `server:
+  host: "127.0.0.1"
+  e2e:
+    enabled: true
+    run_id: "run-1"
+    instance_nonce: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    init_guard: true
+    expected_db_dev: 10
+    expected_db_ino: 20
+    expected_db_dir_dev: 30
+    expected_db_dir_ino: 40
+`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.Host != "127.0.0.1" || !cfg.Server.E2E.Enabled || cfg.Server.E2E.RunID != "run-1" ||
+		cfg.Server.E2E.ExpectedDBIno != 20 || cfg.Server.E2E.ExpectedDBDirIno != 40 {
+		t.Fatalf("e2e config not merged: %+v", cfg.Server)
+	}
+	if err := cfg.Server.E2E.Validate(cfg.Server.Host); err != nil {
+		t.Fatalf("loaded e2e config invalid: %v", err)
+	}
+}
+
+func TestLoadWithRawAndExplicitE2EFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	raw := "server:\n  host: \"127.0.0.1\"\n"
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, gotRaw, err := LoadWithRaw(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotRaw) != raw || cfg.Server.Host != "127.0.0.1" {
+		t.Fatalf("raw/config mismatch: raw=%q host=%q", gotRaw, cfg.Server.Host)
+	}
+	if err := ValidateExplicitE2EFile(path, gotRaw); err != nil {
+		t.Fatalf("valid explicit file rejected: %v", err)
+	}
+	if err := ValidateExplicitE2EFile(path, nil); err == nil {
+		t.Fatal("missing raw bytes should be rejected")
+	}
+	if err := ValidateExplicitE2EFile("relative/config.yaml", gotRaw); err == nil {
+		t.Fatal("relative path should be rejected")
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateExplicitE2EFile(path, gotRaw); err == nil {
+		t.Fatal("0644 config should be rejected")
+	}
+	link := filepath.Join(dir, "link.yaml")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateExplicitE2EFile(link, gotRaw); err == nil {
+		t.Fatal("symlink config should be rejected")
+	}
+}
+
+func TestVerifyExplicitE2EFileUnchanged(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("server:\n  host: \"127.0.0.1\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, raw, err := LoadWithRaw(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	digest := hex.EncodeToString(sum[:])
+	if err := VerifyExplicitE2EFileUnchanged(path, digest); err != nil {
+		t.Fatalf("unchanged config rejected: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("server:\n  host: \"::1\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyExplicitE2EFileUnchanged(path, digest); err == nil {
+		t.Fatal("changed config should be rejected")
 	}
 }

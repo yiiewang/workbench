@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kataras/iris/v12"
@@ -52,10 +53,31 @@ type Server struct {
 	pipelineLive pipelineLiveHub
 	// petThinkLimiter 桌宠行为 AI 用户级内存限流（仅 /api/pet/think；不依赖 SQLite）
 	petThinkLimiter petThinkRateLimiter
+	// e2eProbe 只在显式 E2E nonce 配置后启用；不参与普通生产启动。
+	e2eProbe e2eProbeConfig
+	// e2e init guard 运行时状态（仅在 E2E 配置启用后写入）。
+	e2eInitGuardMu      sync.Mutex
+	e2eInitGuardEnabled bool
+	e2eInitGuardState   string
+	e2eInitBroken       bool
+	e2eShutdown         func()
 }
 
-// New 创建 Server 实例
+// New 创建 Server 实例（legacy 路径：装配 + 完整启动回放与后台服务）
 func New(database *db.DB, cfg *config.Config, tokenSecret []byte, logFile string) (*Server, error) {
+	srv, err := NewAssembleOnly(database, cfg, tokenSecret, logFile)
+	if err != nil {
+		return nil, err
+	}
+	if err := srv.RunStartupRecovery(context.Background(), "legacy"); err != nil {
+		return nil, err
+	}
+	return srv, nil
+}
+
+// NewAssembleOnly 只创建 Server 结构/静态目录与 iris app，不写 DB、不启动后台任务，
+// 供 E2E guard 路径在状态校验（S5）之后按状态调用 RunStartupRecovery。
+func NewAssembleOnly(database *db.DB, cfg *config.Config, tokenSecret []byte, logFile string) (*Server, error) {
 	absDir, err := filepath.Abs(config.ResolvePath(cfg.Server.StaticDir))
 	if err != nil {
 		return nil, fmt.Errorf("resolve static dir: %w", err)
@@ -75,37 +97,54 @@ func New(database *db.DB, cfg *config.Config, tokenSecret []byte, logFile string
 		adminRoot:   adminRoot,
 		tokenSecret: tokenSecret,
 		logFile:     logFile,
-		// cron 在 New 内即 Start，定时任务可能早于 App() 装配路由触发；
+		// cron 在启动阶段即 Start，定时任务可能早于 App() 装配路由触发；
 		// 提前建好 app，让工具执行所需的 ContextPool 始终可用。
 		app: iris.New(),
 	}
+	return srv, nil
+}
 
-	// 阶段 2：存量 ai/tool/interface 任务统一转 pipeline（幂等，失败不影响启动）
-	srv.normalizeLegacyTargets(context.Background())
+// RunStartupRecovery 按初始化状态执行启动恢复与后台装配：
+//   - "OPEN"：只做不写业务的装配（不迁移/不清数据/markInterruptedRuns/RAG DDL/不启动调度）
+//   - "CLOSED"：执行 markInterruptedRuns 与数据清理，再装配
+//   - "legacy"（guard 未启用的旧路径）：保持原 New 行为（db.Open 已完成 markInterruptedRuns）
+func (s *Server) RunStartupRecovery(ctx context.Context, initState string) error {
+	database := s.db
+	cfg := s.cfg
+	openGuard := initState == db.E2EInitStateOpen
+	if !openGuard {
+		if initState == db.E2EInitStateClosed {
+			if err := database.MarkInterruptedRuns(); err != nil {
+				return fmt.Errorf("recover running states: %w", err)
+			}
+		}
+		// 阶段 2：存量 ai/tool/interface 任务统一转 pipeline（幂等，失败不影响启动）
+		s.normalizeLegacyTargets(context.Background())
 
-	// 审计保留：启动清理一次（调度器关闭时也有兜底），调度开启后每天 04:30 再清
-	srv.purgeAuditLogs(auditRetentionDays)
-	// 过程数据保留：/workbench/pipelines 与 /runs/_pipeline 的运行目录按
-	// 数量 + 时间双阈值清一次（每天 04:40 再清，见调度注册处）
-	srv.purgeProcessData(cfg.Server.ProcessData.Keep(), cfg.Server.ProcessData.MaxAge())
+		// 审计保留：启动清理一次（调度器关闭时也有兜底），调度开启后每天 04:30 再清
+		s.purgeAuditLogs(auditRetentionDays)
+		// 过程数据保留：/workbench/pipelines 与 /runs/_pipeline 的运行目录按
+		// 数量 + 时间双阈值清一次（每天 04:40 再清，见调度注册处）
+		s.purgeProcessData(cfg.Server.ProcessData.Keep(), cfg.Server.ProcessData.MaxAge())
+	}
 
 	// MCP 外部工具：启动时拉取各服务 tools/list（配置错误 fail fast，服务不可达跳过）
-	if err := srv.initMCPTools(); err != nil {
-		return nil, err
+	if err := s.initMCPTools(); err != nil {
+		return err
 	}
 
 	// run_code 沙箱：配置开启时探测 docker 与镜像，不可用只 warn（工具不注册）
-	srv.initCodeSandbox()
+	s.initCodeSandbox()
 
 	// 定时调度 + 事件总线：订阅者（EmailNotifier 等）注册到总线，
 	// schedule.enabled 时启动 cron 引擎（表达式配置错误 fail fast）
 	bus := schedule.NewEventBus()
-	srv.bus = bus
+	s.bus = bus
 	if err := notify.SubscribeEmailNotifier(cfg.Notify.Email, cfg.SiteURL, database, bus,
-		srv.formatNotifyBody, srv.generateMailAdvice, cfg.Notify.Email.AIAdvice.Timeout()); err != nil {
-		return nil, err
+		s.formatNotifyBody, s.generateMailAdvice, cfg.Notify.Email.AIAdvice.Timeout()); err != nil {
+		return err
 	}
-	if cfg.Schedule.Enabled {
+	if cfg.Schedule.Enabled && !openGuard {
 		loc, lerr := time.LoadLocation(cfg.Schedule.Timezone)
 		if lerr != nil {
 			slog.Warn("schedule timezone invalid, fallback to UTC", "tz", cfg.Schedule.Timezone)
@@ -114,21 +153,21 @@ func New(database *db.DB, cfg *config.Config, tokenSecret []byte, logFile string
 		sched := schedule.NewScheduler(bus, loc)
 		job, jerr := schedule.NewTodoDueScanJob(database, loc, cfg.Schedule.TodoDueCron)
 		if jerr != nil {
-			return nil, fmt.Errorf("init schedule jobs: %w", jerr)
+			return fmt.Errorf("init schedule jobs: %w", jerr)
 		}
 		sched.AddJob(job)
 		// 精确时间提醒：每分钟扫描 scheduled_time/due_time 命中当前时刻的任务
 		timeJob, terr := schedule.NewTodoTimeReminderJob(database, loc)
 		if terr != nil {
-			return nil, fmt.Errorf("init time reminder job: %w", terr)
+			return fmt.Errorf("init time reminder job: %w", terr)
 		}
 		sched.AddJob(timeJob)
 		// 通用定时触发：schedule 只按 target_type 分发，装配层注册执行入口
 		triggersJob, tjerr := schedule.NewTriggersJob(database, map[string]schedule.TriggerHandler{
-			"job": srv.triggerJob,
+			"job": s.triggerJob,
 		}, loc)
 		if tjerr != nil {
-			return nil, fmt.Errorf("init cron triggers job: %w", tjerr)
+			return fmt.Errorf("init cron triggers job: %w", tjerr)
 		}
 		sched.AddJob(triggersJob)
 		// 事件触发：每分钟看一次「有谁订阅的事件发生了」，命中就走与 cron 相同的执行路径。
@@ -138,7 +177,7 @@ func New(database *db.DB, cfg *config.Config, tokenSecret []byte, logFile string
 				Name: "job_events",
 				Spec: evSpec,
 				Run: func(jctx context.Context, _ time.Time, _ *schedule.EventBus) {
-					srv.dispatchJobEvents(jctx)
+					s.dispatchJobEvents(jctx)
 				},
 			})
 		} else {
@@ -156,35 +195,33 @@ func New(database *db.DB, cfg *config.Config, tokenSecret []byte, logFile string
 				Name: "process_data_retention",
 				Spec: pdSpec,
 				Run: func(_ context.Context, _ time.Time, _ *schedule.EventBus) {
-					srv.purgeProcessData(cfg.Server.ProcessData.Keep(), cfg.Server.ProcessData.MaxAge())
+					s.purgeProcessData(cfg.Server.ProcessData.Keep(), cfg.Server.ProcessData.MaxAge())
 				},
 			})
 		} else {
 			slog.Warn("init process data retention job failed", "err", perr)
 		}
 		sched.Start(context.Background())
-		srv.scheduler = sched
+		s.scheduler = sched
 		slog.Info("scheduler started", "timezone", loc.String(), "jobs", sched.Jobs(),
 			"todoDueCron", cfg.Schedule.TodoDueCron)
 	}
 
-	// RAG 语义检索：ai.embedding 配置齐全才启用。vec0 表维度取自配置，
-	// 与库中已存维度不一致时 EnsureVecIndex 内部作废旧向量（触发全量重建）。
-	// 建表失败不致命（RAG 降级关闭），但要有醒目日志。
-	if cfg.AI.Embedding.Enabled() {
+	// RAG 语义检索：ai.embedding 配置齐全且非 OPEN 守卫态才启用（避免 OPEN 态 DDL/回填写入）。
+	if cfg.AI.Embedding.Enabled() && !openGuard {
 		if err := database.EnsureVecIndex(cfg.AI.Embedding.Dim); err != nil {
 			slog.Error("rag: ensure vec index failed, RAG disabled", "err", err, "dim", cfg.AI.Embedding.Dim)
 		} else if err := database.EnsureFTS(); err != nil {
 			// FTS 失败不致命（检索降级纯向量），但要有醒目日志
 			slog.Error("rag: ensure fts table failed, hybrid search degraded", "err", err)
-			srv.rag = rag.NewService(database, cfg.AI.Embedding)
+			s.rag = rag.NewService(database, cfg.AI.Embedding)
 		} else {
-			srv.rag = rag.NewService(database, cfg.AI.Embedding)
+			s.rag = rag.NewService(database, cfg.AI.Embedding)
 			slog.Info("rag enabled", "model", cfg.AI.Embedding.Model, "dim", cfg.AI.Embedding.Dim)
 		}
 	}
 
-	return srv, nil
+	return nil
 }
 
 func (s *Server) expiryDays() int {
@@ -341,6 +378,10 @@ func (s *Server) handleSetPassword(ctx iris.Context) {
 	}
 	if req.NewPassword == "" {
 		writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "newPassword is required")
+		return
+	}
+	if s.hasE2EInitGuard() {
+		s.handleSetPasswordE2E(ctx, rctx, email, req.Name, req.OrgID, req.NewPassword, req.SetupToken)
 		return
 	}
 

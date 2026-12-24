@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -55,8 +56,9 @@ func (f FlexString) String() string {
 
 // DB 封装 SQLite 操作
 type DB struct {
-	conn *sql.DB
-	path string
+	conn     *sql.DB
+	path     string
+	lockFile *os.File // E2E guard 路径持有的边车锁（e2e-open.lock）；legacy 为 nil
 }
 
 // TaskItem 任务条目
@@ -161,6 +163,11 @@ func Open(dbPath string) (*DB, error) {
 	return d, nil
 }
 
+// MarkInterruptedRuns 导出包装：guard CLOSED 启动路径只在校验通过后调用。
+func (d *DB) MarkInterruptedRuns() error {
+	return d.markInterruptedRuns()
+}
+
 // markInterruptedRuns 服务启动时回收上一次进程遗留的 running 状态：
 // 进程被强杀时 job_runs / pipeline_runs 会永远停在 running，
 // schedule_triggers 的租约也要等 15min 才过期；启动即标记为 interrupted
@@ -197,7 +204,15 @@ func (d *DB) markInterruptedRuns() error {
 	return err
 }
 
-// Close 关闭数据库连接
+// Close 关闭数据库连接（E2E guard 路径同时释放边车锁）
 func (d *DB) Close() error {
-	return d.conn.Close()
+	err := d.conn.Close()
+	if d.lockFile != nil {
+		_ = syscall.Flock(int(d.lockFile.Fd()), syscall.LOCK_UN)
+		if lerr := d.lockFile.Close(); err == nil {
+			err = lerr
+		}
+		d.lockFile = nil
+	}
+	return err
 }

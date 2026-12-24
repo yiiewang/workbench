@@ -7,6 +7,21 @@
 
 ### Fixed
 
+- **E2E 服务端 `server.host="::1"` 监听地址拼接非法（F-01）**
+  - 现象：`E2EConfig.Validate` 接受 `server.host="::1"`，但 `cmd/workbench/main.go` 以 `fmt.Sprintf("%s:%d", host, port)` 拼出 `::1:<port>`，`app.Run` 绑定失败，按设计应支持的 IPv6 loopback 配置不可用
+  - 修复：`cmd/workbench/main.go` 抽取 `listenAddr(host, port)` 并统一使用 `net.JoinHostPort`，E2E identity 上下文与最终 `app.Run` 地址保持一致（IPv6 字面量输出 `[::1]:<port>`，空 host 仍输出 `:<port>`）
+  - 校验：新增 `cmd/workbench/main_test.go`（`TestListenAddr` 覆盖空 host、`127.0.0.1`、`::1`；`TestListenAddrIPv6LoopbackBind` 实测 `::1` loopback 绑定）；`go test ./cmd/workbench/ ./internal/config/ -count=1`、`go test -tags sqlite_fts5 ./... -count=1`、`go build -tags sqlite_fts5 ./cmd/workbench/` 全部通过
+
+- **阶段 10.1 已审查发现整改（DEL-020 F-01 复审 LOW-1/LOW-2/INFO-1；DEL-013 F-02～F-07）**
+  - F-02：`internal/server/e2e_init_guard.go` 守卫中间件在 `OPEN`/`INITIALIZING` 状态仅放行 `GET`/`HEAD`/`OPTIONS`（非 `/api`、`/api/__e2e/*`、`/api/userinfo`）与 `POST /api/set-password`，其余请求在审计/限流/业务 handler 前以 403 拒绝；`internal/server/audit.go` 在守卫启用且未进入 `CLOSED` 前跳过全部审计写入（`set-password` 路径始终跳过），避免初始化前写 `audit_logs`/`rate_limits` 导致 Step A 空表校验失败并 latch `BROKEN`
+  - F-05：`internal/db/e2e_bootstrap.go` 的 `e2eValidateOpenData` 复用 `e2eIsMetaTable` 元数据白名单，消除与 `e2e_init_guard.go` 的重复实现
+  - F-06/INFO-1：`cmd/workbench/main.go` 新增 `serverLogURL(host, port)`，启动日志 URL 随 `server.host` 生成（空 host 回退 `localhost`、IPv6 加方括号），并将 `server started` 日志移至监听前配置复核之后
+  - F-01 LOW-1/LOW-2：`cmd/workbench/main_test.go` 补充 `// TestXxx ...` 测试意图注释与行为化子测试名；`TestListenAddrIPv6LoopbackBind` 仅在 `EAFNOSUPPORT`/`EADDRNOTAVAIL`/`EPROTONOSUPPORT` 时跳过，并显式断言 IPv6 loopback 与有效端口
+  - F-03：`frontend/tests/pet/stage10_1a/test_ai_local_stub.py` 补充 `read_control_token` 文件长度/缺失拒绝与 `/__stub/state`、`/__stub/scenario` 缺失/错误 `X-Stub-Control` 返回 403、正确 token 返回 200 的 HTTP 鉴权测试
+  - F-04：`frontend/tests/pet/stage10_1a/e2e_harness.py` 文件头修正依赖说明（Chrome CDP 路径复用既有第三方 `websockets`，缺失显式报 `unsupported_dependency`；其余仅使用 Python 标准库、不自动安装依赖）
+  - F-07：`internal/db/e2e_bootstrap_test.go` 拒绝类断言校验 `db_identity_mismatch`/`e2e_existing_db_unsupported`/`db_preflight_wrote` 错误码，并新增 `TestE2EValidateOpenDataWhitelist`
+  - 校验：`go test -tags sqlite_fts5 ./... -count=1` 11 包 `ok`；`python3 -m unittest test_ai_local_stub.py test_harness_state_machine.py test_vite_guard_contract.py` 24 tests OK；`go build -tags sqlite_fts5 ./cmd/workbench/` 通过；Harness Mode B off/local-stub、Mode A off/local-stub 全部 PASS 且 `cleanupStatus=CLEAN`
+
 - **桌面宠物关闭后 UIWorldObserver 仍持续采集页面几何信息（阶段 8.2-R1）**
   - 修复：扩展窄 Adapter 状态通知（`PetLayerAdapter.subscribeEnabled/notifyEnabledChange` + `registry.subscribePetLayerAdapter`），`PetLayer` 仅在 `settings.enabled` 变化时以同步 watcher 传布尔值，不传 DOM/坐标/页面内容、无轮询、不重建 Runtime；`PetRuntimeHost` 订阅适配器注册/启用状态并转发 `world.sync()`，初始状态由订阅时立即读取 `getSnapshot().enabled` 同步
   - Observer 门控：`UIWorldObserver` 新增窄布尔 `getPetEnabled` 门控并统一接入 `sync/getSnapshot/scheduleRefresh/flush` 及 RO/IO/scroll/resize/visibility/route/page 回调；关闭桌宠立即 `teardownAll()`：取消 100ms 合并定时器、断开 RO/IO、移除 scroll/resize/visibility 与 EventBus 订阅、清空快照/DOM 引用；用 `gateEpoch` + `observationGeneration` 隔离关闭前已排队回调（关闭后立即重开也不会写入过期快照）
@@ -71,6 +86,118 @@
   - 校验：`npm run build`（含 `vue-tsc --noEmit`）通过；UI 由 `embed.go` 编译期打包，需 `vite build` + `go build` 并重启后生效
 
 ### Added
+
+- **E2E Harness Vite Mode A 冻结配置、运行时守卫与完整代理验收（阶段 10.1A-2 Phase 1/Mode A）**
+  - 新增 `frontend/tests/pet/stage10_1a/vite_e2e_plugin.mjs`：测试专用代理守卫插件；仅允许声明内的 `/api -> 本次 Go` 代理（配置被改写返回 503）；`/__e2e/vite-identity` 仅校验 `X-E2E-Nonce` 存在且 64 hex（不校验值、不回显）；代理响应注入 `X-Workbench-E2E-Vite-Instance` 实例 token
+  - 新增 `frontend/tests/pet/stage10_1a/vite-runtime-guard.mjs`：Node `--import` preload；加载并校验 `vite-manifest.json`（配置/冻结配置/插件/guard/package/lock/env 文件哈希）、`fs.watch` 覆盖清单父目录 + 500ms 心跳/事件序号/覆盖集合写入 guard 状态；拦截未授权 `spawn/exec/spawnSync/execFileSync/fork`（仅允许 esbuild 0.21.5 `--service/--ping`）、未授权 `Worker`（仅允许 esbuild 0.21.5 worker，并注入 guard preload）、非 loopback `http/https/net/tls/fetch`；违规写入 violation 状态并退出 Vite
+  - `frontend/tests/pet/stage10_1a/e2e_harness.py`：新增 `--mode a|b`（默认 b）；Mode A 生成 runRoot 内只读冻结 `vite.config.frozen.mjs` + 依赖清单哈希，以 `--config` 冻结配置 + `NODE_OPTIONS=--import=guard` 启动独立 Vite（随机端口/严格端口、最小 env、`WB_E2E_ROLE=vite`、精确 `VITE_API_TARGET`），校验进程 cmdline/cwd/environ/socket 全持有者、esbuild 子进程允许清单、guard 状态/心跳/coverage、冻结清单未变
+  - Mode A 就绪校验：`/__e2e/vite-identity` 字段/实例 token/摘要/心跳/nonce 格式校验不通过返回 403；经 Vite 代理的 identity 与直连 Go 完全一致并带代理 token 头；全量 `/api` 路由（本次 103 条）逐条经 Vite/直连 `route-probe` 对比 `matchedPattern/routeID/probeSignature` 一致；未知 `/api` 不落 Vite HTML；Chrome 登录 UI 强制访问 Vite origin，所有 `/api` 请求经 Vite 代理，无 Console error/Runtime exception
+  - 生命周期：Chrome → Vite（含已验证 esbuild 子进程）→ AI stub → Go 后端逐成员清理；残留扫描包含 Vite 端口与 `WB_E2E_RUN_ID` 进程；`--fault-inject vite-config` 篡改冻结配置后 guard/watcher 检出 `config_changed`、Vite 退出、清理 CLEAN
+  - 实测：Mode B off 13 项 PASS；Mode B local-stub 14 项 PASS；Mode A off 17 项 PASS（103 条路由探针）；Mode A local-stub 18 项 PASS；Mode A `--fault-inject vite-config` 18 项 PASS（fault detected）；Mode A local-stub `--timeout 0.001` 失败注入清理 CLEAN；`unittest test_ai_local_stub.py` 7 tests OK；Go `internal/db`、`internal/config`、`internal/server -run 'TestE2E|TestHandler_SetPassword'` 通过
+  - 已知边界（UNKNOWN）：Vite guard 未实现完整递归 node_modules 内容哈希、动态 import 与 FS 读取白名单、Worker 内 fs/import 隔离；`fs.watch` 未覆盖原生 inotify 溢出/IN_IGNORED 细粒度诊断；Mode A 仍使用现有预构建 `frontend/dist` 构建 Go 二进制
+
+- **E2E AI Local-Stub 与 Harness 集成（阶段 10.1B）**
+  - 新增 `frontend/tests/pet/stage10_1a/ai_stub.py`：仅绑定 `127.0.0.1` 的 OpenAI 兼容 `/v1/chat/completions` 本地桩，支持 SSE/非流式、`normal/empty-stream/empty-content/error/timeout/slow/cancel-ready` 场景队列、token 保护控制面（healthz/scenario/state）与脱敏计数；日志只记录元数据，不记录请求正文/Authorization/控制 token/密码
+  - `frontend/tests/pet/stage10_1a/e2e_harness.py`：新增 `--ai-mode` / `WB_E2E_AI_MODE`（仅 `off`/`local-stub`，`real`/未知拒绝）；按模式生成临时配置（显式关闭 tools/thinking/memory_extract/embedding/mcp/code）并执行 `preflight_ai_config`（拒绝 `${AI_*}`、`https://`、非 loopback/多 gateway）；local-stub 时复制并启动 `<runRoot>/ai-stub.py`（最小 env、`WB_E2E_ROLE=ai-stub`），校验 healthz/PID/UID/cmdline/cwd/environ/socket 归属，按 PID+starttime 清理并纳入残留扫描/`cleanup.json`
+  - 场景校验：正常 200 合法 intent；empty-stream 502/50201；empty-content 502/50202；error 500 → 502/50201 且无上游/密钥泄漏；timeout 4500ms → 504/50401（4.0s）；非法请求 Go 前置 400 且不触 stub；重复+并发 2 请求均 200 且 `maxConcurrent=2`；客户端断开触发 stub `canceledRequests` 增加且 `activeRequests=0`；`/__stub/state` 与日志脱敏断言
+  - 新增 `frontend/tests/pet/stage10_1a/test_ai_local_stub.py`：7 项 preflight/场景校验单元测试；新增 `frontend/src/pet2d/docs/STAGE10_1B_AI_LOCAL_STUB_IMPLEMENTATION_REPORT.md`
+  - 实测：off 模式 13 项检查全 PASS；local-stub 模式 14 项检查全 PASS（`UI_LOGIN_AI_STUB`、`cleanupStatus=CLEAN`、无残留）；`--ai-mode real` 直接失败；local-stub `--timeout 0.001` 失败注入清理 CLEAN 且保留现场与 `artifacts/cleanup.json`
+
+- **E2E 只读探针接入配置与 loopback 绑定（阶段 10.1A-2 Phase 0 切片 1）**
+  - 配置：`server.host` 新增监听地址（空保持全接口兼容）；`server.e2e` 新增 `enabled/run_id/instance_nonce/init_guard/expected_db_dev/ino/expected_db_dir_dev/ino`；启用时校验 host 必须为 `127.0.0.1` 或 `::1`、nonce 为 64 位 hex、run_id/init_guard/预期 DB 身份齐全，否则启动 fail-fast
+  - 启动：`main.go` 按 `server.host:port` 监听；`server.e2e.enabled=true` 时以 `instance_nonce` 启用只读探针 `/api/__e2e/routes`、`/api/__e2e/route-probe`（请求头 `X-E2E-Nonce` 常量时间校验、不回显 nonce）
+  - 探针：路由发现/匹配改为基于 `ctx.Application().GetRoutesReadOnly()` 的只读路由表，不执行 handler、不读写业务 DB
+  - 校验：新增 `TestE2EConfigValidate`、`TestLoad_E2EMerge`；`TestE2ERouteDiscoveryAndProbe` 通过；`go build ./cmd/workbench/` 通过
+
+- **E2E Harness 清理状态与残留核验（CLEAN/CLEANUP_FAILED）**
+  - `frontend/tests/pet/stage10_1a/e2e_harness.py`：启动后立即记录后端 starttime（进程身份校验失败时仍可按自有子进程 PID+starttime 清理，避免泄漏）；清理后执行残留核验（扫描 `/proc/*/environ` 不含本次 `WB_E2E_RUN_ID`、后端与 CDP 端口无 LISTEN inode、Chrome 进程树全部终止），结果写入 `cleanupStatus`（`CLEAN`/`CLEANUP_FAILED`）与 `residual`；清理不成立时即使主流程通过也判失败并保留 runRoot；失败/保留现场时在 `artifacts/cleanup.json` 落盘清理摘要
+  - 实测：成功路径 `cleanupStatus=CLEAN`、runRoot 删除；`--timeout 0.001` 启动超时失败注入下后端被终止、残留为空、`cleanupStatus=CLEAN`、runRoot 保留且 `artifacts/cleanup.json` 存在
+
+- **E2E Harness Chrome CDP 真实登录页 UI 测试**
+  - `frontend/tests/pet/stage10_1a/e2e_harness.py`：临时 config 补齐 SPA `routes`（含 `/login: "__spa__"` 等，否则同源访问 `/login` 落入 API 鉴权返回 401）；新增无头 Chrome 启动（随机 CDP 端口、runRoot 内独立 profile/HOME/XDG、日志 `logs/chrome.log`）；CDP socket 持有者全部为 Chrome 进程树成员且同 UID/exe 校验
+  - 真实登录流程：加载 `http://127.0.0.1:<port>/` → 等待登录页 `#account/#password/.login-submit` 渲染 → 原生 setter 触发 Vue v-model 输入初始管理员邮箱/密码并真实点击提交 → 等待 token 写入 `localStorage['workbench_auth_token']` 且跳转到非 `/login` 页面 → 用浏览器内真实 token 调 `/api/userinfo` 核对 admin 邮箱；断言观察到真实 `POST /api/login` 与 `/api/userinfo` 请求、无 fetch mock 注入、无 Console error / Runtime exception
+  - 清理：按 Chrome 进程树逐成员（PID+starttime+同 UID）SIGTERM→SIGKILL 并回收，验证 CDP 端口与进程退出
+  - 实测：重新构建 binary 后 harness 12 项检查全部 PASS（`UI_LOGIN_PASSED`），Chrome 与后端均正常清理、runRoot 已删除
+
+- **E2E Harness 服务就绪与 AI-off 边界校验**
+  - `frontend/tests/pet/stage10_1a/e2e_harness.py`：Phase R 增加 `service_readiness`（`GET /` 返回 embed HTML 含 `id="app"`；无 token `GET /api/userinfo` 返回 401/code 40102）；Phase I 后增加 `aiOffBoundary`（带真实登录 token 调用 `POST /api/pet/think` 返回 503/code 50301，确认 AI 关闭无上游请求）
+  - 实测：重新构建 binary 后 harness 11 项检查全部 PASS（`CLOSED_AUTHENTICATED`）
+
+- **E2E Harness Phase I 初始化/登录闭环与守卫路径审计隔离**
+  - `frontend/tests/pet/stage10_1a/e2e_harness.py`：Phase R 只读校验后增加 `phase_i_initialize`——再次核验 identity `OPEN/persisted`；错误 setupToken 拒绝且保持 OPEN；单发 `POST /api/set-password` 创建初始管理员（校验 token/admin 角色/组织）；后置 identity `CLOSED/persisted` 复核与 DB main/WAL/SHM/边车锁 fd 计数不变复核；真实 `/api/userinfo` 校验管理员邮箱/平台超管/组织 `Acme` owner 角色；`POST /api/login` 获取真实 token；`GET /api/admin/users` 列表含初始管理员；CLOSED 后再次 `set-password` 返回 403 且身份仍 CLOSED
+  - `internal/server/audit.go`：E2E 初始化守卫启用时跳过 `/api/set-password` 审计写入，避免 OPEN 初始化前错误/失败请求先写 `audit_logs` 导致 Step A 空业务表校验失败与提前写库
+  - 校验：`internal/server` 全量通过（23.3s）；`go build -tags sqlite_fts5` 后 harness 实测 10 项检查全部 PASS（`CLOSED_AUTHENTICATED`），SIGTERM 正常退出、runRoot 已清理
+
+- **E2E Harness Phase 1 核心切片（Phase R 只读 Mode B 骨架）**
+  - 新增 `frontend/tests/pet/stage10_1a/e2e_harness.py`（Python 标准库）：环境检查（Linux `/proc`、最外层 PID namespace、无 hidepid）；dirfd/`O_EXCL`/`O_NOFOLLOW` 创建 `runRoot(0700)/data(0700)/test.db(0600)` 并记录 dev+ino；生成 0600 临时 config（`server.host=127.0.0.1`、随机端口、`server.e2e` 身份字段、关闭调度/邮件/AI）并计算原始字节 SHA-256；HOME/XDG/runId/role 隔离启动真实 Go 后端并写入 `logs/backend.stdout.log`
+  - 独立校验：`/proc` 进程身份（UID/cmdline/cwd/environ/starttime）、稳定扫描 `/proc/net/tcp(|6)` LISTEN inode 与全可见 PID fd 持有者集合恰好目标 PID、`/proc/<pid>/fd` 中 DB main/WAL/SHM/边车锁各恰好 1 个且 inode 独立
+  - 只读探针：`GET /api/__e2e/identity` v2 固定 12 字段/值复算（configSha256、dbPathHash）/nonce 不回显/错误 nonce 拒绝；`GET /api/__e2e/routes` 与无副作用 `route-probe` 校验
+  - 清理：SIGTERM→等待→SIGKILL + waitpid 回收，仅清理 starttime 匹配的已验证 PID；成功销毁 runRoot，失败保留现场；`--binary/--timeout/--keep` 参数
+  - 实测：`go build -tags sqlite_fts5 -o /tmp/wb-e2e-bin ./cmd/workbench/` 后执行 harness，9 项检查全部 PASS（`READY_READONLY`），SIGTERM 正常终止、runRoot 已清理
+  - 未包含（后续切片）：Vite 冻结配置/运行时守卫/父目录 watcher/代理身份、AI stub、Chrome CDP 与 `cdpAllowedHolders`、完整取消状态机/CLEANUP_FAILED/OUTCOME_UNKNOWN、Phase I/II 初始化与登录
+
+- **docs(stage 10.1A-2)**：新增 `frontend/src/pet2d/docs/STAGE10_1A_2_PHASE0_SERVER_IMPLEMENTATION_REPORT.md`，汇总 Phase 0 服务端 12 个切片的实现清单、测试验证结果、与设计口径的偏差及未完成项（Harness Phase 1/2、dirfd/openat2、WAL/SHM 缺失策略等）
+
+- **E2E Phase 0 关键行为验证补齐（阶段 10.1A-2 Phase 0 切片 12）**
+  - 新增 `TestE2EConnBeginTxIsImmediate`：持有一个 guard 事务时第二个连接写入被 SQLite busy 拒绝、回滚后恢复，验证 `_txlock=immediate` 实际生效
+  - 新增 `TestOpenE2EVerifiedLegacyDBFailsClosedWithoutMigration`：旧库（无 `e2e_init_state`/`schema_sha256`）走 guard 启动 fail closed，且不迁移、不创建守卫表，旧库仍可正常以 legacy 打开
+  - 校验：`internal/db` 全量通过
+
+- **E2E 初始化 DBTX 事务接口补全（阶段 10.1A-2 Phase 0 切片 11）**
+  - `internal/db/e2e_init_guard.go`：补齐导出的事务感知方法 `FindUserByEmailTx`、`HasAnyUserTx`、`EmailTakenTx`、`FindUserIDByNameTx`、`FindOrgIDTx`、`EnsureOrgTx`、`EnsureUserOrgTx`、`SeedUserOrgFeaturesTx`、`CreateUserTx`（全部只通过传入 `q DBTX` 执行，不使用 `d.conn`）
+  - 校验：新增 `TestE2EInitTxHelpers`（事务内验证用户/组织查询、邮箱占用、初始管理员角色）；`internal/db` 全量、`go build ./cmd/workbench/` 通过
+
+- **E2E 监听前配置未变更校验（阶段 10.1A-2 Phase 0 切片 10）**
+  - `internal/config/config.go`：新增 `VerifyExplicitE2EFileUnchanged(path, expectedSHA256)`，监听前重新检查配置文件仍为常规 0600 且 SHA-256 与首次解析一致
+  - `cmd/workbench/main.go`：`app.Run` 监听前调用，配置文件被替换/修改则启动 fail closed
+  - 校验：新增 `TestVerifyExplicitE2EFileUnchanged`；`internal/config` 测试、`go build ./cmd/workbench/` 通过
+
+- **E2E BROKEN 终态关闭监听与既有 WAL/SHM 校验收紧（阶段 10.1A-2 Phase 0 切片 9）**
+  - `internal/server/e2e_init_guard.go`：`latchE2EGuardBroken` 幂等设置 BROKEN 并仅首次触发注册的 shutdown 回调（`SetE2EShutdown`）；`internal/server/server.go` 增加 `e2eShutdown` 字段
+  - `cmd/workbench/main.go`：E2E 启用时注册 `app.Shutdown`（2s 超时）为 BROKEN 回调
+  - `internal/db/e2e_bootstrap.go`：既有 DB 若存在 `-wal`/`-shm` 但非常规 0600/nlink=1/同 UID，返回 `db_wal_identity_mismatch` fail closed（缺失仍按现状兼容既有重启）
+  - 校验：新增 `TestOpenE2EVerifiedRejectsMalformedWALSHM`、`TestE2EInitGuardBrokenInvokesShutdownOnce`；`internal/db` 全量、`internal/server` 的 `TestE2E|TestHandler_SetPassword`、`go build ./cmd/workbench/` 通过
+
+- **E2E WAL/SHM 身份校验、边车锁与进程 umask（阶段 10.1A-2 Phase 0 切片 8）**
+  - `internal/db/e2e_bootstrap.go`：guard 路径打开 SQLite 前 `syscall.Umask(0077)`；在 DB 同目录创建/锁定 `e2e-open.lock`（`O_NOFOLLOW`/常规文件/0600/nlink=1/同 UID/inode 不同于 DB，`flock LOCK_EX|LOCK_NB`，冲突返回 `db_locked`）；fresh bootstrap 提交后校验 `test.db-wal`/`test.db-shm` 常规文件/0600/nlink=1/同 UID 并记录 dev/ino，且 main/WAL/SHM 各自 `/proc/self/fd` 恰好 1 个 fd；结果写入 `E2EInitInfo` 的 `WALDev/WALIno/SHMDev/SHMIno`
+  - `internal/db/db.go`：`DB` 增加 `lockFile`，`Close()` 同时解锁/关闭边车锁
+  - 校验：新增 `TestE2EFreshWALSHMLockIdentity`（WAL/SHM 权限与身份、边车锁存在与 inode 独立、重复 open 因锁失败、释放后可重开）；`internal/db` 全量、`internal/server`（`TestE2E|TestHandler_SetPassword`）、`go build ./cmd/workbench/` 通过
+
+- **E2E 运行期 CLOSED 不变量复验接入管理操作（阶段 10.1A-2 Phase 0 切片 7）**
+  - `internal/server/e2e_init_guard.go`：新增 `e2ePostMutationGuard`，复验失败返回 503 并 latch `BROKEN`
+  - `internal/server/admin.go`：`POST /api/admin/users`、`PATCH /api/admin/users/{id}`、`DELETE /api/admin/users/{id}` 成功写后调用 CLOSED 不变量复验；不满足（初始管理员被降级/删除/改空邮箱/改名等）即 `closed_invariant_violated` 并进入 fail-closed
+  - 校验：新增 `TestE2EValidateClosedInitDetectsViolation`；`internal/server` 全量（23.3s）、`go build ./cmd/workbench/` 通过
+
+- **E2E 启动装配与恢复拆分（阶段 10.1A-2 Phase 0 切片 6）**
+  - `internal/server/server.go`：`New` 拆为 `NewAssembleOnly`（只装配结构/静态目录/iris app，不写 DB、不启动后台）与 `RunStartupRecovery(ctx, initState)`；`OPEN` 只做不写业务装配（跳过 markInterruptedRuns/normalize/purge/RAG DDL/调度启动），`CLOSED` 执行 `MarkInterruptedRuns` + 数据清理，`legacy` 保持旧行为
+  - `internal/db/db.go`：导出 `MarkInterruptedRuns()`，仅 guard `CLOSED` 启动路径与旧路径使用
+  - `cmd/workbench/main.go`：E2E guard 路径改为 `NewAssembleOnly` + `RunStartupRecovery(e2eInit.State)`，非 E2E 仍走 `New`
+  - 校验：`internal/db` 全量、`internal/server` 全量（23.2s）、`internal/config`、`go build ./cmd/workbench/` 通过
+
+- **E2E 初始化守卫 Step A/B 与 set-password 门禁（阶段 10.1A-2 Phase 0 切片 5）**
+  - `internal/db/e2e_init_guard.go`：定义 `DBTX` 与事务辅助（`InitDataCountsTx`、`CountBusinessRowsTx`、`ValidateClosedInitDataTx`、`ValidateClosedInitTx`、`GetClosedInitSummaryTx`）；`E2EInitStepA` 单事务校验 `OPEN`/身份/空库/空业务表/roles 种子后 CAS `OPEN→INITIALIZING`；`E2EInitStepB` 单事务校验 `INITIALIZING` 后仅插入初始组织/管理员/成员关系与功能种子，写前 `ValidateClosedInitDataTx`、条件更新 `CLOSED + initial IDs`、写后 `ValidateClosedInitTx`，提交失败返回 `ErrE2ECommitUnknown`
+  - `internal/server/e2e_init_guard.go`：守卫运行时状态（mutex + `OPEN/INITIALIZING/CLOSED/BROKEN`）；`BROKEN` 后中间件拒绝全部 HTTP（503）；`handleSetPasswordE2E` 仅 `OPEN` 且引导码匹配时执行 Step A→B，失败即 latch `BROKEN`；`E2EValidateClosedInit` 提供 CLOSED 不变量复验入口
+  - `internal/server/server.go`、`routes.go`、`e2e_probe.go`：`/api/set-password` 在进入既有用户改密/空密码激活分支前统一走守卫门禁；identity 能力字段改为读取运行时状态快照；BROKEN 时不再提供 identity
+  - 校验：新增 `TestE2EInitStepAB`、`TestE2EInitStepBRequiresInitializing`、`TestE2EInitGuardSetPasswordFlow`、`TestE2EInitGuardBrokenBlocksRequests`；`internal/db` 全量、`internal/server` 的 `TestE2E|TestHandler_SetPassword`、`internal/config`、`go build ./cmd/workbench/` 通过
+
+- **E2E 既有 DB 只读分类与状态校验（阶段 10.1A-2 Phase 0 切片 4）**
+  - `internal/db/e2e_bootstrap.go`：新增 `OpenE2EVerified`（空库转 `OpenE2EFresh`，既有库转只读分类）；校验 `schema_migrations` 单行 `(31, dirty=0)`、`schema_sha256` 单行且等于 `cc3ac983…`、`e2e_init_state` 单行/协议/`fresh_bootstrap=1`/`db_dev+db_ino` 匹配、DB 仍为 WAL 模式
+  - 状态分支：`OPEN` 校验业务表全空（白名单 `schema_migrations`/`schema_sha256`/`app_secrets`/`e2e_init_state`、`roles` 精确 3 行种子、FTS/vec shadow 前缀除外）；`CLOSED` 校验初始管理员（平台管理员/密码/姓名/邮箱）、初始组织、active owner-or-admin 成员关系；`INITIALIZING` 在事务内条件 `UPDATE ... SET state='BROKEN', initial_org_id=NULL, initial_admin_user_id=NULL` 后拒绝启动；`BROKEN`/缺失表/损坏/未知状态一律 fail closed 不写入；`OPEN`/`CLOSED` 校验通过后 `query_only=0`/`foreign_keys=ON` 读回并 `foreign_key_check` 无行
+  - `cmd/workbench/main.go`：E2E 启动改调 `OpenE2EVerified`
+  - 校验：新增 `TestOpenE2EVerifiedReopenOpen`、`TestOpenE2EVerifiedClosed`、`TestOpenE2EVerifiedInitializingPersistsBroken`、`TestOpenE2EVerifiedBrokenRefused`；`internal/db` 全量、`internal/config`、server `TestE2E`、`go build ./cmd/workbench/` 通过
+
+- **E2E fresh DB 身份校验与单事务 bootstrap（阶段 10.1A-2 Phase 0 切片 3）**
+  - `internal/db/e2e_bootstrap.go`：新增 `OpenE2EFresh`——校验 DB 路径规范绝对/常规文件/0600/nlink=1/dev+ino 匹配预期、父目录 dev+ino 匹配、WAL/SHM/journal 不存在、空库无用户表；以 `file:` URI `mode=rw&_query_only=1&_txlock=immediate&_busy_timeout=5000` 单连接打开，校验 `PRAGMA database_list` 路径与 `/proc/self/fd` 中恰好 1 个目标 DB fd
+  - bootstrap：读取后校验预期一致（`file:` URI、`query_only=0`/`foreign_keys=OFF`/`journal_mode=WAL` PRAGMA 读回），在单个 `BEGIN IMMEDIATE` 事务内按固定 31 个 `*.up.sql` 顺序执行全部迁移（总项数 62 / 名称序列 / 摘要固定向量 `cc3ac983…` 校验），建 `schema_migrations(31,0)`、`schema_sha256(31, digest)` 与 `e2e_init_state(OPEN, fresh_bootstrap=1, db_dev, db_ino)`；提交后恢复 `foreign_keys=ON`、`foreign_key_check` 无行并读回状态
+  - `internal/sqlitevec/vec.go`：新增 `AutoChecked()`（`sync.Once` + 检查 `sqlite3_auto_extension` 返回值），`Auto()` 复用
+  - `cmd/workbench/main.go`：`server.e2e.enabled=true` 时改走 `db.OpenE2EFresh`（不调用 `db.Open`，不代建 data 目录），成功后调用 `ConfigureE2EInitGuard(1, true, OPEN, true)` 注册 identity 端点
+  - 校验：新增 `TestOpenE2EFreshBootstrap`、`TestOpenE2EFreshRejectsInvalid`（dev/ino 不符、非空库、预存 WAL、错误权限）；`go test -tags sqlite_fts5 ./internal/db/`、`./internal/config/`、`-run TestE2E ./internal/server/`、`go build ./cmd/workbench/` 均通过
+
+- **E2E 身份探针 v2 与显式配置哈希（阶段 10.1A-2 Phase 0 切片 2）**
+  - 配置加载：`config.LoadWithRaw` 返回同一次读取的原始字节（`Load` 行为不变）；新增 `ValidateExplicitE2EFile` 校验 E2E 配置文件必须显式存在、规范绝对路径、非符号链接常规文件、权限 0600
+  - 启动：`server.e2e.enabled=true` 时校验配置文件并用同一份原始字节计算 `configSha256`，按规范绝对 `database.path` 计算 `dbPathHash = sha256(nonce + "\n" + path)`，记录 `listenAddress`/`pid`/`startedAt` 上下文
+  - 探针：新增 `GET /api/__e2e/identity`（v2，`X-E2E-Nonce` 常量时间校验、不回显 nonce）：返回 `identityProtocolVersion/service/runId/pid/listenAddress/configSha256/dbPathHash/startedAt/initGuardProtocolVersion/initGuardEnabled/initEndpointState/initStatePersisted` 固定 12 字段；init guard 能力字段只接受运行时守卫快照（`OPEN|INITIALIZING|CLOSED` 且已持久化），未配置守卫时端点不注册（fail closed），拒绝 `BROKEN`/未持久化状态
+  - 校验：新增 `TestE2EIdentityProbe`、`TestLoadWithRawAndExplicitE2EFile`；`go test ./internal/config/`、`go test -tags sqlite_fts5 ./internal/server/ -run TestE2E` 通过；`go build ./cmd/workbench/` 通过
 
 - **AI 审批确认条固定在输入区上方**：审批卡片在长对话 / 已滚动视图里容易被错过（手机端尤其明显），补一条始终可见的确认条
   - `useAIChat` 新增 `pendingApproval` 计算属性：取当前会话最新一个 `approval === 'pending'` 的工具调用，随消息响应式更新；无待确认时为 `null`

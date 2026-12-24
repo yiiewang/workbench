@@ -2,6 +2,9 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,11 +93,52 @@ func (c EmailAdviceConfig) Timeout() time.Duration {
 
 // ServerConfig HTTP 服务配置
 type ServerConfig struct {
+	Host         string            `yaml:"host"` // 监听地址；空 = 所有网卡（兼容旧行为）
 	Port         int               `yaml:"port"`
 	StaticDir    string            `yaml:"static_dir"`
 	Hidden       []string          `yaml:"hidden"`
 	AllowSymlink bool              `yaml:"allow_symlink"`
 	ProcessData  ProcessDataConfig `yaml:"process_data"`
+	E2E          E2EConfig         `yaml:"e2e"` // 测试专用只读身份/初始化守卫配置，生产默认关闭
+}
+
+// E2EConfig 测试专用只读探针与初始化守卫配置。启用时必须绑定 loopback，
+// 且所有身份/守卫字段必须显式提供，禁止回退默认值。
+type E2EConfig struct {
+	Enabled          bool   `yaml:"enabled"`
+	RunID            string `yaml:"run_id"`
+	InstanceNonce    string `yaml:"instance_nonce"`
+	InitGuard        bool   `yaml:"init_guard"`
+	ExpectedDBDev    int64  `yaml:"expected_db_dev"`
+	ExpectedDBIno    int64  `yaml:"expected_db_ino"`
+	ExpectedDBDirDev int64  `yaml:"expected_db_dir_dev"`
+	ExpectedDBDirIno int64  `yaml:"expected_db_dir_ino"`
+}
+
+// Validate 校验 E2E 配置；enabled=false 时无约束。启用时 host 必须是 loopback。
+func (c E2EConfig) Validate(host string) error {
+	if !c.Enabled {
+		return nil
+	}
+	if host != "127.0.0.1" && host != "::1" {
+		return fmt.Errorf("e2e enabled requires loopback server.host, got %q", host)
+	}
+	if c.RunID == "" {
+		return fmt.Errorf("e2e.run_id is required")
+	}
+	if len(c.InstanceNonce) != 64 {
+		return fmt.Errorf("e2e.instance_nonce must be 64 hex chars")
+	}
+	if _, err := hex.DecodeString(c.InstanceNonce); err != nil {
+		return fmt.Errorf("e2e.instance_nonce must be hex: %w", err)
+	}
+	if !c.InitGuard {
+		return fmt.Errorf("e2e.init_guard must be true")
+	}
+	if c.ExpectedDBDev <= 0 || c.ExpectedDBIno <= 0 || c.ExpectedDBDirDev <= 0 || c.ExpectedDBDirIno <= 0 {
+		return fmt.Errorf("e2e expected_db_dev/ino and expected_db_dir_dev/ino are required")
+	}
+	return nil
 }
 
 // ProcessDataConfig 过程数据保留策略：载荷子树里「每次运行一个目录」的
@@ -378,31 +422,84 @@ func DefaultConfig() *Config {
 
 // Load 从 YAML 文件加载配置，未设置的字段使用默认值
 func Load(path string) (*Config, error) {
+	cfg, _, err := LoadWithRaw(path)
+	return cfg, err
+}
+
+// LoadWithRaw 与 Load 相同，但返回实际读取到的原始字节（文件不存在时为 nil），
+// 供 guard 路径在同一份字节上校验并计算 configSha256。
+func LoadWithRaw(path string) (*Config, []byte, error) {
 	cfg := DefaultConfig()
 
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return cfg, nil
+			return cfg, nil, nil
 		}
-		return nil, err
+		return nil, nil, err
 	}
 
+	fileCfg := &Config{}
 	// 先把配置文本里的 ${VAR} 换成环境变量值（与 compose / Claude settings 同款写法），
 	// 再解析 YAML：这样凭据只需要在 config.yaml 里声明引用，代码不内置任何环境变量名。
-	fileCfg := &Config{}
 	if err := yaml.Unmarshal(expandEnvRefs(data), fileCfg); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	mergeConfig(cfg, fileCfg)
-	return cfg, nil
+	return cfg, data, nil
+}
+
+// VerifyExplicitE2EFileUnchanged 在监听前确认配置文件未被替换：
+// 重新读取并比对 SHA-256 与首次解析时的摘要一致。
+func VerifyExplicitE2EFileUnchanged(path, expectedSHA256 string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("stat e2e config: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		return fmt.Errorf("e2e config changed mode/type before listen")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read e2e config: %w", err)
+	}
+	sum := sha256.Sum256(raw)
+	if hex.EncodeToString(sum[:]) != expectedSHA256 {
+		return fmt.Errorf("e2e config content changed before listen")
+	}
+	return nil
+}
+
+// ValidateExplicitE2EFile 校验 E2E guard 路径的配置文件来源：必须显式存在、
+// 规范绝对路径、非符号链接常规文件、权限 0600。必须与 LoadWithRaw 读到的同一份字节配合使用。
+func ValidateExplicitE2EFile(path string, raw []byte) error {
+	if raw == nil {
+		return fmt.Errorf("e2e config file must exist explicitly")
+	}
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return fmt.Errorf("e2e config path must be clean absolute path, got %q", path)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("stat e2e config: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("e2e config must be a regular file (no symlink)")
+	}
+	if info.Mode().Perm() != 0o600 {
+		return fmt.Errorf("e2e config mode must be 0600, got %04o", info.Mode().Perm())
+	}
+	return nil
 }
 
 // mergeConfig 将 src 中的非零值合并到 dst
 func mergeConfig(dst, src *Config) {
 	if src.SiteURL != "" {
 		dst.SiteURL = src.SiteURL
+	}
+	if src.Server.Host != "" {
+		dst.Server.Host = src.Server.Host
 	}
 	if src.Server.Port != 0 {
 		dst.Server.Port = src.Server.Port
@@ -415,6 +512,9 @@ func mergeConfig(dst, src *Config) {
 	}
 	if src.Server.AllowSymlink {
 		dst.Server.AllowSymlink = true
+	}
+	if src.Server.E2E != (E2EConfig{}) {
+		dst.Server.E2E = src.Server.E2E
 	}
 	if src.DB.Path != "" {
 		dst.DB.Path = src.DB.Path

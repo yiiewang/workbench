@@ -37,6 +37,16 @@ func (s *Server) auditHTTPMiddleware() iris.Handler {
 			return
 		}
 		method, path := ctx.Method(), ctx.Path()
+		// E2E 初始化守卫启用时，CLOSED 之前禁止任何审计写入；set-password 门禁路径始终跳过审计。
+		enabled, state, broken := s.e2eGuardSnapshot()
+		if enabled && (broken || state != e2eInitGuardStateClosed) {
+			ctx.Next()
+			return
+		}
+		if s.hasE2EInitGuard() && path == "/api/set-password" {
+			ctx.Next()
+			return
+		}
 		if !shouldAuditHTTP(method, path) {
 			ctx.Next()
 			return

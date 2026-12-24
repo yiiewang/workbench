@@ -181,6 +181,9 @@ func (s *Server) handleAdminCreateUser(ctx iris.Context) {
 		}
 	}
 
+	if !s.e2ePostMutationGuard(ctx, rctx) {
+		return
+	}
 	user, err := s.db.GetUserByID(rctx, userID)
 	if err != nil {
 		serverError(ctx, "get created user failed", err)
@@ -346,6 +349,9 @@ func (s *Server) handleAdminUpdateUser(ctx iris.Context) {
 		}
 	}
 
+	if !s.e2ePostMutationGuard(ctx, rctx) {
+		return
+	}
 	updated, err := s.db.GetUserByID(rctx, userID)
 	if err != nil {
 		serverError(ctx, "get updated user failed", err, "user", userID)
@@ -395,6 +401,9 @@ func (s *Server) handleAdminDeleteUser(ctx iris.Context) {
 
 	if err := s.db.DeleteUserByID(rctx, userID); err != nil {
 		serverError(ctx, "delete user failed", err, "user", userID)
+		return
+	}
+	if !s.e2ePostMutationGuard(ctx, rctx) {
 		return
 	}
 	writeOK(ctx, map[string]any{"deleted": userID})

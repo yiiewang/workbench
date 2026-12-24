@@ -20,12 +20,29 @@ import "C"
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
+	"sync"
 )
 
 // Auto 进程级注册 sqlite-vec：此后进程内所有新建 SQLite 连接自动加载 vec0。
 // 不可撤销（进程生命周期内有效），应在打开首个连接前调用一次。
 func Auto() {
-	C.sqlite3_auto_extension((*[0]byte)(C.sqlite3_vec_init))
+	_ = AutoChecked()
+}
+
+var (
+	autoOnce sync.Once
+	autoErr  error
+)
+
+// AutoChecked 同 Auto，但检查 sqlite3_auto_extension 返回值并只注册一次。
+func AutoChecked() error {
+	autoOnce.Do(func() {
+		if rc := int(C.sqlite3_auto_extension((*[0]byte)(C.sqlite3_vec_init))); rc != 0 {
+			autoErr = fmt.Errorf("sqlite3_auto_extension failed: code %d", rc)
+		}
+	})
+	return autoErr
 }
 
 // SerializeFloat32 把 float32 向量序列化为 sqlite-vec 接受的 BLOB（小端）。

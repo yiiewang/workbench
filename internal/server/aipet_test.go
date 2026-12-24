@@ -86,9 +86,9 @@ func validPetThinkRequestMap() map[string]any {
 		"context": map[string]any{
 			"version": 1,
 			"character": map[string]any{
-				"id":            "calico-cat",
-				"label":         "三花小猫",
-				"personalityId": "calico-cat",
+				"id":            "guga",
+				"label":         "咕嘎",
+				"personalityId": "guga",
 			},
 			"state": map[string]any{
 				"behavior":   "idle",
@@ -109,9 +109,9 @@ func validPetThinkRequestMap() map[string]any {
 			},
 		},
 		"personality": map[string]any{
-			"id":      "calico-cat",
-			"name":    "三花小猫",
-			"summary": "安静、好奇、亲近人的 Q 版三花小猫；喜欢安静观察和轻量活动，不频繁打扰用户。",
+			"id":      "guga",
+			"name":    "咕嘎",
+			"summary": "圆润可爱、亲近人的 Q 版企鹅连帽女孩；喜欢安静观察和轻量活动，不频繁打扰用户。",
 			"traits": map[string]any{
 				"curiosity": 0.72,
 				"energy":    0.45,
@@ -333,7 +333,7 @@ func TestPetThinkSuccessAndIsolation(t *testing.T) {
 			t.Fatalf("system prompt missing allowed/forbidden action %q", want)
 		}
 	}
-	if !strings.Contains(usrContent, `"id":"calico-cat"`) || !strings.Contains(usrContent, `"summary"`) {
+	if !strings.Contains(usrContent, `"id":"guga"`) || !strings.Contains(usrContent, `"summary"`) {
 		t.Fatalf("user prompt missing whitelisted context/personality: %s", usrContent)
 	}
 	if payload["max_tokens"] != float64(petThinkMaxOutputTokens) {
@@ -437,7 +437,7 @@ func TestPetThinkInvalidInputRequests(t *testing.T) {
 			if res.httpStatus != tc.wantStatus || res.code == 0 {
 				t.Fatalf("expected status=%d non-zero code, got status=%d code=%v raw=%s", tc.wantStatus, res.httpStatus, res.code, res.raw)
 			}
-			if strings.Contains(res.raw, "secret-key") || strings.Contains(res.raw, "calico-cat") {
+			if strings.Contains(res.raw, "secret-key") || strings.Contains(res.raw, "guga") {
 				t.Fatalf("invalid response must not echo input/secret: %s", res.raw)
 			}
 		})
@@ -823,7 +823,7 @@ func TestPetThinkRateLimitHighFrequencyConcurrentAndPerUser(t *testing.T) {
 			if res.code != CodeTooManyRequests {
 				t.Fatalf("rate limited response code=%v raw=%s", res.code, res.raw)
 			}
-			if strings.Contains(res.raw, "secret-key") || strings.Contains(res.raw, "calico-cat") {
+			if strings.Contains(res.raw, "secret-key") || strings.Contains(res.raw, "guga") {
 				t.Fatalf("rate limit response leaked sensitive content: %s", res.raw)
 			}
 			limited++

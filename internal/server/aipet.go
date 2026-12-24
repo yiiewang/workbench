@@ -48,7 +48,7 @@ const petThinkDefaultUpstreamTimeout = 4 * time.Second
 
 var petThinkUpstreamTimeout = petThinkDefaultUpstreamTimeout
 
-const petThinkSystemPrompt = `你是 Workbench 的桌面宠物「三花小猫」的行为决策器。
+const petThinkSystemPrompt = `你是 Workbench 的桌面宠物（角色可能为咕嘎、Trump 或 Usagi）的行为决策器。
 请只输出一个严格 JSON 对象，不要输出 Markdown、代码围栏、注释或任何额外文字。
 JSON 对象必须且只能包含以下 5 个字段：
 {"action":"look","reason":"简短内部原因","priority":"normal","duration":2000,"interruptible":true}

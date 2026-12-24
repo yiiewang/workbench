@@ -1,0 +1,17 @@
+# STAGES（项目级阶段/任务索引）
+
+> 文档类型：项目级阶段索引（只做索引与归档指针，不承载全局产物清单）
+> 更新日期：2026-12-24
+
+| Stage ID | 主题 | 目录 | 状态 | Baseline ID | 本阶段 Manifest |
+|---|---|---|---|---|---|
+| `stage10-1` | 桌宠 E2E Harness 与 AI Local-Stub 追溯治理 | `.project-execution/stages/2026-12-23_pet-e2e-governance/` | `ARCHIVED`（已验收并基线冻结） | `BASELINE-STAGE10-1-V1` | `.project-execution/stages/2026-12-23_pet-e2e-governance/MANIFEST.md` |
+| `stage11-1` | 桌宠 UI 重设计（PetLayer 比例重排、气泡动态自适应与界面细节优化） | `.project-execution/stages/2026-12-24_pet-ui-redesign/` | `ACCEPTED`（用户验收通过，待基线冻结/提交授权） | 无 | `.project-execution/stages/2026-12-24_pet-ui-redesign/MANIFEST.md` |
+
+## 规则
+
+1. 每个阶段/子阶段一个独立目录，目录名 `YYYY-MM-DD_<topic-slug>`；Stage ID 在文档与索引中保持稳定。
+2. 每个阶段只维护本阶段目录下的 `MANIFEST.md`；新任务新建阶段目录与 Manifest，禁止向已归档阶段追加内容。
+3. 阶段验收通过并基线冻结后，在 `BASELINE.md` 与本索引登记 Baseline ID，阶段目录与 Manifest 只读归档（状态 `ARCHIVED`）。
+4. 原全局 `.project-execution/project-management/DELIVERABLE_MANIFEST.md` 已于 2026-12-24 按阶段拆分并保留为指针；拆分依据见 `DEC-20261224-009`（`DEL-038`）。
+5. 历史阶段 `stage10-1` 目录已按新规范更名为 `.project-execution/stages/2026-12-23_pet-e2e-governance/`（创建日期 + 主题），依据 `DEC-20261224-010`（`DEL-039`）；Stage ID 与 Baseline ID 保持不变。

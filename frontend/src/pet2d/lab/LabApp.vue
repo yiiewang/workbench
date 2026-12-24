@@ -513,7 +513,7 @@ onUnmounted(() => {
               {{
                 activeMeta?.external
                   ? '本地 8×9 兼容包 · 仅内存验证，不写入项目/构建'
-                  : activeMeta?.source || '三花小猫（assets/calico-cat）'
+                  : activeMeta?.source || '咕嘎（assets/guga）'
               }}
             </span>
           </div>
@@ -746,7 +746,7 @@ onUnmounted(() => {
 
     <footer class="lab-footer">
       独立测试页：仅通过 Vite 开发服务器访问 <code>/pet2d-lab.html</code>，不加入正式路由与生产构建入口；
-      仓库默认角色为三花小猫（assets/calico-cat，依据用户参考图制作）；本地临时素材位于 gitignore 目录，不进入版本控制与生产构建。
+      生产内置角色为咕嘎（guga）、Trump（trump）、Usagi（usagi）；本地临时素材位于 gitignore 目录，不进入版本控制与生产构建。
     </footer>
   </div>
 </template>

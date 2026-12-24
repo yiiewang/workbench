@@ -83,7 +83,7 @@ export function buildPetContext(input: BuildPetContextInput): PetContext {
     character: {
       id: cleanText(snapshot.characterId, 48),
       label: cleanText(snapshot.characterLabel, 48),
-      personalityId: cleanText(input.personalityId ?? 'calico-cat', 48),
+      personalityId: cleanText(input.personalityId ?? 'guga', 48),
     },
     state: {
       behavior: cleanText(snapshot.state, 24),

@@ -14,7 +14,7 @@ import {
 } from './PetIntent'
 import { getPetIntentRejectionCooldownMs, type PetIntentRejectionReason } from './PetIntentExecutor'
 import type { PetAIProvider } from './PetAIProvider'
-import { CALICO_CAT_PERSONALITY, type PetPersonality } from './PetPersonality'
+import { DEFAULT_PET_PERSONALITY, type PetPersonality } from './PetPersonality'
 
 export interface PetAIConfig {
   regularIntervalMinMs: number
@@ -166,7 +166,7 @@ export class PetAIController {
 
   constructor(options: PetAIControllerOptions) {
     this.provider = options.provider
-    this.personality = options.personality ?? CALICO_CAT_PERSONALITY
+    this.personality = options.personality ?? DEFAULT_PET_PERSONALITY
     this.config = { ...DEFAULT_PET_AI_CONFIG, ...(options.config ?? {}) }
     this.now = options.now ?? (() => Date.now())
     this.random = options.random ?? Math.random

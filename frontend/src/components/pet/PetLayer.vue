@@ -40,7 +40,7 @@ import {
   type UIWorldMoveSuggestion,
   type UIWorldFeatureFlagsState,
 } from '../../living-pet/world/UIWorldMoveSuggestion'
-import { CALICO_CAT_PERSONALITY } from '../../pet2d/ai/PetPersonality'
+import { DEFAULT_PET_PERSONALITY } from '../../pet2d/ai/PetPersonality'
 import { isHostEligibleForPetAI, type PetAIHostSnapshot } from '../../pet2d/ai/PetContext'
 import type { PetIntent } from '../../pet2d/ai/PetIntent'
 import { CHARACTER_REGISTRY, DEFAULT_CHARACTER } from '../../pet2d/core/appConfig'
@@ -78,8 +78,14 @@ interface LocalPetEntry {
 const STORAGE_KEY = 'wb-pet-settings'
 const POSITION_KEY = 'wb-pet-position'
 const LOCAL_CHARACTER_PREFIX = 'local:'
-const PET_W = 44
-const PET_H = 45.5
+const PET_SIZE = 64
+const PET_W = PET_SIZE
+const PET_H = PET_SIZE
+const VISUAL_COPY_RIGHT_MARGIN = 24
+const SPEECH_VIEW_MARGIN = 12
+const SPEECH_GAP = 8
+const SPEECH_ARROW_INSET = 20
+const SPEECH_BORDER_WIDTH = 1
 const EDGE_PAD = 10
 const TOP_SAFE = 84
 const GRAVITY = 2400
@@ -173,7 +179,14 @@ const mood = ref<PetMood>('neutral')
 const pet2dReady = ref(false)
 const pet2dError = ref<string | null>(null)
 const pet2dLabel = ref('')
-const speech = ref<{ text: string; cls: string } | null>(null)
+const speech = ref<{ text: string } | null>(null)
+const speechLiveText = ref('')
+const speechLayout = ref({ shiftX: 0, arrowX: 0, below: false })
+const speechStyle = computed<Record<string, string>>(() => ({
+  '--pet-speech-shift-x': `${speechLayout.value.shiftX}px`,
+  '--pet-speech-arrow-x': speechMetrics.width > 0 ? `${speechLayout.value.arrowX}px` : '50%',
+}))
+const petHostStyle: Record<string, string> = { '--pet-size': `${PET_SIZE}px` }
 const visualCopy = ref<{ x: number; y: number; facing: PetFacing; behavior: PetBehavior; startedAt: number; durationMs: number } | null>(null)
 let visualCopyGateAt = 0
 const menuOpen = ref(false)
@@ -213,9 +226,11 @@ const characterOptions = computed<PetCharacterOption[]>(() => {
 
 const isLocalCharacter = computed(() => isLocalCharacterId(settings.character))
 const currentCharacterLabel = computed(() => characterOptions.value.find((item) => item.value === settings.character)?.label || settings.character)
-const characterDescription = computed(() => isLocalCharacter.value
-  ? '本地临时测试素材（仅开发验证，不入库、不打包）；正式发布前替换为原创 2D 素材。'
-  : '基于用户参考图制作的 Q 版三花小猫专属角色（Canvas 2D，Pet2D 引擎，manifest 驱动）。')
+const characterDescription = computed(() => {
+  if (isLocalCharacter.value) return '本地临时测试素材（仅开发验证，不入库、不打包）；正式发布前替换为原创 2D 素材。'
+  const note = CHARACTER_REGISTRY[settings.character]?.note
+  return note || '内置 2D 桌宠角色（Canvas 2D，Pet2D 引擎，manifest 驱动）。'
+})
 
 const pet2dBehavior = computed<PetBehavior>(() => toPet2DBehavior(state.value))
 
@@ -330,6 +345,8 @@ interface PendingWorldRefresh {
 }
 let pendingWorldRefresh: PendingWorldRefresh | null = null
 let worldRefreshToken = 0
+let speechLayoutRequest = 0
+const speechMetrics = { width: 0, height: 0 }
 let speechTimer: ReturnType<typeof setTimeout> | null = null
 let clickTimer: ReturnType<typeof setTimeout> | null = null
 let actionTimer: ReturnType<typeof setTimeout> | null = null
@@ -449,7 +466,7 @@ const petAIExecutor = new PetIntentExecutor({
 const defaultPetAIProvider: PetAIProvider = new HttpPetAIProvider()
 const aiController = new PetAIController({
   provider: defaultPetAIProvider,
-  personality: CALICO_CAT_PERSONALITY,
+  personality: DEFAULT_PET_PERSONALITY,
   config: DEFAULT_PET_AI_CONFIG,
 })
 aiController.setEnabled(settings.aiEnabled)
@@ -495,6 +512,7 @@ function applyTransform() {
   const el = petEl.value
   if (!el) return
   el.style.transform = `translate3d(${pos.x.toFixed(2)}px,${pos.y.toFixed(2)}px,0)`
+  if (speech.value) updateSpeechLayout()
 }
 
 /* ---------- 位置记忆 ---------- */
@@ -950,21 +968,83 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
 }
 
 /* ---------- 气泡与状态 ---------- */
+function resetSpeechLayout() {
+  speechLayout.value = { shiftX: 0, arrowX: 0, below: false }
+  speechMetrics.width = 0
+  speechMetrics.height = 0
+}
+
+function updateSpeechLayout() {
+  if (!speech.value) return
+  const bubbleW = speechMetrics.width
+  const bubbleH = speechMetrics.height
+  if (bubbleW <= 0 || bubbleH <= 0) return
+  const innerWidth = window.innerWidth
+  const innerHeight = window.innerHeight
+  const centerX = pos.x + PET_W / 2
+  const petBottom = pos.y + PET_H
+  const idealLeft = centerX - bubbleW / 2
+  const maxLeft = Math.max(SPEECH_VIEW_MARGIN, innerWidth - SPEECH_VIEW_MARGIN - bubbleW)
+  const clampedLeft = clamp(idealLeft, SPEECH_VIEW_MARGIN, maxLeft)
+  const shiftX = clampedLeft - idealLeft
+  const arrowX = clamp(
+    centerX - clampedLeft - SPEECH_BORDER_WIDTH,
+    SPEECH_ARROW_INSET,
+    Math.max(SPEECH_ARROW_INSET, bubbleW - 2 * SPEECH_BORDER_WIDTH - SPEECH_ARROW_INSET),
+  )
+  const needAbove = bubbleH + SPEECH_GAP + SPEECH_VIEW_MARGIN
+  const spaceAbove = pos.y
+  const spaceBelow = innerHeight - petBottom
+  const below = spaceAbove < needAbove && (spaceBelow >= needAbove || spaceBelow > spaceAbove)
+  speechLayout.value = { shiftX, arrowX, below }
+}
+
+function scheduleSpeechMeasure() {
+  const text = speech.value?.text
+  if (!text) return
+  const requestId = ++speechLayoutRequest
+  void (async () => {
+    await nextTick()
+    if (requestId !== speechLayoutRequest) return
+    if (!speech.value || speech.value.text !== text) return
+    const el = petEl.value?.querySelector('.pet-speech') as HTMLElement | null
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return
+    speechMetrics.width = rect.width
+    speechMetrics.height = rect.height
+    updateSpeechLayout()
+  })()
+}
+
 function showSpeech(text: string, ms = 3200) {
   if (settings.muted) return
-  const cls = pos.x < 170 ? 'align-left' : pos.x > window.innerWidth - PET_W - 170 ? 'align-right' : ''
-  speech.value = { text, cls }
   if (speechTimer) clearTimeout(speechTimer)
+  speechLayoutRequest += 1
+  resetSpeechLayout()
+  speech.value = { text }
+  // 同文案再次触发时先清空再于 nextTick 写回，确保 live region DOM 文本发生变化
+  speechLiveText.value = ''
+  void nextTick(() => {
+    if (speech.value?.text === text) speechLiveText.value = text
+  })
+  scheduleSpeechMeasure()
   speechTimer = setTimeout(() => {
     speech.value = null
+    speechLiveText.value = ''
     speechTimer = null
+    speechLayoutRequest += 1
+    resetSpeechLayout()
   }, ms)
 }
 
 function hideSpeech() {
   if (speechTimer) clearTimeout(speechTimer)
   speechTimer = null
+  speechLayoutRequest += 1
   speech.value = null
+  speechLiveText.value = ''
+  resetSpeechLayout()
 }
 
 function setState(next: PetState) {
@@ -1346,6 +1426,7 @@ function onPointerUp() {
     setState('thrown')
   } else {
     pos.y = bounds().maxY
+    applyTransform()
     setState('idle')
     setMood('neutral')
     savePositionNow()
@@ -1530,6 +1611,7 @@ async function fetchLocalCharacters(): Promise<void> {
       if (typeof item !== 'object' || item === null) continue
       const rec = item as Record<string, unknown>
       if (typeof rec.id !== 'string' || typeof rec.displayName !== 'string' || typeof rec.manifest !== 'string') continue
+      if (rec.id in CHARACTER_REGISTRY) continue
       entries.push({
         id: rec.id,
         displayName: rec.displayName,
@@ -1592,6 +1674,10 @@ function canPlayVisualPlayfulness(): boolean {
     && visualPlayfulness.value.enabled
 }
 
+function visualCopyMaxX(): number {
+  return Math.max(4, window.innerWidth - PET_SIZE - VISUAL_COPY_RIGHT_MARGIN)
+}
+
 function triggerVisualPlayfulness(kind: 'celebrate' | 'notice' | 'local' | 'ai', sourceFacing: PetFacing = facing.value ?? 'right'): void {
   if (!canPlayVisualPlayfulness()) return
   const now = performance.now()
@@ -1602,7 +1688,7 @@ function triggerVisualPlayfulness(kind: 'celebrate' | 'notice' | 'local' | 'ai',
   visualCopyGateAt = now + durationMs + gapMs
   const behavior: PetBehavior = kind === 'celebrate' ? 'jump' : 'look'
   visualCopy.value = {
-    x: clamp(pos.x + PET_W + 8, 4, Math.max(4, window.innerWidth - 68)),
+    x: clamp(pos.x + PET_W + 8, 4, visualCopyMaxX()),
     y: clamp(pos.y - 10, TOP_SAFE, Math.max(TOP_SAFE, window.innerHeight - PET_H - EDGE_PAD)),
     facing: sourceFacing === 'left' ? 'right' : 'left',
     behavior,
@@ -1622,7 +1708,7 @@ function updateVisualPlayfulness(now: number): void {
   const arc = Math.sin(progress * Math.PI) * (visualPlayfulness.value.intensity === 'high' ? 18 : visualPlayfulness.value.intensity === 'medium' ? 12 : 7)
   visualCopy.value = {
     ...active,
-    x: clamp(active.x + arc * 0.35, 4, Math.max(4, window.innerWidth - 68)),
+    x: clamp(active.x + arc * 0.35, 4, visualCopyMaxX()),
     y: clamp(active.y - arc, TOP_SAFE, Math.max(TOP_SAFE, window.innerHeight - PET_H - EDGE_PAD)),
   }
 }
@@ -1783,6 +1869,7 @@ function onWindowResize(): void {
   clampPosition()
   if (intersects(pos.x, pos.y)) nudgeOutOfObstacles()
   applyTransform()
+  if (speech.value) scheduleSpeechMeasure()
   savePositionNow()
 }
 
@@ -2040,6 +2127,7 @@ onUnmounted(() => {
     clearTimeout(speechTimer)
     speechTimer = null
   }
+  speechLayoutRequest += 1
   if (posSaveTimer) {
     clearTimeout(posSaveTimer)
     posSaveTimer = null
@@ -2057,7 +2145,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="hostVisible" class="pet-host">
+  <div v-if="hostVisible" class="pet-host" :style="petHostStyle">
+    <div class="pet-live-region" role="status" aria-live="polite" aria-atomic="true">{{ speechLiveText }}</div>
     <!-- 未启用：右下角入口 -->
     <button
       v-if="!settings.enabled"
@@ -2097,7 +2186,7 @@ onUnmounted(() => {
         <Pet2D
           ref="pet2dRef"
           class="pet-canvas"
-          :size="44"
+          :size="PET_SIZE"
           :auto-load="false"
           controlled
           :behavior="pet2dBehavior"
@@ -2109,7 +2198,13 @@ onUnmounted(() => {
           @ready="onPet2DReady"
           @error="onPet2DError"
         />
-        <div v-if="speech" class="pet-speech" :class="speech.cls">{{ speech.text }}</div>
+        <div
+          v-if="speech"
+          class="pet-speech"
+          :class="{ 'is-below': speechLayout.below }"
+          :style="speechStyle"
+          aria-hidden="true"
+        >{{ speech.text }}</div>
       </div>
 
       <div
@@ -2121,7 +2216,7 @@ onUnmounted(() => {
       >
         <Pet2D
           class="pet-visual-copy-canvas"
-          :size="44"
+          :size="PET_SIZE"
           controlled
           :behavior="visualCopy.behavior"
           :facing="visualCopy.facing"
@@ -2317,13 +2412,27 @@ onUnmounted(() => {
 
 <style scoped>
 .pet-host {
+  position: relative;
   font-family: inherit;
+}
+
+.pet-live-region {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+  pointer-events: none;
 }
 
 /* ---------- 入口按钮 ---------- */
 .pet-launcher {
   position: fixed;
-  /* 避开右下角 AI 助手 FAB（38px + 16px 边距），点击设置仍可从 AI 对话头部进入 */
+  /* 避开右下角 FAB dock（桌面 #fab-dock 为 right:18px/bottom:38px 且随 TOC 动态叠放）；点击设置仍可从 AI 对话头部进入 */
   right: calc(var(--sp-4) + var(--sp-7) + var(--sp-3));
   bottom: var(--sp-4);
   z-index: var(--z-pet);
@@ -2337,7 +2446,7 @@ onUnmounted(() => {
   background: var(--c-bg-raised);
   color: var(--c-text-dim);
   font-family: inherit;
-  font-size: var(--fs-2);
+  font-size: var(--fs-3);
   font-weight: var(--fw-medium);
   box-shadow: var(--sh-card);
   cursor: pointer;
@@ -2365,8 +2474,9 @@ onUnmounted(() => {
   position: absolute;
   left: 0;
   top: 0;
-  width: 44px;
-  height: 45.5px;
+  width: var(--pet-size);
+  height: var(--pet-size);
+  z-index: var(--z-local-2);
   pointer-events: auto;
   cursor: grab;
   user-select: none;
@@ -2377,14 +2487,16 @@ onUnmounted(() => {
   cursor: grabbing;
 }
 .pet:focus-visible {
-  outline: none;
+  outline: 2px solid var(--c-focus-ring);
+  outline-offset: 4px;
+  border-radius: var(--r-xl);
 }
 .pet-shadow {
   position: absolute;
   left: 50%;
   bottom: var(--sp-1);
-  width: 24px;
-  height: 5px;
+  width: calc(var(--pet-size) * 0.5);
+  height: 6px;
   transform: translateX(-50%);
   border-radius: var(--r-pill);
   background: radial-gradient(closest-side, var(--c-backdrop-soft), transparent);
@@ -2399,14 +2511,14 @@ onUnmounted(() => {
 .pet-canvas {
   position: relative;
   display: block;
-  width: 44px;
-  height: 44px;
+  width: var(--pet-size);
+  height: var(--pet-size);
   filter: drop-shadow(0 2px 3px var(--c-backdrop-soft));
 }
 .pet-visual-copy {
   position: absolute;
-  width: 44px;
-  height: 44px;
+  width: var(--pet-size);
+  height: var(--pet-size);
   pointer-events: none;
   opacity: .72;
   z-index: var(--z-local-1);
@@ -2414,8 +2526,8 @@ onUnmounted(() => {
 }
 .pet-visual-copy-canvas {
   display: block;
-  width: 44px;
-  height: 44px;
+  width: var(--pet-size);
+  height: var(--pet-size);
   pointer-events: none;
 }
 
@@ -2423,31 +2535,37 @@ onUnmounted(() => {
 .pet-speech {
   position: absolute;
   left: 50%;
-  bottom: calc(100% - 2px);
-  transform: translateX(-50%);
-  min-width: 56px;
-  max-width: 230px;
-  padding: var(--sp-1) var(--sp-2);
+  bottom: calc(100% + var(--sp-2));
+  width: max-content;
+  min-width: 48px;
+  max-width: min(280px, calc(100vw - 32px));
+  height: auto;
+  padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--c-border);
-  border-radius: var(--r-lg);
+  border-radius: var(--r-xl);
   background: var(--c-bg-raised);
   color: var(--c-text);
-  font-size: var(--fs-1);
+  font-size: var(--fs-3);
   line-height: var(--lh-base);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  line-break: strict;
+  text-align: left;
   box-shadow: var(--sh-card);
   pointer-events: none;
   z-index: var(--z-local-3);
+  transform: translateX(calc(-50% + var(--pet-speech-shift-x, 0px)));
+  animation: pet-speech-fade var(--dur-fast) var(--ease-out);
 }
-.pet-speech.align-left {
-  transform: translateX(-14%);
-}
-.pet-speech.align-right {
-  transform: translateX(-86%);
+.pet-speech.is-below {
+  bottom: auto;
+  top: calc(100% + var(--sp-2));
 }
 .pet-speech::after {
   content: "";
   position: absolute;
-  left: 50%;
+  left: var(--pet-speech-arrow-x, 50%);
   bottom: -5px;
   width: 8px;
   height: 8px;
@@ -2456,12 +2574,27 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--c-border);
   background: var(--c-bg-raised);
 }
+.pet-speech.is-below::after {
+  top: -5px;
+  bottom: auto;
+  border-right: none;
+  border-bottom: none;
+  border-left: 1px solid var(--c-border);
+  border-top: 1px solid var(--c-border);
+}
+@keyframes pet-speech-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 
 /* 右键菜单 */
 .pet-menu {
   position: fixed;
   z-index: var(--z-context-menu);
-  min-width: 158px;
+  min-width: 172px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--sp-1);
   border: 1px solid var(--c-border);
   border-radius: var(--r-lg);
@@ -2474,18 +2607,24 @@ onUnmounted(() => {
   align-items: center;
   gap: var(--sp-2);
   width: 100%;
+  min-height: 30px;
   padding: var(--sp-1) var(--sp-2);
   border: none;
   border-radius: var(--r-sm);
   background: transparent;
   color: var(--c-text);
   font-family: inherit;
-  font-size: var(--fs-2);
+  font-size: var(--fs-3);
+  line-height: var(--lh-tight);
   text-align: left;
   cursor: pointer;
 }
 .pet-menu button:hover {
   background: var(--c-bg-hover);
+}
+.pet-menu button:focus-visible {
+  outline: none;
+  box-shadow: var(--sh-focus);
 }
 .pet-menu button.is-danger {
   color: var(--c-err);
@@ -2535,13 +2674,13 @@ onUnmounted(() => {
 }
 .pet-settings-group-title {
   color: var(--c-text);
-  font-size: var(--fs-2);
+  font-size: var(--fs-3);
   font-weight: var(--fw-medium);
 }
 .pet-settings-group-note {
   margin: 0;
   color: var(--c-text-mute);
-  font-size: var(--fs-1);
+  font-size: var(--fs-2);
   line-height: var(--lh-base);
 }
 .pet-note {
@@ -2552,14 +2691,15 @@ onUnmounted(() => {
   border-radius: var(--r-md);
   background: var(--c-bg-sunken);
   color: var(--c-text-mute);
-  font-size: var(--fs-1);
+  font-size: var(--fs-2);
   line-height: var(--lh-base);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .pet-canvas,
   .pet-shadow,
-  .pet-launcher {
+  .pet-launcher,
+  .pet-speech {
     animation: none;
     transition: none;
   }

@@ -59,7 +59,7 @@ async def evaluate(ws_url):
           const coordinatorMod = await import('/src/living-pet/behavior/PetBehaviorCoordinator.ts');
           const { PetEventBus } = await import('/src/platform/events/bus.ts');
           const { PetFeatureFlags } = await import('/src/living-pet/runtime/FeatureFlags.ts');
-          const { CALICO_CAT_PERSONALITY } = await import('/src/pet2d/ai/PetPersonality.ts');
+          const { DEFAULT_PET_PERSONALITY } = await import('/src/pet2d/ai/PetPersonality.ts');
           const { PET_AI_FORBIDDEN_ACTIONS } = await import('/src/pet2d/ai/PetIntent.ts');
           class Storage {
             constructor(){ this.data = new Map(); }
@@ -73,7 +73,7 @@ async def evaluate(ws_url):
             state: 'idle', hasTarget: false, now: 1000 };
           const dayparts = [rules.toPetDaypart(4), rules.toPetDaypart(8), rules.toPetDaypart(14),
             rules.toPetDaypart(20), rules.toPetDaypart(NaN), rules.toPetDaypart(-1)];
-          const weights = rules.getNaturalLocalWeights('morning', CALICO_CAT_PERSONALITY.traits);
+          const weights = rules.getNaturalLocalWeights('morning', DEFAULT_PET_PERSONALITY.traits);
           const ranges = rules.getNaturalLocalWeightRanges(weights);
           const actionAt = (roll) => rules.chooseWeightedLocalDecision(weights, roll);
           const naturalConfig = proposal.DEFAULT_PET_BEHAVIOR_CONFIG;
@@ -92,7 +92,7 @@ async def evaluate(ws_url):
           const coordinator = new coordinatorMod.PetBehaviorCoordinator({
             events: bus, flags, getRoute: () => state.route,
             getRuntimeState: () => state.runtime, now: () => clock,
-            getNowHour: () => hour, traits: CALICO_CAT_PERSONALITY.traits,
+            getNowHour: () => hour, traits: DEFAULT_PET_PERSONALITY.traits,
             random: () => 0.1,
           });
           const world = new (await import('/src/living-pet/world/UIWorldObserver.ts')).UIWorldObserver({

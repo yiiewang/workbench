@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **生产模式桌宠角色切换为咕嘎、Trump、Usagi，移除三花小猫**
+  - 将用户提供的 8×9 宠物包迁入生产内置素材：`frontend/src/pet2d/assets/{guga,trump,usagi}/`（含 `manifest.json` 与 `spritesheet.webp`），按既有 `CodexAtlasAdapter` 行映射生成 Pet2D `manifest`（idle/walk/run/jump/sit/sleep/stretch/groom/look/paw 与 aliases，frameSize 192×208，defaultFacing right）
+  - `frontend/src/pet2d/config/manifest.json` 默认角色改为 `guga`（咕嘎），注册 `guga`/`trump`/`usagi`；`DEFAULT_CHARACTER` 回退值改为 `guga`；旧本地存储的 `calico-cat` 经 `sanitizeCharacter` 自动回退默认角色
+  - 删除三花小猫生产素材 `frontend/src/pet2d/assets/calico-cat/` 与生成脚本 `frontend/scripts/pet2d/gen-calico-cat-2d.py`；默认性格/桌面宠物 AI 提示词改为咕嘎（`DEFAULT_PET_PERSONALITY`，默认 `personalityId: 'guga'`）；设置页角色说明改由注册表 `note` 驱动；开发模式本地素材列表过滤已内置角色，避免重复选项
+  - 校验：`npm run build` 通过且 `dist` 含 3 张角色图集、无 `calico-cat`；浏览器实测默认咕嘎加载、设置中咕嘎/Trump/Usagi 切换均 ready 且无 console error；`go test -tags sqlite_fts5 ./internal/server/ -run 'TestPetThink|TestHandlePetThink'` 通过
+
+- **桌宠 UI 重设计（Stage 11.1）**
+  - 比例：桌宠视觉/Canvas/视觉副本/点击与物理边界统一由 `PET_SIZE = 64` 单一尺寸源驱动（`--pet-size` 注入样式），阴影按 0.5× 桌宠宽（32×6）同步；移除旧 44/45.5 与两处 `innerWidth - 68` 硬编码（视觉副本改用 `visualCopyMaxX()` 统一右侧 24px 留白）
+  - 气泡：由 44px 容器 shrink-to-fit 造成的固定 56px 窄条改为 `width: max-content` 自适应（`min-width: 48px`、`max-width: min(280px, calc(100vw - 32px))`、13px/1.6 行高、8×12 内边距、14px 圆角），短句紧凑单行、长句在最大宽度换行并自适应高度；按实测气泡尺寸做水平收拢、顶部空间不足（`bubbleH > 64px`）翻转至下方、箭头 20px inset 补偿 1px 边框后指向桌宠中心；`applyTransform()` 作为位置更新唯一后置点做纯算术重算，不每帧读取布局
+  - 可访问性与细节：`.pet` 提升至 `--z-local-2` 避免被视觉副本遮挡；`.pet:focus-visible` 恢复可见焦点环；`.pet-host` 常驻视觉隐藏 `role="status"` live region 播报气泡文案（视觉气泡 `aria-hidden`）；气泡 150ms 淡入并在 `prefers-reduced-motion` 下禁用；菜单 13px/最小宽 172px/`var(--sp-1) var(--sp-2)` 内边距/`max-height` 滚动/按钮 focus-visible；设置分组标题 13px、说明与备注 12px；入口按钮 13px 并保持既有位置与避让（不对齐动态 FAB）
+  - 校验：新增 `frontend/tests/pet/stage11_1/test_stage11_1_pet_ui.py` 真实 Vite + 无头 Chrome 测试 26/26 PASS；既有桌宠回归 `9.2:ui` 24/24、`9.2R4:ui` 19/19、`10.6:core` 9/9 PASS；`npm run build`（token 门禁、`vue-tsc --noEmit`、`vite build`）通过
+
 ### Fixed
 
 - **E2E 服务端 `server.host="::1"` 监听地址拼接非法（F-01）**

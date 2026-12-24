@@ -25,7 +25,7 @@ import {
   type UIWorldMoveRefreshOutcome,
 } from '../world/UIWorldMoveSuggestion'
 import { PetFeatureFlags } from './FeatureFlags'
-import { CALICO_CAT_PERSONALITY } from '../../pet2d/ai/PetPersonality'
+import { DEFAULT_PET_PERSONALITY } from '../../pet2d/ai/PetPersonality'
 import {
   createPetFeatureConsentProvider,
   registerPetFeatureConsentProvider,
@@ -138,7 +138,7 @@ export function ensurePetRuntimeHost(router: Router): PetRuntimeHost {
     flags: features,
     getRoute,
     getRuntimeState,
-    traits: CALICO_CAT_PERSONALITY.traits,
+    traits: DEFAULT_PET_PERSONALITY.traits,
   })
   const activity = new ActivityObserver({
     events,

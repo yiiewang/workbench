@@ -1,10 +1,18 @@
 {
   "version": 1,
-  "defaultCharacter": "calico-cat",
+  "defaultCharacter": "guga",
   "characters": {
-    "calico-cat": {
-      "label": "三花小猫",
-      "note": "基于用户 2026-12-16 参考图制作的 Q 版三花小猫专属 2D 角色（assets/calico-cat）；当前正式默认角色"
+    "guga": {
+      "label": "咕嘎",
+      "note": "圆润可爱的 Q 版企鹅连帽女孩 2D 桌宠（Canvas 2D，Pet2D 引擎，manifest 驱动）"
+    },
+    "trump": {
+      "label": "Trump",
+      "note": "小尺寸平滑线条的 2D 桌宠角色（Canvas 2D，Pet2D 引擎，manifest 驱动）"
+    },
+    "usagi": {
+      "label": "Usagi",
+      "note": "圆脸奶油色长耳兔 2D 桌宠角色（Canvas 2D，Pet2D 引擎，manifest 驱动）"
     }
   },
   "behavior": {

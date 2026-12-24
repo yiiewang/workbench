@@ -18,10 +18,10 @@ export interface PetPersonality {
   conspicuousActions: readonly PetAIIntentAction[]
 }
 
-export const CALICO_CAT_PERSONALITY: PetPersonality = {
-  id: 'calico-cat',
-  name: '三花小猫',
-  summary: '安静、好奇、亲近人的 Q 版三花小猫；喜欢安静观察和轻量活动，不频繁打扰用户。',
+export const DEFAULT_PET_PERSONALITY: PetPersonality = {
+  id: 'guga',
+  name: '咕嘎',
+  summary: '圆润可爱、亲近人的 Q 版企鹅连帽女孩；喜欢安静观察和轻量活动，不频繁打扰用户。',
   traits: {
     curiosity: 0.72,
     energy: 0.45,
@@ -32,10 +32,10 @@ export const CALICO_CAT_PERSONALITY: PetPersonality = {
 }
 
 const PERSONALITIES = new Map<string, PetPersonality>([
-  [CALICO_CAT_PERSONALITY.id, CALICO_CAT_PERSONALITY],
+  [DEFAULT_PET_PERSONALITY.id, DEFAULT_PET_PERSONALITY],
 ])
 
 export function getPetPersonality(id?: string): PetPersonality {
   if (id && PERSONALITIES.has(id)) return PERSONALITIES.get(id) as PetPersonality
-  return CALICO_CAT_PERSONALITY
+  return DEFAULT_PET_PERSONALITY
 }

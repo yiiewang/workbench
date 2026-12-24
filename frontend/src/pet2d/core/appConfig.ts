@@ -4,7 +4,7 @@ import type { BehaviorConfig, CharacterRegistryEntry, Pet2DAppConfig } from './t
 /** pet2d 全局配置（config/manifest.json）：默认角色、角色注册与自主行为时序。 */
 export const PET2D_APP_CONFIG = rawConfig as unknown as Pet2DAppConfig
 
-export const DEFAULT_CHARACTER = PET2D_APP_CONFIG.defaultCharacter || 'calico-cat'
+export const DEFAULT_CHARACTER = PET2D_APP_CONFIG.defaultCharacter || 'guga'
 
 export const CHARACTER_REGISTRY: Record<string, CharacterRegistryEntry> = PET2D_APP_CONFIG.characters || {}
 

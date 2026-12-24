@@ -12,10 +12,10 @@
 | Project / Stage | Workbench / `stage10-1` |
 | 冻结时间 | 2026-12-24（平台提供日期，具体时刻 `UNKNOWN`） |
 | 基线状态 | `FROZEN` |
-| 阶段基线记录 | `.project-execution/stages/stage10/stage10-1/baseline/STAGE10-1_BASELINE_DELIVERABLES_V1.md`（`DEL-029` V1） |
-| 交付物清单 | `.project-execution/project-management/DELIVERABLE_MANIFEST.md` |
+| 阶段基线记录 | `.project-execution/stages/2026-12-23_pet-e2e-governance/baseline/STAGE10-1_BASELINE_DELIVERABLES_V1.md`（`DEL-029` V1） |
+| 交付物清单 | `.project-execution/stages/2026-12-23_pet-e2e-governance/MANIFEST.md` |
 | 阶段验收 Decision Record | `DEC-20261224-001`（`DEL-026`，验收通过/接受已知项） |
-| 验收记录 | `DEL-027`（`.project-execution/stages/stage10/stage10-1/acceptance/STAGE10-1_ACCEPTANCE_DELIVERABLES_V1.md`） |
+| 验收记录 | `DEL-027`（`.project-execution/stages/2026-12-23_pet-e2e-governance/acceptance/STAGE10-1_ACCEPTANCE_DELIVERABLES_V1.md`） |
 | L2-DOC 授权依据 | `DEC-20261224-002`（`DEL-028`，授权基线冻结） |
 
 ## 纳入产物概览
@@ -29,3 +29,4 @@
 1. 历史基线记录不得覆盖；新增基线以新 Baseline ID 追加（如 `BASELINE-STAGE10-1-V2`）并记录替代关系。
 2. 已冻结产物不得原地改写或删除；变更须创建新版本、保留版本替代关系，重新审查/验收后形成新基线。
 3. 基线冻结不构成 Git Commit、Git Push 或部署授权；后续发布操作按独立授权执行。
+4. 阶段目录名称迁移（保留 Stage ID `stage10-1` 与 Baseline ID 不变）记录于 `.project-execution/stages/2026-12-24_pet-ui-redesign/decisions/STAGE11-1_DECISION_RECORD_ARCHIVE_RENAME_V1.md`（`DEC-20261224-010` / `DEL-039`）；基线快照的版本与哈希以迁移后文件为准。

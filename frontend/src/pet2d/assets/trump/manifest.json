@@ -1,0 +1,190 @@
+{
+  "version": 1,
+  "id": "trump",
+  "displayName": "Trump",
+  "description": "A small smooth-edged digital pet caricature inspired by Donald Trump.",
+  "source": "frontend/src/pet2d/assets/trump（用户提供的 8×9 宠物包）",
+  "frameSize": [
+    192,
+    208
+  ],
+  "defaultFacing": "right",
+  "aliases": {
+    "think": "look",
+    "drag": "sit",
+    "thrown": "jump",
+    "click": "paw",
+    "touch": "paw",
+    "puff": "idle",
+    "pounce": "jump",
+    "crouch": "sleep",
+    "bump": "stretch"
+  },
+  "clips": {
+    "idle": {
+      "file": "spritesheet.webp",
+      "frames": 6,
+      "cols": 8,
+      "rows": 9,
+      "row": 0,
+      "durations": [
+        280,
+        110,
+        110,
+        140,
+        140,
+        320
+      ],
+      "loop": true
+    },
+    "walk": {
+      "file": "spritesheet.webp",
+      "frames": 6,
+      "cols": 8,
+      "rows": 9,
+      "row": 7,
+      "durations": [
+        120,
+        120,
+        120,
+        120,
+        120,
+        220
+      ],
+      "loop": true
+    },
+    "run": {
+      "file": "spritesheet.webp",
+      "frames": 8,
+      "cols": 8,
+      "rows": 9,
+      "row": 1,
+      "durations": [
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        120,
+        220
+      ],
+      "loop": true
+    },
+    "jump": {
+      "file": "spritesheet.webp",
+      "frames": 5,
+      "cols": 8,
+      "rows": 9,
+      "row": 4,
+      "durations": [
+        140,
+        140,
+        140,
+        140,
+        280
+      ],
+      "loop": false,
+      "fallback": "idle"
+    },
+    "sit": {
+      "file": "spritesheet.webp",
+      "frames": 6,
+      "cols": 8,
+      "rows": 9,
+      "row": 6,
+      "durations": [
+        150,
+        150,
+        150,
+        150,
+        150,
+        260
+      ],
+      "loop": true
+    },
+    "sleep": {
+      "file": "spritesheet.webp",
+      "frames": 6,
+      "cols": 8,
+      "rows": 9,
+      "row": 0,
+      "durations": [
+        280,
+        110,
+        110,
+        140,
+        140,
+        320
+      ],
+      "loop": true,
+      "speed": 0.5
+    },
+    "stretch": {
+      "file": "spritesheet.webp",
+      "frames": 6,
+      "cols": 8,
+      "rows": 9,
+      "row": 8,
+      "durations": [
+        150,
+        150,
+        150,
+        150,
+        150,
+        280
+      ],
+      "loop": false,
+      "fallback": "idle"
+    },
+    "groom": {
+      "file": "spritesheet.webp",
+      "frames": 6,
+      "cols": 8,
+      "rows": 9,
+      "row": 8,
+      "durations": [
+        150,
+        150,
+        150,
+        150,
+        150,
+        280
+      ],
+      "loop": true
+    },
+    "look": {
+      "file": "spritesheet.webp",
+      "frames": 6,
+      "cols": 8,
+      "rows": 9,
+      "row": 6,
+      "durations": [
+        150,
+        150,
+        150,
+        150,
+        150,
+        260
+      ],
+      "loop": true,
+      "speed": 0.8
+    },
+    "paw": {
+      "file": "spritesheet.webp",
+      "frames": 4,
+      "cols": 8,
+      "rows": 9,
+      "row": 3,
+      "durations": [
+        140,
+        140,
+        140,
+        280
+      ],
+      "loop": false,
+      "fallback": "idle"
+    }
+  },
+  "totalBytes": 428874
+}

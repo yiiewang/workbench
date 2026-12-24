@@ -24,6 +24,23 @@
 - 归档历史版本（不参与当前基线指针）：`DEL-003` V1、`DEL-004` V1、`DEL-007` V2、`DEL-008` V2。
 - 已接受已知项（验收记录 `DEL-027`）：`DEL-010` V3 §6 设计已披露偏差 11 项、`DEL-020` LOW-3/INFO-2、`DEL-025` LOW-1 + 5 INFO；整改方案草案见 `DEL-031`（未实施、未授权）。
 
+## 阶段基线：stage12-0（仅 12-0a）
+
+| 项 | 值 |
+|---|---|
+| Baseline ID | `BASELINE-STAGE12-0A-V1` |
+| Project / Stage | Workbench / `stage12-0`（仅 12-0a；12-0b 未实施/不在范围） |
+| 冻结时间 | 2026-12-24（平台提供日期，具体时刻 `UNKNOWN`） |
+| 基线状态 | `FROZEN`（纳入的 12-0a 产物 `BASELINED`） |
+| 阶段基线记录 | `.project-execution/stages/2026-12-24_tools-normalization/baseline/STAGE12-0_BASELINE_TOOLS_NORMALIZATION.md`（`DEL-065` V1） |
+| 交付物清单 | `.project-execution/stages/2026-12-24_tools-normalization/MANIFEST.md` |
+| 验收 Decision Record | `DEC-20261224-018`（`DEL-062`，验收通过/接受已知项） |
+| 验收记录 | `DEL-063`（`.project-execution/stages/2026-12-24_tools-normalization/acceptance/STAGE12-0_ACCEPTANCE_TOOLS_NORMALIZATION.md`） |
+| 基线冻结/提交授权 | `DEC-20261224-019`（`DEL-064`，基线冻结 + Git Commit；不含 Push/部署） |
+
+- 纳入范围：`DEL-052`~`DEL-063` 当前权威版本 + 12-0a 源码/测试/基线夹具/CHANGELOG（哈希清单见 `DEL-065`）。
+- 未纳入：`12-0b` 复合嵌套保护（设计仍 FAIL B-01）；`stage12-1` 文档；既有未提交前端桌宠改动。
+
 ## 基线变更规则
 
 1. 历史基线记录不得覆盖；新增基线以新 Baseline ID 追加（如 `BASELINE-STAGE10-1-V2`）并记录替代关系。

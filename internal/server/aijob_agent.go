@@ -261,19 +261,10 @@ func (s *Server) aiChatAgentWith(opt agentOptions, ctx context.Context, rctx *pi
 
 // scheduledAgentTools 按白名单顺序取工具定义；模型看不到清单以外的能力。
 func (s *Server) scheduledAgentTools(names []string, rctx *pipeline.RunContext) []aiTool {
-	all := s.allTools()
-	out := make([]aiTool, 0, len(names))
-	for _, name := range names {
-		for i := range all {
-			if all[i].Name == name {
-				out = append(out, all[i])
-				break
-			}
-		}
-	}
+	out := s.toolsByNames(names)
 	// 任务作用域才有「本任务」，对话里没有：工具本身不进对话的工具表
 	if rctx != nil && rctx.JobID > 0 {
-		out = append(out, updateStateTool())
+		out = append(out, normalizeTool(updateStateTool()))
 	}
 	return out
 }

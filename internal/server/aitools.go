@@ -53,8 +53,16 @@ type aiTool struct {
 	Params map[string]any
 	// NeedApproval 写类工具标记：执行前需经用户确认（见 aiapproval.go），
 	// 审批不通过时模型收到的结果是拒绝说明，由模型向用户解释。
+	// 该字段保持现状语义，不由 Access 推导（存在无审批写工具例外）。
 	NeedApproval bool
 	Exec         func(s *Server, ctx iris.Context, args map[string]any) any
+
+	// 规范化元数据（见 tool_registry.go）：分类/筛选用途，不参与执行与审批判定。
+	Kind         toolKind
+	Group        string
+	Access       toolAccess
+	Capabilities []string
+	Source       toolSource
 }
 
 // aiTools 工具注册表：顺序稳定（tools payload 顺序会影响模型选择倾向）

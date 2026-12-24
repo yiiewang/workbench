@@ -85,13 +85,10 @@ func (s *Server) mailAdviceToolNames() []string {
 	if !s.cfg.Notify.Email.AIAdvice.UseWebSearch() {
 		return nil
 	}
-	names := s.expandToolAliases([]string{toolAliasWebSearch})
-	// 兜底：只放行外部检索工具（mcp_*）；内置工具被误加进白名单时在这里剔除
-	out := make([]string, 0, len(names))
-	for _, name := range names {
-		if strings.HasPrefix(name, "mcp_") {
-			out = append(out, name)
-		}
+	tools := s.toolsForProfile("mail_advice")
+	out := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		out = append(out, tool.Name)
 	}
 	return out
 }

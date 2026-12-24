@@ -1188,8 +1188,11 @@ func (s *Server) handleAIJobRuns(ctx iris.Context) {
 // 返回值即 tool 消息内容：拒绝/超时返回说明性结果，由模型向用户解释。
 func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call aiToolCall) any {
 	tool := s.aiToolByName(call.Function.Name)
-	if tool == nil || !tool.NeedApproval {
-		return s.execAITool(ctx, call) // 读类工具或未知工具直接走原路径
+	if tool == nil {
+		return s.execAITool(ctx, call) // 未知工具直接走原路径（返回 unknown tool）
+	}
+	if decision, _ := s.authorizeTool(*tool, toolGrant{AllowApproval: true}); decision != toolAuthNeedApproval {
+		return s.execAITool(ctx, call) // 读类/无审批写类工具直接执行
 	}
 	run, _ := ctx.Values().Get(aiRunStateKey).(*aiRunState)
 

@@ -107,8 +107,8 @@ func (s *Server) execPipelineTool(ctx context.Context, name string, args map[str
 		return nil, fmt.Errorf("unknown tool %q", name)
 	}
 	// allowWrite 里可能是能力别名（files / web_search / sandbox），先展开再比对
-	if tool.NeedApproval && !s.allowWriteAllows(def.AllowWrite, name) {
-		return nil, fmt.Errorf("write tool %q must be listed in allowWrite", name)
+	if decision, reason := s.authorizeTool(*tool, toolGrant{AllowWrite: def.AllowWrite}); decision != toolAuthAllow {
+		return nil, fmt.Errorf("%s", reason)
 	}
 	if pipelineFileTools[name] {
 		if err := validateFileStepPath(args); err != nil {

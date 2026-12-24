@@ -507,8 +507,8 @@ func (s *Server) checkToolAllowWrite(name string, def pipeline.Definition) error
 	if tool == nil {
 		return fmt.Errorf("unknown tool %q", name)
 	}
-	if tool.NeedApproval && !s.allowWriteAllows(def.AllowWrite, name) {
-		return fmt.Errorf("write tool %q must be listed in allowWrite", name)
+	if decision, reason := s.authorizeTool(*tool, toolGrant{AllowWrite: def.AllowWrite}); decision != toolAuthAllow {
+		return fmt.Errorf("%s", reason)
 	}
 	return nil
 }

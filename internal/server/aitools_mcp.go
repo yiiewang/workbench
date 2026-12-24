@@ -34,27 +34,18 @@ func mcpToolNeedsApproval(readOnly bool, ann mcpclient.ToolAnnotations) bool {
 	return !readOnly && !ann.ReadOnlyHint
 }
 
-// allTools 内置 + 运行时合成的编排/触发工具 + 条件注册的 run_code + MCP 工具（顺序稳定）
+// allTools 返回模型可执行工具序列（由 toolCatalog 统一产出，顺序与旧实现一致）
 func (s *Server) allTools() []aiTool {
-	tools := make([]aiTool, 0, len(aiTools)+3+len(s.mcpTools))
-	tools = append(tools, aiTools...)
-	tools = append(tools, pipelineTool(), runJobTool())
-	// run_code 只在沙箱可用时出现：模型看不见未启用的能力
-	if code := s.codeTool(); code != nil {
-		tools = append(tools, *code)
-	}
-	return append(tools, s.mcpTools...)
+	return s.toolCatalog().Ordered
 }
 
-// aiToolByName 按名称查找工具（内置优先，其次编排工具，最后 MCP）
+// aiToolByName 按名称查找可执行工具（仅 Ordered，不含内部描述；语义同旧实现先到先得）
 func (s *Server) aiToolByName(name string) *aiTool {
-	tools := s.allTools()
-	for i := range tools {
-		if tools[i].Name == name {
-			return &tools[i]
-		}
+	tool, ok := s.toolCatalog().ByName[name]
+	if !ok {
+		return nil
 	}
-	return nil
+	return &tool
 }
 
 // initMCPTools 启动时逐个服务握手 + tools/list，转成静态工具表。

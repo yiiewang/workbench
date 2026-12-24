@@ -1,0 +1,2020 @@
+{
+  "alias_files": [
+    "read_file",
+    "write_file",
+    "search_files",
+    "list_dir"
+  ],
+  "alias_mixed": [
+    "read_file",
+    "write_file",
+    "search_files",
+    "list_dir",
+    "mcp_exa_web_search",
+    "mcp_exa_write_search",
+    "recall",
+    "no_such_tool"
+  ],
+  "alias_web_search": [
+    "mcp_exa_web_search",
+    "mcp_exa_write_search"
+  ],
+  "allow_write_files": true,
+  "has_alias_files": true,
+  "mail_advice_off": null,
+  "mail_advice_on": [
+    "mcp_exa_web_search",
+    "mcp_exa_write_search"
+  ],
+  "order_code_ready": [
+    "list_dir",
+    "read_file",
+    "search_files",
+    "list_tasks",
+    "list_contacts",
+    "create_task",
+    "write_file",
+    "update_task",
+    "delete_task",
+    "list_events",
+    "list_jobs",
+    "create_job",
+    "update_job",
+    "delete_job",
+    "notify_user",
+    "send_email",
+    "reindex_files",
+    "reindex_status",
+    "query_activity",
+    "remember",
+    "update_memory",
+    "recall",
+    "forget",
+    "run_pipeline",
+    "run_job",
+    "run_code"
+  ],
+  "order_default": [
+    "list_dir",
+    "read_file",
+    "search_files",
+    "list_tasks",
+    "list_contacts",
+    "create_task",
+    "write_file",
+    "update_task",
+    "delete_task",
+    "list_events",
+    "list_jobs",
+    "create_job",
+    "update_job",
+    "delete_job",
+    "notify_user",
+    "send_email",
+    "reindex_files",
+    "reindex_status",
+    "query_activity",
+    "remember",
+    "update_memory",
+    "recall",
+    "forget",
+    "run_pipeline",
+    "run_job"
+  ],
+  "order_with_mcp": [
+    "list_dir",
+    "read_file",
+    "search_files",
+    "list_tasks",
+    "list_contacts",
+    "create_task",
+    "write_file",
+    "update_task",
+    "delete_task",
+    "list_events",
+    "list_jobs",
+    "create_job",
+    "update_job",
+    "delete_job",
+    "notify_user",
+    "send_email",
+    "reindex_files",
+    "reindex_status",
+    "query_activity",
+    "remember",
+    "update_memory",
+    "recall",
+    "forget",
+    "run_pipeline",
+    "run_job",
+    "mcp_exa_web_search",
+    "mcp_exa_write_search",
+    "mcp_other_fetch_page",
+    "mcp_upper_SEARCH"
+  ],
+  "payload_default": [
+    {
+      "function": {
+        "description": "列出用户文件目录下的一层条目（名称/是否目录/大小）。path 为相对用户根目录的路径，根目录传 /",
+        "name": "list_dir",
+        "parameters": {
+          "properties": {
+            "path": {
+              "description": "目录路径，如 /docs 或 /（用户根目录）",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "读取用户文件目录下的文本文件内容（代码/文档/JSON 等，二进制文件不支持）。单次最多返回约 12KB，返回 hasMore=true 时按 nextOffset 续读下一段，超长文件不要试图一次读完",
+        "name": "read_file",
+        "parameters": {
+          "properties": {
+            "limit": {
+              "description": "本次返回的字节数，默认与上限均为 12288（12KB）",
+              "type": "integer"
+            },
+            "offset": {
+              "description": "起始字节偏移，默认 0；续读时传入上次返回的 nextOffset",
+              "type": "integer"
+            },
+            "path": {
+              "description": "文件路径，如 /docs/readme.md",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "语义检索用户文件（RAG）：按自然语言问题返回最相关的文本片段（含文件路径与起始行号）。回答文件内容类问题时必须先检索；片段不够时换关键词再次调用，不要转为读取整个文件",
+        "name": "search_files",
+        "parameters": {
+          "properties": {
+            "query": {
+              "description": "检索内容：关键词或自然语言问题描述",
+              "type": "string"
+            },
+            "topK": {
+              "description": "返回片段数，1-10，默认 5",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "查询当前用户的 Todo 任务列表（默认只返回未完成的 todo/progress，按 sort_order）。非必要不要查已完成任务：找任务、看进度、做规划都用默认的 open；只有用户明确要求回顾/统计/核对已完成任务时才传 done 或 all。结果可能超量，返回带 total/returned/offset/hasMore 供翻页；找特定任务用 query 按标题过滤，不要先拉全量再筛。每条含 id/title/status/priority/due/progress；配了抄送的会多一个 cc（users.id 数组，要显示人名先用 list_contacts 映射），没抄送时不出现该字段",
+        "name": "list_tasks",
+        "parameters": {
+          "properties": {
+            "includeDone": {
+              "description": "兼容参数：true 等价于 status=all；非必要不要打开",
+              "type": "boolean"
+            },
+            "limit": {
+              "description": "单次返回条数，默认 50、上限 100",
+              "type": "integer"
+            },
+            "offset": {
+              "description": "翻页游标，默认 0；hasMore=true 时用 offset+returned 继续取",
+              "type": "integer"
+            },
+            "query": {
+              "description": "标题包含匹配（不区分大小写），如「【逾期跟进】」",
+              "type": "string"
+            },
+            "status": {
+              "description": "open = 未完成（默认，绝大多数情况用这个）/ done = 已完成（仅用户明确要求时）/ all = 全部（仅用户明确要求时）",
+              "enum": [
+                "open",
+                "done",
+                "all"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "列出同组织里可以被抄送的成员（含未激活的邮箱联系人），返回 id / 名字 / 昵称 / 邮箱 / 是否有邮箱。给任务配抄送时先用它查 id，再传 create_task / update_task 的 cc；用户只说了姓名就用 query 过滤，不要编造 id",
+        "name": "list_contacts",
+        "parameters": {
+          "properties": {
+            "query": {
+              "description": "按姓名 / 昵称 / 邮箱模糊过滤，不区分大小写；省略 = 全部",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "为当前用户创建一条 Todo 任务（默认待办；用户说「这件事已经做完了」时直接传 status=done，一次调用落地，不要再补一次 update_task）。scheduled/due 可省略：省略开始取当前时刻，省略截止取「开始时间 + 1 小时」——用户没说截止时间时就用这个默认，不要自行编造更远的日期。日期与时刻一律按系统提示中的当前时间换算为真实值。需要循环提醒（每天/每周/每月第几个星期几）时传 repeat",
+        "name": "create_task",
+        "parameters": {
+          "properties": {
+            "cc": {
+              "description": "邮件抄送人：同组织用户 id 数组（最多 10 个，自动剔除本人），任务到期与时刻提醒邮件会带上 Cc。id 用 list_contacts 查（按姓名 / 邮箱过滤），不要编造",
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "content": {
+              "description": "任务详细说明，可选",
+              "type": "string"
+            },
+            "due": {
+              "description": "截止日期 YYYY-MM-DD（省略 = 开始时刻 + 1 小时，跨零点顺延到次日）；「明天/下周五」等相对表述按当前时间换算",
+              "type": "string"
+            },
+            "dueTime": {
+              "description": "截止时刻 HH:mm，到点自动邮件提醒。用户给出明确时刻（如「下午3点」「晚上8点前」）时必须换算为 24 小时制传入；未提及时刻时省略本字段（默认规则推导时 = 开始 + 1 小时），不要传 00:00",
+              "type": "string"
+            },
+            "priority": {
+              "description": "优先级，默认 medium",
+              "enum": [
+                "high",
+                "medium",
+                "low"
+              ],
+              "type": "string"
+            },
+            "repeat": {
+              "description": "重复规则（可选）。两种含义由任务的跨度决定：(1) 单日任务（scheduled 与 due 同一天）传了 repeat 就按规则生成后续实例，完成/跳过当前实例后自动生成下一条独立任务；(2) 跨天任务（due 晚于 scheduled，例如持续 5 天）的 repeat 只表示「持续期内按 freq 重复提醒」，任务本身覆盖这几天，不生成任何实例，此时 until/count/byDay/leadDays 无意义。做「每月第一个周五提前一周提醒」这类任务时，scheduled 填第一个实例的真实日期，repeat 用 {freq:\"monthly\", byDay:[{weekday:5, ordinal:1}]}；提前量体现在 scheduled 与锚点的日差上，后续实例会自动保留同样的提前量。注意单日系列的任务的 due 只是「本条截止」，不会终止系列；用户说「到某天/本周五为止」「持续到这周」又要求重复时，必须把那个日期同时写进 until，否则系列会一直生成",
+              "properties": {
+                "byDay": {
+                  "description": "monthly 下指定「第 N 个星期 X」，如每月第一个周五 = [{weekday:5, ordinal:1}]",
+                  "items": {
+                    "properties": {
+                      "ordinal": {
+                        "description": "1=当月第一个，-1=最后一个；省略 = 第一个",
+                        "type": "integer"
+                      },
+                      "weekday": {
+                        "description": "星期：1=周一 … 7=周日",
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "weekday"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "count": {
+                  "description": "总次数（含首条），不传 = 无限重复",
+                  "type": "integer"
+                },
+                "freq": {
+                  "description": "频率：daily 每天 / weekdays 每个工作日 / weekly 每周 / monthly 每月 / yearly 每年",
+                  "enum": [
+                    "daily",
+                    "weekdays",
+                    "weekly",
+                    "monthly",
+                    "yearly"
+                  ],
+                  "type": "string"
+                },
+                "interval": {
+                  "description": "间隔倍数（每 N 个频率单位），默认 1",
+                  "type": "integer"
+                },
+                "leadDays": {
+                  "description": "提前量（天）：单值 = 只提前这一档（0/不传 = 准时）；数组 = 多档同时提前（如 [7,3,1] 表示提前 7 天、3 天、1 天各提醒一次）。数组的最小档决定 scheduled 与锚点的日差——scheduled = 锚点 − min(leadDays)，其余档由服务端换算成额外提醒，不要为每一档单独建任务。例：每月 10 号为锚点、三档提前 → leadDays [1,3,7]、scheduled 填每月 9 号 09:00；只要提前一周 → leadDays 7、scheduled 填每月 3 号 09:00",
+                  "oneOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "items": {
+                        "type": "integer"
+                      },
+                      "maxItems": 8,
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  ]
+                },
+                "until": {
+                  "description": "系列结束日期 YYYY-MM-DD（含当天），不传 = 无限重复。用户说「到 X 截止」并要重复时填这里（等价于 Calendar 的 endDate）——只写任务的 due 不会停止生成",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "freq"
+              ],
+              "type": "object"
+            },
+            "scheduled": {
+              "description": "计划开始日期 YYYY-MM-DD（省略 = 今天）；「明天/下周五」等相对表述按当前时间换算",
+              "type": "string"
+            },
+            "scheduledTime": {
+              "description": "计划开始时刻 HH:mm，到点自动邮件提醒。用户给出明确时刻（如「下午3点」「晚上8点前」）时必须换算为 24 小时制传入；未提及时刻时省略本字段（省略且开始日是今天则取当前时刻），不要传 00:00",
+              "type": "string"
+            },
+            "status": {
+              "description": "创建时的状态（默认 todo）：用户说「这件事已经做完了」传 done（同时进度置 100，不再留待办），已开始未完成传 progress；不要先建待办再 update_task",
+              "enum": [
+                "todo",
+                "progress",
+                "done"
+              ],
+              "type": "string"
+            },
+            "title": {
+              "description": "任务标题，必填",
+              "type": "string"
+            }
+          },
+          "required": [
+            "title"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "在用户文件目录写入或覆盖一个文本文件（执行前需要用户在界面上确认）",
+        "name": "write_file",
+        "parameters": {
+          "properties": {
+            "content": {
+              "description": "文件完整内容（文本）",
+              "type": "string"
+            },
+            "path": {
+              "description": "目标文件路径，如 /docs/note.md（父目录不存在会自动创建，已有同名文件会被覆盖）",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "content"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "更新当前用户已有的一条 Todo 任务（只更新提供的字段；执行前需要用户在界面上确认）",
+        "name": "update_task",
+        "parameters": {
+          "properties": {
+            "cc": {
+              "description": "邮件抄送人：同组织用户 id 数组（最多 10 个，自动剔除本人），任务到期与时刻提醒邮件会带上 Cc。id 用 list_contacts 查（按姓名 / 邮箱过滤），不要编造；传 [] 清空抄送，不传则保留原值",
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "content": {
+              "description": "新详细说明",
+              "type": "string"
+            },
+            "due": {
+              "description": "新截止日期 YYYY-MM-DD；「明天/下周五」等相对表述按当前时间换算",
+              "type": "string"
+            },
+            "dueTime": {
+              "description": "截止时刻 HH:mm，到点自动邮件提醒；用户给出明确时刻时换算为 24 小时制传入，未提及时刻省略本字段（勿默认 00:00）；传空串清除",
+              "type": "string"
+            },
+            "priority": {
+              "description": "新优先级",
+              "enum": [
+                "high",
+                "medium",
+                "low"
+              ],
+              "type": "string"
+            },
+            "progress": {
+              "description": "进度百分比 0-100",
+              "type": "integer"
+            },
+            "repeat": {
+              "description": "重复规则（可选）。两种含义由任务的跨度决定：(1) 单日任务（scheduled 与 due 同一天）传了 repeat 就按规则生成后续实例，完成/跳过当前实例后自动生成下一条独立任务；(2) 跨天任务（due 晚于 scheduled，例如持续 5 天）的 repeat 只表示「持续期内按 freq 重复提醒」，任务本身覆盖这几天，不生成任何实例，此时 until/count/byDay/leadDays 无意义。做「每月第一个周五提前一周提醒」这类任务时，scheduled 填第一个实例的真实日期，repeat 用 {freq:\"monthly\", byDay:[{weekday:5, ordinal:1}]}；提前量体现在 scheduled 与锚点的日差上，后续实例会自动保留同样的提前量。注意单日系列的任务的 due 只是「本条截止」，不会终止系列；用户说「到某天/本周五为止」「持续到这周」又要求重复时，必须把那个日期同时写进 until，否则系列会一直生成。update_task 传 null = 取消重复（不再按规则生成后续实例）",
+              "properties": {
+                "byDay": {
+                  "description": "monthly 下指定「第 N 个星期 X」，如每月第一个周五 = [{weekday:5, ordinal:1}]",
+                  "items": {
+                    "properties": {
+                      "ordinal": {
+                        "description": "1=当月第一个，-1=最后一个；省略 = 第一个",
+                        "type": "integer"
+                      },
+                      "weekday": {
+                        "description": "星期：1=周一 … 7=周日",
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "weekday"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "count": {
+                  "description": "总次数（含首条），不传 = 无限重复",
+                  "type": "integer"
+                },
+                "freq": {
+                  "description": "频率：daily 每天 / weekdays 每个工作日 / weekly 每周 / monthly 每月 / yearly 每年",
+                  "enum": [
+                    "daily",
+                    "weekdays",
+                    "weekly",
+                    "monthly",
+                    "yearly"
+                  ],
+                  "type": "string"
+                },
+                "interval": {
+                  "description": "间隔倍数（每 N 个频率单位），默认 1",
+                  "type": "integer"
+                },
+                "leadDays": {
+                  "description": "提前量（天）：单值 = 只提前这一档（0/不传 = 准时）；数组 = 多档同时提前（如 [7,3,1] 表示提前 7 天、3 天、1 天各提醒一次）。数组的最小档决定 scheduled 与锚点的日差——scheduled = 锚点 − min(leadDays)，其余档由服务端换算成额外提醒，不要为每一档单独建任务。例：每月 10 号为锚点、三档提前 → leadDays [1,3,7]、scheduled 填每月 9 号 09:00；只要提前一周 → leadDays 7、scheduled 填每月 3 号 09:00",
+                  "oneOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "items": {
+                        "type": "integer"
+                      },
+                      "maxItems": 8,
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  ]
+                },
+                "until": {
+                  "description": "系列结束日期 YYYY-MM-DD（含当天），不传 = 无限重复。用户说「到 X 截止」并要重复时填这里（等价于 Calendar 的 endDate）——只写任务的 due 不会停止生成",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "freq"
+              ],
+              "type": "object"
+            },
+            "scheduled": {
+              "description": "新计划开始日期 YYYY-MM-DD；「明天/下周五」等相对表述按当前时间换算",
+              "type": "string"
+            },
+            "scheduledTime": {
+              "description": "计划开始时刻 HH:mm，到点自动邮件提醒；用户给出明确时刻时换算为 24 小时制传入，未提及时刻省略本字段（勿默认 00:00）；传空串清除",
+              "type": "string"
+            },
+            "status": {
+              "description": "新状态",
+              "enum": [
+                "todo",
+                "progress",
+                "done"
+              ],
+              "type": "string"
+            },
+            "taskId": {
+              "description": "任务 ID（可用 list_tasks 查询），必填",
+              "type": "string"
+            },
+            "title": {
+              "description": "新标题",
+              "type": "string"
+            }
+          },
+          "required": [
+            "taskId"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "删除当前用户的 Todo 任务（不可恢复，执行前需要用户在界面上确认）。默认只删这一条；周期任务可指定删除范围。只把任务标为完成时不要用它，用 update_task 改 status=done",
+        "name": "delete_task",
+        "parameters": {
+          "properties": {
+            "scope": {
+              "description": "删除范围，默认 one：one = 只删这一条 / after = 本条及之后（同系列计划日不早于它）/ series = 整个系列（含已完成）。只有用户明确说要删后续或整个系列时才传 after/series",
+              "enum": [
+                "one",
+                "after",
+                "series"
+              ],
+              "type": "string"
+            },
+            "taskId": {
+              "description": "任务 ID（可用 list_tasks 查询），必填",
+              "type": "string"
+            }
+          },
+          "required": [
+            "taskId"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "查看事件总线上有哪些事件（topic）：各事件的用途说明与当前订阅者数量。据此了解可以触发什么",
+        "name": "list_events",
+        "parameters": {
+          "properties": {},
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "列出当前用户的定时任务（含系统公共任务）：默认只返回摘要（id、名称、cron、启用状态、retry、最近执行）；传 jobId 返回该任务的步骤骨架（每步的 with 字段只给字节数，不含 prompt 原文）；再传 stepId 返回那一步的完整定义（含 prompt 原文）",
+        "name": "list_jobs",
+        "parameters": {
+          "properties": {
+            "jobId": {
+              "description": "可选：只返回该任务；只传 jobId 给步骤骨架，配合 stepId 才给完整定义",
+              "type": "integer"
+            },
+            "stepId": {
+              "description": "可选：配合 jobId 使用，返回该步的完整定义（含 prompt 原文）",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "创建一条定时任务：提交 pipeline Definition（steps 支持 llm / tool/<name> / api/<path>），到点执行并邮件通知（创建动作需要用户在界面上确认；确认后即启用，cron 到点自动执行，没有单独的「批准执行」步骤，最小粒度分钟、增删改下一分钟生效）。写类工具与站内非 GET 接口需在 allowWrite 预授权",
+        "name": "create_job",
+        "parameters": {
+          "properties": {
+            "allowWrite": {
+              "description": "ai 类型（含只传 prompt）下是模型唯一可用的工具白名单，填写即视为提前审批通过，只读工具也可填（如 list_tasks），留空则不调任何工具；tool/interface/pipeline 类型下仍是写类工具名（如 notify_user）或非 GET 的 api/<path>（如 api/tasks）的静态预授权",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "cronExpr": {
+              "description": "5 段 cron（分 时 日 月 周），如 \"0 18 * * *\" = 每天 18:00",
+              "type": "string"
+            },
+            "name": {
+              "description": "任务名称，如：每日工作总结",
+              "type": "string"
+            },
+            "prompt": {
+              "description": "AI 提示词（target 缺省时必填；提供 target 时可省略）。配合 allowWrite 工具白名单，任务运行时模型可自主调用工具",
+              "type": "string"
+            },
+            "retry": {
+              "description": "失败重试次数 0-3（仅无写操作时生效；只填只读工具白名单仍可重试）",
+              "type": "integer"
+            },
+            "target": {
+              "description": "任务定义（可选，替代 prompt）：{type:\"pipeline\", definition:{name, steps}}；steps 每项为 {id, uses, needs?, when?, retry?, with}；完整 Definition 较长时建议拆分",
+              "type": "object"
+            }
+          },
+          "required": [
+            "name",
+            "cronExpr"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "更新当前用户的定时任务（只更新提供的字段，未提供的沿用现值；执行前需要用户在界面上确认）。任务定义是 pipeline：prompt 默认改写第一个 llm 步的 with.prompt，传 stepId 则只改该步（须为 llm 步），无需重放整段 target；写类工具授权在 allowWrite",
+        "name": "update_job",
+        "parameters": {
+          "properties": {
+            "allowWrite": {
+              "description": "静态预授权清单（覆盖原值）；ai 类型下同时是任务运行时模型唯一可用的工具白名单，填写即预授权，留空则不调工具",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "cronExpr": {
+              "description": "新 cron 表达式（分 时 日 月 周）",
+              "type": "string"
+            },
+            "enabled": {
+              "description": "启用/停用",
+              "type": "boolean"
+            },
+            "jobId": {
+              "description": "任务 ID（可用 list_jobs 查询），必填",
+              "type": "integer"
+            },
+            "name": {
+              "description": "新名称",
+              "type": "string"
+            },
+            "prompt": {
+              "description": "新 AI 提示词（改写 llm 步的 with.prompt）",
+              "type": "string"
+            },
+            "retry": {
+              "description": "失败重试次数 0-3（仅无写操作时生效）",
+              "type": "integer"
+            },
+            "stepId": {
+              "description": "可选：配合 prompt 使用，只改这一步（须为 llm 步）；不填改第一个 llm 步",
+              "type": "string"
+            },
+            "target": {
+              "description": "新任务定义：{type:\"pipeline\", definition:{name, steps}}（整段覆盖）；完整 Definition 较长时建议拆分或只传 prompt/retry",
+              "type": "object"
+            }
+          },
+          "required": [
+            "jobId"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "删除当前用户的定时任务（执行前需要用户在界面上确认）",
+        "name": "delete_job",
+        "parameters": {
+          "properties": {
+            "jobId": {
+              "description": "任务 ID（可用 list_jobs 查询），必填",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "jobId"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "向当前用户发送一条自定义通知（写站内信，并发邮件到本人邮箱；用户未配置邮箱时只写站内信；执行前需要用户在界面上确认）",
+        "name": "notify_user",
+        "parameters": {
+          "properties": {
+            "body": {
+              "description": "通知正文（纯文本，支持换行），必填",
+              "type": "string"
+            },
+            "subject": {
+              "description": "通知主题（邮件标题），必填",
+              "type": "string"
+            }
+          },
+          "required": [
+            "subject",
+            "body"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "把正文以邮件发给当前用户（默认本人邮箱；发往其他地址需在静态预授权列出 email:<地址>）。支持抄送：cc 里的每个地址同样需要 email:<地址> 预授权，一封邮件的 To + Cc 一次投递，不要为每个抄送人各建一个步骤。定时任务默认不发邮件，只有在流程里显式加入本步骤并在静态预授权列出 send_email 时才会发送；执行前需要用户在界面上确认",
+        "name": "send_email",
+        "parameters": {
+          "properties": {
+            "body": {
+              "description": "邮件正文（纯文本 / Markdown），必填",
+              "type": "string"
+            },
+            "cc": {
+              "description": "抄送地址列表（≤10；也接受逗号分隔字符串）。每个地址都要在静态预授权列出 email:<地址>，任一未授权则整封拒绝；本人与主收件人自动剔除",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "subject": {
+              "description": "邮件主题，必填",
+              "type": "string"
+            },
+            "to": {
+              "description": "收件人；缺省为本人邮箱，其他地址需静态预授权 email:<地址>",
+              "type": "string"
+            }
+          },
+          "required": [
+            "subject",
+            "body"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "触发当前用户文件的全量向量索引重建（后台异步，耗时取决于文件数量，执行前需要用户在界面上确认）；进度用 reindex_status 查询",
+        "name": "reindex_files",
+        "parameters": {
+          "properties": {},
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "查询最近一次全量索引重建的进度（running/total/processed/indexed/skipped/failed/currentPath/startedAt/updatedAt）；running=false 表示最近一次已结束。只读，可反复调用",
+        "name": "reindex_status",
+        "parameters": {
+          "properties": {},
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "查看你最近的动静，用于「没人指定任务时自己判断该做什么」。scope 选一类：files（文件改动，按修改时间倒序；/workbench 过程数据载荷不计入，只留 memory.md）、tasks（任务状态变化）、jobs（定时任务与最近执行）、chats（你最近提的问题）、inbox（最近站内信与是否已读）、audit（最近的写操作 / 工具调用 / 任务执行记录）。只返回摘要（一行一条），要细节再用 read_file / list_tasks 去看",
+        "name": "query_activity",
+        "parameters": {
+          "properties": {
+            "limit": {
+              "description": "最多返回几条，默认 20，上限 50",
+              "type": "integer"
+            },
+            "scope": {
+              "description": "要看哪一类动静",
+              "enum": [
+                "audit",
+                "chats",
+                "files",
+                "inbox",
+                "jobs",
+                "tasks"
+              ],
+              "type": "string"
+            },
+            "since": {
+              "description": "时间窗，如 24h / 3d / 7d，默认 7d，最长 30d",
+              "type": "string"
+            }
+          },
+          "required": [
+            "scope"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "把一条值得长期记住的事实写进记忆（跨会话、跨任务共享）。适用于：用户明确要求记住、用户表达了偏好或决定、你观察到某件事值得以后接着跟进。一条只写一件事，写成陈述句。同一件事已有记忆（recall 能看到）时改用 update_memory 改写，不要写第二条。",
+        "name": "remember",
+        "parameters": {
+          "properties": {
+            "content": {
+              "description": "一句话事实，例如「用户偏好中文回复，不要 emoji」",
+              "type": "string"
+            },
+            "kind": {
+              "description": "记忆类型，默认 fact",
+              "enum": [
+                "fact",
+                "preference",
+                "decision",
+                "todo"
+              ],
+              "type": "string"
+            },
+            "pinned": {
+              "description": "是否固定注入（每轮都带上）；只给用户明确强调过的规矩用",
+              "type": "boolean"
+            },
+            "tags": {
+              "description": "可选标签，用于以后检索",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "改写一条已有记忆（id 由 recall 返回）：措辞过时、说错了、补标签、升降 pinned 都用它。只传要改的字段；同一件事只该有一条，不要用 remember 再写一条近似的。",
+        "name": "update_memory",
+        "parameters": {
+          "properties": {
+            "content": {
+              "description": "新的正文（一句话陈述）",
+              "type": "string"
+            },
+            "id": {
+              "description": "要改的记忆 id",
+              "type": "integer"
+            },
+            "kind": {
+              "description": "记忆类型",
+              "enum": [
+                "fact",
+                "preference",
+                "decision",
+                "todo"
+              ],
+              "type": "string"
+            },
+            "pinned": {
+              "description": "是否固定注入（每轮都带上）",
+              "type": "boolean"
+            },
+            "tags": {
+              "description": "替换后的完整标签列表（不是增量）",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "检索长期记忆（你之前记下的事实、用户偏好与决定）。query 为空时返回最近的几条。",
+        "name": "recall",
+        "parameters": {
+          "properties": {
+            "limit": {
+              "description": "最多返回几条，默认 8，上限 50",
+              "type": "integer"
+            },
+            "query": {
+              "description": "关键词，例如「周报 格式」；留空则按时间取最近的",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "删除一条长期记忆。只能按 id 精确删除（id 由 recall 返回）；不确定是哪条时先 recall 再问用户。",
+        "name": "forget",
+        "parameters": {
+          "properties": {
+            "id": {
+              "description": "要删除的记忆 id",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "按依赖编排执行一组能力：每步可以是现有 AI 工具、站内 API 或 LLM 生成。字符串参数支持 {{ steps.<id>.output }}（或 {{ steps.<id>.<字段> }} 取对象字段）引用上游产出，也支持 {{ run.date }} / {{ run.id }} 等运行上下文字段；steps[].needs 声明依赖（缺省=依赖前一步即顺序执行，显式 []=无依赖可并行，填 id 列表组成 DAG），主流程失败即停；steps[].when 控制条件（on_success 默认 / on_failure / always，可写失败补偿步骤），steps[].if 是数据条件（true/false 或单个 {{ steps.<id>.<字段> }} 引用，只能引用上游；为 false 时该步跳过并在运行视图写明原因），steps[].retry 指定失败重试次数（0-5）。整条流程只需一次界面确认；写类工具与非 GET 的 api 步骤必须在 allowWrite 里显式授权。执行状态写入 pipeline_runs；返回结果含最后一步的 output（可用 returnStep 指定别的步骤，超长会截断）。传 jobId 可把本次执行同时写入该任务的运行历史（不读取任务 Definition）",
+        "name": "run_pipeline",
+        "parameters": {
+          "properties": {
+            "allowWrite": {
+              "description": "显式授权：写类工具名（如 reindex_files），或非 GET 的 api 步骤（如 api/tasks）",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "jobId": {
+              "description": "可选：关联一个已有的定时任务（只能关联自己的），本次执行会写入该任务的运行历史；不读取任务本身的 Definition",
+              "type": "integer"
+            },
+            "name": {
+              "description": "流程名称",
+              "type": "string"
+            },
+            "returnStep": {
+              "description": "可选：回传哪一步的产出作为 output（步骤 id）；不填回传最后一个成功步骤",
+              "type": "string"
+            },
+            "steps": {
+              "items": {
+                "properties": {
+                  "id": {
+                    "description": "步骤唯一 id（字母/数字/_/-），供后续步骤引用",
+                    "type": "string"
+                  },
+                  "if": {
+                    "description": "数据条件（与 when 正交）：true/false 或单个 {{ steps.<id>.<字段> }} 引用，只能引用 needs 上游；为 false 时该步跳过（skipped，运行视图带原因），写错或引用未产出按步失败",
+                    "type": "string"
+                  },
+                  "needs": {
+                    "description": "依赖的步骤 id；不填=依赖前一步（顺序），填 []=无依赖可与同层并行，填多个 id 组成 DAG",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "retry": {
+                    "description": "失败重试次数 0-5，按 200ms×次数退避",
+                    "type": "integer"
+                  },
+                  "uses": {
+                    "description": "tool/<工具名> | api/<站内 api 路径，如 ai/reindex/status> | llm | condition/eval（内置谓词求值，不调模型）| condition/llm（AI 布尔判定）| transform/map（结构化参数映射）",
+                    "type": "string"
+                  },
+                  "when": {
+                    "description": "执行条件：默认 on_success（无失败才跑），on_failure 用于失败补偿，always 总是执行",
+                    "enum": [
+                      "on_success",
+                      "on_failure",
+                      "always"
+                    ],
+                    "type": "string"
+                  },
+                  "with": {
+                    "description": "步骤参数；llm 用 prompt，可选 tools 传工具名白名单让该步自主调工具（轮数用 maxRounds 调整，默认 5、上限 20）；不带 tools 时传 reasoning:true 走多轮自省（默认 3 轮，同样用 maxRounds 调整）；api 可用 method/body，字符串值支持 {{ steps.<id>.output }}；condition/eval 用 expr，如 {{ run.date }} eq '2026-12-18'（操作符 eq/neq/in/gte/lte/contains/regex/and/or/not，产出 {pass, reason}）；condition/llm 用 prompt，强制输出 {pass:boolean, reason:string}，不合 schema 该步失败（可配 retry）；transform/map 的字段原样输出为结构化字典（pass 归一布尔、cc 归一地址列表，供 send_email 的 cc 插值）",
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "id",
+                  "uses"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "steps"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "立即执行一次已有的定时任务：按 jobId 读取其当前 Definition，执行并写入该任务的运行历史，同时按任务配置发送通知。只能触发自己的任务；全局公共任务按调用者身份执行一次，不会展开给其他用户",
+        "name": "run_job",
+        "parameters": {
+          "properties": {
+            "jobId": {
+              "description": "任务 ID（可用 list_jobs 查询），必填",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "jobId"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    }
+  ],
+  "payload_with_mcp": [
+    {
+      "function": {
+        "description": "列出用户文件目录下的一层条目（名称/是否目录/大小）。path 为相对用户根目录的路径，根目录传 /",
+        "name": "list_dir",
+        "parameters": {
+          "properties": {
+            "path": {
+              "description": "目录路径，如 /docs 或 /（用户根目录）",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "读取用户文件目录下的文本文件内容（代码/文档/JSON 等，二进制文件不支持）。单次最多返回约 12KB，返回 hasMore=true 时按 nextOffset 续读下一段，超长文件不要试图一次读完",
+        "name": "read_file",
+        "parameters": {
+          "properties": {
+            "limit": {
+              "description": "本次返回的字节数，默认与上限均为 12288（12KB）",
+              "type": "integer"
+            },
+            "offset": {
+              "description": "起始字节偏移，默认 0；续读时传入上次返回的 nextOffset",
+              "type": "integer"
+            },
+            "path": {
+              "description": "文件路径，如 /docs/readme.md",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "语义检索用户文件（RAG）：按自然语言问题返回最相关的文本片段（含文件路径与起始行号）。回答文件内容类问题时必须先检索；片段不够时换关键词再次调用，不要转为读取整个文件",
+        "name": "search_files",
+        "parameters": {
+          "properties": {
+            "query": {
+              "description": "检索内容：关键词或自然语言问题描述",
+              "type": "string"
+            },
+            "topK": {
+              "description": "返回片段数，1-10，默认 5",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "查询当前用户的 Todo 任务列表（默认只返回未完成的 todo/progress，按 sort_order）。非必要不要查已完成任务：找任务、看进度、做规划都用默认的 open；只有用户明确要求回顾/统计/核对已完成任务时才传 done 或 all。结果可能超量，返回带 total/returned/offset/hasMore 供翻页；找特定任务用 query 按标题过滤，不要先拉全量再筛。每条含 id/title/status/priority/due/progress；配了抄送的会多一个 cc（users.id 数组，要显示人名先用 list_contacts 映射），没抄送时不出现该字段",
+        "name": "list_tasks",
+        "parameters": {
+          "properties": {
+            "includeDone": {
+              "description": "兼容参数：true 等价于 status=all；非必要不要打开",
+              "type": "boolean"
+            },
+            "limit": {
+              "description": "单次返回条数，默认 50、上限 100",
+              "type": "integer"
+            },
+            "offset": {
+              "description": "翻页游标，默认 0；hasMore=true 时用 offset+returned 继续取",
+              "type": "integer"
+            },
+            "query": {
+              "description": "标题包含匹配（不区分大小写），如「【逾期跟进】」",
+              "type": "string"
+            },
+            "status": {
+              "description": "open = 未完成（默认，绝大多数情况用这个）/ done = 已完成（仅用户明确要求时）/ all = 全部（仅用户明确要求时）",
+              "enum": [
+                "open",
+                "done",
+                "all"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "列出同组织里可以被抄送的成员（含未激活的邮箱联系人），返回 id / 名字 / 昵称 / 邮箱 / 是否有邮箱。给任务配抄送时先用它查 id，再传 create_task / update_task 的 cc；用户只说了姓名就用 query 过滤，不要编造 id",
+        "name": "list_contacts",
+        "parameters": {
+          "properties": {
+            "query": {
+              "description": "按姓名 / 昵称 / 邮箱模糊过滤，不区分大小写；省略 = 全部",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "为当前用户创建一条 Todo 任务（默认待办；用户说「这件事已经做完了」时直接传 status=done，一次调用落地，不要再补一次 update_task）。scheduled/due 可省略：省略开始取当前时刻，省略截止取「开始时间 + 1 小时」——用户没说截止时间时就用这个默认，不要自行编造更远的日期。日期与时刻一律按系统提示中的当前时间换算为真实值。需要循环提醒（每天/每周/每月第几个星期几）时传 repeat",
+        "name": "create_task",
+        "parameters": {
+          "properties": {
+            "cc": {
+              "description": "邮件抄送人：同组织用户 id 数组（最多 10 个，自动剔除本人），任务到期与时刻提醒邮件会带上 Cc。id 用 list_contacts 查（按姓名 / 邮箱过滤），不要编造",
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "content": {
+              "description": "任务详细说明，可选",
+              "type": "string"
+            },
+            "due": {
+              "description": "截止日期 YYYY-MM-DD（省略 = 开始时刻 + 1 小时，跨零点顺延到次日）；「明天/下周五」等相对表述按当前时间换算",
+              "type": "string"
+            },
+            "dueTime": {
+              "description": "截止时刻 HH:mm，到点自动邮件提醒。用户给出明确时刻（如「下午3点」「晚上8点前」）时必须换算为 24 小时制传入；未提及时刻时省略本字段（默认规则推导时 = 开始 + 1 小时），不要传 00:00",
+              "type": "string"
+            },
+            "priority": {
+              "description": "优先级，默认 medium",
+              "enum": [
+                "high",
+                "medium",
+                "low"
+              ],
+              "type": "string"
+            },
+            "repeat": {
+              "description": "重复规则（可选）。两种含义由任务的跨度决定：(1) 单日任务（scheduled 与 due 同一天）传了 repeat 就按规则生成后续实例，完成/跳过当前实例后自动生成下一条独立任务；(2) 跨天任务（due 晚于 scheduled，例如持续 5 天）的 repeat 只表示「持续期内按 freq 重复提醒」，任务本身覆盖这几天，不生成任何实例，此时 until/count/byDay/leadDays 无意义。做「每月第一个周五提前一周提醒」这类任务时，scheduled 填第一个实例的真实日期，repeat 用 {freq:\"monthly\", byDay:[{weekday:5, ordinal:1}]}；提前量体现在 scheduled 与锚点的日差上，后续实例会自动保留同样的提前量。注意单日系列的任务的 due 只是「本条截止」，不会终止系列；用户说「到某天/本周五为止」「持续到这周」又要求重复时，必须把那个日期同时写进 until，否则系列会一直生成",
+              "properties": {
+                "byDay": {
+                  "description": "monthly 下指定「第 N 个星期 X」，如每月第一个周五 = [{weekday:5, ordinal:1}]",
+                  "items": {
+                    "properties": {
+                      "ordinal": {
+                        "description": "1=当月第一个，-1=最后一个；省略 = 第一个",
+                        "type": "integer"
+                      },
+                      "weekday": {
+                        "description": "星期：1=周一 … 7=周日",
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "weekday"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "count": {
+                  "description": "总次数（含首条），不传 = 无限重复",
+                  "type": "integer"
+                },
+                "freq": {
+                  "description": "频率：daily 每天 / weekdays 每个工作日 / weekly 每周 / monthly 每月 / yearly 每年",
+                  "enum": [
+                    "daily",
+                    "weekdays",
+                    "weekly",
+                    "monthly",
+                    "yearly"
+                  ],
+                  "type": "string"
+                },
+                "interval": {
+                  "description": "间隔倍数（每 N 个频率单位），默认 1",
+                  "type": "integer"
+                },
+                "leadDays": {
+                  "description": "提前量（天）：单值 = 只提前这一档（0/不传 = 准时）；数组 = 多档同时提前（如 [7,3,1] 表示提前 7 天、3 天、1 天各提醒一次）。数组的最小档决定 scheduled 与锚点的日差——scheduled = 锚点 − min(leadDays)，其余档由服务端换算成额外提醒，不要为每一档单独建任务。例：每月 10 号为锚点、三档提前 → leadDays [1,3,7]、scheduled 填每月 9 号 09:00；只要提前一周 → leadDays 7、scheduled 填每月 3 号 09:00",
+                  "oneOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "items": {
+                        "type": "integer"
+                      },
+                      "maxItems": 8,
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  ]
+                },
+                "until": {
+                  "description": "系列结束日期 YYYY-MM-DD（含当天），不传 = 无限重复。用户说「到 X 截止」并要重复时填这里（等价于 Calendar 的 endDate）——只写任务的 due 不会停止生成",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "freq"
+              ],
+              "type": "object"
+            },
+            "scheduled": {
+              "description": "计划开始日期 YYYY-MM-DD（省略 = 今天）；「明天/下周五」等相对表述按当前时间换算",
+              "type": "string"
+            },
+            "scheduledTime": {
+              "description": "计划开始时刻 HH:mm，到点自动邮件提醒。用户给出明确时刻（如「下午3点」「晚上8点前」）时必须换算为 24 小时制传入；未提及时刻时省略本字段（省略且开始日是今天则取当前时刻），不要传 00:00",
+              "type": "string"
+            },
+            "status": {
+              "description": "创建时的状态（默认 todo）：用户说「这件事已经做完了」传 done（同时进度置 100，不再留待办），已开始未完成传 progress；不要先建待办再 update_task",
+              "enum": [
+                "todo",
+                "progress",
+                "done"
+              ],
+              "type": "string"
+            },
+            "title": {
+              "description": "任务标题，必填",
+              "type": "string"
+            }
+          },
+          "required": [
+            "title"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "在用户文件目录写入或覆盖一个文本文件（执行前需要用户在界面上确认）",
+        "name": "write_file",
+        "parameters": {
+          "properties": {
+            "content": {
+              "description": "文件完整内容（文本）",
+              "type": "string"
+            },
+            "path": {
+              "description": "目标文件路径，如 /docs/note.md（父目录不存在会自动创建，已有同名文件会被覆盖）",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "content"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "更新当前用户已有的一条 Todo 任务（只更新提供的字段；执行前需要用户在界面上确认）",
+        "name": "update_task",
+        "parameters": {
+          "properties": {
+            "cc": {
+              "description": "邮件抄送人：同组织用户 id 数组（最多 10 个，自动剔除本人），任务到期与时刻提醒邮件会带上 Cc。id 用 list_contacts 查（按姓名 / 邮箱过滤），不要编造；传 [] 清空抄送，不传则保留原值",
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "content": {
+              "description": "新详细说明",
+              "type": "string"
+            },
+            "due": {
+              "description": "新截止日期 YYYY-MM-DD；「明天/下周五」等相对表述按当前时间换算",
+              "type": "string"
+            },
+            "dueTime": {
+              "description": "截止时刻 HH:mm，到点自动邮件提醒；用户给出明确时刻时换算为 24 小时制传入，未提及时刻省略本字段（勿默认 00:00）；传空串清除",
+              "type": "string"
+            },
+            "priority": {
+              "description": "新优先级",
+              "enum": [
+                "high",
+                "medium",
+                "low"
+              ],
+              "type": "string"
+            },
+            "progress": {
+              "description": "进度百分比 0-100",
+              "type": "integer"
+            },
+            "repeat": {
+              "description": "重复规则（可选）。两种含义由任务的跨度决定：(1) 单日任务（scheduled 与 due 同一天）传了 repeat 就按规则生成后续实例，完成/跳过当前实例后自动生成下一条独立任务；(2) 跨天任务（due 晚于 scheduled，例如持续 5 天）的 repeat 只表示「持续期内按 freq 重复提醒」，任务本身覆盖这几天，不生成任何实例，此时 until/count/byDay/leadDays 无意义。做「每月第一个周五提前一周提醒」这类任务时，scheduled 填第一个实例的真实日期，repeat 用 {freq:\"monthly\", byDay:[{weekday:5, ordinal:1}]}；提前量体现在 scheduled 与锚点的日差上，后续实例会自动保留同样的提前量。注意单日系列的任务的 due 只是「本条截止」，不会终止系列；用户说「到某天/本周五为止」「持续到这周」又要求重复时，必须把那个日期同时写进 until，否则系列会一直生成。update_task 传 null = 取消重复（不再按规则生成后续实例）",
+              "properties": {
+                "byDay": {
+                  "description": "monthly 下指定「第 N 个星期 X」，如每月第一个周五 = [{weekday:5, ordinal:1}]",
+                  "items": {
+                    "properties": {
+                      "ordinal": {
+                        "description": "1=当月第一个，-1=最后一个；省略 = 第一个",
+                        "type": "integer"
+                      },
+                      "weekday": {
+                        "description": "星期：1=周一 … 7=周日",
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "weekday"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "count": {
+                  "description": "总次数（含首条），不传 = 无限重复",
+                  "type": "integer"
+                },
+                "freq": {
+                  "description": "频率：daily 每天 / weekdays 每个工作日 / weekly 每周 / monthly 每月 / yearly 每年",
+                  "enum": [
+                    "daily",
+                    "weekdays",
+                    "weekly",
+                    "monthly",
+                    "yearly"
+                  ],
+                  "type": "string"
+                },
+                "interval": {
+                  "description": "间隔倍数（每 N 个频率单位），默认 1",
+                  "type": "integer"
+                },
+                "leadDays": {
+                  "description": "提前量（天）：单值 = 只提前这一档（0/不传 = 准时）；数组 = 多档同时提前（如 [7,3,1] 表示提前 7 天、3 天、1 天各提醒一次）。数组的最小档决定 scheduled 与锚点的日差——scheduled = 锚点 − min(leadDays)，其余档由服务端换算成额外提醒，不要为每一档单独建任务。例：每月 10 号为锚点、三档提前 → leadDays [1,3,7]、scheduled 填每月 9 号 09:00；只要提前一周 → leadDays 7、scheduled 填每月 3 号 09:00",
+                  "oneOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "items": {
+                        "type": "integer"
+                      },
+                      "maxItems": 8,
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  ]
+                },
+                "until": {
+                  "description": "系列结束日期 YYYY-MM-DD（含当天），不传 = 无限重复。用户说「到 X 截止」并要重复时填这里（等价于 Calendar 的 endDate）——只写任务的 due 不会停止生成",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "freq"
+              ],
+              "type": "object"
+            },
+            "scheduled": {
+              "description": "新计划开始日期 YYYY-MM-DD；「明天/下周五」等相对表述按当前时间换算",
+              "type": "string"
+            },
+            "scheduledTime": {
+              "description": "计划开始时刻 HH:mm，到点自动邮件提醒；用户给出明确时刻时换算为 24 小时制传入，未提及时刻省略本字段（勿默认 00:00）；传空串清除",
+              "type": "string"
+            },
+            "status": {
+              "description": "新状态",
+              "enum": [
+                "todo",
+                "progress",
+                "done"
+              ],
+              "type": "string"
+            },
+            "taskId": {
+              "description": "任务 ID（可用 list_tasks 查询），必填",
+              "type": "string"
+            },
+            "title": {
+              "description": "新标题",
+              "type": "string"
+            }
+          },
+          "required": [
+            "taskId"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "删除当前用户的 Todo 任务（不可恢复，执行前需要用户在界面上确认）。默认只删这一条；周期任务可指定删除范围。只把任务标为完成时不要用它，用 update_task 改 status=done",
+        "name": "delete_task",
+        "parameters": {
+          "properties": {
+            "scope": {
+              "description": "删除范围，默认 one：one = 只删这一条 / after = 本条及之后（同系列计划日不早于它）/ series = 整个系列（含已完成）。只有用户明确说要删后续或整个系列时才传 after/series",
+              "enum": [
+                "one",
+                "after",
+                "series"
+              ],
+              "type": "string"
+            },
+            "taskId": {
+              "description": "任务 ID（可用 list_tasks 查询），必填",
+              "type": "string"
+            }
+          },
+          "required": [
+            "taskId"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "查看事件总线上有哪些事件（topic）：各事件的用途说明与当前订阅者数量。据此了解可以触发什么",
+        "name": "list_events",
+        "parameters": {
+          "properties": {},
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "列出当前用户的定时任务（含系统公共任务）：默认只返回摘要（id、名称、cron、启用状态、retry、最近执行）；传 jobId 返回该任务的步骤骨架（每步的 with 字段只给字节数，不含 prompt 原文）；再传 stepId 返回那一步的完整定义（含 prompt 原文）",
+        "name": "list_jobs",
+        "parameters": {
+          "properties": {
+            "jobId": {
+              "description": "可选：只返回该任务；只传 jobId 给步骤骨架，配合 stepId 才给完整定义",
+              "type": "integer"
+            },
+            "stepId": {
+              "description": "可选：配合 jobId 使用，返回该步的完整定义（含 prompt 原文）",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "创建一条定时任务：提交 pipeline Definition（steps 支持 llm / tool/<name> / api/<path>），到点执行并邮件通知（创建动作需要用户在界面上确认；确认后即启用，cron 到点自动执行，没有单独的「批准执行」步骤，最小粒度分钟、增删改下一分钟生效）。写类工具与站内非 GET 接口需在 allowWrite 预授权",
+        "name": "create_job",
+        "parameters": {
+          "properties": {
+            "allowWrite": {
+              "description": "ai 类型（含只传 prompt）下是模型唯一可用的工具白名单，填写即视为提前审批通过，只读工具也可填（如 list_tasks），留空则不调任何工具；tool/interface/pipeline 类型下仍是写类工具名（如 notify_user）或非 GET 的 api/<path>（如 api/tasks）的静态预授权",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "cronExpr": {
+              "description": "5 段 cron（分 时 日 月 周），如 \"0 18 * * *\" = 每天 18:00",
+              "type": "string"
+            },
+            "name": {
+              "description": "任务名称，如：每日工作总结",
+              "type": "string"
+            },
+            "prompt": {
+              "description": "AI 提示词（target 缺省时必填；提供 target 时可省略）。配合 allowWrite 工具白名单，任务运行时模型可自主调用工具",
+              "type": "string"
+            },
+            "retry": {
+              "description": "失败重试次数 0-3（仅无写操作时生效；只填只读工具白名单仍可重试）",
+              "type": "integer"
+            },
+            "target": {
+              "description": "任务定义（可选，替代 prompt）：{type:\"pipeline\", definition:{name, steps}}；steps 每项为 {id, uses, needs?, when?, retry?, with}；完整 Definition 较长时建议拆分",
+              "type": "object"
+            }
+          },
+          "required": [
+            "name",
+            "cronExpr"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "更新当前用户的定时任务（只更新提供的字段，未提供的沿用现值；执行前需要用户在界面上确认）。任务定义是 pipeline：prompt 默认改写第一个 llm 步的 with.prompt，传 stepId 则只改该步（须为 llm 步），无需重放整段 target；写类工具授权在 allowWrite",
+        "name": "update_job",
+        "parameters": {
+          "properties": {
+            "allowWrite": {
+              "description": "静态预授权清单（覆盖原值）；ai 类型下同时是任务运行时模型唯一可用的工具白名单，填写即预授权，留空则不调工具",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "cronExpr": {
+              "description": "新 cron 表达式（分 时 日 月 周）",
+              "type": "string"
+            },
+            "enabled": {
+              "description": "启用/停用",
+              "type": "boolean"
+            },
+            "jobId": {
+              "description": "任务 ID（可用 list_jobs 查询），必填",
+              "type": "integer"
+            },
+            "name": {
+              "description": "新名称",
+              "type": "string"
+            },
+            "prompt": {
+              "description": "新 AI 提示词（改写 llm 步的 with.prompt）",
+              "type": "string"
+            },
+            "retry": {
+              "description": "失败重试次数 0-3（仅无写操作时生效）",
+              "type": "integer"
+            },
+            "stepId": {
+              "description": "可选：配合 prompt 使用，只改这一步（须为 llm 步）；不填改第一个 llm 步",
+              "type": "string"
+            },
+            "target": {
+              "description": "新任务定义：{type:\"pipeline\", definition:{name, steps}}（整段覆盖）；完整 Definition 较长时建议拆分或只传 prompt/retry",
+              "type": "object"
+            }
+          },
+          "required": [
+            "jobId"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "删除当前用户的定时任务（执行前需要用户在界面上确认）",
+        "name": "delete_job",
+        "parameters": {
+          "properties": {
+            "jobId": {
+              "description": "任务 ID（可用 list_jobs 查询），必填",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "jobId"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "向当前用户发送一条自定义通知（写站内信，并发邮件到本人邮箱；用户未配置邮箱时只写站内信；执行前需要用户在界面上确认）",
+        "name": "notify_user",
+        "parameters": {
+          "properties": {
+            "body": {
+              "description": "通知正文（纯文本，支持换行），必填",
+              "type": "string"
+            },
+            "subject": {
+              "description": "通知主题（邮件标题），必填",
+              "type": "string"
+            }
+          },
+          "required": [
+            "subject",
+            "body"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "把正文以邮件发给当前用户（默认本人邮箱；发往其他地址需在静态预授权列出 email:<地址>）。支持抄送：cc 里的每个地址同样需要 email:<地址> 预授权，一封邮件的 To + Cc 一次投递，不要为每个抄送人各建一个步骤。定时任务默认不发邮件，只有在流程里显式加入本步骤并在静态预授权列出 send_email 时才会发送；执行前需要用户在界面上确认",
+        "name": "send_email",
+        "parameters": {
+          "properties": {
+            "body": {
+              "description": "邮件正文（纯文本 / Markdown），必填",
+              "type": "string"
+            },
+            "cc": {
+              "description": "抄送地址列表（≤10；也接受逗号分隔字符串）。每个地址都要在静态预授权列出 email:<地址>，任一未授权则整封拒绝；本人与主收件人自动剔除",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "subject": {
+              "description": "邮件主题，必填",
+              "type": "string"
+            },
+            "to": {
+              "description": "收件人；缺省为本人邮箱，其他地址需静态预授权 email:<地址>",
+              "type": "string"
+            }
+          },
+          "required": [
+            "subject",
+            "body"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "触发当前用户文件的全量向量索引重建（后台异步，耗时取决于文件数量，执行前需要用户在界面上确认）；进度用 reindex_status 查询",
+        "name": "reindex_files",
+        "parameters": {
+          "properties": {},
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "查询最近一次全量索引重建的进度（running/total/processed/indexed/skipped/failed/currentPath/startedAt/updatedAt）；running=false 表示最近一次已结束。只读，可反复调用",
+        "name": "reindex_status",
+        "parameters": {
+          "properties": {},
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "查看你最近的动静，用于「没人指定任务时自己判断该做什么」。scope 选一类：files（文件改动，按修改时间倒序；/workbench 过程数据载荷不计入，只留 memory.md）、tasks（任务状态变化）、jobs（定时任务与最近执行）、chats（你最近提的问题）、inbox（最近站内信与是否已读）、audit（最近的写操作 / 工具调用 / 任务执行记录）。只返回摘要（一行一条），要细节再用 read_file / list_tasks 去看",
+        "name": "query_activity",
+        "parameters": {
+          "properties": {
+            "limit": {
+              "description": "最多返回几条，默认 20，上限 50",
+              "type": "integer"
+            },
+            "scope": {
+              "description": "要看哪一类动静",
+              "enum": [
+                "audit",
+                "chats",
+                "files",
+                "inbox",
+                "jobs",
+                "tasks"
+              ],
+              "type": "string"
+            },
+            "since": {
+              "description": "时间窗，如 24h / 3d / 7d，默认 7d，最长 30d",
+              "type": "string"
+            }
+          },
+          "required": [
+            "scope"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "把一条值得长期记住的事实写进记忆（跨会话、跨任务共享）。适用于：用户明确要求记住、用户表达了偏好或决定、你观察到某件事值得以后接着跟进。一条只写一件事，写成陈述句。同一件事已有记忆（recall 能看到）时改用 update_memory 改写，不要写第二条。",
+        "name": "remember",
+        "parameters": {
+          "properties": {
+            "content": {
+              "description": "一句话事实，例如「用户偏好中文回复，不要 emoji」",
+              "type": "string"
+            },
+            "kind": {
+              "description": "记忆类型，默认 fact",
+              "enum": [
+                "fact",
+                "preference",
+                "decision",
+                "todo"
+              ],
+              "type": "string"
+            },
+            "pinned": {
+              "description": "是否固定注入（每轮都带上）；只给用户明确强调过的规矩用",
+              "type": "boolean"
+            },
+            "tags": {
+              "description": "可选标签，用于以后检索",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "改写一条已有记忆（id 由 recall 返回）：措辞过时、说错了、补标签、升降 pinned 都用它。只传要改的字段；同一件事只该有一条，不要用 remember 再写一条近似的。",
+        "name": "update_memory",
+        "parameters": {
+          "properties": {
+            "content": {
+              "description": "新的正文（一句话陈述）",
+              "type": "string"
+            },
+            "id": {
+              "description": "要改的记忆 id",
+              "type": "integer"
+            },
+            "kind": {
+              "description": "记忆类型",
+              "enum": [
+                "fact",
+                "preference",
+                "decision",
+                "todo"
+              ],
+              "type": "string"
+            },
+            "pinned": {
+              "description": "是否固定注入（每轮都带上）",
+              "type": "boolean"
+            },
+            "tags": {
+              "description": "替换后的完整标签列表（不是增量）",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "检索长期记忆（你之前记下的事实、用户偏好与决定）。query 为空时返回最近的几条。",
+        "name": "recall",
+        "parameters": {
+          "properties": {
+            "limit": {
+              "description": "最多返回几条，默认 8，上限 50",
+              "type": "integer"
+            },
+            "query": {
+              "description": "关键词，例如「周报 格式」；留空则按时间取最近的",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "删除一条长期记忆。只能按 id 精确删除（id 由 recall 返回）；不确定是哪条时先 recall 再问用户。",
+        "name": "forget",
+        "parameters": {
+          "properties": {
+            "id": {
+              "description": "要删除的记忆 id",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "按依赖编排执行一组能力：每步可以是现有 AI 工具、站内 API 或 LLM 生成。字符串参数支持 {{ steps.<id>.output }}（或 {{ steps.<id>.<字段> }} 取对象字段）引用上游产出，也支持 {{ run.date }} / {{ run.id }} 等运行上下文字段；steps[].needs 声明依赖（缺省=依赖前一步即顺序执行，显式 []=无依赖可并行，填 id 列表组成 DAG），主流程失败即停；steps[].when 控制条件（on_success 默认 / on_failure / always，可写失败补偿步骤），steps[].if 是数据条件（true/false 或单个 {{ steps.<id>.<字段> }} 引用，只能引用上游；为 false 时该步跳过并在运行视图写明原因），steps[].retry 指定失败重试次数（0-5）。整条流程只需一次界面确认；写类工具与非 GET 的 api 步骤必须在 allowWrite 里显式授权。执行状态写入 pipeline_runs；返回结果含最后一步的 output（可用 returnStep 指定别的步骤，超长会截断）。传 jobId 可把本次执行同时写入该任务的运行历史（不读取任务 Definition）",
+        "name": "run_pipeline",
+        "parameters": {
+          "properties": {
+            "allowWrite": {
+              "description": "显式授权：写类工具名（如 reindex_files），或非 GET 的 api 步骤（如 api/tasks）",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "jobId": {
+              "description": "可选：关联一个已有的定时任务（只能关联自己的），本次执行会写入该任务的运行历史；不读取任务本身的 Definition",
+              "type": "integer"
+            },
+            "name": {
+              "description": "流程名称",
+              "type": "string"
+            },
+            "returnStep": {
+              "description": "可选：回传哪一步的产出作为 output（步骤 id）；不填回传最后一个成功步骤",
+              "type": "string"
+            },
+            "steps": {
+              "items": {
+                "properties": {
+                  "id": {
+                    "description": "步骤唯一 id（字母/数字/_/-），供后续步骤引用",
+                    "type": "string"
+                  },
+                  "if": {
+                    "description": "数据条件（与 when 正交）：true/false 或单个 {{ steps.<id>.<字段> }} 引用，只能引用 needs 上游；为 false 时该步跳过（skipped，运行视图带原因），写错或引用未产出按步失败",
+                    "type": "string"
+                  },
+                  "needs": {
+                    "description": "依赖的步骤 id；不填=依赖前一步（顺序），填 []=无依赖可与同层并行，填多个 id 组成 DAG",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "retry": {
+                    "description": "失败重试次数 0-5，按 200ms×次数退避",
+                    "type": "integer"
+                  },
+                  "uses": {
+                    "description": "tool/<工具名> | api/<站内 api 路径，如 ai/reindex/status> | llm | condition/eval（内置谓词求值，不调模型）| condition/llm（AI 布尔判定）| transform/map（结构化参数映射）",
+                    "type": "string"
+                  },
+                  "when": {
+                    "description": "执行条件：默认 on_success（无失败才跑），on_failure 用于失败补偿，always 总是执行",
+                    "enum": [
+                      "on_success",
+                      "on_failure",
+                      "always"
+                    ],
+                    "type": "string"
+                  },
+                  "with": {
+                    "description": "步骤参数；llm 用 prompt，可选 tools 传工具名白名单让该步自主调工具（轮数用 maxRounds 调整，默认 5、上限 20）；不带 tools 时传 reasoning:true 走多轮自省（默认 3 轮，同样用 maxRounds 调整）；api 可用 method/body，字符串值支持 {{ steps.<id>.output }}；condition/eval 用 expr，如 {{ run.date }} eq '2026-12-18'（操作符 eq/neq/in/gte/lte/contains/regex/and/or/not，产出 {pass, reason}）；condition/llm 用 prompt，强制输出 {pass:boolean, reason:string}，不合 schema 该步失败（可配 retry）；transform/map 的字段原样输出为结构化字典（pass 归一布尔、cc 归一地址列表，供 send_email 的 cc 插值）",
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "id",
+                  "uses"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "steps"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "立即执行一次已有的定时任务：按 jobId 读取其当前 Definition，执行并写入该任务的运行历史，同时按任务配置发送通知。只能触发自己的任务；全局公共任务按调用者身份执行一次，不会展开给其他用户",
+        "name": "run_job",
+        "parameters": {
+          "properties": {
+            "jobId": {
+              "description": "任务 ID（可用 list_jobs 查询），必填",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "jobId"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "search-read",
+        "name": "mcp_exa_web_search",
+        "parameters": null
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "search-write",
+        "name": "mcp_exa_write_search",
+        "parameters": null
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "fetch",
+        "name": "mcp_other_fetch_page",
+        "parameters": null
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "upper",
+        "name": "mcp_upper_SEARCH",
+        "parameters": null
+      },
+      "type": "function"
+    }
+  ],
+  "sandbox_alias": [
+    "run_code"
+  ]
+}

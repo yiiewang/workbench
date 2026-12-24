@@ -7,6 +7,19 @@
 
 ### Changed
 
+- **AI 工具系统规范化（stage12-0 / 12-0a，行为等价的内部重构）**
+  - 新增 `internal/server/tool_registry.go`：`aiTool` 元数据（`Kind`/`Group`/`Access`/`Capabilities`/`Source`）与统一 `toolCatalog()`（`Ordered` 模型可见工具 + 独立 `Internal` 描述 `llm`/`agent`，后者无 `Exec`、不进入 `ByName`/payload/Profile）；`NeedApproval` 保持现状授权语义，不由 `Access` 推导（保留 `create_task`/`remember`/`update_memory`/`forget`/`update_state` 等无审批写工具例外）
+  - 声明式别名（`web_search` 按旧规则 `mcp_*search*` 能力展开，含非只读；`files`/`sandbox` 集中声明），测试直接注入的裸 MCP 工具由 `normalizeTool` 兜底；工具 Profile（`chat`/`pet`/`mail_advice`）集中定义，`mailAdviceToolNames` 改用 `mail_advice` Profile 并保留 `UseWebSearch()` 门控
+  - 统一授权判定 `authorizeTool`（基于 `NeedApproval` 与 `allowWrite`/交互审批，`inference` 固定拒绝），对话/流水线/任务校验委托同一判定；`allTools()` 顺序、`aiToolsPayload` 输出、别名展开与既有审批/allowWrite 行为不变
+  - 校验：新增 `internal/server/tool_registry_test.go` 与基线夹具 `internal/server/testdata/tool_registry_baseline.json`（工具顺序/payload/别名/邮件建议配置等价）；`go test -tags sqlite_fts5 ./internal/server/ ./internal/config/... ./internal/pipeline/...` 通过，`go build -tags sqlite_fts5 ./...` 通过；未修改前端/数据库/配置
+
+- **桌宠主动聊天与建议：删除业务信号“看一眼”，改为跑近用户气泡内对话**
+  - 删除业务界面信号产生的 `look` 行为建议（`ai-panel-opened`、`job.run` 成功不再让桌宠“看一眼”；保留 `user:returned` 的既有 look 与动画本身）
+  - 支持多种主动触发：打开 AI 面板（`AiChat` 新增 `workbench:ai-panel-opened` UI 事件）、空闲约 2 分钟自动触发（复用既有 rAF 主循环做轻量检查，5 分钟冷却）、右键菜单新增“聊聊天”
+  - 桌宠主动走到鼠标附近（AI 面板触发时走到面板左侧边缘，避开障碍物；`prefers-reduced-motion` 或距离很近时直接原地开口）；消息以普通消息样式单个气泡展示（只显示最新消息，无外层卡片/标题），15 秒无交互自动收起；鼠标悬浮气泡或聚焦输入时显示胶囊回复框与发送/停止按钮，支持 Esc 关闭
+  - 对话内容复用现有 AI Chat 能力：调用 `frontend/src/api/ai.ts` 的 `chatStream`（`/api/ai/chat` 流式接口）与既有会话/消息存储接口；**桌宠主动发起但用户未回复时不创建 AI Chat 会话**，首次 reply 后才落库（会话标题以 `桌宠发起 · ` 开头）；后续 reply 带历史上下文继续对话；气泡使用独立高层浮层 `--z-pet-bubble: 899` 避免被 AI 面板遮挡
+  - 校验：新增 `frontend/tests/pet/stage11_1/test_stage11_1_pet_chat.py` 8/8 PASS；Stage 11.1 UI 测试 26/26 PASS；`7.3:ui`（20/20）、`10.4:core`（11/11）、`10.6:core`（9/9）、`9.2:ui`（24/24）、`9.2R4:ui`（19/19）回归通过；`npm run build` 通过
+
 - **生产模式桌宠角色切换为咕嘎、Trump、Usagi，移除三花小猫**
   - 将用户提供的 8×9 宠物包迁入生产内置素材：`frontend/src/pet2d/assets/{guga,trump,usagi}/`（含 `manifest.json` 与 `spritesheet.webp`），按既有 `CodexAtlasAdapter` 行映射生成 Pet2D `manifest`（idle/walk/run/jump/sit/sleep/stretch/groom/look/paw 与 aliases，frameSize 192×208，defaultFacing right）
   - `frontend/src/pet2d/config/manifest.json` 默认角色改为 `guga`（咕嘎），注册 `guga`/`trump`/`usagi`；`DEFAULT_CHARACTER` 回退值改为 `guga`；旧本地存储的 `calico-cat` 经 `sanitizeCharacter` 自动回退默认角色

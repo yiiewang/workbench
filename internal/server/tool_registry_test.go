@@ -605,3 +605,49 @@ func TestToolCompositionExecPipelineToolGrant(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "must be listed in allowWrite")
 }
+
+func TestToolGrantAllowedToolsAndZeroGrant(t *testing.T) {
+	srv, _ := newAIJobSaveTestServer(t)
+	grant := toolGrant{
+		Profile:      "pet",
+		AllowedTools: map[string]bool{"read_file": true},
+		AllowTools:   map[string]bool{"read_file": true},
+		AllowEntries: map[string]bool{},
+	}
+
+	readFile := srv.aiToolByName("read_file")
+	require.NotNil(t, readFile)
+	decision, _ := srv.authorizeTool(*readFile, grant)
+	assert.Equal(t, toolAuthAllow, decision)
+
+	// AllowedTools 先于 NeedApproval：无审批写工具与 Profile 外只读工具都被拒绝
+	for _, name := range []string{"create_task", "remember", "update_memory", "forget", "write_file", "list_dir"} {
+		tool := srv.aiToolByName(name)
+		require.NotNil(t, tool, name)
+		decision, reason := srv.authorizeTool(*tool, grant)
+		assert.Equal(t, toolAuthDeny, decision, name)
+		assert.Equal(t, `tool "`+name+`" is not allowed in current profile`, reason, name)
+	}
+
+	// AllowedTools == nil 时保持 12-0a/12-0b 旧判定
+	decision, _ = srv.authorizeTool(*srv.aiToolByName("create_task"), toolGrant{})
+	assert.Equal(t, toolAuthAllow, decision)
+	decision, _ = srv.authorizeTool(*srv.aiToolByName("write_file"), toolGrant{AllowApproval: true})
+	assert.Equal(t, toolAuthNeedApproval, decision)
+
+	// 零值 grant 视为不存在；非零 grant 正常读取
+	ctx := context.Background()
+	assert.False(t, isZeroToolGrant(grant))
+	assert.True(t, isZeroToolGrant(toolGrant{}))
+	rec := newCaptureWriter()
+	ictx := srv.app.ContextPool.Acquire(rec, httptest.NewRequest(http.MethodPost, "/", nil))
+	defer srv.app.ContextPool.Release(ictx)
+	ictx.Values().Set(irisKeyToolGrant, toolGrant{})
+	_, ok := currentToolGrantFromIris(ictx)
+	assert.False(t, ok)
+	ictx.Values().Set(irisKeyToolGrant, toolGrant{Profile: "pet", AllowedTools: map[string]bool{"read_file": true}})
+	g, ok := currentToolGrantFromIris(ictx)
+	assert.True(t, ok)
+	assert.True(t, g.AllowedTools["read_file"])
+	_ = ctx
+}

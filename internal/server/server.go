@@ -53,6 +53,10 @@ type Server struct {
 	pipelineLive pipelineLiveHub
 	// petThinkLimiter 桌宠行为 AI 用户级内存限流（仅 /api/pet/think；不依赖 SQLite）
 	petThinkLimiter petThinkRateLimiter
+	// petSubsystem 桌宠感知/记忆/建议反应子系统（惰性初始化；见 pet_reactor.go）
+	petMu      sync.Mutex
+	petSubsys  *petSubsystem
+	petNowFunc func() time.Time // 测试可注入时钟；nil = time.Now
 	// e2eProbe 只在显式 E2E nonce 配置后启用；不参与普通生产启动。
 	e2eProbe e2eProbeConfig
 	// e2e init guard 运行时状态（仅在 E2E 配置启用后写入）。

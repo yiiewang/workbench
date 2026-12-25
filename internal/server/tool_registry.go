@@ -304,8 +304,9 @@ const maxToolCompositionDepth = 4
 type toolGrant struct {
 	Profile       string
 	AllowWrite    []string
-	AllowTools    map[string]bool
-	AllowEntries  map[string]bool
+	AllowTools    map[string]bool // 写/执行静态预授权集合（12-0b）
+	AllowEntries  map[string]bool // api/、email: 精确字符串集合（12-0b）
+	AllowedTools  map[string]bool // 模型可调用全集（nil = 不限制，兼容 12-0a/12-0b；非 nil 时未列入一律 Deny）
 	AllowApproval bool
 	Stack         []string
 	Depth         int
@@ -324,6 +325,9 @@ const (
 func (s *Server) authorizeTool(tool aiTool, grant toolGrant) (toolAuthDecision, string) {
 	if tool.Access == toolAccessInference {
 		return toolAuthDeny, fmt.Sprintf("tool %q is internal and cannot be invoked", tool.Name)
+	}
+	if grant.AllowedTools != nil && !grant.AllowedTools[tool.Name] {
+		return toolAuthDeny, fmt.Sprintf("tool %q is not allowed in current profile", tool.Name)
 	}
 	if !tool.NeedApproval {
 		return toolAuthAllow, ""
@@ -360,6 +364,7 @@ func cloneToolGrant(g toolGrant) toolGrant {
 	g.AllowWrite = append([]string(nil), g.AllowWrite...)
 	g.AllowTools = cloneBoolMap(g.AllowTools)
 	g.AllowEntries = cloneBoolMap(g.AllowEntries)
+	g.AllowedTools = cloneBoolMap(g.AllowedTools)
 	g.Stack = append([]string(nil), g.Stack...)
 	return g
 }
@@ -519,15 +524,24 @@ func currentToolGrantFromIris(ctx iris.Context) (toolGrant, bool) {
 	}
 	if v := ctx.Values().Get(irisKeyToolGrant); v != nil {
 		if g, ok := v.(toolGrant); ok {
+			if isZeroToolGrant(g) {
+				return toolGrant{}, false
+			}
 			return g, true
 		}
 	}
 	if ctx.Request() != nil {
-		if g, ok := toolGrantFromContext(ctx.Request().Context()); ok {
+		if g, ok := toolGrantFromContext(ctx.Request().Context()); ok && !isZeroToolGrant(g) {
 			return g, true
 		}
 	}
 	return toolGrant{}, false
+}
+
+// isZeroToolGrant 零值/清理后的 grant 视为不存在：execChatTool 清理后普通 chat 回退根 grant。
+func isZeroToolGrant(g toolGrant) bool {
+	return g.Profile == "" && g.AllowWrite == nil && g.AllowTools == nil && g.AllowEntries == nil &&
+		g.AllowedTools == nil && !g.AllowApproval && len(g.Stack) == 0 && g.Depth == 0
 }
 
 func isRootCompositeFromIris(ctx iris.Context) bool {

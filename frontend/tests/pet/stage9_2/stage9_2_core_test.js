@@ -98,14 +98,14 @@
       }
       const defaults = new PetFeatureFlags({ storage })
       check('ff_keys_include_uiWorldMove_v1',
-        PET_FEATURE_KEYS.join(',') === 'activity,businessEvents,behaviorPolicy,businessReminders,uiWorldGeometry,uiWorldMove,visualPlayfulness'
+        PET_FEATURE_KEYS.join(',') === 'activity,businessEvents,behaviorPolicy,businessReminders,uiWorldGeometry,uiWorldMove,visualPlayfulness,attention'
         && defaults.getFlag('uiWorldGeometry') === false
         && defaults.getFlag('uiWorldMove') === false,
         { keys: PET_FEATURE_KEYS, flags: defaults.getState() })
       check('ff_defaults_both_world_flags_false',
         json(defaults.getState()) === json({
           version: 1,
-          flags: { activity: false, businessEvents: false, behaviorPolicy: false, businessReminders: false, uiWorldGeometry: false, uiWorldMove: false, visualPlayfulness: false },
+          flags: { activity: false, businessEvents: false, behaviorPolicy: false, businessReminders: false, uiWorldGeometry: false, uiWorldMove: false, visualPlayfulness: false, attention: false },
         }), defaults.getState())
 
       const oldV1 = new PetFeatureFlags({

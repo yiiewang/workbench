@@ -115,13 +115,13 @@
 
     // ===================== 1. FeatureFlags 默认/严格布尔/损坏/旧数据/独立 =====================
     {
-      check('ff_keys_include_uiWorldGeometry', PET_FEATURE_KEYS.join(',') === 'activity,businessEvents,behaviorPolicy,businessReminders,uiWorldGeometry,uiWorldMove,visualPlayfulness', PET_FEATURE_KEYS)
+      check('ff_keys_include_uiWorldGeometry', PET_FEATURE_KEYS.join(',') === 'activity,businessEvents,behaviorPolicy,businessReminders,uiWorldGeometry,uiWorldMove,visualPlayfulness,attention', PET_FEATURE_KEYS)
       const store = new FakeStorage()
       const flags = new PetFeatureFlags({ storage: store })
       check('ff_default_uiWorldGeometry_false', flags.getFlag('uiWorldGeometry') === false
         && flags.getFlag('activity') === false && flags.getFlag('businessEvents') === false
         && flags.getFlag('behaviorPolicy') === false
-        && json(flags.getState().flags) === json({ activity: false, businessEvents: false, behaviorPolicy: false, businessReminders: false, uiWorldGeometry: false, uiWorldMove: false, visualPlayfulness: false }), flags.getState())
+        && json(flags.getState().flags) === json({ activity: false, businessEvents: false, behaviorPolicy: false, businessReminders: false, uiWorldGeometry: false, uiWorldMove: false, visualPlayfulness: false, attention: false }), flags.getState())
       const old = new PetFeatureFlags({ storage: new FakeStorage({ [PET_FEATURE_STORAGE_KEY]: JSON.stringify({ version: 1, flags: { activity: true, businessEvents: true, behaviorPolicy: true } }) }) })
       check('ff_old_v1_missing_uiWorldGeometry_false', old.getFlag('uiWorldGeometry') === false
         && old.getFlag('activity') === true && old.getFlag('businessEvents') === true && old.getFlag('behaviorPolicy') === true, old.getState())
@@ -147,7 +147,7 @@
       check('ff_uiWorldGeometry_persist_no_auto_enable', changed === true && raw.version === 1
         && raw.flags.uiWorldGeometry === true && raw.flags.activity === false && raw.flags.businessEvents === false
         && raw.flags.behaviorPolicy === false
-        && Object.keys(raw.flags).sort().join(',') === 'activity,behaviorPolicy,businessEvents,businessReminders,uiWorldGeometry,uiWorldMove,visualPlayfulness', raw)
+        && Object.keys(raw.flags).sort().join(',') === 'activity,attention,behaviorPolicy,businessEvents,businessReminders,uiWorldGeometry,uiWorldMove,visualPlayfulness', raw)
       check('event_types_no_geometry_event_added', PET_EVENT_TYPES.length === 15
         && !PET_EVENT_TYPES.some((t) => String(t).includes('world') || String(t).includes('geometry')), PET_EVENT_TYPES)
     }

@@ -89,6 +89,44 @@ func (d *DB) AddMemory(ctx context.Context, orgID, userID int64, m Memory) (int6
 	return id, err
 }
 
+// AddMemoryIfAbsent 仅在内容不存在时新建记忆：冲突时不修改既有行（source/tags/kind/pinned 保持），
+// 返回已有 id 与 inserted=false。用于桌宠整理器/自动抽取的来源隔离写入。
+func (d *DB) AddMemoryIfAbsent(ctx context.Context, orgID, userID int64, m Memory) (int64, bool, error) {
+	content := strings.TrimSpace(m.Content)
+	if content == "" {
+		return 0, false, sql.ErrNoRows
+	}
+	if r := []rune(content); len(r) > memoryMaxContent {
+		content = string(r[:memoryMaxContent])
+	}
+	hash := memoryHash(content)
+	pinned := 0
+	if m.Pinned {
+		pinned = 1
+	}
+	res, err := d.conn.ExecContext(ctx,
+		`INSERT INTO memories (org_id, user_id, kind, content, tags, source, source_ref, pinned, content_hash)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(org_id, user_id, content_hash) DO NOTHING`,
+		orgID, userID, normalizeMemoryKind(m.Kind), content, encodeTaskTags(m.Tags),
+		strings.TrimSpace(m.Source), strings.TrimSpace(m.SourceRef), pinned, hash)
+	if err != nil {
+		return 0, false, err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		if id, lerr := res.LastInsertId(); lerr == nil && id > 0 {
+			return id, true, nil
+		}
+	}
+	var id int64
+	if err := d.conn.QueryRowContext(ctx,
+		`SELECT id FROM memories WHERE org_id = ? AND user_id = ? AND content_hash = ?`,
+		orgID, userID, hash).Scan(&id); err != nil {
+		return 0, false, err
+	}
+	return id, false, nil
+}
+
 // MemoryPatch 记忆局部更新：nil 字段表示保持原值
 type MemoryPatch struct {
 	Content *string

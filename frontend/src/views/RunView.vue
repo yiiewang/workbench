@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { setPetFocus, clearPetFocus } from '../composables/usePetFocus'
 // 编排运行独立页（证据面）：证据必须可寻址。
 // 收件箱、审计、邮件都指向 /runs/<pipelineRunId>，可选 node=<stepId> 定位到具体步骤。
 // 页面只负责外壳（标题 / 状态 / 来源返回），取数与订阅在 components/pipeline/PipelineRunView。
-import { computed, ref } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageTopbar from '../components/shell/PageTopbar.vue'
 import Button from '../components/ui/Button.vue'
@@ -13,6 +14,11 @@ const route = useRoute()
 const router = useRouter()
 
 const runId = computed(() => String(route.params.id || ''))
+watch(runId, (id: string) => {
+  if (id) setPetFocus({ module: 'runs', objectType: 'run', objectId: id, mode: 'view' })
+  else clearPetFocus()
+}, { immediate: true })
+onUnmounted(() => { clearPetFocus() })
 const nodeId = computed(() => String(route.query.node || ''))
 /** 从站内信跳进来：给一条来源条，随时能回到那条消息所处的环境 */
 const fromMsg = computed(() => route.query.from === 'msg')

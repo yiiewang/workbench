@@ -139,19 +139,16 @@ async def evaluate(ws_url):
         })()""")
 
         check('s104_feature_key_and_consent_added',
-          data['allFlags'] == 'activity,businessEvents,behaviorPolicy,businessReminders,uiWorldGeometry,uiWorldMove,visualPlayfulness'
-          and data['consentKeys'] == 'activity,businessEvents,behaviorPolicy,businessReminders,visualPlayfulness', data)
+          data['allFlags'] == 'activity,businessEvents,behaviorPolicy,businessReminders,uiWorldGeometry,uiWorldMove,visualPlayfulness,attention'
+          and data['consentKeys'] == 'activity,businessEvents,behaviorPolicy,businessReminders,visualPlayfulness,attention', data)
         check('s104_default_old_and_corrupt_all_off',
           data['defaultFalse'] and data['oldV1False'] and data['corruptFalse'], data)
-        check('s104_success_candidate_low_visibility',
-          data['successReason'] == 'job-run-succeeded' and data['failedCandidate'] is None, data)
-        check('s104_reminder_flag_gates_proposal', data['unauthorizedReason'] == 'unauthorized-source', data)
-        check('s104_independent_reminder_cooldown', data['reminderCooldownReason'] == 'business-reminder-cooldown', data)
+        check('s104_business_signals_no_longer_create_look_candidate',
+          data['successReason'] is None and data['failedCandidate'] is None, data)
+        check('s104_reminder_flag_gates_proposal', data['unauthorizedReason'] == 'no-candidate', data)
+        check('s104_independent_reminder_cooldown', data['reminderCooldownReason'] == 'no-candidate', data)
         check('s104_started_failed_no_visible_proposal', data['afterFailed'] is None, data['afterFailed'])
-        check('s104_success_creates_single_look_proposal',
-          data['afterSuccess'] is not None and data['afterSuccess']['action'] == 'look'
-          and data['afterSuccess']['reason'] == 'job-run-succeeded'
-          and data['afterSuccess']['sourceEventType'] == 'business:action-succeeded', data['afterSuccess'])
+        check('s104_success_no_longer_creates_look_proposal', data['afterSuccess'] is None, data['afterSuccess'])
         check('s104_muting_blocks_visible_proposal', data['afterMuted'] is None, data['afterMuted'])
         check('s104_business_context_has_no_sensitive_fields',
           sorted(data['contextBusiness'].keys()) == ['inFlightCount','lastActionKey','lastErrorCategory',

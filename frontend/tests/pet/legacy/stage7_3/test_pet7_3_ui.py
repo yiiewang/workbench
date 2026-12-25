@@ -323,25 +323,18 @@ async def main():
             {'afterOff': toggle_test['afterOff'], 'noActivity': toggle_test['noActivity'],
              'noBusiness': toggle_test['noBusiness'], 'restored': toggle_test['restored']})
 
-        # ===== 场景 C：business:ui-signal ai-panel-opened 正确映射并执行 look；ai-jobs-changed 无行为 =====
+        # ===== 场景 C：business:ui-signal 不再产生 look 行为建议；仅更新上下文，ai-jobs-changed 同样无行为 =====
         await ev("window.__petRuntime.setFeatureFlag('behaviorPolicy', false); window.__petRuntime.setFeatureFlag('behaviorPolicy', true); true")
-        panel_emit = await emit_when_idle('business:ui-signal', "{signalKey:'ai-panel-opened', timestamp: Date.now()}")
-        check('behavior_ui_ai_panel_signal_creates_pending_look', panel_emit and panel_emit.get('ok')
-            and panel_emit['waited']['stateAtEmit'] == 'idle' and panel_emit['waited']['timedOut'] is False
-            and panel_emit['behavior']['pendingCount'] == 1
-            and panel_emit['behavior']['pending']['action'] == 'look'
-            and panel_emit['behavior']['pending']['reasonCode'] == 'ai-panel-opened'
-            and panel_emit['behavior']['pending']['sourceEventType'] == 'business:ui-signal'
-            and panel_emit['ctx']['ui']['aiPanelOpenedAt'] is not None,
-            panel_emit)
-        panel_look = await wait_for(lambda: ev("document.querySelector('.pet')?.getAttribute('data-state') === 'look'"), timeout=4.5, interval=0.05)
-        panel_after = await ev("(()=>{const h=window.__petRuntime; return {states:window.__petStates.slice(),behavior:h.getBehavior(),ai:window.__pet73AIStats(),fetchUrls:window.__fetchUrls.slice()};})()")
-        check('behavior_ui_ai_panel_look_executed', panel_look is True
-            and 'look' in panel_after['states']
-            and panel_after['behavior']['pendingCount'] == 0
+        panel_emit = await emit_event('business:ui-signal', "{signalKey:'ai-panel-opened', timestamp: Date.now()}")
+        await asyncio.sleep(0.3)
+        panel_after = await ev("(()=>{const h=window.__petRuntime; return {states:window.__petStates.slice(),behavior:h.getBehavior(),ctx:h.getBehaviorContext(),ai:window.__pet73AIStats(),fetchUrls:window.__fetchUrls.slice()};})()")
+        check('behavior_ui_ai_panel_signal_no_longer_creates_look', panel_emit and panel_emit['behavior']['pendingCount'] == 0
+            and panel_after['behavior']['pendingCount'] == 0,
+            {'emit': panel_emit.get('behavior'), 'after': panel_after['behavior']})
+        check('behavior_ui_ai_panel_signal_context_only_no_ai_request', panel_after['ctx']['ui']['aiPanelOpenedAt'] is not None
             and panel_after['ai']['requests'] == 0
             and not any('/api/pet/think' in u for u in panel_after['fetchUrls']),
-            {'panel_look': panel_look, 'states': panel_after['states'], 'behavior': panel_after['behavior'], 'ai': panel_after['ai']})
+            {'ctx': panel_after['ctx'], 'ai': panel_after['ai']})
         # ai-jobs-changed 不产生建议
         await ev("window.__petRuntime.setFeatureFlag('behaviorPolicy', false); window.__petRuntime.setFeatureFlag('behaviorPolicy', true); true")
         await asyncio.sleep(0.08)

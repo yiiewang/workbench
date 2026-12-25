@@ -339,6 +339,8 @@ export async function chatStream(
     onRefineDelta?: (text: string) => void
     /** 模型网关 id；空 = 默认网关 */
     gateway?: string
+    /** 桌宠气泡聊天模式：只读 pet Profile 工具 + 工作记忆 */
+    pet?: boolean
   },
 ): Promise<void> {
   await openSSE(
@@ -356,6 +358,7 @@ export async function chatStream(
         reasoning: opts.reasoning || undefined,
         maxRounds: opts.maxRounds || undefined,
         gateway: opts.gateway || undefined,
+        pet: opts.pet === true ? true : undefined,
       }),
       signal: opts.signal,
     },

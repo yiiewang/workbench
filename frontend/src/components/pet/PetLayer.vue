@@ -42,6 +42,10 @@ import {
 } from '../../living-pet/world/UIWorldMoveSuggestion'
 import { DEFAULT_PET_PERSONALITY } from '../../pet2d/ai/PetPersonality'
 import { isHostEligibleForPetAI, type PetAIHostSnapshot } from '../../pet2d/ai/PetContext'
+import { usePetChat, type PetChatTrigger } from '../../composables/usePetChat'
+import { AttentionObserver } from '../../living-pet/attention/AttentionObserver'
+import { registerPetFocusSink } from '../../composables/usePetFocus'
+import { listPetReactions, postPetAttention } from '../../api/pet'
 import type { PetIntent } from '../../pet2d/ai/PetIntent'
 import { CHARACTER_REGISTRY, DEFAULT_CHARACTER } from '../../pet2d/core/appConfig'
 import type { CharacterMeta, PetBehavior, PetFacing } from '../../pet2d/core/types'
@@ -86,6 +90,10 @@ const SPEECH_VIEW_MARGIN = 12
 const SPEECH_GAP = 8
 const SPEECH_ARROW_INSET = 20
 const SPEECH_BORDER_WIDTH = 1
+const PET_CHAT_AI_PANEL_COOLDOWN_MS = 30_000
+const PET_CHAT_IDLE_AFTER_MS = 120_000
+const PET_CHAT_IDLE_COOLDOWN_MS = 300_000
+const PET_CHAT_IDLE_CHECK_INTERVAL_MS = 30_000
 const EDGE_PAD = 10
 const TOP_SAFE = 84
 const GRAVITY = 2400
@@ -171,6 +179,7 @@ const hostVisible = computed(() => loggedIn.value
   && !route.path.startsWith('/m'))
 
 const petEl = ref<HTMLDivElement | null>(null)
+const bubbleAnchorEl = ref<HTMLDivElement | null>(null)
 const menuEl = ref<HTMLDivElement | null>(null)
 const pet2dRef = ref<InstanceType<typeof Pet2D> | null>(null)
 
@@ -187,6 +196,25 @@ const speechStyle = computed<Record<string, string>>(() => ({
   '--pet-speech-arrow-x': speechMetrics.width > 0 ? `${speechLayout.value.arrowX}px` : '50%',
 }))
 const petHostStyle: Record<string, string> = { '--pet-size': `${PET_SIZE}px` }
+const petChat = usePetChat()
+const { active: petChatActive, lines: petChatLines, input: petChatInput, streaming: petChatStreaming } = petChat
+const petChatControlsVisible = ref(false)
+const petChatLatestPetLine = computed(() => [...petChatLines.value].reverse().find((line) => line.role === 'pet') || null)
+const petChatDisplayText = computed(() => {
+  const line = petChatLatestPetLine.value
+  if (!line) return ''
+  if (line.text) return line.text
+  return line.pending ? '正在想…' : ''
+})
+const petChatErrorText = computed(() => petChatLatestPetLine.value?.error || '')
+const petChatReplyPlaceholder = computed(() => {
+  const text = (petChatLatestPetLine.value?.text || '').replace(/\s+/g, ' ').trim()
+  if (!text) return '回复它…'
+  const snippet = text.length > 12 ? text.slice(0, 12) + '…' : text
+  return `关于“${snippet}”您想问什么`
+})
+const PET_CHAT_AUTO_HIDE_MS = 15_000
+let petChatHideTimer: ReturnType<typeof setTimeout> | null = null
 const visualCopy = ref<{ x: number; y: number; facing: PetFacing; behavior: PetBehavior; startedAt: number; durationMs: number } | null>(null)
 let visualCopyGateAt = 0
 const menuOpen = ref(false)
@@ -287,6 +315,7 @@ const petFeatureConsent = reactive<PetFeatureConsentDraft>({
   behaviorPolicy: false,
   businessReminders: false,
   visualPlayfulness: false,
+  attention: false,
 })
 const petFeatureConsentAvailable = ref(false)
 let unsubscribePetFeatureConsent: (() => void) | null = null
@@ -324,6 +353,31 @@ const visualPlayfulnessEnabledModel = computed<boolean>({
   get: () => petFeatureConsent.visualPlayfulness,
   set: (value) => setPetFeatureConsent('visualPlayfulness', value === true),
 })
+const attentionEnabledModel = computed<boolean>({
+  get: () => petFeatureConsent.attention,
+  set: (value) => setPetFeatureConsent('attention', value === true),
+})
+const attentionObserver = new AttentionObserver({
+  enabled: () => petFeatureConsent.attention === true && settings.enabled === true && settings.muted !== true && settings.aiEnabled === true,
+  getRoutePath: () => (typeof window !== 'undefined' ? window.location.pathname : ''),
+  post: postPetAttention,
+})
+let petReactionPollTimer: ReturnType<typeof setInterval> | null = null
+let petReactionFirstTimer: ReturnType<typeof setTimeout> | null = null
+let petReactionPolling = false
+async function pollPetReactions(): Promise<void> {
+  if (petReactionPolling || !petLayerMounted || !settings.enabled || settings.muted || !settings.aiEnabled) return
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+  if (petChatActive.value || petChatStreaming.value || petChatControlsVisible.value) return
+  petReactionPolling = true
+  try {
+    const list = await listPetReactions()
+    if (!list.length) return
+    if (petChatActive.value || petChatStreaming.value || petChatControlsVisible.value) return
+    const first = list.find((r) => r && typeof r.text === 'string' && r.text.trim())
+    if (first) petChat.presentSuggestion(first.text)
+  } catch { /* 拉取失败静默 */ } finally { petReactionPolling = false }
+}
 const visualIntensityOptions: { label: string; value: PetVisualPlayfulnessIntensity }[] = [
   { label: '低', value: 'low' },
   { label: '中', value: 'medium' },
@@ -348,6 +402,11 @@ let worldRefreshToken = 0
 let speechLayoutRequest = 0
 const speechMetrics = { width: 0, height: 0 }
 let speechTimer: ReturnType<typeof setTimeout> | null = null
+let pendingChatTrigger: PetChatTrigger | null = null
+let lastAiPanelChatAt = Number.NEGATIVE_INFINITY
+let lastIdleChatAt = Number.NEGATIVE_INFINITY
+let lastIdleChatCheckAt = 0
+let chatRequestInFlight = false
 let clickTimer: ReturnType<typeof setTimeout> | null = null
 let actionTimer: ReturnType<typeof setTimeout> | null = null
 let wakeSpeechTimer: ReturnType<typeof setTimeout> | null = null
@@ -511,8 +570,11 @@ function bounds() {
 function applyTransform() {
   const el = petEl.value
   if (!el) return
-  el.style.transform = `translate3d(${pos.x.toFixed(2)}px,${pos.y.toFixed(2)}px,0)`
-  if (speech.value) updateSpeechLayout()
+  const translate = `translate3d(${pos.x.toFixed(2)}px,${pos.y.toFixed(2)}px,0)`
+  el.style.transform = translate
+  const bubbleAnchor = bubbleAnchorEl.value
+  if (bubbleAnchor) bubbleAnchor.style.transform = translate
+  if (speech.value || petChatActive.value) updateSpeechLayout()
 }
 
 /* ---------- 位置记忆 ---------- */
@@ -1000,14 +1062,15 @@ function updateSpeechLayout() {
 }
 
 function scheduleSpeechMeasure() {
-  const text = speech.value?.text
-  if (!text) return
+  const text = speech.value?.text ?? null
+  if (!text && !petChatActive.value) return
   const requestId = ++speechLayoutRequest
   void (async () => {
     await nextTick()
     if (requestId !== speechLayoutRequest) return
-    if (!speech.value || speech.value.text !== text) return
-    const el = petEl.value?.querySelector('.pet-speech') as HTMLElement | null
+    if (!speech.value && !petChatActive.value) return
+    if (text !== null && (!speech.value || speech.value.text !== text)) return
+    const el = bubbleAnchorEl.value?.querySelector('.pet-speech') as HTMLElement | null
     if (!el) return
     const rect = el.getBoundingClientRect()
     if (rect.width <= 0 || rect.height <= 0) return
@@ -1018,7 +1081,7 @@ function scheduleSpeechMeasure() {
 }
 
 function showSpeech(text: string, ms = 3200) {
-  if (settings.muted) return
+  if (settings.muted || petChatActive.value) return
   if (speechTimer) clearTimeout(speechTimer)
   speechLayoutRequest += 1
   resetSpeechLayout()
@@ -1045,6 +1108,195 @@ function hideSpeech() {
   speech.value = null
   speechLiveText.value = ''
   resetSpeechLayout()
+}
+
+/* ---------- 桌宠主动聊天（气泡内对话） ---------- */
+function cancelPendingChatApproach(): void {
+  if (pendingChatTrigger === null) return
+  pendingChatTrigger = null
+}
+
+function clearPetChatHideTimer(): void {
+  if (petChatHideTimer) {
+    clearTimeout(petChatHideTimer)
+    petChatHideTimer = null
+  }
+}
+
+function schedulePetChatAutoHide(): void {
+  clearPetChatHideTimer()
+  if (!petChatActive.value || petChatStreaming.value || petChatControlsVisible.value) return
+  petChatHideTimer = setTimeout(() => {
+    petChatHideTimer = null
+    if (petChatActive.value && !petChatStreaming.value && !petChatControlsVisible.value) closePetChat()
+  }, PET_CHAT_AUTO_HIDE_MS)
+}
+
+function setPetChatControlsVisible(visible: boolean): void {
+  if (petChatControlsVisible.value === visible) return
+  petChatControlsVisible.value = visible
+  if (visible) clearPetChatHideTimer()
+  else schedulePetChatAutoHide()
+}
+
+function onPetChatPointerEnter(): void {
+  setPetChatControlsVisible(true)
+}
+
+function onPetChatPointerLeave(e: PointerEvent): void {
+  const root = e.currentTarget as HTMLElement | null
+  const active = document.activeElement
+  if (root && active && root.contains(active)) return
+  setPetChatControlsVisible(false)
+}
+
+function onPetChatFocusIn(): void {
+  setPetChatControlsVisible(true)
+}
+
+function onPetChatFocusOut(e: FocusEvent): void {
+  const root = e.currentTarget as HTMLElement | null
+  const next = e.relatedTarget as Node | null
+  if (root && next && root.contains(next)) return
+  setPetChatControlsVisible(false)
+}
+
+function closePetChat(): void {
+  pendingChatTrigger = null
+  petChatControlsVisible.value = false
+  clearPetChatHideTimer()
+  petChat.close()
+  speechLayoutRequest += 1
+  resetSpeechLayout()
+  speechLiveText.value = ''
+}
+
+function openPetChat(trigger: PetChatTrigger): void {
+  if (!petLayerMounted || !settings.enabled || !hostVisible.value) return
+  pendingChatTrigger = null
+  petChatControlsVisible.value = false
+  clearPetChatHideTimer()
+  hideSpeech()
+  speechLayoutRequest += 1
+  resetSpeechLayout()
+  void petChat.startConversation(trigger, { characterLabel: currentCharacterLabel.value }).then((ok) => {
+    if (!petLayerMounted || !hostVisible.value) return
+    if (!ok) {
+      if (trigger === 'manual' && !settings.muted) showSpeech('AI 助手暂时不可用，稍后再聊吧。', 2600)
+      return
+    }
+    void nextTick(() => { if (petChatActive.value) scheduleSpeechMeasure() })
+  })
+}
+
+function chatApproachTarget(trigger: PetChatTrigger): { x: number; y: number } {
+  const b = bounds()
+  let tx = pos.x
+  let ty = pos.y
+  let placed = false
+  if (trigger === 'ai-panel') {
+    const panel = document.querySelector('.ai-panel') as HTMLElement | null
+    if (panel) {
+      const r = panel.getBoundingClientRect()
+      if (r.width > 0 && r.height > 0) {
+        tx = r.left - PET_W - 16
+        ty = Math.min(r.bottom - PET_H - 16, b.maxY)
+        if (tx < b.minX) tx = clamp(r.left + 16, b.minX, b.maxX)
+        placed = true
+      }
+    }
+  }
+  if (!placed) {
+    if (mouse.inside) {
+      tx = mouse.x - PET_W / 2
+      ty = mouse.y - PET_H / 2
+    } else {
+      tx = window.innerWidth / 2 - PET_W / 2
+      ty = window.innerHeight * 0.62 - PET_H / 2
+    }
+  }
+  tx = clamp(tx, b.minX, b.maxX)
+  ty = clamp(ty, b.minY, b.maxY)
+  refreshObstacles(performance.now(), true)
+  if (intersects(tx, ty)) {
+    const spot = safeTarget()
+    tx = spot.x
+    ty = spot.y
+  }
+  return { x: tx, y: ty }
+}
+
+function startChatApproach(tx: number, ty: number): boolean {
+  if (!settings.enabled || !hostVisible.value || reduceMotion.value || document.hidden) return false
+  cancelWorldMove('pet-chat')
+  clearNextTimer()
+  clearClickTimer()
+  clearActionTimer()
+  clearPosTarget()
+  busy = false
+  const dist = Math.hypot(tx - pos.x, ty - pos.y)
+  const running = dist > 300
+  targetOwner = 'none'
+  pos.target = { x: tx, y: ty }
+  pos.speed = running ? 235 : 150
+  if (tx !== pos.x) facing.value = tx < pos.x ? 'left' : 'right'
+  setState(running ? 'run' : 'walk')
+  setMood('happy')
+  syncLoop()
+  return true
+}
+
+async function requestPetChat(trigger: PetChatTrigger): Promise<boolean> {
+  if (!petLayerMounted || !settings.enabled || !hostVisible.value || document.hidden || pos.dragging) return false
+  if (trigger !== 'manual' && settings.muted) return false
+  if (petChatActive.value || petChatStreaming.value || chatRequestInFlight) return false
+  const now = performance.now()
+  if (trigger === 'ai-panel') {
+    if (now - lastAiPanelChatAt < PET_CHAT_AI_PANEL_COOLDOWN_MS) return false
+  } else if (trigger === 'idle') {
+    if (now - lastIdleChatAt < PET_CHAT_IDLE_COOLDOWN_MS) return false
+    if (now - pos.lastInteract < PET_CHAT_IDLE_AFTER_MS) return false
+  }
+  chatRequestInFlight = true
+  try {
+    const available = await petChat.checkAIAvailable()
+    if (!available) {
+      if (trigger === 'manual' && !settings.muted) showSpeech('AI 助手暂时不可用，稍后再聊吧。', 2600)
+      return false
+    }
+    if (trigger === 'ai-panel') lastAiPanelChatAt = performance.now()
+    if (trigger === 'idle') lastIdleChatAt = performance.now()
+    if (state.value === 'sleep') wake({ speak: false })
+    closeMenu()
+    if (state.value !== 'idle') {
+      clearActionTimer()
+      busy = false
+      setState('idle')
+      setMood('neutral')
+    }
+    const target = chatApproachTarget(trigger)
+    const dist = Math.hypot(target.x - pos.x, target.y - pos.y)
+    if (reduceMotion.value || dist < 56) {
+      openPetChat(trigger)
+      return true
+    }
+    pendingChatTrigger = trigger
+    if (startChatApproach(target.x, target.y)) return true
+    pendingChatTrigger = null
+    openPetChat(trigger)
+    return true
+  } finally {
+    chatRequestInFlight = false
+  }
+}
+
+function onAIPanelOpened(): void {
+  if (!settings.enabled || !hostVisible.value) return
+  void requestPetChat('ai-panel')
+}
+
+function sendPetChatReply(): void {
+  void petChat.sendReply()
 }
 
 function setState(next: PetState) {
@@ -1104,6 +1356,7 @@ function suspendForHostHidden() {
   cancelWorldMove('host-hidden')
   aiController.suspend()
   closeMenu()
+  closePetChat()
   hideSpeech()
   clearNextTimer()
   stopLoop()
@@ -1214,6 +1467,12 @@ function arrived() {
   setState('idle')
   if (mood.value !== 'sleepy') setMood('neutral')
   savePositionNow()
+  if (pendingChatTrigger) {
+    const trigger = pendingChatTrigger
+    pendingChatTrigger = null
+    openPetChat(trigger)
+    return
+  }
   scheduleNext()
 }
 
@@ -1250,6 +1509,13 @@ function goSleep() {
 
 function touch() {
   if (busy || pos.dragging) return
+  // AI 面板打开时单击桌宠直接发起聊天（不显示普通“摸头”气泡）；保持双击跳起等其它交互不变
+  if (!settings.muted && !petChatActive.value && !petChatStreaming.value && !pendingChatTrigger
+    && document.querySelector('.ai-panel')) {
+    pos.lastInteract = performance.now()
+    void requestPetChat('manual')
+    return
+  }
   invalidateWorldRefreshPending()
   aiController.notifyInteraction('click')
   pos.lastInteract = performance.now()
@@ -1374,6 +1640,8 @@ function onPointerMove(e: PointerEvent) {
     clearClickTimer()
     clearNextTimer()
     pressed.value = false
+    cancelPendingChatApproach()
+    closePetChat()
     hideSpeech()
     setState('drag')
     setMood('neutral')
@@ -1403,6 +1671,16 @@ function onPointerUp() {
   pos.lastInteract = performance.now()
   pressed.value = false
   if (!pos.dragMoved) {
+    if (pendingChatTrigger) {
+      const trigger = pendingChatTrigger
+      pendingChatTrigger = null
+      clearClickTimer()
+      clearPosTarget()
+      setState('idle')
+      setMood('neutral')
+      openPetChat(trigger)
+      return
+    }
     if (clickTimer) {
       clearClickTimer()
       happyJump()
@@ -1539,6 +1817,8 @@ function onMenuAction(action: string) {
     }
   } else if (action === 'settings') {
     openPetSettings()
+  } else if (action === 'chat') {
+    void requestPetChat('manual')
   } else if (action === 'close') {
     closePet()
   }
@@ -1552,7 +1832,9 @@ function onGlobalPointerDown(e: PointerEvent) {
 }
 
 function onGlobalKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && menuOpen.value) closeMenu()
+  if (e.key !== 'Escape') return
+  if (menuOpen.value) closeMenu()
+  else if (petChatActive.value) closePetChat()
 }
 
 function onGlobalPointerMove(e: PointerEvent) {
@@ -1818,6 +2100,18 @@ function loop(now: number) {
     savePositionNow()
   }
 
+  // 定时主动聊天：复用既有 rAF 主循环做轻量节流检查，不新增调度器
+  if (petLayerMounted && settings.enabled && hostVisible.value && !document.hidden && !settings.muted
+    && !petChatActive.value && !pendingChatTrigger && !pos.dragging && !menuOpen.value && !busy
+    && !pos.target && !pendingWorldRefresh && now - lastIdleChatCheckAt >= PET_CHAT_IDLE_CHECK_INTERVAL_MS) {
+    lastIdleChatCheckAt = now
+    if ((state.value === 'idle' || state.value === 'sleep')
+      && performance.now() - pos.lastInteract >= PET_CHAT_IDLE_AFTER_MS
+      && now - lastIdleChatAt >= PET_CHAT_IDLE_COOLDOWN_MS) {
+      void requestPetChat('idle')
+    }
+  }
+
   // 鼠标靠近：Look 状态 + 视线偏移 / 朝向（Pet2D 负责绘制倾斜与视线）
   let gx = 0
   let gy = 0
@@ -1833,7 +2127,7 @@ function loop(now: number) {
       gx = clamp(mdx / 250, -1, 1)
       gy = clamp(mdy / 190, -1, 1)
     }
-    if (!pos.dragging && !busy) {
+    if (!pos.dragging && !busy && !petChatActive.value) {
       if (state.value === 'idle' && mdist < 230) {
         invalidateWorldRefreshPending()
         clearNextTimer()
@@ -1848,7 +2142,7 @@ function loop(now: number) {
         }
       }
     }
-  } else if (state.value === 'look' && !busy) {
+  } else if (state.value === 'look' && !busy && !petChatActive.value) {
     // 悬停 look 在鼠标离开后恢复 idle；但 AI 发起的定时 look（busy=true）必须保持到动作计时结束
     setState('idle')
     scheduleNext()
@@ -1995,6 +2289,7 @@ watch(() => settings.character, () => {
   if (!saveReady || initializing || !settings.enabled || !hostVisible.value) return
   cancelWorldMove('character-change')
   aiController.invalidateContext('character-change')
+  closePetChat()
   hideSpeech()
   clearClickTimer()
   resetTransientAction()
@@ -2023,6 +2318,7 @@ watch(() => settings.roam, (roam) => {
 
 watch(() => settings.muted, (muted) => {
   if (muted) {
+    closePetChat()
     hideSpeech()
     stopMeow()
   }
@@ -2057,13 +2353,41 @@ watch(hostVisible, (visible) => {
 
 watch(() => route.fullPath, () => {
   cancelWorldMove('route-change')
+  closePetChat()
 })
+
+watch(
+  () => `${petChatControlsVisible.value ? 1 : 0}|${petChatStreaming.value ? 1 : 0}|` + petChatLines.value.map((l) => `${l.id}:${l.role}:${l.text.length}:${l.pending ? 1 : 0}:${l.error || ''}`).join('|'),
+  () => {
+    if (!petChatActive.value) {
+      speechLayoutRequest += 1
+      resetSpeechLayout()
+      clearPetChatHideTimer()
+      return
+    }
+    const lastPet = [...petChatLines.value].reverse().find((l) => l.role === 'pet')
+    if (lastPet?.text) {
+      speechLiveText.value = ''
+      void nextTick(() => {
+        if (petChatActive.value && lastPet.text) speechLiveText.value = lastPet.text
+      })
+    }
+    if (!petChatStreaming.value && !petChatControlsVisible.value) schedulePetChatAutoHide()
+    if (petChatStreaming.value) clearPetChatHideTimer()
+    scheduleSpeechMeasure()
+  },
+  { flush: 'post' },
+)
 
 onMounted(() => {
   petLayerMounted = true
   registerPetLayerAdapter(petLayerAdapter)
   initWorldFeatureConsent()
   initPetFeatureConsent()
+  registerPetFocusSink((focus) => attentionObserver.updateFocus(focus))
+  attentionObserver.start()
+  petReactionFirstTimer = setTimeout(() => { void pollPetReactions() }, 3000)
+  petReactionPollTimer = setInterval(() => { void pollPetReactions() }, 20000)
   addReducedMotionListener()
   saveReady = true
   // 启动时把清洗后的设置（旧角色 id 统一回退当前默认角色）写回，保证旧设置一次性迁移并落盘
@@ -2077,6 +2401,7 @@ onMounted(() => {
   window.addEventListener('keydown', onGlobalKeydown)
   window.addEventListener('resize', onWindowResize)
   window.addEventListener('pagehide', onPageHide)
+  window.addEventListener('workbench:ai-panel-opened', onAIPanelOpened)
   document.addEventListener('visibilitychange', onVisibilityChange)
 
   void (async () => {
@@ -2108,6 +2433,15 @@ onUnmounted(() => {
   petLayerMounted = false
   invalidateWorldRefreshPending()
   cancelWorldMove('unmounted')
+  pendingChatTrigger = null
+  clearPetChatHideTimer()
+  petChat.close()
+  if (petReactionFirstTimer) clearTimeout(petReactionFirstTimer)
+  petReactionFirstTimer = null
+  if (petReactionPollTimer) clearInterval(petReactionPollTimer)
+  petReactionPollTimer = null
+  registerPetFocusSink(null)
+  attentionObserver.stop()
   clearPosTarget()
   disposeWorldFeatureConsent()
   disposePetFeatureConsent()
@@ -2140,6 +2474,7 @@ onUnmounted(() => {
   window.removeEventListener('keydown', onGlobalKeydown)
   window.removeEventListener('resize', onWindowResize)
   window.removeEventListener('pagehide', onPageHide)
+  window.removeEventListener('workbench:ai-panel-opened', onAIPanelOpened)
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>
@@ -2198,13 +2533,7 @@ onUnmounted(() => {
           @ready="onPet2DReady"
           @error="onPet2DError"
         />
-        <div
-          v-if="speech"
-          class="pet-speech"
-          :class="{ 'is-below': speechLayout.below }"
-          :style="speechStyle"
-          aria-hidden="true"
-        >{{ speech.text }}</div>
+
       </div>
 
       <div
@@ -2245,11 +2574,65 @@ onUnmounted(() => {
         <button type="button" role="menuitem" @click="onMenuAction('sleep')">{{ menuSleepLabel }}</button>
         <button type="button" role="menuitem" @click="onMenuAction('roam')">{{ menuRoamLabel }}</button>
         <button type="button" role="menuitem" @click="onMenuAction('mute')">{{ menuMuteLabel }}</button>
+        <button type="button" role="menuitem" @click="onMenuAction('chat')">聊聊天</button>
         <div class="pet-menu-sep" role="separator"></div>
         <button type="button" role="menuitem" @click="onMenuAction('settings')">设置</button>
         <button type="button" role="menuitem" class="is-danger" @click="onMenuAction('close')">关闭宠物</button>
       </div>
     </div>
+
+    <!-- 气泡独立浮层：高于 AI 面板/FAB（--z-pet-bubble），避免被右侧对话面板遮挡；桌宠本体仍保持原层级 -->
+    <Teleport to="body">
+      <div
+        v-if="hostVisible"
+        ref="bubbleAnchorEl"
+        class="pet-bubble-anchor"
+        :style="petHostStyle"
+      >
+        <div
+          v-if="petChatActive"
+          class="pet-speech is-chat"
+          :class="{ 'is-below': speechLayout.below, 'show-reply': petChatControlsVisible }"
+          :style="speechStyle"
+          role="dialog"
+          aria-label="桌宠消息"
+          @pointerdown.stop
+          @click.stop
+          @pointerenter="onPetChatPointerEnter"
+          @pointerleave="onPetChatPointerLeave"
+          @focusin="onPetChatFocusIn"
+          @focusout="onPetChatFocusOut"
+        >
+          <div class="pet-chat-message" aria-live="polite">{{ petChatDisplayText }}<span v-if="petChatStreaming && petChatDisplayText" class="pet-chat-caret" aria-hidden="true">▍</span></div>
+          <div v-if="petChatErrorText" class="pet-chat-error">{{ petChatErrorText }}</div>
+          <form v-if="petChatControlsVisible" class="pet-chat-reply" @submit.prevent="sendPetChatReply">
+            <input
+              v-model="petChatInput"
+              class="pet-chat-reply-input"
+              type="text"
+              :placeholder="petChatReplyPlaceholder"
+              aria-label="回复桌宠"
+              :disabled="petChatStreaming"
+              @keydown.stop
+              @keydown.esc.stop="closePetChat"
+            />
+            <button v-if="petChatStreaming" type="button" class="pet-chat-reply-send" title="停止生成" aria-label="停止生成" @click="petChat.stop()">
+              <svg viewBox="0 0 20 20" width="12" height="12" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="10" height="10" rx="2" /></svg>
+            </button>
+            <button v-else type="submit" class="pet-chat-reply-send" :disabled="!petChatInput.trim()" title="发送" aria-label="发送">
+              <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 15V5M5.5 9.5L10 5l4.5 4.5" /></svg>
+            </button>
+          </form>
+        </div>
+        <div
+          v-else-if="speech"
+          class="pet-speech"
+          :class="{ 'is-below': speechLayout.below }"
+          :style="speechStyle"
+          aria-hidden="true"
+        >{{ speech.text }}</div>
+      </div>
+    </Teleport>
 
     <ModalShell
       v-if="petSettingsOpen"
@@ -2329,6 +2712,17 @@ onUnmounted(() => {
               v-model="businessRemindersEnabledModel"
               :disabled="!petFeatureConsentAvailable"
               label="业务提醒"
+            />
+          </div>
+          <div class="pet-row">
+            <div class="pet-row-text">
+              <b>主动关注</b>
+              <p>仅上报当前查看/编辑对象的指针与停留时长，不读取正文/输入内容；敏感页面自动跳过</p>
+            </div>
+            <Switch
+              v-model="attentionEnabledModel"
+              :disabled="!petFeatureConsentAvailable"
+              label="主动关注"
             />
           </div>
         </div>
@@ -2414,6 +2808,17 @@ onUnmounted(() => {
 .pet-host {
   position: relative;
   font-family: inherit;
+}
+
+.pet-bubble-anchor {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: var(--pet-size);
+  height: var(--pet-size);
+  z-index: var(--z-pet-bubble);
+  pointer-events: none;
+  will-change: transform;
 }
 
 .pet-live-region {
@@ -2586,6 +2991,88 @@ onUnmounted(() => {
   from { opacity: 0; }
   to { opacity: 1; }
 }
+.pet-speech.is-chat {
+  width: max-content;
+  min-width: 200px;
+  max-width: min(320px, calc(100vw - 32px));
+  padding: var(--sp-3) var(--sp-4);
+  pointer-events: auto;
+  z-index: var(--z-local-4);
+  box-shadow: var(--sh-popover);
+}
+.pet-chat-message {
+  color: var(--c-text);
+  font-size: var(--fs-3);
+  line-height: var(--lh-base);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pet-chat-caret {
+  color: var(--c-text-mute);
+  animation: pet-chat-blink 1s steps(1) infinite;
+}
+@keyframes pet-chat-blink {
+  50% { opacity: 0; }
+}
+.pet-chat-error {
+  margin-top: var(--sp-1);
+  color: var(--c-err);
+  font-size: var(--fs-1);
+  line-height: var(--lh-base);
+}
+.pet-chat-reply {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+  padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-pill);
+  background: var(--c-bg-raised);
+  box-shadow: var(--sh-card);
+  min-width: 240px;
+}
+.pet-chat-reply:focus-within {
+  border-color: var(--c-accent);
+}
+.pet-chat-reply-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--c-text);
+  font-family: inherit;
+  font-size: var(--fs-2);
+  line-height: var(--lh-base);
+  outline: none;
+}
+.pet-chat-reply-input::placeholder {
+  color: var(--c-text-mute);
+}
+.pet-chat-reply-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-pill);
+  background: var(--c-accent);
+  color: var(--c-text-on-accent);
+  cursor: pointer;
+  transition: opacity var(--dur-fast), transform var(--dur-fast);
+}
+.pet-chat-reply-send:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+.pet-chat-reply-send:disabled {
+  background: var(--c-bg-sunken);
+  color: var(--c-text-mute);
+  cursor: default;
+}
 
 /* 右键菜单 */
 .pet-menu {
@@ -2699,7 +3186,8 @@ onUnmounted(() => {
   .pet-canvas,
   .pet-shadow,
   .pet-launcher,
-  .pet-speech {
+  .pet-speech,
+  .pet-chat-caret {
     animation: none;
     transition: none;
   }

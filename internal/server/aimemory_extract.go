@@ -182,17 +182,35 @@ func (s *Server) applyMemoryOps(ctx context.Context, orgID, userID int64, sessio
 			if content == "" {
 				continue
 			}
-			if _, err := s.db.AddMemory(ctx, orgID, userID, db.Memory{
+			id, inserted, err := s.db.AddMemoryIfAbsent(ctx, orgID, userID, db.Memory{
 				Kind: op.Kind, Content: content, Tags: op.Tags,
 				Source: aiMemorySource, SourceRef: sessionID, Pinned: op.Pinned != nil && *op.Pinned,
-			}); err != nil {
+			})
+			if err != nil {
 				slog.Warn("memory extract: add failed", "err", err)
 				continue
+			}
+			if !inserted {
+				existing, gerr := s.db.GetMemory(ctx, orgID, userID, id)
+				if gerr == nil && existing.Source == "pet" {
+					continue // 来源隔离：不覆写桌宠记忆
+				}
+				// 非 pet 同内容保持既有 upsert 刷新行为
+				if _, err := s.db.AddMemory(ctx, orgID, userID, db.Memory{
+					Kind: op.Kind, Content: content, Tags: op.Tags,
+					Source: aiMemorySource, SourceRef: sessionID, Pinned: op.Pinned != nil && *op.Pinned,
+				}); err != nil {
+					slog.Warn("memory extract: add failed", "err", err)
+					continue
+				}
 			}
 			applied++
 		case "update":
 			if op.ID <= 0 {
 				continue
+			}
+			if existing, gerr := s.db.GetMemory(ctx, orgID, userID, op.ID); gerr == nil && existing.Source == "pet" {
+				continue // 来源隔离：自动抽取不得改写桌宠记忆
 			}
 			var patch db.MemoryPatch
 			if content := strings.TrimSpace(op.Content); content != "" {
@@ -218,6 +236,9 @@ func (s *Server) applyMemoryOps(ctx context.Context, orgID, userID int64, sessio
 		case "delete":
 			if op.ID <= 0 {
 				continue
+			}
+			if existing, gerr := s.db.GetMemory(ctx, orgID, userID, op.ID); gerr == nil && existing.Source == "pet" {
+				continue // 来源隔离：自动抽取不得删除桌宠记忆
 			}
 			ok, err := s.db.DeleteMemory(ctx, orgID, userID, op.ID)
 			if err != nil || !ok {

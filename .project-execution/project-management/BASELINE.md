@@ -59,6 +59,23 @@
 - 纳入范围：`DEL-052`~`DEL-063` 当前权威版本 + 12-0a 源码/测试/基线夹具/CHANGELOG（哈希清单见 `DEL-065`）。
 - 未纳入：`12-0b` 复合嵌套保护（设计仍 FAIL B-01）；`stage12-1` 文档；既有未提交前端桌宠改动。
 
+## 阶段基线：stage12-1（桌宠主动感知、记忆与融合反应）
+
+| 项 | 值 |
+|---|---|
+| Baseline ID | `BASELINE-STAGE12-1-V1` |
+| Project / Stage | Workbench / `stage12-1` |
+| 冻结时间 | 2026-12-24（平台提供日期，具体时刻 `UNKNOWN`） |
+| 基线状态 | `FROZEN` |
+| 阶段基线记录 | `.project-execution/stages/2026-12-24_pet-inbox-reaction/baseline/STAGE12-1_BASELINE_V1.md`（`DEL-093` V1） |
+| 交付物清单 | `.project-execution/stages/2026-12-24_pet-inbox-reaction/MANIFEST.md` |
+| 验收 Decision Record | `DEC-20261224-026`（`DEL-090`）/ `DEL-091` |
+| 实施审查 | `DEL-089` CONDITIONAL PASS（0 阻断） |
+| 基线/提交/推送/部署授权 | `DEC-20261224-027`（`DEL-092`） |
+
+- 纳入范围：`DEL-047`~`DEL-091` 当前权威版本 + 12-1 后端/前端/配置/CHANGELOG 快照（哈希见 `DEL-093`）。
+- 已接受剩余非阻断范围：动态焦点适配器部分未接、HTTP/SSE/浏览器手工覆盖不足等（见验收记录/测试报告）。
+
 ## 基线变更规则
 
 1. 历史基线记录不得覆盖；新增基线以新 Baseline ID 追加（如 `BASELINE-STAGE10-1-V2`）并记录替代关系。

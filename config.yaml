@@ -123,6 +123,22 @@ ai:
     memory_mb: 512
     cpus: 1
     max_output_bytes: 8192                    # stdout+stderr 合计；执行侧硬上限 12288
+  # 桌宠反应（stage12-1）：收件箱推送 + 主动关注融合为气泡建议（只读 pet Profile，不执行写操作）。
+  pet_reaction:
+    enabled: ${AI_PET_REACTION:-true}
+    web_search: ${AI_PET_WEB_SEARCH:-true}
+    thinking: ${AI_PET_THINKING:-true}
+    max_rounds: 2
+    timeout_seconds: 30
+  # 桌宠主动关注/工作记忆与长期记忆整理（前端 attention 开关为另一道门禁）
+  pet_attention:
+    enabled: ${AI_PET_ATTENTION:-true}
+    evaluate_interval_seconds: 180
+    min_dwell_seconds: 30
+    working_ttl_minutes: 30
+    max_recent: 20
+    organize_interval_seconds: 600
+    max_evals_per_hour: 20
 
 # 定时调度（cron 引擎 + 进程内事件总线，internal/schedule）
 schedule:

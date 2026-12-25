@@ -194,10 +194,12 @@ type LogConfig struct {
 // AIConfig AI 配置：对话与向量模型两个独立子段——两者常指向不同服务
 // （如聊天走 OpenAI 兼容网关、向量走自部署 Qwen3-Embedding）。
 type AIConfig struct {
-	Chat      ChatConfig      `yaml:"chat"`
-	Embedding EmbeddingConfig `yaml:"embedding"`
-	MCP       MCPConfig       `yaml:"mcp"`
-	Code      CodeConfig      `yaml:"code"`
+	Chat         ChatConfig         `yaml:"chat"`
+	Embedding    EmbeddingConfig    `yaml:"embedding"`
+	MCP          MCPConfig          `yaml:"mcp"`
+	Code         CodeConfig         `yaml:"code"`
+	PetReaction  PetReactionConfig  `yaml:"pet_reaction"`
+	PetAttention PetAttentionConfig `yaml:"pet_attention"`
 }
 
 // CodeConfig run_code 工具配置：模型提交的脚本在 docker 容器里执行
@@ -406,6 +408,18 @@ func DefaultConfig() *Config {
 				CPUs:           1,
 				MaxOutputBytes: 8 * 1024,
 			},
+			PetReaction: PetReactionConfig{
+				MaxRounds:      2,
+				TimeoutSeconds: 30,
+			},
+			PetAttention: PetAttentionConfig{
+				EvaluateIntervalSeconds: 180,
+				MinDwellSeconds:         30,
+				WorkingTTLMinutes:       30,
+				MaxRecentCount:          20,
+				OrganizeIntervalSeconds: 600,
+				MaxEvalsPerHourCap:      20,
+			},
 		},
 		Schedule: ScheduleConfig{
 			Timezone:    "Asia/Shanghai",
@@ -548,6 +562,42 @@ func mergeConfig(dst, src *Config) {
 	}
 	if src.AI.MCP.Servers != nil {
 		dst.AI.MCP.Servers = src.AI.MCP.Servers
+	}
+	if src.AI.PetReaction.Enabled != nil {
+		dst.AI.PetReaction.Enabled = src.AI.PetReaction.Enabled
+	}
+	if src.AI.PetReaction.WebSearch != nil {
+		dst.AI.PetReaction.WebSearch = src.AI.PetReaction.WebSearch
+	}
+	if src.AI.PetReaction.Thinking != nil {
+		dst.AI.PetReaction.Thinking = src.AI.PetReaction.Thinking
+	}
+	if src.AI.PetReaction.MaxRounds != 0 {
+		dst.AI.PetReaction.MaxRounds = src.AI.PetReaction.MaxRounds
+	}
+	if src.AI.PetReaction.TimeoutSeconds != 0 {
+		dst.AI.PetReaction.TimeoutSeconds = src.AI.PetReaction.TimeoutSeconds
+	}
+	if src.AI.PetAttention.Enabled != nil {
+		dst.AI.PetAttention.Enabled = src.AI.PetAttention.Enabled
+	}
+	if src.AI.PetAttention.EvaluateIntervalSeconds != 0 {
+		dst.AI.PetAttention.EvaluateIntervalSeconds = src.AI.PetAttention.EvaluateIntervalSeconds
+	}
+	if src.AI.PetAttention.MinDwellSeconds != 0 {
+		dst.AI.PetAttention.MinDwellSeconds = src.AI.PetAttention.MinDwellSeconds
+	}
+	if src.AI.PetAttention.WorkingTTLMinutes != 0 {
+		dst.AI.PetAttention.WorkingTTLMinutes = src.AI.PetAttention.WorkingTTLMinutes
+	}
+	if src.AI.PetAttention.MaxRecentCount != 0 {
+		dst.AI.PetAttention.MaxRecentCount = src.AI.PetAttention.MaxRecentCount
+	}
+	if src.AI.PetAttention.OrganizeIntervalSeconds != 0 {
+		dst.AI.PetAttention.OrganizeIntervalSeconds = src.AI.PetAttention.OrganizeIntervalSeconds
+	}
+	if src.AI.PetAttention.MaxEvalsPerHourCap != 0 {
+		dst.AI.PetAttention.MaxEvalsPerHourCap = src.AI.PetAttention.MaxEvalsPerHourCap
 	}
 	if src.AI.Embedding.BaseURL != "" {
 		dst.AI.Embedding.BaseURL = src.AI.Embedding.BaseURL

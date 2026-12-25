@@ -3,7 +3,7 @@
 
 import type { PetFeatureKey, PetVisualPlayfulnessIntensity } from '../../platform/events/types'
 
-export type PetFeatureConsentKey = Extract<PetFeatureKey, 'activity' | 'businessEvents' | 'behaviorPolicy' | 'businessReminders' | 'visualPlayfulness'>
+export type PetFeatureConsentKey = Extract<PetFeatureKey, 'activity' | 'businessEvents' | 'behaviorPolicy' | 'businessReminders' | 'visualPlayfulness' | 'attention'>
 
 export type PetVisualPlayfulnessConsentKey = Extract<PetFeatureKey, 'visualPlayfulness'>
 
@@ -13,6 +13,7 @@ export const PET_FEATURE_CONSENT_KEYS: readonly PetFeatureConsentKey[] = Object.
   'behaviorPolicy',
   'businessReminders',
   'visualPlayfulness',
+  'attention',
 ])
 
 export const PET_VISUAL_PLAYFULNESS_CONSENT_KEYS: readonly PetVisualPlayfulnessConsentKey[] = Object.freeze(['visualPlayfulness'])
@@ -25,6 +26,7 @@ export interface PetFeatureConsentState {
   readonly behaviorPolicy: boolean
   readonly businessReminders: boolean
   readonly visualPlayfulness: boolean
+  readonly attention: boolean
 }
 
 export interface PetVisualPlayfulnessState {
@@ -64,6 +66,7 @@ const EMPTY_STATE: PetFeatureConsentState = Object.freeze({
   behaviorPolicy: false,
   businessReminders: false,
   visualPlayfulness: false,
+  attention: false,
 })
 
 const EMPTY_VISUAL_STATE: PetVisualPlayfulnessState = Object.freeze({
@@ -85,6 +88,7 @@ function normalizeState(state: unknown): PetFeatureConsentState {
     behaviorPolicy: value.behaviorPolicy === true,
     businessReminders: value.businessReminders === true,
     visualPlayfulness: value.visualPlayfulness === true,
+    attention: value.attention === true,
   })
 }
 
@@ -122,6 +126,7 @@ export function createPetFeatureConsentProvider(
         behaviorPolicy: readFlag('behaviorPolicy'),
         businessReminders: readFlag('businessReminders'),
         visualPlayfulness: readFlag('visualPlayfulness'),
+        attention: readFlag('attention'),
       })
     },
     getFlag: readFlag,
@@ -145,6 +150,7 @@ export function createPetFeatureConsentProvider(
               behaviorPolicy: readFlag('behaviorPolicy'),
               businessReminders: readFlag('businessReminders'),
               visualPlayfulness: readFlag('visualPlayfulness'),
+              attention: readFlag('attention'),
             }))
           } catch {
             // 监听器异常隔离

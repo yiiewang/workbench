@@ -111,7 +111,7 @@ func (s *Server) runAIJobOnce(ctx context.Context, job db.AIJobWithOwner, trigge
 	if s.db != nil && !noop {
 		link := inboxRunLink(job.ID, res)
 		status, summary, entType, entID, anchor := inboxOutcome(res, err)
-		if _, ierr := s.db.InsertInboxMessage(context.Background(), db.InboxMessage{
+		if _, ierr := s.insertInboxMessage(context.Background(), db.InboxMessage{
 			OrgID: job.OrgID, UserID: job.UserID, Source: "job_run",
 			SourceID: fmt.Sprint(res.RunRowID), Subject: inboxSubject, Body: body,
 			Link: link, Status: status, Summary: summary,
@@ -125,7 +125,7 @@ func (s *Server) runAIJobOnce(ctx context.Context, job db.AIJobWithOwner, trigge
 			if t.Disabled {
 				continue
 			}
-			if _, cerr := s.db.InsertInboxMessage(context.Background(), db.InboxMessage{
+			if _, cerr := s.insertInboxMessage(context.Background(), db.InboxMessage{
 				OrgID: job.OrgID, UserID: t.ID, Source: "job_run",
 				SourceID: fmt.Sprint(res.RunRowID), Subject: ccInboxSubject(inboxSubject), Body: body,
 				Link: link, Status: status, Summary: summary,

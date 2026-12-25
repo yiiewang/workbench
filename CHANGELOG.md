@@ -7,6 +7,13 @@
 
 ### Changed
 
+- **桌宠主动感知、记忆与融合反应（stage12-1）**
+  - 主动感知：新增 `POST /api/pet/attention`（严格字段校验、每用户 12 次/分钟限流、不写业务审计）与后端工作记忆（按 org+user 隔离、TTL 30min、最近焦点合并、停留摘要）；前端新增 `attention` 功能开关（同步 `PET_FEATURE_KEYS`/`FeatureFlags`/`PetFeatureConsent`/精确键测试）、`AttentionObserver`、`usePetFocus` 与 Run/Todo 视图适配器；敏感页（`/admin` 等）不采集，只上报对象指针/模式/停留时长
+  - 融合反应：新增 `pet_reactor.go`（收件箱写入包装 `insertInboxMessage`、PetMind 单 worker、`POST /api/pet/reactions` 拉取队列、`petTools()`/`petGrant()` 复用 `toolsForProfile("pet")`）；`aiChatAgentWith` 以显式 `petGrant` 只读工具执行；`GET /api/pet/reactions` 前端 20s 轮询并在气泡展示 `presentSuggestion`
+  - 长期记忆：新增 `pet_memory.go` 桌宠整理器（`source=pet`、单飞、完成/关注触发、最多 4 条 ops）与 `db.AddMemoryIfAbsent`（不覆写既有来源）；`remember`/`update_memory`/`forget` 与 `aimemory_extract` 自动抽取均保护 `source=pet` 不被改写/删除；`req.Pet` 聊天跳过 auto 抽取，只走桌宠整理器
+  - `/api/ai/chat` 新增 `pet: true` 模式：工具表只下发 `petTools()`、注入工作记忆、设置 `petGrant`（`AllowedTools` 限制全集）、`Deny` 直接返回不进入审批；`toolGrant` 扩展 `AllowedTools`，`currentToolGrantFromIris` 将零值视为不存在
+  - 校验：新增 `pet_attention_test.go`/`pet_reactor_test.go`/`pet_memory_test.go`/`config/pet_test.go` 与 `tool_registry_test.go` 授权扩展用例；`go test -tags sqlite_fts5 ./internal/server/ ./internal/config/... ./internal/db/... ./internal/pipeline/...` 通过；`go build`/`go vet` 通过；`npm run build`（token 门禁 + vue-tsc + vite build）通过
+
 - **AI 工具复合嵌套保护（stage12-0 / 12-0b）**
   - 新增作用域授权 `toolStepGrant(def)`（仅 `AllowWrite`，用于 `tool/`/`api/` 步骤）与 `llmStepGrant(def, step)`（`AllowWrite ∪ step.with.tools`，仅用于该 `llm` 步 agent），避免 `llm` 步 `with.tools` 泄漏到同定义 `tool/` 步骤；根模式入口（scheduled 任务根、`/api/pipeline/run`、chat 审批 `run_pipeline`/`run_job`）按定义自身作用域授权，保持既有 `mergeAllowWrite` 单层行为
   - 嵌套复合调用（agent/工具调用 `run_pipeline`/`run_job`）按步与父 grant 取交集（`AllowTools` 与 `AllowEntries` 精确交集，不可提权）；新增复合调用栈与深度上限（`maxToolCompositionDepth = 4`），循环调用返回 `composite cycle detected: ...`，超深返回 `composite depth limit exceeded (4)`；定时任务既有黑名单保持不变

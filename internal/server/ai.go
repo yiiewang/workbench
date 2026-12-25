@@ -246,6 +246,8 @@ type aiChatRequest struct {
 	Reasoning bool `json:"reasoning,omitempty"`
 	// Gateway 模型网关 id；空 = 默认网关
 	Gateway string `json:"gateway,omitempty"`
+	// Pet 桌宠气泡聊天模式：注入工作记忆、只下发 pet Profile 工具并使用只读 petGrant
+	Pet bool `json:"pet,omitempty"`
 }
 
 // ============================================================
@@ -1191,9 +1193,16 @@ func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call ai
 	if tool == nil {
 		return s.execAITool(ctx, call) // 未知工具直接走原路径（返回 unknown tool）
 	}
-	chatGrant := toolGrant{Profile: "chat", AllowApproval: true, Stack: []string{"agent:chat"}, Depth: 0}
-	if decision, _ := s.authorizeTool(*tool, chatGrant); decision != toolAuthNeedApproval {
-		return s.execChatTool(ctx, call, *tool) // 读类/无审批写类工具直接执行
+	grant, hasGrant := currentToolGrantFromIris(ctx)
+	if !hasGrant {
+		grant = toolGrant{Profile: "chat", AllowApproval: true, Stack: []string{"agent:chat"}, Depth: 0}
+	}
+	authDecision, denyReason := s.authorizeTool(*tool, grant)
+	if authDecision == toolAuthAllow {
+		return s.execChatTool(ctx, call, *tool) // 读类/无审批写类/已列入 AllowedTools 的工具直接执行
+	}
+	if authDecision == toolAuthDeny {
+		return map[string]any{"error": denyReason} // Profile/AllowedTools 拒绝：不审批、不执行
 	}
 	run, _ := ctx.Values().Get(aiRunStateKey).(*aiRunState)
 
@@ -1270,6 +1279,7 @@ func (s *Server) execChatTool(ctx iris.Context, call aiToolCall, tool aiTool) an
 	res := s.execAITool(ctx, call)
 	ctx.Values().Set(irisKeyRootComposite, false)
 	ctx.Values().Set(irisKeyToolGrant, toolGrant{})
+	// 兼容：AllowWrite 不在 iris 上重置；零值 grant 由 currentToolGrantFromIris 视为无
 	return res
 }
 

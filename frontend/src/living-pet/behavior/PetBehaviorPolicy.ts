@@ -1,6 +1,6 @@
 // 阶段 7.3：PetBehaviorPolicy 纯逻辑策略（无 Vue/DOM/PetLayer/AI/定时器/持久化依赖）。
 // 负责：事件安全归一化、V1 行为候选判断、来源授权检查、冷却/去重/频率评估、宿主消费门禁。
-// 只有 user:returned 与 business:ui-signal(ai-panel-opened) 可产生低显露 look 候选；其余事件均不产生可见行为。
+// 仅 user:returned 产生低显露 look 候选；业务界面信号只更新上下文，不产生可见 look 行为。
 
 import type {
   BusinessErrorCategory,
@@ -239,7 +239,7 @@ export function normalizeBehaviorEvent(type: PetEventType | string, payload: unk
   return null
 }
 
-/** 仅少量白名单事件产生低显露 look 候选；其余事件即使归一化成功也不产生行为建议。 */
+/** 仅用户返回产生低显露 look 候选；业务界面信号不再触发“看一眼”行为建议（改为桌宠主动靠近聊天）。 */
 export function deriveBehaviorCandidate(event: NormalizedBehaviorEvent | null): PetBehaviorCandidate | null {
   if (!event) return null
   if (event.kind === 'user-returned') {
@@ -248,24 +248,6 @@ export function deriveBehaviorCandidate(event: NormalizedBehaviorEvent | null): 
       reasonCode: 'user-returned',
       sourceEventType: 'user:returned',
       source: 'activity',
-      eventTimestamp: event.timestamp,
-    }
-  }
-  if (event.kind === 'ui-signal' && event.signalKey === 'ai-panel-opened') {
-    return {
-      action: 'look',
-      reasonCode: 'ai-panel-opened',
-      sourceEventType: 'business:ui-signal',
-      source: 'businessEvents',
-      eventTimestamp: event.timestamp,
-    }
-  }
-  if (event.kind === 'action-succeeded' && event.actionKey === 'job.run' && event.status < 400) {
-    return {
-      action: 'look',
-      reasonCode: 'job-run-succeeded',
-      sourceEventType: 'business:action-succeeded',
-      source: 'businessEvents',
       eventTimestamp: event.timestamp,
     }
   }

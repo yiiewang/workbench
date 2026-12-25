@@ -88,7 +88,7 @@ func TestHandler_MailLogs(t *testing.T) {
 	}
 
 	// 详情：正文全文 + 抄送
-	raw = e.GET("/api/mail/" + strconv.FormatInt(id1, 10)).WithHeader("Authorization", authHeader(tok)).
+	raw = e.GET("/api/mail/"+strconv.FormatInt(id1, 10)).WithHeader("Authorization", authHeader(tok)).
 		Expect().Status(http.StatusOK).Body().Raw()
 	var detail struct {
 		Data struct {
@@ -113,7 +113,7 @@ func TestHandler_MailLogs(t *testing.T) {
 	if len(list) != 1 {
 		t.Fatal("setup: bob should have one task.due row")
 	}
-	e.GET("/api/mail/" + strconv.FormatInt(list[0].ID, 10)).WithHeader("Authorization", authHeader(tok)).
+	e.GET("/api/mail/"+strconv.FormatInt(list[0].ID, 10)).WithHeader("Authorization", authHeader(tok)).
 		Expect().Status(http.StatusNotFound)
 
 	// 导出：CSV 头 + BOM

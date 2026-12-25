@@ -107,6 +107,11 @@ function toggleIndexGroup(dir: string) {
 // ---- 面板特有：开关 / 自动恢复 ----
 const panelOpen = ref(false)
 
+// 面板打开事件：供桌宠感知“AI 面板已打开”并主动跑近聊天（仅 UI 生命周期事件，不改对话能力）
+watch(panelOpen, (open) => {
+  if (open) window.dispatchEvent(new CustomEvent('workbench:ai-panel-opened'))
+})
+
 // 剧场模式：面板脱离 fab 锚定，视口居中放大（宽 ~1100px、高 ~85vh），
 // Esc 或再点按钮退出；移动端不提供（面板本就近乎全宽）
 const theater = ref(false)

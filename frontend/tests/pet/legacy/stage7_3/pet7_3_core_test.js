@@ -352,13 +352,13 @@
 
     // ================= 6. FeatureFlags behaviorPolicy =================
     {
-      check('featureflags_keys_include_behaviorPolicy', PET_FEATURE_KEYS.join(',') === 'activity,businessEvents,behaviorPolicy,businessReminders,uiWorldGeometry,uiWorldMove,visualPlayfulness', PET_FEATURE_KEYS);
+      check('featureflags_keys_include_behaviorPolicy', PET_FEATURE_KEYS.join(',') === 'activity,businessEvents,behaviorPolicy,businessReminders,uiWorldGeometry,uiWorldMove,visualPlayfulness,attention', PET_FEATURE_KEYS);
       const mem = new FakeStorage();
       const flags = new PetFeatureFlags({ storage: mem });
       check('featureflags_behaviorPolicy_default_false', flags.getFlag('behaviorPolicy') === false
         && flags.getFlag('activity') === false && flags.getFlag('businessEvents') === false
         && flags.getFlag('uiWorldGeometry') === false
-        && json(flags.getState().flags) === json({ activity: false, businessEvents: false, behaviorPolicy: false, businessReminders: false, uiWorldGeometry: false, uiWorldMove: false, visualPlayfulness: false }), flags.getState());
+        && json(flags.getState().flags) === json({ activity: false, businessEvents: false, behaviorPolicy: false, businessReminders: false, uiWorldGeometry: false, uiWorldMove: false, visualPlayfulness: false, attention: false }), flags.getState());
       // 旧 v1 数据缺 behaviorPolicy 时兼容为 false
       const old = new PetFeatureFlags({ storage: new FakeStorage({ [PET_FEATURE_STORAGE_KEY]: JSON.stringify({ version: 1, flags: { activity: true, businessEvents: true, businessReminders: false } }) }) });
       check('featureflags_legacy_v1_missing_behaviorPolicy_false', old.getFlag('activity') === true && old.getFlag('businessEvents') === true
@@ -374,7 +374,7 @@
       check('featureflags_behaviorPolicy_persist_versioned', changed === true && raw.version === 1
         && raw.flags.behaviorPolicy === true && raw.flags.activity === false && raw.flags.businessEvents === false
         && raw.flags.uiWorldGeometry === false
-        && Object.keys(raw.flags).sort().join(',') === 'activity,behaviorPolicy,businessEvents,businessReminders,uiWorldGeometry,uiWorldMove,visualPlayfulness', raw);
+        && Object.keys(raw.flags).sort().join(',') === 'activity,attention,behaviorPolicy,businessEvents,businessReminders,uiWorldGeometry,uiWorldMove,visualPlayfulness', raw);
       // EventBus 接受 behaviorPolicy 的 feature-changed；拒绝未知 feature
       const bus = new PetEventBus();
       const seen = [];

@@ -25,6 +25,7 @@ export const DEFAULT_PET_FEATURE_FLAGS: Readonly<PetFeatureFlagsState> = Object.
     uiWorldGeometry: false,
     uiWorldMove: false,
     visualPlayfulness: false,
+    attention: false,
   }),
 })
 
@@ -58,6 +59,7 @@ function createDefaultFlags(): PetFeatureFlagMap {
     uiWorldGeometry: DEFAULT_PET_FEATURE_FLAGS.flags.uiWorldGeometry,
     uiWorldMove: DEFAULT_PET_FEATURE_FLAGS.flags.uiWorldMove,
     visualPlayfulness: DEFAULT_PET_FEATURE_FLAGS.flags.visualPlayfulness,
+    attention: DEFAULT_PET_FEATURE_FLAGS.flags.attention,
   }
 }
 

@@ -66,402 +66,406 @@ type aiTool struct {
 }
 
 // aiTools 工具注册表：顺序稳定（tools payload 顺序会影响模型选择倾向）
-var aiTools = []aiTool{
-	{
-		Name: "list_dir",
-		Desc: "列出用户文件目录下的一层条目（名称/是否目录/大小）。path 为相对用户根目录的路径，根目录传 /",
-		Params: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"path": map[string]any{
-					"type":        "string",
-					"description": "目录路径，如 /docs 或 /（用户根目录）",
+var aiTools []aiTool
+
+func init() {
+	aiTools = []aiTool{
+		{
+			Name: "list_dir",
+			Desc: "列出用户文件目录下的一层条目（名称/是否目录/大小）。path 为相对用户根目录的路径，根目录传 /",
+			Params: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"path": map[string]any{
+						"type":        "string",
+						"description": "目录路径，如 /docs 或 /（用户根目录）",
+					},
+				},
+				"required": []string{"path"},
+			},
+			Exec: execListDir,
+		},
+		{
+			Name: "read_file",
+			Desc: "读取用户文件目录下的文本文件内容（代码/文档/JSON 等，二进制文件不支持）。单次最多返回约 12KB，返回 hasMore=true 时按 nextOffset 续读下一段，超长文件不要试图一次读完",
+			Params: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"path": map[string]any{
+						"type":        "string",
+						"description": "文件路径，如 /docs/readme.md",
+					},
+					"offset": map[string]any{
+						"type":        "integer",
+						"description": "起始字节偏移，默认 0；续读时传入上次返回的 nextOffset",
+					},
+					"limit": map[string]any{
+						"type":        "integer",
+						"description": "本次返回的字节数，默认与上限均为 12288（12KB）",
+					},
+				},
+				"required": []string{"path"},
+			},
+			Exec: execReadFile,
+		},
+		{
+			Name: "search_files",
+			Desc: "语义检索用户文件（RAG）：按自然语言问题返回最相关的文本片段（含文件路径与起始行号）。回答文件内容类问题时必须先检索；片段不够时换关键词再次调用，不要转为读取整个文件",
+			Params: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"query": map[string]any{
+						"type":        "string",
+						"description": "检索内容：关键词或自然语言问题描述",
+					},
+					"topK": map[string]any{
+						"type":        "integer",
+						"description": "返回片段数，1-10，默认 5",
+					},
+				},
+				"required": []string{"query"},
+			},
+			Exec: execSearchFiles,
+		},
+		{
+			Name: "list_tasks",
+			Desc: "查询当前用户的 Todo 任务列表（默认只返回未完成的 todo/progress，按 sort_order）。非必要不要查已完成任务：找任务、看进度、做规划都用默认的 open；只有用户明确要求回顾/统计/核对已完成任务时才传 done 或 all。结果可能超量，返回带 total/returned/offset/hasMore 供翻页；找特定任务用 query 按标题过滤，不要先拉全量再筛。每条含 id/title/status/priority/due/progress；配了抄送的会多一个 cc（users.id 数组，要显示人名先用 list_contacts 映射），没抄送时不出现该字段",
+			Params: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"status": map[string]any{
+						"type":        "string",
+						"enum":        []string{"open", "done", "all"},
+						"description": "open = 未完成（默认，绝大多数情况用这个）/ done = 已完成（仅用户明确要求时）/ all = 全部（仅用户明确要求时）",
+					},
+					"query": map[string]any{
+						"type":        "string",
+						"description": "标题包含匹配（不区分大小写），如「【逾期跟进】」",
+					},
+					"limit": map[string]any{
+						"type":        "integer",
+						"description": "单次返回条数，默认 50、上限 100",
+					},
+					"offset": map[string]any{
+						"type":        "integer",
+						"description": "翻页游标，默认 0；hasMore=true 时用 offset+returned 继续取",
+					},
+					"includeDone": map[string]any{
+						"type":        "boolean",
+						"description": "兼容参数：true 等价于 status=all；非必要不要打开",
+					},
 				},
 			},
-			"required": []string{"path"},
+			Exec: execListTasks,
 		},
-		Exec: execListDir,
-	},
-	{
-		Name: "read_file",
-		Desc: "读取用户文件目录下的文本文件内容（代码/文档/JSON 等，二进制文件不支持）。单次最多返回约 12KB，返回 hasMore=true 时按 nextOffset 续读下一段，超长文件不要试图一次读完",
-		Params: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"path": map[string]any{
-					"type":        "string",
-					"description": "文件路径，如 /docs/readme.md",
-				},
-				"offset": map[string]any{
-					"type":        "integer",
-					"description": "起始字节偏移，默认 0；续读时传入上次返回的 nextOffset",
-				},
-				"limit": map[string]any{
-					"type":        "integer",
-					"description": "本次返回的字节数，默认与上限均为 12288（12KB）",
+		{
+			Name: "list_contacts",
+			Desc: "列出同组织里可以被抄送的成员（含未激活的邮箱联系人），返回 id / 名字 / 昵称 / 邮箱 / 是否有邮箱。给任务配抄送时先用它查 id，再传 create_task / update_task 的 cc；用户只说了姓名就用 query 过滤，不要编造 id",
+			Params: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"query": map[string]any{
+						"type":        "string",
+						"description": "按姓名 / 昵称 / 邮箱模糊过滤，不区分大小写；省略 = 全部",
+					},
 				},
 			},
-			"required": []string{"path"},
+			Exec: execListContacts,
 		},
-		Exec: execReadFile,
-	},
-	{
-		Name: "search_files",
-		Desc: "语义检索用户文件（RAG）：按自然语言问题返回最相关的文本片段（含文件路径与起始行号）。回答文件内容类问题时必须先检索；片段不够时换关键词再次调用，不要转为读取整个文件",
-		Params: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"query": map[string]any{
-					"type":        "string",
-					"description": "检索内容：关键词或自然语言问题描述",
+		{
+			Name: "create_task",
+			Desc: "为当前用户创建一条 Todo 任务（默认待办；用户说「这件事已经做完了」时直接传 status=done，一次调用落地，不要再补一次 update_task）。scheduled/due 可省略：省略开始取当前时刻，省略截止取「开始时间 + 1 小时」——用户没说截止时间时就用这个默认，不要自行编造更远的日期。日期与时刻一律按系统提示中的当前时间换算为真实值。需要循环提醒（每天/每周/每月第几个星期几）时传 repeat",
+			Params: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"title": map[string]any{
+						"type":        "string",
+						"description": "任务标题，必填",
+					},
+					"content": map[string]any{
+						"type":        "string",
+						"description": "任务详细说明，可选",
+					},
+					"priority": map[string]any{
+						"type":        "string",
+						"enum":        []string{"high", "medium", "low"},
+						"description": "优先级，默认 medium",
+					},
+					"status": map[string]any{
+						"type":        "string",
+						"enum":        []string{"todo", "progress", "done"},
+						"description": "创建时的状态（默认 todo）：用户说「这件事已经做完了」传 done（同时进度置 100，不再留待办），已开始未完成传 progress；不要先建待办再 update_task",
+					},
+					"scheduled": map[string]any{
+						"type":        "string",
+						"description": "计划开始日期 YYYY-MM-DD（省略 = 今天）；「明天/下周五」等相对表述按当前时间换算",
+					},
+					"due": map[string]any{
+						"type":        "string",
+						"description": "截止日期 YYYY-MM-DD（省略 = 开始时刻 + 1 小时，跨零点顺延到次日）；「明天/下周五」等相对表述按当前时间换算",
+					},
+					"repeat": repeatParamSchema(),
+					"cc":     taskCCParamSchema(false),
+					"scheduledTime": map[string]any{
+						"type":        "string",
+						"description": "计划开始时刻 HH:mm，到点自动邮件提醒。用户给出明确时刻（如「下午3点」「晚上8点前」）时必须换算为 24 小时制传入；未提及时刻时省略本字段（省略且开始日是今天则取当前时刻），不要传 00:00",
+					},
+					"dueTime": map[string]any{
+						"type":        "string",
+						"description": "截止时刻 HH:mm，到点自动邮件提醒。用户给出明确时刻（如「下午3点」「晚上8点前」）时必须换算为 24 小时制传入；未提及时刻时省略本字段（默认规则推导时 = 开始 + 1 小时），不要传 00:00",
+					},
 				},
-				"topK": map[string]any{
-					"type":        "integer",
-					"description": "返回片段数，1-10，默认 5",
+				"required": []string{"title"},
+			},
+			Exec: execCreateTask,
+		},
+		{
+			Name: "write_file",
+			Desc: "在用户文件目录写入或覆盖一个文本文件（执行前需要用户在界面上确认）",
+			Params: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"path": map[string]any{
+						"type":        "string",
+						"description": "目标文件路径，如 /docs/note.md（父目录不存在会自动创建，已有同名文件会被覆盖）",
+					},
+					"content": map[string]any{
+						"type":        "string",
+						"description": "文件完整内容（文本）",
+					},
+				},
+				"required": []string{"path", "content"},
+			},
+			NeedApproval: true,
+			Exec:         execWriteFile,
+		},
+		{
+			Name: "update_task",
+			Desc: "更新当前用户已有的一条 Todo 任务（只更新提供的字段；执行前需要用户在界面上确认）",
+			Params: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"taskId": map[string]any{
+						"type":        "string",
+						"description": "任务 ID（可用 list_tasks 查询），必填",
+					},
+					"title":         map[string]any{"type": "string", "description": "新标题"},
+					"content":       map[string]any{"type": "string", "description": "新详细说明"},
+					"status":        map[string]any{"type": "string", "enum": []string{"todo", "progress", "done"}, "description": "新状态"},
+					"priority":      map[string]any{"type": "string", "enum": []string{"high", "medium", "low"}, "description": "新优先级"},
+					"scheduled":     map[string]any{"type": "string", "description": "新计划开始日期 YYYY-MM-DD；「明天/下周五」等相对表述按当前时间换算"},
+					"due":           map[string]any{"type": "string", "description": "新截止日期 YYYY-MM-DD；「明天/下周五」等相对表述按当前时间换算"},
+					"dueTime":       map[string]any{"type": "string", "description": "截止时刻 HH:mm，到点自动邮件提醒；用户给出明确时刻时换算为 24 小时制传入，未提及时刻省略本字段（勿默认 00:00）；传空串清除"},
+					"scheduledTime": map[string]any{"type": "string", "description": "计划开始时刻 HH:mm，到点自动邮件提醒；用户给出明确时刻时换算为 24 小时制传入，未提及时刻省略本字段（勿默认 00:00）；传空串清除"},
+					"progress":      map[string]any{"type": "integer", "description": "进度百分比 0-100"},
+					"repeat":        repeatUpdateParamSchema(),
+					"cc":            taskCCParamSchema(true),
+				},
+				"required": []string{"taskId"},
+			},
+			NeedApproval: true,
+			Exec:         execUpdateTask,
+		},
+		{
+			Name: "delete_task",
+			Desc: "删除当前用户的 Todo 任务（不可恢复，执行前需要用户在界面上确认）。默认只删这一条；周期任务可指定删除范围。只把任务标为完成时不要用它，用 update_task 改 status=done",
+			Params: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"taskId": map[string]any{
+						"type":        "string",
+						"description": "任务 ID（可用 list_tasks 查询），必填",
+					},
+					"scope": map[string]any{
+						"type":        "string",
+						"enum":        []string{"one", "after", "series"},
+						"description": "删除范围，默认 one：one = 只删这一条 / after = 本条及之后（同系列计划日不早于它）/ series = 整个系列（含已完成）。只有用户明确说要删后续或整个系列时才传 after/series",
+					},
+				},
+				"required": []string{"taskId"},
+			},
+			NeedApproval: true,
+			Exec:         execDeleteTask,
+		},
+		{
+			Name: "list_events",
+			Desc: "查看事件总线上有哪些事件（topic）：各事件的用途说明与当前订阅者数量。据此了解可以触发什么",
+			Params: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{},
+			},
+			Exec: execListEvents,
+		},
+		{
+			Name: "list_jobs",
+			Desc: "列出当前用户的定时任务（含系统公共任务）：默认只返回摘要（id、名称、cron、启用状态、retry、最近执行）；传 jobId 返回该任务的步骤骨架（每步的 with 字段只给字节数，不含 prompt 原文）；再传 stepId 返回那一步的完整定义（含 prompt 原文）",
+			Params: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"jobId": map[string]any{
+						"type":        "integer",
+						"description": "可选：只返回该任务；只传 jobId 给步骤骨架，配合 stepId 才给完整定义",
+					},
+					"stepId": map[string]any{
+						"type":        "string",
+						"description": "可选：配合 jobId 使用，返回该步的完整定义（含 prompt 原文）",
+					},
 				},
 			},
-			"required": []string{"query"},
+			Exec: execListAIJobs,
 		},
-		Exec: execSearchFiles,
-	},
-	{
-		Name: "list_tasks",
-		Desc: "查询当前用户的 Todo 任务列表（默认只返回未完成的 todo/progress，按 sort_order）。非必要不要查已完成任务：找任务、看进度、做规划都用默认的 open；只有用户明确要求回顾/统计/核对已完成任务时才传 done 或 all。结果可能超量，返回带 total/returned/offset/hasMore 供翻页；找特定任务用 query 按标题过滤，不要先拉全量再筛。每条含 id/title/status/priority/due/progress；配了抄送的会多一个 cc（users.id 数组，要显示人名先用 list_contacts 映射），没抄送时不出现该字段",
-		Params: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"status": map[string]any{
-					"type":        "string",
-					"enum":        []string{"open", "done", "all"},
-					"description": "open = 未完成（默认，绝大多数情况用这个）/ done = 已完成（仅用户明确要求时）/ all = 全部（仅用户明确要求时）",
+		{
+			Name: "create_job",
+			Desc: "创建一条定时任务：提交 pipeline Definition（steps 支持 llm / tool/<name> / api/<path>），到点执行并邮件通知（创建动作需要用户在界面上确认；确认后即启用，cron 到点自动执行，没有单独的「批准执行」步骤，最小粒度分钟、增删改下一分钟生效）。写类工具与站内非 GET 接口需在 allowWrite 预授权",
+			Params: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"name": map[string]any{
+						"type":        "string",
+						"description": "任务名称，如：每日工作总结",
+					},
+					"cronExpr": map[string]any{
+						"type":        "string",
+						"description": "5 段 cron（分 时 日 月 周），如 \"0 18 * * *\" = 每天 18:00",
+					},
+					"prompt": map[string]any{
+						"type":        "string",
+						"description": "AI 提示词（target 缺省时必填；提供 target 时可省略）。配合 allowWrite 工具白名单，任务运行时模型可自主调用工具",
+					},
+					"target": map[string]any{
+						"type":        "object",
+						"description": "任务定义（可选，替代 prompt）：{type:\"pipeline\", definition:{name, steps}}；steps 每项为 {id, uses, needs?, when?, retry?, with}；完整 Definition 较长时建议拆分",
+					},
+					"allowWrite": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "ai 类型（含只传 prompt）下是模型唯一可用的工具白名单，填写即视为提前审批通过，只读工具也可填（如 list_tasks），留空则不调任何工具；tool/interface/pipeline 类型下仍是写类工具名（如 notify_user）或非 GET 的 api/<path>（如 api/tasks）的静态预授权",
+					},
+					"retry": map[string]any{
+						"type":        "integer",
+						"description": "失败重试次数 0-3（仅无写操作时生效；只填只读工具白名单仍可重试）",
+					},
 				},
-				"query": map[string]any{
-					"type":        "string",
-					"description": "标题包含匹配（不区分大小写），如「【逾期跟进】」",
-				},
-				"limit": map[string]any{
-					"type":        "integer",
-					"description": "单次返回条数，默认 50、上限 100",
-				},
-				"offset": map[string]any{
-					"type":        "integer",
-					"description": "翻页游标，默认 0；hasMore=true 时用 offset+returned 继续取",
-				},
-				"includeDone": map[string]any{
-					"type":        "boolean",
-					"description": "兼容参数：true 等价于 status=all；非必要不要打开",
-				},
+				"required": []string{"name", "cronExpr"},
 			},
+			NeedApproval: true,
+			Exec:         execCreateAIJob,
 		},
-		Exec: execListTasks,
-	},
-	{
-		Name: "list_contacts",
-		Desc: "列出同组织里可以被抄送的成员（含未激活的邮箱联系人），返回 id / 名字 / 昵称 / 邮箱 / 是否有邮箱。给任务配抄送时先用它查 id，再传 create_task / update_task 的 cc；用户只说了姓名就用 query 过滤，不要编造 id",
-		Params: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"query": map[string]any{
-					"type":        "string",
-					"description": "按姓名 / 昵称 / 邮箱模糊过滤，不区分大小写；省略 = 全部",
+		{
+			Name: "update_job",
+			Desc: "更新当前用户的定时任务（只更新提供的字段，未提供的沿用现值；执行前需要用户在界面上确认）。任务定义是 pipeline：prompt 默认改写第一个 llm 步的 with.prompt，传 stepId 则只改该步（须为 llm 步），无需重放整段 target；写类工具授权在 allowWrite",
+			Params: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"jobId":    map[string]any{"type": "integer", "description": "任务 ID（可用 list_jobs 查询），必填"},
+					"name":     map[string]any{"type": "string", "description": "新名称"},
+					"cronExpr": map[string]any{"type": "string", "description": "新 cron 表达式（分 时 日 月 周）"},
+					"prompt":   map[string]any{"type": "string", "description": "新 AI 提示词（改写 llm 步的 with.prompt）"},
+					"stepId":   map[string]any{"type": "string", "description": "可选：配合 prompt 使用，只改这一步（须为 llm 步）；不填改第一个 llm 步"},
+					"target": map[string]any{
+						"type":        "object",
+						"description": "新任务定义：{type:\"pipeline\", definition:{name, steps}}（整段覆盖）；完整 Definition 较长时建议拆分或只传 prompt/retry",
+					},
+					"allowWrite": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "静态预授权清单（覆盖原值）；ai 类型下同时是任务运行时模型唯一可用的工具白名单，填写即预授权，留空则不调工具",
+					},
+					"retry":   map[string]any{"type": "integer", "description": "失败重试次数 0-3（仅无写操作时生效）"},
+					"enabled": map[string]any{"type": "boolean", "description": "启用/停用"},
 				},
+				"required": []string{"jobId"},
 			},
+			NeedApproval: true,
+			Exec:         execUpdateAIJob,
 		},
-		Exec: execListContacts,
-	},
-	{
-		Name: "create_task",
-		Desc: "为当前用户创建一条 Todo 任务（默认待办；用户说「这件事已经做完了」时直接传 status=done，一次调用落地，不要再补一次 update_task）。scheduled/due 可省略：省略开始取当前时刻，省略截止取「开始时间 + 1 小时」——用户没说截止时间时就用这个默认，不要自行编造更远的日期。日期与时刻一律按系统提示中的当前时间换算为真实值。需要循环提醒（每天/每周/每月第几个星期几）时传 repeat",
-		Params: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"title": map[string]any{
-					"type":        "string",
-					"description": "任务标题，必填",
+		{
+			Name: "delete_job",
+			Desc: "删除当前用户的定时任务（执行前需要用户在界面上确认）",
+			Params: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"jobId": map[string]any{"type": "integer", "description": "任务 ID（可用 list_jobs 查询），必填"},
 				},
-				"content": map[string]any{
-					"type":        "string",
-					"description": "任务详细说明，可选",
-				},
-				"priority": map[string]any{
-					"type":        "string",
-					"enum":        []string{"high", "medium", "low"},
-					"description": "优先级，默认 medium",
-				},
-				"status": map[string]any{
-					"type":        "string",
-					"enum":        []string{"todo", "progress", "done"},
-					"description": "创建时的状态（默认 todo）：用户说「这件事已经做完了」传 done（同时进度置 100，不再留待办），已开始未完成传 progress；不要先建待办再 update_task",
-				},
-				"scheduled": map[string]any{
-					"type":        "string",
-					"description": "计划开始日期 YYYY-MM-DD（省略 = 今天）；「明天/下周五」等相对表述按当前时间换算",
-				},
-				"due": map[string]any{
-					"type":        "string",
-					"description": "截止日期 YYYY-MM-DD（省略 = 开始时刻 + 1 小时，跨零点顺延到次日）；「明天/下周五」等相对表述按当前时间换算",
-				},
-				"repeat": repeatParamSchema(),
-				"cc":     taskCCParamSchema(false),
-				"scheduledTime": map[string]any{
-					"type":        "string",
-					"description": "计划开始时刻 HH:mm，到点自动邮件提醒。用户给出明确时刻（如「下午3点」「晚上8点前」）时必须换算为 24 小时制传入；未提及时刻时省略本字段（省略且开始日是今天则取当前时刻），不要传 00:00",
-				},
-				"dueTime": map[string]any{
-					"type":        "string",
-					"description": "截止时刻 HH:mm，到点自动邮件提醒。用户给出明确时刻（如「下午3点」「晚上8点前」）时必须换算为 24 小时制传入；未提及时刻时省略本字段（默认规则推导时 = 开始 + 1 小时），不要传 00:00",
-				},
+				"required": []string{"jobId"},
 			},
-			"required": []string{"title"},
+			NeedApproval: true,
+			Exec:         execDeleteAIJob,
 		},
-		Exec: execCreateTask,
-	},
-	{
-		Name: "write_file",
-		Desc: "在用户文件目录写入或覆盖一个文本文件（执行前需要用户在界面上确认）",
-		Params: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"path": map[string]any{
-					"type":        "string",
-					"description": "目标文件路径，如 /docs/note.md（父目录不存在会自动创建，已有同名文件会被覆盖）",
+		{
+			Name: "notify_user",
+			Desc: "向当前用户发送一条自定义通知（写站内信，并发邮件到本人邮箱；用户未配置邮箱时只写站内信；执行前需要用户在界面上确认）",
+			Params: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"subject": map[string]any{
+						"type":        "string",
+						"description": "通知主题（邮件标题），必填",
+					},
+					"body": map[string]any{
+						"type":        "string",
+						"description": "通知正文（纯文本，支持换行），必填",
+					},
 				},
-				"content": map[string]any{
-					"type":        "string",
-					"description": "文件完整内容（文本）",
-				},
+				"required": []string{"subject", "body"},
 			},
-			"required": []string{"path", "content"},
+			NeedApproval: true,
+			Exec:         execNotifyUser,
 		},
-		NeedApproval: true,
-		Exec:         execWriteFile,
-	},
-	{
-		Name: "update_task",
-		Desc: "更新当前用户已有的一条 Todo 任务（只更新提供的字段；执行前需要用户在界面上确认）",
-		Params: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"taskId": map[string]any{
-					"type":        "string",
-					"description": "任务 ID（可用 list_tasks 查询），必填",
+		{
+			Name: "send_email",
+			Desc: "把正文以邮件发给当前用户（默认本人邮箱；发往其他地址需在静态预授权列出 email:<地址>）。支持抄送：cc 里的每个地址同样需要 email:<地址> 预授权，一封邮件的 To + Cc 一次投递，不要为每个抄送人各建一个步骤。定时任务默认不发邮件，只有在流程里显式加入本步骤并在静态预授权列出 send_email 时才会发送；执行前需要用户在界面上确认",
+			Params: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"subject": map[string]any{
+						"type":        "string",
+						"description": "邮件主题，必填",
+					},
+					"body": map[string]any{
+						"type":        "string",
+						"description": "邮件正文（纯文本 / Markdown），必填",
+					},
+					"to": map[string]any{
+						"type":        "string",
+						"description": "收件人；缺省为本人邮箱，其他地址需静态预授权 email:<地址>",
+					},
+					"cc": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "抄送地址列表（≤10；也接受逗号分隔字符串）。每个地址都要在静态预授权列出 email:<地址>，任一未授权则整封拒绝；本人与主收件人自动剔除",
+					},
 				},
-				"title":         map[string]any{"type": "string", "description": "新标题"},
-				"content":       map[string]any{"type": "string", "description": "新详细说明"},
-				"status":        map[string]any{"type": "string", "enum": []string{"todo", "progress", "done"}, "description": "新状态"},
-				"priority":      map[string]any{"type": "string", "enum": []string{"high", "medium", "low"}, "description": "新优先级"},
-				"scheduled":     map[string]any{"type": "string", "description": "新计划开始日期 YYYY-MM-DD；「明天/下周五」等相对表述按当前时间换算"},
-				"due":           map[string]any{"type": "string", "description": "新截止日期 YYYY-MM-DD；「明天/下周五」等相对表述按当前时间换算"},
-				"dueTime":       map[string]any{"type": "string", "description": "截止时刻 HH:mm，到点自动邮件提醒；用户给出明确时刻时换算为 24 小时制传入，未提及时刻省略本字段（勿默认 00:00）；传空串清除"},
-				"scheduledTime": map[string]any{"type": "string", "description": "计划开始时刻 HH:mm，到点自动邮件提醒；用户给出明确时刻时换算为 24 小时制传入，未提及时刻省略本字段（勿默认 00:00）；传空串清除"},
-				"progress":      map[string]any{"type": "integer", "description": "进度百分比 0-100"},
-				"repeat":        repeatUpdateParamSchema(),
-				"cc":            taskCCParamSchema(true),
+				"required": []string{"subject", "body"},
 			},
-			"required": []string{"taskId"},
+			NeedApproval: true,
+			Exec:         execSendEmail,
 		},
-		NeedApproval: true,
-		Exec:         execUpdateTask,
-	},
-	{
-		Name: "delete_task",
-		Desc: "删除当前用户的 Todo 任务（不可恢复，执行前需要用户在界面上确认）。默认只删这一条；周期任务可指定删除范围。只把任务标为完成时不要用它，用 update_task 改 status=done",
-		Params: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"taskId": map[string]any{
-					"type":        "string",
-					"description": "任务 ID（可用 list_tasks 查询），必填",
-				},
-				"scope": map[string]any{
-					"type":        "string",
-					"enum":        []string{"one", "after", "series"},
-					"description": "删除范围，默认 one：one = 只删这一条 / after = 本条及之后（同系列计划日不早于它）/ series = 整个系列（含已完成）。只有用户明确说要删后续或整个系列时才传 after/series",
-				},
+		{
+			Name: "reindex_files",
+			Desc: "触发当前用户文件的全量向量索引重建（后台异步，耗时取决于文件数量，执行前需要用户在界面上确认）；进度用 reindex_status 查询",
+			Params: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{},
 			},
-			"required": []string{"taskId"},
+			NeedApproval: true,
+			Exec:         execReindexFiles,
 		},
-		NeedApproval: true,
-		Exec:         execDeleteTask,
-	},
-	{
-		Name: "list_events",
-		Desc: "查看事件总线上有哪些事件（topic）：各事件的用途说明与当前订阅者数量。据此了解可以触发什么",
-		Params: map[string]any{
-			"type":       "object",
-			"properties": map[string]any{},
-		},
-		Exec: execListEvents,
-	},
-	{
-		Name: "list_jobs",
-		Desc: "列出当前用户的定时任务（含系统公共任务）：默认只返回摘要（id、名称、cron、启用状态、retry、最近执行）；传 jobId 返回该任务的步骤骨架（每步的 with 字段只给字节数，不含 prompt 原文）；再传 stepId 返回那一步的完整定义（含 prompt 原文）",
-		Params: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"jobId": map[string]any{
-					"type":        "integer",
-					"description": "可选：只返回该任务；只传 jobId 给步骤骨架，配合 stepId 才给完整定义",
-				},
-				"stepId": map[string]any{
-					"type":        "string",
-					"description": "可选：配合 jobId 使用，返回该步的完整定义（含 prompt 原文）",
-				},
+		{
+			Name: "reindex_status",
+			Desc: "查询最近一次全量索引重建的进度（running/total/processed/indexed/skipped/failed/currentPath/startedAt/updatedAt）；running=false 表示最近一次已结束。只读，可反复调用",
+			Params: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{},
 			},
+			Exec: execReindexStatus,
 		},
-		Exec: execListAIJobs,
-	},
-	{
-		Name: "create_job",
-		Desc: "创建一条定时任务：提交 pipeline Definition（steps 支持 llm / tool/<name> / api/<path>），到点执行并邮件通知（创建动作需要用户在界面上确认；确认后即启用，cron 到点自动执行，没有单独的「批准执行」步骤，最小粒度分钟、增删改下一分钟生效）。写类工具与站内非 GET 接口需在 allowWrite 预授权",
-		Params: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"name": map[string]any{
-					"type":        "string",
-					"description": "任务名称，如：每日工作总结",
-				},
-				"cronExpr": map[string]any{
-					"type":        "string",
-					"description": "5 段 cron（分 时 日 月 周），如 \"0 18 * * *\" = 每天 18:00",
-				},
-				"prompt": map[string]any{
-					"type":        "string",
-					"description": "AI 提示词（target 缺省时必填；提供 target 时可省略）。配合 allowWrite 工具白名单，任务运行时模型可自主调用工具",
-				},
-				"target": map[string]any{
-					"type":        "object",
-					"description": "任务定义（可选，替代 prompt）：{type:\"pipeline\", definition:{name, steps}}；steps 每项为 {id, uses, needs?, when?, retry?, with}；完整 Definition 较长时建议拆分",
-				},
-				"allowWrite": map[string]any{
-					"type":        "array",
-					"items":       map[string]any{"type": "string"},
-					"description": "ai 类型（含只传 prompt）下是模型唯一可用的工具白名单，填写即视为提前审批通过，只读工具也可填（如 list_tasks），留空则不调任何工具；tool/interface/pipeline 类型下仍是写类工具名（如 notify_user）或非 GET 的 api/<path>（如 api/tasks）的静态预授权",
-				},
-				"retry": map[string]any{
-					"type":        "integer",
-					"description": "失败重试次数 0-3（仅无写操作时生效；只填只读工具白名单仍可重试）",
-				},
-			},
-			"required": []string{"name", "cronExpr"},
-		},
-		NeedApproval: true,
-		Exec:         execCreateAIJob,
-	},
-	{
-		Name: "update_job",
-		Desc: "更新当前用户的定时任务（只更新提供的字段，未提供的沿用现值；执行前需要用户在界面上确认）。任务定义是 pipeline：prompt 默认改写第一个 llm 步的 with.prompt，传 stepId 则只改该步（须为 llm 步），无需重放整段 target；写类工具授权在 allowWrite",
-		Params: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"jobId":    map[string]any{"type": "integer", "description": "任务 ID（可用 list_jobs 查询），必填"},
-				"name":     map[string]any{"type": "string", "description": "新名称"},
-				"cronExpr": map[string]any{"type": "string", "description": "新 cron 表达式（分 时 日 月 周）"},
-				"prompt":   map[string]any{"type": "string", "description": "新 AI 提示词（改写 llm 步的 with.prompt）"},
-				"stepId":   map[string]any{"type": "string", "description": "可选：配合 prompt 使用，只改这一步（须为 llm 步）；不填改第一个 llm 步"},
-				"target": map[string]any{
-					"type":        "object",
-					"description": "新任务定义：{type:\"pipeline\", definition:{name, steps}}（整段覆盖）；完整 Definition 较长时建议拆分或只传 prompt/retry",
-				},
-				"allowWrite": map[string]any{
-					"type":        "array",
-					"items":       map[string]any{"type": "string"},
-					"description": "静态预授权清单（覆盖原值）；ai 类型下同时是任务运行时模型唯一可用的工具白名单，填写即预授权，留空则不调工具",
-				},
-				"retry":   map[string]any{"type": "integer", "description": "失败重试次数 0-3（仅无写操作时生效）"},
-				"enabled": map[string]any{"type": "boolean", "description": "启用/停用"},
-			},
-			"required": []string{"jobId"},
-		},
-		NeedApproval: true,
-		Exec:         execUpdateAIJob,
-	},
-	{
-		Name: "delete_job",
-		Desc: "删除当前用户的定时任务（执行前需要用户在界面上确认）",
-		Params: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"jobId": map[string]any{"type": "integer", "description": "任务 ID（可用 list_jobs 查询），必填"},
-			},
-			"required": []string{"jobId"},
-		},
-		NeedApproval: true,
-		Exec:         execDeleteAIJob,
-	},
-	{
-		Name: "notify_user",
-		Desc: "向当前用户发送一条自定义通知（写站内信，并发邮件到本人邮箱；用户未配置邮箱时只写站内信；执行前需要用户在界面上确认）",
-		Params: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"subject": map[string]any{
-					"type":        "string",
-					"description": "通知主题（邮件标题），必填",
-				},
-				"body": map[string]any{
-					"type":        "string",
-					"description": "通知正文（纯文本，支持换行），必填",
-				},
-			},
-			"required": []string{"subject", "body"},
-		},
-		NeedApproval: true,
-		Exec:         execNotifyUser,
-	},
-	{
-		Name: "send_email",
-		Desc: "把正文以邮件发给当前用户（默认本人邮箱；发往其他地址需在静态预授权列出 email:<地址>）。支持抄送：cc 里的每个地址同样需要 email:<地址> 预授权，一封邮件的 To + Cc 一次投递，不要为每个抄送人各建一个步骤。定时任务默认不发邮件，只有在流程里显式加入本步骤并在静态预授权列出 send_email 时才会发送；执行前需要用户在界面上确认",
-		Params: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"subject": map[string]any{
-					"type":        "string",
-					"description": "邮件主题，必填",
-				},
-				"body": map[string]any{
-					"type":        "string",
-					"description": "邮件正文（纯文本 / Markdown），必填",
-				},
-				"to": map[string]any{
-					"type":        "string",
-					"description": "收件人；缺省为本人邮箱，其他地址需静态预授权 email:<地址>",
-				},
-				"cc": map[string]any{
-					"type":        "array",
-					"items":       map[string]any{"type": "string"},
-					"description": "抄送地址列表（≤10；也接受逗号分隔字符串）。每个地址都要在静态预授权列出 email:<地址>，任一未授权则整封拒绝；本人与主收件人自动剔除",
-				},
-			},
-			"required": []string{"subject", "body"},
-		},
-		NeedApproval: true,
-		Exec:         execSendEmail,
-	},
-	{
-		Name: "reindex_files",
-		Desc: "触发当前用户文件的全量向量索引重建（后台异步，耗时取决于文件数量，执行前需要用户在界面上确认）；进度用 reindex_status 查询",
-		Params: map[string]any{
-			"type":       "object",
-			"properties": map[string]any{},
-		},
-		NeedApproval: true,
-		Exec:         execReindexFiles,
-	},
-	{
-		Name: "reindex_status",
-		Desc: "查询最近一次全量索引重建的进度（running/total/processed/indexed/skipped/failed/currentPath/startedAt/updatedAt）；running=false 表示最近一次已结束。只读，可反复调用",
-		Params: map[string]any{
-			"type":       "object",
-			"properties": map[string]any{},
-		},
-		Exec: execReindexStatus,
-	},
-	activityTool(),
-	memoryTool(),
-	updateMemoryTool(),
-	recallTool(),
-	forgetTool(),
+		activityTool(),
+		memoryTool(),
+		updateMemoryTool(),
+		recallTool(),
+		forgetTool(),
+	}
 }
 
 // pipelineTool 运行时合成的编排工具。不能直接放进 aiTools 包级注册表：
@@ -1969,7 +1973,7 @@ func execNotifyUser(s *Server, ctx iris.Context, args map[string]any) any {
 	}
 	if s.db != nil {
 		uid, oid := currentUserID(ctx), currentOrgID(ctx)
-		if _, ierr := s.db.InsertInboxMessage(context.Background(), db.InboxMessage{
+		if _, ierr := s.insertInboxMessage(context.Background(), db.InboxMessage{
 			OrgID: oid, UserID: uid, Source: "notify_user",
 			Subject: subject, Body: body, Link: "/todo",
 			// 提醒类没有执行结果：状态留空，摘要取正文首段，列表不必再截正文开头

@@ -19,7 +19,7 @@ MOCK = r"""
     localStorage.setItem('workbench-current-org','1');
     localStorage.setItem('wb-pet-settings', JSON.stringify({enabled:true, roam:true, muted:true, character:'calico-cat', aiEnabled:false, visualPlayfulnessIntensity:'low'}));
     localStorage.setItem('wb-pet-position', JSON.stringify({version:1, x:80, y:120}));
-    localStorage.setItem('wb-pet-feature-flags', JSON.stringify({version:1, flags:{activity:false,businessEvents:false,behaviorPolicy:false,businessReminders:false,uiWorldGeometry:false,uiWorldMove:false,visualPlayfulness:false}}));
+    localStorage.setItem('wb-pet-feature-flags', JSON.stringify({version:1, flags:{activity:false,businessEvents:false,behaviorPolicy:false,businessReminders:false,uiWorldGeometry:false,uiWorldMove:false,visualPlayfulness:false,attention:false}}));
   } catch (e) {}
   const origFetch = window.fetch.bind(window);
   const json = (data, status = 200) => new Response(JSON.stringify({ code: 0, msg: 'ok', data }), { status, headers: { 'Content-Type': 'application/json' } });
@@ -92,8 +92,8 @@ async def evaluate(ws_url):
           };
         })()""")
         check('s106_flag_default_and_intensity_normalized',
-              contract['keys'] == 'activity,businessEvents,behaviorPolicy,businessReminders,uiWorldGeometry,uiWorldMove,visualPlayfulness'
-              and contract['consentKeys'] == 'activity,businessEvents,behaviorPolicy,businessReminders,visualPlayfulness'
+              contract['keys'] == 'activity,businessEvents,behaviorPolicy,businessReminders,uiWorldGeometry,uiWorldMove,visualPlayfulness,attention'
+              and contract['consentKeys'] == 'activity,businessEvents,behaviorPolicy,businessReminders,visualPlayfulness,attention'
               and contract['defaults']['visualPlayfulness'] is False
               and contract['normalized']['intensity'] == 'low', contract)
 

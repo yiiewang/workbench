@@ -65,7 +65,7 @@ func shouldAuditHTTP(method, path string) bool {
 		return false
 	}
 	switch path {
-	case "/api/inbox", "/api/inbox/read-all", "/api/audit", "/api/ai/approval", "/api/ai/chat", "/api/pet/think":
+	case "/api/inbox", "/api/inbox/read-all", "/api/audit", "/api/ai/approval", "/api/ai/chat", "/api/pet/think", "/api/pet/attention", "/api/pet/reactions":
 		return false // 已读标记 / 查询 / 审批 / 对话另有专门记录；/api/pet/think 按 V2.1 ADR-02 不写业务审计
 	}
 	if strings.HasPrefix(path, "/api/inbox/") && strings.HasSuffix(path, "/read") {

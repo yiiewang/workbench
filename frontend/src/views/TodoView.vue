@@ -1,6 +1,7 @@
 <script>
 import { ref, computed, watch, nextTick, reactive, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { setPetFocus, clearPetFocus } from '../composables/usePetFocus'
 import { setupTodoApp } from '../composables/useTodoApp'
 import { getTaskDetail } from '../api/tasks'
 import { CAL_WEEKDAYS } from '../composables/todo/calendar'
@@ -44,6 +45,12 @@ export default {
   setup() {
     const todoApp = setupTodoApp()
     const route = useRoute()
+watch(() => route.query.task, (task) => {
+  const id = typeof task === 'string' ? task.trim() : ''
+  if (id) setPetFocus({ module: 'todo', objectType: 'task', objectId: id, mode: 'view' })
+  else setPetFocus({ module: 'todo', objectType: 'none', objectId: '', mode: 'view' })
+}, { immediate: true })
+onUnmounted(() => { clearPetFocus() })
     const router = useRouter()
 
     const TAB_SEG_OPTIONS = [

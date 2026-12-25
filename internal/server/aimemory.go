@@ -186,11 +186,26 @@ func execRemember(s *Server, ctx iris.Context, args map[string]any) any {
 	if jobID := jobIDFromIris(ctx); jobID > 0 {
 		source, sourceRef = "job", fmt.Sprint(jobID)
 	}
-	id, err := s.db.AddMemory(aiToolRunCtx(ctx), currentOrgID(ctx), currentUserID(ctx), db.Memory{
+	runCtx := aiToolRunCtx(ctx)
+	orgID, userID := currentOrgID(ctx), currentUserID(ctx)
+	id, inserted, err := s.db.AddMemoryIfAbsent(runCtx, orgID, userID, db.Memory{
 		Kind: kind, Content: content, Tags: tags, Source: source, SourceRef: sourceRef, Pinned: pinned,
 	})
 	if err != nil {
 		return map[string]any{"error": "remember failed"}
+	}
+	if !inserted {
+		existing, gerr := s.db.GetMemory(runCtx, orgID, userID, id)
+		if gerr == nil && existing.Source == "pet" {
+			return map[string]any{"error": "a pet-sourced memory with the same content already exists"}
+		}
+		// 非 pet 同内容保持既有 upsert 行为（刷新 kind/tags/source/pinned 并返回原 id）
+		id, err = s.db.AddMemory(runCtx, orgID, userID, db.Memory{
+			Kind: kind, Content: content, Tags: tags, Source: source, SourceRef: sourceRef, Pinned: pinned,
+		})
+		if err != nil {
+			return map[string]any{"error": "remember failed"}
+		}
 	}
 	return map[string]any{"ok": true, "id": id, "content": strings.TrimSpace(content)}
 }
@@ -223,7 +238,12 @@ func execUpdateMemory(s *Server, ctx iris.Context, args map[string]any) any {
 		patch.Pinned = &v
 	}
 
-	m, err := s.db.UpdateMemory(aiToolRunCtx(ctx), currentOrgID(ctx), currentUserID(ctx), id, patch)
+	runCtx := aiToolRunCtx(ctx)
+	orgID, userID := currentOrgID(ctx), currentUserID(ctx)
+	if existing, gerr := s.db.GetMemory(runCtx, orgID, userID, id); gerr == nil && existing.Source == "pet" {
+		return map[string]any{"error": "pet-sourced memories are managed by the pet organizer and cannot be modified by assistant tools"}
+	}
+	m, err := s.db.UpdateMemory(runCtx, orgID, userID, id, patch)
 	if err != nil {
 		var dup db.ErrMemoryDuplicate
 		if errors.As(err, &dup) {
@@ -267,7 +287,12 @@ func execForget(s *Server, ctx iris.Context, args map[string]any) any {
 	if id <= 0 {
 		return map[string]any{"error": "id is required"}
 	}
-	ok, err := s.db.DeleteMemory(aiToolRunCtx(ctx), currentOrgID(ctx), currentUserID(ctx), id)
+	runCtx := aiToolRunCtx(ctx)
+	orgID, userID := currentOrgID(ctx), currentUserID(ctx)
+	if existing, gerr := s.db.GetMemory(runCtx, orgID, userID, id); gerr == nil && existing.Source == "pet" {
+		return map[string]any{"error": "pet-sourced memories are managed by the pet organizer and cannot be modified by assistant tools"}
+	}
+	ok, err := s.db.DeleteMemory(runCtx, orgID, userID, id)
 	if err != nil {
 		return map[string]any{"error": "forget failed"}
 	}

@@ -3,8 +3,9 @@
 // 任务列表同样在侧栏（AiJobsSidebar），选中经 route query ?id= 同步。
 // 表单校验/提交体、执行记录分别在 composables/useAIJobForm、useJobRuns；
 // 运行视图是独立证据页 /runs/:id（components/pipeline/PipelineRunView），本文件只负责跳转。
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, onBeforeUnmount, onActivated, onDeactivated, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { setPetFocus, clearPetFocusIfModule } from '../composables/usePetFocus'
 import {
   listAIJobs, createAIJob, updateAIJob, deleteAIJob, runAIJob, listAIJobRuns,
   type AIJob, type AIJobRun,
@@ -124,6 +125,20 @@ const selected = computed<number | 'new' | null>(() => {
 })
 
 const selectedJob = computed(() => (typeof selected.value === 'number' ? jobs.value.find(j => j.id === selected.value) : undefined))
+
+// 页面被 KeepAlive 缓存：仅在激活期间上报焦点；以路由 ?id=（详情权威）为准，失活时清空
+const petFocusActive = ref(false)
+function applyJobPetFocus(): void {
+  // KeepAlive 失活 hook 在 post-flush 执行，watcher 先于它触发；同步校验当前路由确实在 /jobs
+  if (!petFocusActive.value || route.path !== '/jobs') return
+  const sel = selected.value
+  if (typeof sel === 'number' && sel > 0) setPetFocus({ module: 'jobs', objectType: 'job', objectId: String(sel), mode: 'view' })
+  else setPetFocus({ module: 'jobs', objectType: 'none', objectId: '', mode: 'view' })
+}
+watch(selected, applyJobPetFocus)
+onActivated(() => { petFocusActive.value = true; applyJobPetFocus() })
+onDeactivated(() => { petFocusActive.value = false; clearPetFocusIfModule('jobs') })
+onUnmounted(() => { clearPetFocusIfModule('jobs') })
 
 // 观察任务（管家）引导：没有任何任务把 query_activity 作为工具时，铺一条创建入口
 const observerHintDismissed = ref(localStorage.getItem('wb-observer-hint') === '1')

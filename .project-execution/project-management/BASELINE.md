@@ -76,6 +76,21 @@
 - 纳入范围：`DEL-047`~`DEL-091` 当前权威版本 + 12-1 后端/前端/配置/CHANGELOG 快照（哈希见 `DEL-093`）。
 - 已接受剩余非阻断范围：动态焦点适配器部分未接、HTTP/SSE/浏览器手工覆盖不足等（见验收记录/测试报告）。
 
+## 阶段基线：stage12-1-V2（补齐轮：动态焦点适配器）
+
+| 项 | 值 |
+|---|---|
+| Baseline ID | `BASELINE-STAGE12-1-V2` |
+| Project / Stage | Workbench / `stage12-1`（目录 `2026-12-24_pet-inbox-reaction`） |
+| 冻结时间 | 2026-12-24（平台提供日期，具体时刻 `UNKNOWN`） |
+| 基线状态 | `FROZEN`（在 `BASELINE-STAGE12-1-V1` 基础上追加，不替代 V1） |
+| 阶段基线记录 | `.project-execution/stages/2026-12-24_pet-inbox-reaction/baseline/BASELINE_PET_FOCUS_COMPLETION.md`（`DEL-098`） |
+| 实施审查 | `DEL-095` FAIL / `DEL-096` FAIL（仅 B-04）→ B-04 由 Maintainer 自查修复 |
+| 基线/提交/推送/部署授权 | `DEC-20261224-028`（`DEL-097`） |
+
+- 纳入范围：文件/AI Chat/AiJobs 动态焦点适配器、`usePetFocus` 补发与模块级清理、KeepAlive 生命周期修复、`pet_attention_test.go` HTTP/stub 测试、`CHANGELOG.md`（哈希见 `DEL-098`）。
+- 残余风险：B-04 自查无独立审查；真实浏览器手工验证未执行；N-02/N-03/N-04 等非阻断保留。
+
 ## 基线变更规则
 
 1. 历史基线记录不得覆盖；新增基线以新 Baseline ID 追加（如 `BASELINE-STAGE10-1-V2`）并记录替代关系。

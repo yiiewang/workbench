@@ -13,6 +13,8 @@ function valid(focus: AttentionFocus): boolean {
 
 export function registerPetFocusSink(fn: ((focus: AttentionFocus | null) => void) | null): void {
   sink = fn
+  // 挂载前已由视图适配器写入的初始焦点在注册 sink 时补发一次，避免首屏丢失
+  if (fn && current) fn({ ...current })
 }
 
 export function setPetFocus(focus: AttentionFocus): void {
@@ -24,6 +26,11 @@ export function setPetFocus(focus: AttentionFocus): void {
 export function clearPetFocus(): void {
   current = null
   sink?.(null)
+}
+
+/** 仅当当前焦点属于指定模块时清空，避免其它视图卸载时误清当前焦点 */
+export function clearPetFocusIfModule(module: AttentionFocus['module']): void {
+  if (current && current.module === module) clearPetFocus()
 }
 
 export function getPetFocus(): AttentionFocus | null {

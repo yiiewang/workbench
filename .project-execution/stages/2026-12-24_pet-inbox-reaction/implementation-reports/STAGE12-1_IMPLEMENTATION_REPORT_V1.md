@@ -68,3 +68,12 @@
 - 修复 `AttentionObserver.flush`：未开启或命中敏感路由时先 `resetOnDenied()` 清空 current/recent/lastObjectKey（修复关闭开关清空不可达）。
 - 未整改非阻断项（如实披露）：文件/AI Chat/AiJobs 动态焦点适配器未接入（模块级 fallback 仍上报）；`max_recent` 无独立单测；HTTP 级/SSE stub/浏览器手工测试覆盖不足；`pet` 模式复合工具清零 grant 的边界场景未测。
 - 复审复跑：`cd frontend && npm run build` 通过；定向 Go 测试与 `go build` 通过；4 个旧前端核心测试字符串断言已更新（未由 Maintainer 独立执行 Python 测试脚本，交由复审确认）。
+
+## 6. 补齐轮：动态焦点适配器与 HTTP/stub 测试（2026-12-24，V2）
+
+- 动态焦点适配器：`PetLayer.vue` 监听 `indexStore.activeTabPath` 上报文件指针（仅 `/file` 路由）；`AiChat.vue` 在面板打开（`panelOpen`）时上报 `ai-session` 焦点、关闭清空；`AiJobsView.vue` 以路由 `?id=`（`selected` 详情权威）上报 `job` 焦点。
+- `usePetFocus.ts`：注册 sink 时补发已写入的初始焦点（避免首屏丢失）；新增 `clearPetFocusIfModule` 防止卸载/失活误清其它视图焦点。
+- KeepAlive 适配：`RunView`/`TodoView`/`AiJobsView` 改用 `onActivated`/`onDeactivated` 上报/清空焦点，并在 watcher 内同步校验当前路由路径（`/runs/:id`、`/todo`、`/jobs`），避免缓存页在失活 hook 执行前响应全局路由变化导致焦点串台；保留 `onUnmounted` 清理。
+- 独立实施审查 `DEL-095` FAIL（B-01 KeepAlive 失活/串台、B02 AiJobs 未用详情权威、B-03 测试断言不足）→ 整改；第 2 轮 `DEL-096` 关闭 B-02/B-03，B-01 残余 B-04（失活 watcher 在 post-flush 前触发覆盖文件焦点）→ 加入路由路径同步校验修复（Maintainer 自查，未再做第 3 轮独立审查；按 project-execution 规则每阶段最多 2 轮评审，残余风险交由用户决定）。
+- 测试补齐：`pet_attention_test.go` 新增 `TestPetAttentionHTTP`（401/200/400、关闭配置返回 `ignored:true` 且不写工作记忆、反应空数组）与 `TestPetChatModePayloadAndPetMindStub`（`pet` 模式工具表严格等于 `petTools()`、注入工作记忆摘要、stub 网关下模型幻觉调用 `write_file` 被拒绝并断言第 2 轮工具结果 `tool not allowed: write_file`）。
+- 验证：`CGO_ENABLED=1 go test -tags sqlite_fts5 ./internal/server/ ./internal/config/... ./internal/db/... ./internal/pipeline/... -count=1` 全部 PASS；`go build -tags sqlite_fts5 ./...` PASS；`cd frontend && npm run build` PASS。

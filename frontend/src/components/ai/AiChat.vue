@@ -2,6 +2,7 @@
 // PC 端 AI 对话浮动面板：核心对话逻辑在 composables/useAIChat（与移动端 MAI 共用），
 // 本组件只保留面板形态特有部分：fab/开关、宽度拖拽、外部事件监听。
 import { ref, computed, watch, onMounted, onUnmounted, provide } from 'vue'
+import { setPetFocus, clearPetFocusIfModule } from '../../composables/usePetFocus'
 import { loggedIn } from '../../stores/auth'
 import { showToast, errMsg } from '../../lib/common'
 import { hasOpenModal } from '../../lib/modalEsc'
@@ -106,6 +107,14 @@ function toggleIndexGroup(dir: string) {
 
 // ---- 面板特有：开关 / 自动恢复 ----
 const panelOpen = ref(false)
+
+// 仅在对话面板打开时上报 AI 会话焦点；面板常驻挂载于布局，关闭时清空避免其它页面误报
+watch([dbSessionId, panelOpen], ([id, open]) => {
+  if (!open) { clearPetFocusIfModule('ai-chat'); return }
+  if (id != null && Number(id) > 0) setPetFocus({ module: 'ai-chat', objectType: 'ai-session', objectId: String(id), mode: 'view' })
+  else setPetFocus({ module: 'ai-chat', objectType: 'none', objectId: '', mode: 'view' })
+}, { immediate: true })
+onUnmounted(() => { clearPetFocusIfModule('ai-chat') })
 
 // 面板打开事件：供桌宠感知“AI 面板已打开”并主动跑近聊天（仅 UI 生命周期事件，不改对话能力）
 watch(panelOpen, (open) => {

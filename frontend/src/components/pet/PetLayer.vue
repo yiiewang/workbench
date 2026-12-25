@@ -44,7 +44,8 @@ import { DEFAULT_PET_PERSONALITY } from '../../pet2d/ai/PetPersonality'
 import { isHostEligibleForPetAI, type PetAIHostSnapshot } from '../../pet2d/ai/PetContext'
 import { usePetChat, type PetChatTrigger } from '../../composables/usePetChat'
 import { AttentionObserver } from '../../living-pet/attention/AttentionObserver'
-import { registerPetFocusSink } from '../../composables/usePetFocus'
+import { registerPetFocusSink, setPetFocus, clearPetFocusIfModule, getPetFocus } from '../../composables/usePetFocus'
+import { activeTabPath } from '../../stores/indexStore'
 import { listPetReactions, postPetAttention } from '../../api/pet'
 import type { PetIntent } from '../../pet2d/ai/PetIntent'
 import { CHARACTER_REGISTRY, DEFAULT_CHARACTER } from '../../pet2d/core/appConfig'
@@ -357,6 +358,17 @@ const attentionEnabledModel = computed<boolean>({
   get: () => petFeatureConsent.attention,
   set: (value) => setPetFeatureConsent('attention', value === true),
 })
+watch([activeTabPath, () => route.path], ([path, routePath]) => {
+  if (!routePath.startsWith('/file')) {
+    const cur = getPetFocus()
+    if (cur && cur.module === 'file') clearPetFocusIfModule('file')
+    return
+  }
+  const clean = String(path || '').trim().replace(/^\/+/, '')
+  if (clean) setPetFocus({ module: 'file', objectType: 'file', objectId: clean, mode: 'view' })
+  else setPetFocus({ module: 'file', objectType: 'none', objectId: '', mode: 'view' })
+}, { immediate: true })
+
 const attentionObserver = new AttentionObserver({
   enabled: () => petFeatureConsent.attention === true && settings.enabled === true && settings.muted !== true && settings.aiEnabled === true,
   getRoutePath: () => (typeof window !== 'undefined' ? window.location.pathname : ''),

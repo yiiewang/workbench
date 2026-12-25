@@ -48,3 +48,16 @@
 - `cd frontend && npm run build`：PASS（TodoView import 修复后 `vue-tsc` + `vite build` 通过）。
 - `CGO_ENABLED=1 go test -tags sqlite_fts5 ./internal/server -run 'TestPet|TestToolGrantAllowedTools' -count=1`：PASS。
 - `CGO_ENABLED=1 go build -tags sqlite_fts5 ./...`：PASS。
+
+## 补齐轮（动态焦点适配器 + HTTP/stub 测试）执行记录
+
+| # | 命令 | 结果 |
+|---|---|---|
+| 1 | `CGO_ENABLED=1 go test -tags sqlite_fts5 ./internal/server -run 'TestPetAttentionHTTP|TestPetChatModePayloadAndPetMindStub' -count=1 -v` | PASS（2/2） |
+| 2 | `CGO_ENABLED=1 go test -tags sqlite_fts5 ./internal/server/ ./internal/config/... ./internal/db/... ./internal/pipeline/... -count=1` | PASS（server 25.480s、config 0.013s、db 5.167s、pipeline 1.216s） |
+| 3 | `CGO_ENABLED=1 go build -tags sqlite_fts5 ./...` | PASS |
+| 4 | `cd frontend && npm run build` | PASS（`vue-tsc` + `vite build`，14.54s，路由守卫修复后复跑 14.14s） |
+
+- 新增/覆盖：`TestPetAttentionHTTP`（未登录 401、合法上报 200、未知字段 400、关闭配置 `ignored:true` 且不写工作记忆、`/api/pet/reactions` 空数组）；`TestPetChatModePayloadAndPetMindStub`（`pet` 模式工具表严格等于 `petTools()`、工作记忆摘要注入 `prep.msgs`、stub 网关两轮交互验证幻觉写工具被拒绝且输出解析为 `suggest`）。
+- 前端动态焦点适配器与 KeepAlive 生命周期修复仅通过 `npm run build` 类型/构建校验，**未在真实浏览器手工验证**（焦点上报/切换/失焦清空）。
+- 实施审查：第 1 轮 `DEL-095` FAIL（B-01/B-02/B-03），第 2 轮 `DEL-096` 关闭 B-02/B-03、B-01 残余 B-04；B-04 修复后由 Maintainer 自查（未做第 3 轮独立审查）。

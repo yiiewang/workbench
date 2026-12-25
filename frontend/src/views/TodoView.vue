@@ -1,7 +1,7 @@
 <script>
-import { ref, computed, watch, nextTick, reactive, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, reactive, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { setPetFocus, clearPetFocus } from '../composables/usePetFocus'
+import { setPetFocus, clearPetFocusIfModule } from '../composables/usePetFocus'
 import { setupTodoApp } from '../composables/useTodoApp'
 import { getTaskDetail } from '../api/tasks'
 import { CAL_WEEKDAYS } from '../composables/todo/calendar'
@@ -45,12 +45,20 @@ export default {
   setup() {
     const todoApp = setupTodoApp()
     const route = useRoute()
-watch(() => route.query.task, (task) => {
+// 页面被 KeepAlive 缓存：仅在激活期间上报焦点，失活时清空，避免缓存页响应全局路由变化而串台
+const petFocusActive = ref(false)
+function applyTodoPetFocus() {
+  // KeepAlive 失活 hook 在 post-flush 执行，watcher 先于它触发；同步校验当前路由确实在 /todo
+  if (!petFocusActive.value || route.path !== '/todo') return
+  const task = route.query.task
   const id = typeof task === 'string' ? task.trim() : ''
   if (id) setPetFocus({ module: 'todo', objectType: 'task', objectId: id, mode: 'view' })
   else setPetFocus({ module: 'todo', objectType: 'none', objectId: '', mode: 'view' })
-}, { immediate: true })
-onUnmounted(() => { clearPetFocus() })
+}
+watch(() => route.query.task, applyTodoPetFocus)
+onActivated(() => { petFocusActive.value = true; applyTodoPetFocus() })
+onDeactivated(() => { petFocusActive.value = false; clearPetFocusIfModule('todo') })
+onUnmounted(() => { clearPetFocusIfModule('todo') })
     const router = useRouter()
 
     const TAB_SEG_OPTIONS = [

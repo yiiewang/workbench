@@ -10,6 +10,10 @@
 | `stage12-0` | tools 体系规范化（12-0a 纯规范化 + 12-0b 复合嵌套保护，均已验收/基线 V2/已推送/本地部署） | `.project-execution/stages/2026-12-24_tools-normalization/` | `DEPLOYED`（`BASELINE-STAGE12-0-V2`；`origin/main`=`9932172`；本机 `:8001` 部署成功；未打 tag/Release/跨主机） | `BASELINE-STAGE12-0-V2` | `.project-execution/stages/2026-12-24_tools-normalization/MANIFEST.md` |
 | `stage12-1` | 桌宠主动感知、记忆与融合反应（被动 inbox + 主动关注 → 工作记忆/长期记忆 → PetMind → 气泡建议） | `.project-execution/stages/2026-12-24_pet-inbox-reaction/` | `DEPLOYED`（`BASELINE-STAGE12-1-V1` 已验收部署；补齐轮 `BASELINE-STAGE12-1-V2` 已冻结并提交/推送（`6f58ade`）/重新构建部署本机 `:8001`（PID `3924409`）；未打 tag/Release/跨主机） | `BASELINE-STAGE12-1-V1` | `.project-execution/stages/2026-12-24_pet-inbox-reaction/MANIFEST.md` |
 | `2026-12-25_dsh-architecture-design` | DSH 架构借鉴与 Workbench 目标技术架构设计（只读研究 + 设计文档） | `.project-execution/stages/2026-12-25_dsh-architecture-design/` | `DESIGNED`（`DEL-101` 研究、`DEL-102` 目标架构；用户认可架构路线 `DEC-20261225-002`；未修改源码、实施未授权） | 无 | `.project-execution/stages/2026-12-25_dsh-architecture-design/MANIFEST.md` |
+| `2026-12-25_core-foundation` | P0-S1 Core 骨架（internal/core 服务注册 + 模块生命周期 + 校验挂点 + main/server 接入） | `.project-execution/stages/2026-12-25_core-foundation/` | `DESIGN_APPROVED`（详细设计 `DEL-104` V4 经 4 轮独立审查 `DEL-109` PASS，0 阻断；用户已认可 `DEC-20261225-003`；实施未授权、未改代码） | 无 | `.project-execution/stages/2026-12-25_core-foundation/MANIFEST.md` |
+| `2026-12-25_execution-event-log` | P0-S2 事件与执行日志底座（executions/execution_events + deriveMessages + 影子双写） | `.project-execution/stages/2026-12-25_execution-event-log/` | `PLANNED`（仅登记；详细设计待 S1 验收后启动） | 无 | `.project-execution/stages/2026-12-25_execution-event-log/MANIFEST.md` |
+| `2026-12-25_workspace-artifact` | P0-S3 Workspace/Artifact 元数据（workspaces/artifacts 与文件↔执行/任务关联） | `.project-execution/stages/2026-12-25_workspace-artifact/` | `PLANNED`（仅登记；详细设计待授权） | 无 | `.project-execution/stages/2026-12-25_workspace-artifact/MANIFEST.md` |
+
 
 ## 规则
 

@@ -3,7 +3,7 @@
 ## 阶段概览（面向人）
 
 - **本阶段目标**：以 `inbox_messages` 为被动推送输入，以用户主动关注（当前查看/编辑对象指针与停留元数据）为主动输入，融合后端工作记忆与现有长期记忆，由复用现有 Agent 工具环的 PetMind 判断并输出前端气泡建议；第一阶段不执行写操作。
-- **当前进度**：`stage12-0` 已完成；stage12-1 设计 V7 经 5 轮审查 CONDITIONAL PASS，用户已批准并显式确认 N-13（`DEL-084` / `DEC-20261224-025`）且授权实施与测试；实施/测试已完成（`DEL-085`/`DEL-086`），第 1 轮实施审查 `DEL-087` FAIL（B-01：TodoView import 位置错误）→ 已整改，第 2 轮实施复审 `DEL-088` 关闭 B-01、发现 B-02（旧前端测试 flags 断言仍 7 键）→ 已整改；第 3 轮实施复审 `DEL-089` **CONDITIONAL PASS**（0 阻断；B-02 关闭），用户验收通过（`DEL-090`/`DEL-091`，接受剩余非阻断范围）；已按 `DEC-20261224-027` 冻结基线 `BASELINE-STAGE12-1-V1` 并授权 Commit/Push/重新构建部署（记录 `DEL-092`/`DEL-093`）；部署结果见后续部署记录；未 commit/push/deploy。
+- **当前进度**：`stage12-0` 已完成；stage12-1 设计 V7 经 5 轮审查 CONDITIONAL PASS，用户已批准并显式确认 N-13（`DEL-084` / `DEC-20261224-025`）且授权实施与测试；实施/测试已完成（`DEL-085`/`DEL-086`），第 1 轮实施审查 `DEL-087` FAIL（B-01：TodoView import 位置错误）→ 已整改，第 2 轮实施复审 `DEL-088` 关闭 B-01、发现 B-02（旧前端测试 flags 断言仍 7 键）→ 已整改；第 3 轮实施复审 `DEL-089` **CONDITIONAL PASS**（0 阻断；B-02 关闭），用户验收通过（`DEL-090`/`DEL-091`，接受剩余非阻断范围）；已按 `DEC-20261224-027` 冻结基线 `BASELINE-STAGE12-1-V1` 并授权 Commit/Push/重新构建部署（记录 `DEL-092`/`DEL-093`）；部署已完成（`DEL-094`：commit `508c2c5`、`make build`、本机 `:8001` 重启健康检查通过；未打 tag/Release/跨主机部署）；未 commit/push/deploy。
 - **用户需要做什么**：等待实施审查结果后再验收。
 - **未决问题 / 风险**：主动感知与记忆整理增加 LLM 调用成本（配置可关 + 限额）；工作记忆/建议为内存态，服务重启会丢弃；审计/邮件记录本阶段不接；**范围**：桌宠聊天相关既有未提交前端文件已按 `DEC-20261224-024`（`DEL-079`）纳入本阶段；依赖 `stage12-0` 已完成。
 
@@ -12,7 +12,7 @@
 - Project：Workbench
 - Stage / Sub-stage：Stage 12.1 桌宠主动感知、记忆与融合反应（被动 inbox + 主动关注 → PetMind → 气泡建议）
 - Stage ID：`stage12-1`
-- Manifest Version：V11
+- Manifest Version：V12
 - Maintainer：AI Maintainer（单实例会话）
 - Created At：2026-12-24
 - Updated At：2026-12-24
@@ -42,6 +42,7 @@
 | DEL-091 | stage12-1 | TASK-001 | ACCEPTANCE | Stage 12.1 验收记录 | `.project-execution/stages/2026-12-24_pet-inbox-reaction/acceptance/STAGE12-1_ACCEPTANCE_V1.md` | Maintainer（记录）/ User（验收） | V1 | ACCEPTED |
 | DEL-092 | stage12-1 | TASK-001 | DECISION_RECORD | 基线更新、Commit、Push 与重新构建部署授权决策记录 | `.project-execution/stages/2026-12-24_pet-inbox-reaction/decisions/STAGE12-1_DECISION_RECORD_BASELINE_COMMIT_DEPLOY_V1.md` | Maintainer | V1 | ACCEPTED |
 | DEL-093 | stage12-1 | TASK-001 | BASELINE | Stage 12.1 基线记录（BASELINE-STAGE12-1-V1） | `.project-execution/stages/2026-12-24_pet-inbox-reaction/baseline/STAGE12-1_BASELINE_V1.md` | Maintainer | V1 | ACCEPTED |
+| DEL-094 | stage12-1 | TASK-001 | DEPLOYMENT_REPORT | 本地服务重新构建部署记录 | `.project-execution/stages/2026-12-24_pet-inbox-reaction/deployment/STAGE12-1_DEPLOYMENT_V1.md` | Maintainer | V1 | SUBMITTED |
 
 ## 产物详情
 
@@ -167,5 +168,5 @@
 | Stage E/F 实施/测试 | 已完成（后端测试/构建/vet + 前端构建通过；部分手工/e2e 未覆盖） | `DEL-085`、`DEL-086` |
 | Stage G 实施审查 | 第 1 轮 FAIL（`DEL-087` B-01）→ 整改 → 第 2 轮 FAIL（`DEL-088` B-02）→ 整改 → 第 3 轮 CONDITIONAL PASS（`DEL-089` 0 阻断） | `DEL-087`~`DEL-089` |
 | Stage H 用户验收 | 已完成：验收通过（接受剩余范围） | `DEL-090`（`DEC-20261224-026`）、`DEL-091` |
-| Stage I 基线/发布 | 基线 `BASELINE-STAGE12-1-V1` 已冻结；已授权 Commit/Push/本地重新构建部署 | `DEL-092`（`DEC-20261224-027`）、`DEL-093` |
+| Stage I 基线/发布 | 已完成：基线 `BASELINE-STAGE12-1-V1`、Commit `508c2c5`、Push、`make build` 与本地部署 | `DEL-092`、`DEL-093`、`DEL-094` |
 | Stage F–I | 未开始 | — |

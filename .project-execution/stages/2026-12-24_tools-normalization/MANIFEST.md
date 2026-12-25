@@ -3,8 +3,8 @@
 ## 阶段概览（面向人）
 
 - **本阶段目标**：按“基础工具 / 复合工具 / 功能形态”三层模型统一工具入口；阶段拆为两步——**TASK-001（12-0a）纯规范化**（元数据/目录/声明式别名/最小 Profile/统一授权，严格行为不变，先做）与 **TASK-002（12-0b）复合嵌套保护**（权限交集、循环/深度限制，行为收紧，后做）。
-- **当前进度**：`stage12-0` 完整交付（12-0a + 12-0b）已验收并冻结为 `BASELINE-STAGE12-0-V2`（替代历史 `BASELINE-STAGE12-0A-V1`）；已按 `DEC-20261224-022`（`DEL-074`）提交 12-0b 相关变更（commit 见实施/提交记录）；Push/部署未授权。
-- **用户需要做什么**：如需 Push/部署或开始 `stage12-1` 实施请另行授权；当前无需操作。
+- **当前进度**：`stage12-0` 完整交付（12-0a + 12-0b）已验收并冻结为 `BASELINE-STAGE12-0-V2`；已推送 `origin/main` 至 `9932172`，并完成本机服务部署（`/data/workspace/workbench`，`:8001`，PID 3614524）；未打 tag/Release/打包/跨主机部署。
+- **用户需要做什么**：如需 GitHub Release、五平台打包、完整前端重编或跨主机部署请另行授权；当前无需操作。
 - **未决问题 / 风险**：IR12-0B-01~08 为已接受非阻断已知项；既有未提交前端改动与 `stage12-1` 文档仍不纳入本阶段提交。
 
 ## Manifest 元数据
@@ -12,7 +12,7 @@
 - Project：Workbench
 - Stage / Sub-stage：Stage 12.0 tools 体系规范化（12-0a 纯规范化 + 12-0b 复合嵌套保护）
 - Stage ID：`stage12-0`
-- Manifest Version：V11
+- Manifest Version：V12
 - Maintainer：AI Maintainer（单实例会话）
 - Created At：2026-12-24
 - Updated At：2026-12-24
@@ -45,6 +45,8 @@
 | DEL-073 | stage12-0 | TASK-002 | ACCEPTANCE | Stage 12.0（12-0b）验收记录 | `.project-execution/stages/2026-12-24_tools-normalization/acceptance/STAGE12-0_ACCEPTANCE_12_0B_NESTING.md` | Maintainer（记录）/ User（验收） | V1 | BASELINED |
 | DEL-074 | stage12-0 | TASK-001 / TASK-002 | DECISION_RECORD | V2 基线更新与 12-0b 提交授权决策记录 | `.project-execution/stages/2026-12-24_tools-normalization/decisions/STAGE12-0_DECISION_RECORD_V2_BASELINE_COMMIT_V1.md` | Maintainer | V1 | ACCEPTED |
 | DEL-075 | stage12-0 | TASK-001 / TASK-002 | BASELINE | tools 体系规范化完整阶段基线（BASELINE-STAGE12-0-V2） | `.project-execution/stages/2026-12-24_tools-normalization/baseline/STAGE12-0_BASELINE_V2_TOOLS_NORMALIZATION.md` | Maintainer | V1 | ACCEPTED |
+| DEL-076 | stage12-0 | TASK-001 / TASK-002 | DECISION_RECORD | Push 与本地部署授权决策记录 | `.project-execution/stages/2026-12-24_tools-normalization/decisions/STAGE12-0_DECISION_RECORD_PUSH_DEPLOY_V1.md` | Maintainer | V1 | ACCEPTED |
+| DEL-077 | stage12-0 | TASK-001 / TASK-002 | DEPLOYMENT_REPORT | 本地服务部署记录（12-0a + 12-0b） | `.project-execution/stages/2026-12-24_tools-normalization/deployment/STAGE12-0_DEPLOYMENT_TOOLS_NORMALIZATION.md` | Maintainer | V1 | SUBMITTED |
 
 ## 产物详情
 
@@ -192,7 +194,8 @@
 | 12-0b Stage E/F | 实施完成、B 组测试及全量回归/`-race`/构建通过 | `DEL-069`、`DEL-070` |
 | 12-0b Stage G 实施审查 | 已完成：PASS（0 阻断 / 8 非阻断） | `DEL-071` V1（独立 Agent `agent-330fb0d3-5507-47dc-9f29-08eac7a78f86`） |
 | 12-0b Stage H 用户验收 | 已完成：验收通过（接受 8 项非阻断） | `DEL-072`（`DEC-20261224-021`）、`DEL-073` |
-| 12-0b Stage I 基线/提交 | 已完成：`BASELINE-STAGE12-0-V2`（替代 V1）+ Git Commit（提交 12-0b 范围；Push/部署未授权） | `DEL-074`（`DEC-20261224-022`）、`DEL-075` |
+| 12-0b Stage I 基线/提交 | 已完成：`BASELINE-STAGE12-0-V2`（替代 V1）+ Git Commit（提交 12-0b 范围） | `DEL-074`（`DEC-20261224-022`）、`DEL-075` |
+| Push / 本地部署 | 已完成：`origin/main`=`9932172`；本机 `:8001` 重启，健康检查通过（未打 tag/Release/跨主机部署） | `DEL-076`（`DEC-20261224-023`）、`DEL-077` |
 | 用户设计批准/实施授权 | 已批准 12-0a 设计并授权实施+测试（12-0b 未授权） | `DEL-058`（`DEC-20261224-017`） |
 | Stage E 实施 | 已提交（12-0a 完成） | `DEL-059`、`DEL-058` |
 | Stage F 测试 | 已执行（A 组全部 PASS） | `DEL-060` |

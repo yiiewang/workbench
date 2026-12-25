@@ -3,16 +3,16 @@
 ## 阶段概览（面向人）
 
 - **本阶段目标**：按“基础工具 / 复合工具 / 功能形态”三层模型统一工具入口；阶段拆为两步——**TASK-001（12-0a）纯规范化**（元数据/目录/声明式别名/最小 Profile/统一授权，严格行为不变，先做）与 **TASK-002（12-0b）复合嵌套保护**（权限交集、循环/深度限制，行为收紧，后做）。
-- **当前进度**：12-0a（TASK-001）已实施、测试通过、独立实施审查 PASS、用户验收通过，并已按 `DEC-20261224-019` 冻结基线 `BASELINE-STAGE12-0A-V1`、完成本阶段 Git Commit；Push/部署未授权。12-0b（TASK-002）仍 FAIL（B-01）未批准/未实施。
-- **用户需要做什么**：如需 Push/部署请另行单独授权；下一步可回到 `stage12-1` 修订设计并消费 12-0a 的 `pet` Profile。
-- **未决问题 / 风险**：12-0b 属行为变更，待后续修订/复审；`pet` Profile 留给 `stage12-1` 消费；既有未提交前端改动与 `stage12-1` 文档未纳入本次提交。
+- **当前进度**：`stage12-0` 完整交付（12-0a + 12-0b）已验收并冻结为 `BASELINE-STAGE12-0-V2`（替代历史 `BASELINE-STAGE12-0A-V1`）；已按 `DEC-20261224-022`（`DEL-074`）提交 12-0b 相关变更（commit 见实施/提交记录）；Push/部署未授权。
+- **用户需要做什么**：如需 Push/部署或开始 `stage12-1` 实施请另行授权；当前无需操作。
+- **未决问题 / 风险**：IR12-0B-01~08 为已接受非阻断已知项；既有未提交前端改动与 `stage12-1` 文档仍不纳入本阶段提交。
 
 ## Manifest 元数据
 
 - Project：Workbench
 - Stage / Sub-stage：Stage 12.0 tools 体系规范化（12-0a 纯规范化 + 12-0b 复合嵌套保护）
 - Stage ID：`stage12-0`
-- Manifest Version：V7
+- Manifest Version：V11
 - Maintainer：AI Maintainer（单实例会话）
 - Created At：2026-12-24
 - Updated At：2026-12-24
@@ -23,8 +23,8 @@
 |---|---|---|---|---|---|---|---|---|
 | DEL-052 | stage12-0 | TASK-001 | DECISION_RECORD | tools 体系规范化独立阶段与设计阶段授权决策记录 | `.project-execution/stages/2026-12-24_tools-normalization/decisions/STAGE12-0_DECISION_RECORD_TOOLS_NORMALIZATION_SCOPE.md` | Maintainer | V1 | BASELINED |
 | DEL-053 | stage12-0 | TASK-001 | DISCOVERY | tools 体系现状调查（V3 补充无审批写工具/测试注入/并发事实） | `.project-execution/stages/2026-12-24_tools-normalization/discovery/STAGE12-0_DISCOVERY_TOOLS_NORMALIZATION.md` | Maintainer（分析执行） | V3 | BASELINED |
-| DEL-054 | stage12-0 | TASK-001 / TASK-002 | DESIGN | tools 体系规范化设计方案 V5（按 DEL-056 修订 + 实施小修顺序；12-0b 部分未批准） | `.project-execution/stages/2026-12-24_tools-normalization/design/STAGE12-0_DESIGN_TOOLS_NORMALIZATION.md` | Designer（Maintainer 兼任） | V5 | BASELINED |
-| DEL-055 | stage12-0 | TASK-001 / TASK-002 | TEST_PLAN | tools 体系规范化测试计划 V4（基线快照 + A/B 分组） | `.project-execution/stages/2026-12-24_tools-normalization/test-plans/STAGE12-0_TEST_PLAN_TOOLS_NORMALIZATION.md` | Designer（Maintainer 兼任） | V4 | BASELINED |
+| DEL-054 | stage12-0 | TASK-001 / TASK-002 | DESIGN | tools 体系规范化设计方案 V7（12-0a 部分已冻结于 V5；V7 仅修订 12-0b：作用域 grant，关闭 B-01/B-02） | `.project-execution/stages/2026-12-24_tools-normalization/design/STAGE12-0_DESIGN_TOOLS_NORMALIZATION.md` | Designer（Maintainer 兼任） | V7 | BASELINED |
+| DEL-055 | stage12-0 | TASK-001 / TASK-002 | TEST_PLAN | tools 体系规范化测试计划 V6（A 组已冻结执行；V6 修订 12-0b B 组，含 B-01/B-02 用例） | `.project-execution/stages/2026-12-24_tools-normalization/test-plans/STAGE12-0_TEST_PLAN_TOOLS_NORMALIZATION.md` | Designer（Maintainer 兼任） | V6 | BASELINED |
 | DEL-056 | stage12-0 | TASK-001 / TASK-002 | DESIGN_REVIEW | tools 体系规范化独立设计审查报告（第 1 轮，FAIL） | `.project-execution/stages/2026-12-24_tools-normalization/review-reports/STAGE12-0_DESIGN_REVIEW_TOOLS_NORMALIZATION.md` | Reviewer（独立 Agent） | V1 | BASELINED |
 | DEL-057 | stage12-0 | TASK-001 / TASK-002 | DESIGN_REVIEW | tools 体系规范化独立设计审查报告（第 2 轮：12-0a PASS / 12-0b FAIL B-01） | `.project-execution/stages/2026-12-24_tools-normalization/review-reports/STAGE12-0_DESIGN_REVIEW_TOOLS_NORMALIZATION_ROUND2.md` | Reviewer（独立 Agent） | V1 | BASELINED |
 | DEL-058 | stage12-0 | TASK-001 | DECISION_RECORD | 12-0a 设计批准与实施/测试授权决策记录 | `.project-execution/stages/2026-12-24_tools-normalization/decisions/STAGE12-0_DECISION_RECORD_12_0A_APPROVAL_AUTH_V1.md` | Maintainer | V1 | BASELINED |
@@ -33,8 +33,18 @@
 | DEL-061 | stage12-0 | TASK-001 | IMPLEMENTATION_REVIEW | tools 体系规范化 12-0a 独立实施审查报告（PASS，4 项非阻断） | `.project-execution/stages/2026-12-24_tools-normalization/review-reports/STAGE12-0_IMPLEMENTATION_REVIEW_TOOLS_NORMALIZATION.md` | Reviewer（独立 Agent） | V1 | BASELINED |
 | DEL-062 | stage12-0 | TASK-001 | DECISION_RECORD | 12-0a 用户验收通过决策记录 | `.project-execution/stages/2026-12-24_tools-normalization/decisions/STAGE12-0_DECISION_RECORD_ACCEPTANCE_V1.md` | Maintainer | V1 | BASELINED |
 | DEL-063 | stage12-0 | TASK-001 | ACCEPTANCE | Stage 12.0（12-0a）验收记录 | `.project-execution/stages/2026-12-24_tools-normalization/acceptance/STAGE12-0_ACCEPTANCE_TOOLS_NORMALIZATION.md` | Maintainer（记录）/ User（验收） | V1 | BASELINED |
-| DEL-064 | stage12-0 | TASK-001 | DECISION_RECORD | 12-0a 基线冻结与提交授权决策记录 | `.project-execution/stages/2026-12-24_tools-normalization/decisions/STAGE12-0_DECISION_RECORD_BASELINE_COMMIT_V1.md` | Maintainer | V1 | ACCEPTED |
-| DEL-065 | stage12-0 | TASK-001 | BASELINE | tools 体系规范化 12-0a 基线记录（BASELINE-STAGE12-0A-V1） | `.project-execution/stages/2026-12-24_tools-normalization/baseline/STAGE12-0_BASELINE_TOOLS_NORMALIZATION.md` | Maintainer | V1 | ACCEPTED |
+| DEL-064 | stage12-0 | TASK-001 | DECISION_RECORD | 12-0a 基线冻结与提交授权决策记录 | `.project-execution/stages/2026-12-24_tools-normalization/decisions/STAGE12-0_DECISION_RECORD_BASELINE_COMMIT_V1.md` | Maintainer | V1 | BASELINED |
+| DEL-065 | stage12-0 | TASK-001 | BASELINE | tools 体系规范化 12-0a 基线记录（BASELINE-STAGE12-0A-V1，历史） | `.project-execution/stages/2026-12-24_tools-normalization/baseline/STAGE12-0_BASELINE_TOOLS_NORMALIZATION.md` | Maintainer | V1 | BASELINED |
+| DEL-066 | stage12-0 | TASK-002 | DESIGN_REVIEW | 12-0b 复合嵌套保护独立设计审查报告（第 3 轮：B-01 关闭、新 B-02） | `.project-execution/stages/2026-12-24_tools-normalization/review-reports/STAGE12-0_DESIGN_REVIEW_12_0B_NESTING_ROUND3.md` | Reviewer（独立 Agent） | V1 | BASELINED |
+| DEL-067 | stage12-0 | TASK-002 | DESIGN_REVIEW | 12-0b 复合嵌套保护独立设计审查报告（第 4 轮：V7 复审 PASS，0 阻断 / 9 非阻断） | `.project-execution/stages/2026-12-24_tools-normalization/review-reports/STAGE12-0_DESIGN_REVIEW_12_0B_NESTING_ROUND4.md` | Reviewer（独立 Agent） | V1 | BASELINED |
+| DEL-068 | stage12-0 | TASK-002 | DECISION_RECORD | 12-0b 设计批准与实施/测试授权决策记录 | `.project-execution/stages/2026-12-24_tools-normalization/decisions/STAGE12-0_DECISION_RECORD_12_0B_APPROVAL_AUTH_V1.md` | Maintainer | V1 | BASELINED |
+| DEL-069 | stage12-0 | TASK-002 | IMPLEMENTATION_REPORT | tools 体系规范化 12-0b 实施报告 | `.project-execution/stages/2026-12-24_tools-normalization/implementation-reports/STAGE12-0_IMPLEMENTATION_REPORT_12_0B_NESTING.md` | Implementer（Maintainer 兼任） | V1 | BASELINED |
+| DEL-070 | stage12-0 | TASK-002 | TEST_REPORT | tools 体系规范化 12-0b 测试报告 | `.project-execution/stages/2026-12-24_tools-normalization/test-reports/STAGE12-0_TEST_REPORT_12_0B_NESTING.md` | Maintainer（验证执行） | V1 | BASELINED |
+| DEL-071 | stage12-0 | TASK-002 | IMPLEMENTATION_REVIEW | tools 体系规范化 12-0b 独立实施审查报告（PASS，8 项非阻断） | `.project-execution/stages/2026-12-24_tools-normalization/review-reports/STAGE12-0_IMPLEMENTATION_REVIEW_12_0B_NESTING.md` | Reviewer（独立 Agent） | V1 | BASELINED |
+| DEL-072 | stage12-0 | TASK-002 | DECISION_RECORD | 12-0b 用户验收通过决策记录 | `.project-execution/stages/2026-12-24_tools-normalization/decisions/STAGE12-0_DECISION_RECORD_12_0B_ACCEPTANCE_V1.md` | Maintainer | V1 | BASELINED |
+| DEL-073 | stage12-0 | TASK-002 | ACCEPTANCE | Stage 12.0（12-0b）验收记录 | `.project-execution/stages/2026-12-24_tools-normalization/acceptance/STAGE12-0_ACCEPTANCE_12_0B_NESTING.md` | Maintainer（记录）/ User（验收） | V1 | BASELINED |
+| DEL-074 | stage12-0 | TASK-001 / TASK-002 | DECISION_RECORD | V2 基线更新与 12-0b 提交授权决策记录 | `.project-execution/stages/2026-12-24_tools-normalization/decisions/STAGE12-0_DECISION_RECORD_V2_BASELINE_COMMIT_V1.md` | Maintainer | V1 | ACCEPTED |
+| DEL-075 | stage12-0 | TASK-001 / TASK-002 | BASELINE | tools 体系规范化完整阶段基线（BASELINE-STAGE12-0-V2） | `.project-execution/stages/2026-12-24_tools-normalization/baseline/STAGE12-0_BASELINE_V2_TOOLS_NORMALIZATION.md` | Maintainer | V1 | ACCEPTED |
 
 ## 产物详情
 
@@ -177,7 +187,12 @@
 | Stage A 现状 | 已完成 | `DEL-053` |
 | Stage B 需求 | 已包含于设计/决策 | `DEL-052`、`DEL-054` |
 | Stage C 设计 + 测试设计 | V4 已修订提交 | `DEL-054` V4、`DEL-055` V4（按 `DEL-056` 修订） |
-| Stage D 设计审查 | 第 1 轮 FAIL（`DEL-056`）；第 2 轮：12-0a PASS / 12-0b FAIL(B-01)（`DEL-057`） | `DEL-056` V1、`DEL-057` V1 |
+| Stage D 设计审查 | 12-0a：PASS（`DEL-057`）；12-0b：第 3 轮 FAIL B-02（`DEL-066`）→ V7 → 第 4 轮 PASS（`DEL-067`，0 阻断 / 9 非阻断） | `DEL-056`、`DEL-057`、`DEL-066`、`DEL-067` |
+| 12-0b 用户设计批准/实施授权 | 已批准 V7 设计并授权实施+测试（`DEL-068` / `DEC-20261224-020`） | `DEL-068` |
+| 12-0b Stage E/F | 实施完成、B 组测试及全量回归/`-race`/构建通过 | `DEL-069`、`DEL-070` |
+| 12-0b Stage G 实施审查 | 已完成：PASS（0 阻断 / 8 非阻断） | `DEL-071` V1（独立 Agent `agent-330fb0d3-5507-47dc-9f29-08eac7a78f86`） |
+| 12-0b Stage H 用户验收 | 已完成：验收通过（接受 8 项非阻断） | `DEL-072`（`DEC-20261224-021`）、`DEL-073` |
+| 12-0b Stage I 基线/提交 | 已完成：`BASELINE-STAGE12-0-V2`（替代 V1）+ Git Commit（提交 12-0b 范围；Push/部署未授权） | `DEL-074`（`DEC-20261224-022`）、`DEL-075` |
 | 用户设计批准/实施授权 | 已批准 12-0a 设计并授权实施+测试（12-0b 未授权） | `DEL-058`（`DEC-20261224-017`） |
 | Stage E 实施 | 已提交（12-0a 完成） | `DEL-059`、`DEL-058` |
 | Stage F 测试 | 已执行（A 组全部 PASS） | `DEL-060` |

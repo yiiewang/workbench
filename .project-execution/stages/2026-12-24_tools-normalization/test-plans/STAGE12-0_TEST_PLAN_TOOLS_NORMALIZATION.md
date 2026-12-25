@@ -12,7 +12,7 @@
   4. A 组不测嵌套保护；B 组覆盖真实嵌套入口、并行同层 `-race`、非工具 allowWrite 交集。
 - **未决问题 / 风险**：无；基线采集必须在改代码前完成并记录在实施报告中。
 
-> Deliverable ID：`DEL-055`（V4）
+> Deliverable ID：`DEL-055`（V6）
 > Stage ID：`stage12-0` / Task ID：`TASK-001`（12-0a）、`TASK-002`（12-0b）
 > 日期：2026-12-24
 
@@ -110,11 +110,19 @@
 ### TR-A10 回归/构建
 - `go test ./internal/server/ ./internal/config/... ./internal/pipeline/...` 与 `go build ./...` 退出码 0。
 
-### TR-B01 权限交集（确定性期望）
+### TR-B01 权限作用域与交集（确定性期望，V6：关闭 B-01/B-02）
 - 根/Profile：`pet`/`mail_advice` 下调用 `run_pipeline`/`run_job` → Deny（Profile/Access 不允许 execute）；嵌套写工具 → Deny（空 AllowTools）；
-- 定时任务根：`def.AllowWrite=[]`、`llm` 步 `with.tools=["write_file"]` → agent 步 `write_file` 仍 Allow（父根 `AllowTools` 含该步 with.tools 展开，保持 mergeAllowWrite 现有语义）；`def.AllowWrite=["files"]`、嵌套 pipeline `allowWrite=["write_file"]` → Allow（交集非空）；父 `AllowTools` 不含 `write_file` 时子 pipeline 自带 `allowWrite=["write_file"]` → Deny；
-- chat 审批：chat 调 `run_pipeline` 且用户批准，子 pipeline `allowWrite=["write_file"]` 步骤 → Allow（一次性审批快照）；子 pipeline 内再嵌套另一 pipeline 其 `allowWrite=["notify_user"]` → 不在快照交集 → Deny；用户拒绝/超时 → 不执行；
-- 非工具项：父 `allowWrite=["api/tasks","email:a@x.com"]`、子相同 → Allow；父无 `api/...` 子有 → `resolveAPIRequest` 拒绝；父无 `email:a@x.com` 子有 → `emailRecipientAllowed` 拒绝；交集结果由 `jobAllowWrite` 正确传递。
+- **作用域 helper（B-02 负向用例）**：`def.AllowWrite=[]` 且 `llm` 步 `with.tools=["write_file"]`：
+  - `llmStepGrant(def, step).AllowTools` 含 `write_file` → 该 `llm` 步 agent 调用 `write_file` **Allow**；
+  - `toolStepGrant(def).AllowTools` 为空 → 同定义 `tool/write_file` 步骤 **Deny**（`write_file` 不得因兄弟 `llm` 步的 `with.tools` 被放行）；
+  - `def.AllowWrite=["files","api/tasks","email:a@x.com"]`：`toolStepGrant` 的 `AllowTools` 含四个文件工具、`AllowEntries` 含 `api/tasks` 与 `email:a@x.com`（不含 `with.tools` 中工具）；
+- 定时任务根：`def.AllowWrite=[]`、`llm` 步 `with.tools=["write_file"]` → 该 `llm` 步 `write_file` Allow；同定义 `tool/write_file` 步骤 Deny；`def.AllowWrite=["files"]`、嵌套 pipeline `allowWrite=["write_file"]` → 父 `G` 含 `write_file` 时 Allow（交集非空）；父 `G` 不含 `write_file` 时子 pipeline 自带 `allowWrite=["write_file"]` → Deny；
+- **chat 审批 `run_pipeline`（B-01）**：chat 调 `run_pipeline`（`allowWrite=[]`、`llm` 步 `with.tools=["write_file"]`）且用户批准 → 根模式执行：该 `llm` 步 `write_file` Allow，同定义 `tool/write_file` 步骤 Deny；子 pipeline 内再嵌套另一 pipeline 其 `with.tools=["notify_user"]` → 当前步 grant 不含 `notify_user` → Deny；用户拒绝/超时 → 不执行；
+- **chat 审批 `run_job`（B-01）**：chat 调 `run_job` 且用户批准 → 目标任务 definition 根模式执行：其 `llm` 步 `with.tools` 写工具按现有行为 Allow，`tool/write_file` 步骤若未在 `jobDef.AllowWrite` 声明则 Deny；嵌套复合仍与当前步 grant 取交集；
+- **`/api/pipeline/run` 根（B-01）**：直接 API 运行 `def` 且 `def.AllowWrite=[]`、`llm` 步 `with.tools=["write_file"]` → 该 `llm` 步写工具 Allow、同定义 `tool/write_file` 步骤 Deny；`def.AllowWrite` 外的 `tool/`/`llm` 写工具均 Deny；
+- 非工具项：父 `allowWrite=["api/tasks","email:a@x.com"]`、子相同 → Allow；父无 `api/...` 子有 → `resolveAPIRequest` 拒绝；父无 `email:a@x.com` 子有 → `emailRecipientAllowed` 拒绝；交集结果由 `jobAllowWrite` 正确传递；嵌套子级不得借自身 `api/`/`email:` 条目提权；
+- `llm` 步的 `AllowEntries`：根模式为 `nonToolEntries(def.AllowWrite)`；嵌套模式为 `父 G.AllowEntries ∩ nonToolEntries(childDef.AllowWrite)`；
+- 错误文案：工具拒绝沿用 `write tool %q must be listed in allowWrite`；循环/深度使用各自固定文案。
 
 ### TR-B02 身份/循环/深度
 - 根 Depth=0；构造真实入口：chat→`run_pipeline`（Depth1）→其内 `llm` 步 agent（Depth2）→再 `run_pipeline` 同/不同定义；断言深度计数与预期允许/拒绝；
@@ -153,3 +161,5 @@
 - V2（2026-12-24）：补充复合工具描述与嵌套保护用例。
 - V3（2026-12-24）：拆分为 A 组（12-0a）与 B 组（12-0b）。
 - V4（2026-12-24）：按 `DEL-056` 审查意见修订：新增实施前基线快照（顺序/payload/别名/mail advice 配置）；覆盖无审批写工具、非只读 MCP search、测试注入 MCP、UseWebSearch=false、validateAIJobDefinition 黑名单 6 项、email/api 预授权；inference 精确断言；TR-B01~B03 改为真实嵌套入口、确定性权限/审批/非工具项/并行 `-race` 断言；未执行。
+- V5（2026-12-24）：按 `DEL-057` B-01 修订 12-0b 测试：补充 `staticPreauth(def)` 断言、chat 审批 `run_pipeline`/`run_job` 含 `with.tools` 预授权用例、`/api/pipeline/run` 根授权用例；A 组不变（12-0a 已验收/基线）；未执行。
+- V6（2026-12-24）：按 `DEL-066` B-02 修订 12-0b 测试：改为 `toolStepGrant`/`llmStepGrant` 作用域分离，新增同定义 `tool/write_file` 步骤不得继承 `llm` 步 `with.tools` 的负向用例、run_job/API/chat 详情、`AllowEntries` 公式与错误文案断言；未执行。

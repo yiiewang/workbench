@@ -7,7 +7,7 @@
 |---|---|---|---|---|---|
 | `stage10-1` | 桌宠 E2E Harness 与 AI Local-Stub 追溯治理 | `.project-execution/stages/2026-12-23_pet-e2e-governance/` | `ARCHIVED`（已验收并基线冻结） | `BASELINE-STAGE10-1-V1` | `.project-execution/stages/2026-12-23_pet-e2e-governance/MANIFEST.md` |
 | `stage11-1` | 桌宠 UI 重设计（PetLayer 比例重排、气泡动态自适应与界面细节优化） | `.project-execution/stages/2026-12-24_pet-ui-redesign/` | `ACCEPTED`（用户验收通过，待基线冻结/提交授权） | 无 | `.project-execution/stages/2026-12-24_pet-ui-redesign/MANIFEST.md` |
-| `stage12-0` | tools 体系规范化（TASK-001/12-0a 纯规范化已验收/基线冻结/提交 + TASK-002/12-0b 复合嵌套保护未批准） | `.project-execution/stages/2026-12-24_tools-normalization/` | `PARTIAL_BASELINED`（12-0a 基线 `BASELINE-STAGE12-0A-V1`；已授权提交、未 Push/部署；12-0b 设计 FAIL B-01 未实施） | `BASELINE-STAGE12-0A-V1` | `.project-execution/stages/2026-12-24_tools-normalization/MANIFEST.md` |
+| `stage12-0` | tools 体系规范化（12-0a 纯规范化 + 12-0b 复合嵌套保护，均已验收/基线 V2/待提交） | `.project-execution/stages/2026-12-24_tools-normalization/` | `ACCEPTED`（`BASELINE-STAGE12-0-V2` 已冻结，12-0b 提交授权 `DEC-20261224-022`；未 Push/部署） | `BASELINE-STAGE12-0-V2` | `.project-execution/stages/2026-12-24_tools-normalization/MANIFEST.md` |
 | `stage12-1` | 桌宠主动感知、记忆与融合反应（被动 inbox + 主动关注 → 工作记忆/长期记忆 → PetMind → 气泡建议） | `.project-execution/stages/2026-12-24_pet-inbox-reaction/` | `DESIGNING`（设计 V2/测试计划 V2 已提交；依赖 `stage12-0/12-0a` 的 `pet` Profile 与统一授权，待其完成后同步修订设计；设计未批准、实施未授权） | 无 | `.project-execution/stages/2026-12-24_pet-inbox-reaction/MANIFEST.md` |
 
 ## 规则

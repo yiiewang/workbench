@@ -1191,8 +1191,9 @@ func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call ai
 	if tool == nil {
 		return s.execAITool(ctx, call) // 未知工具直接走原路径（返回 unknown tool）
 	}
-	if decision, _ := s.authorizeTool(*tool, toolGrant{AllowApproval: true}); decision != toolAuthNeedApproval {
-		return s.execAITool(ctx, call) // 读类/无审批写类工具直接执行
+	chatGrant := toolGrant{Profile: "chat", AllowApproval: true, Stack: []string{"agent:chat"}, Depth: 0}
+	if decision, _ := s.authorizeTool(*tool, chatGrant); decision != toolAuthNeedApproval {
+		return s.execChatTool(ctx, call, *tool) // 读类/无审批写类工具直接执行
 	}
 	run, _ := ctx.Values().Get(aiRunStateKey).(*aiRunState)
 
@@ -1208,7 +1209,7 @@ func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call ai
 			"outcome":    "approved",
 			"remembered": true,
 		})
-		return s.execAITool(ctx, call)
+		return s.execChatTool(ctx, call, *tool)
 	}
 
 	// 审批 ID 直接复用 tool_call ID（一次对话内上游保证唯一）
@@ -1255,7 +1256,21 @@ func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call ai
 			return map[string]any{"error": "user did not confirm within 5 minutes, operation cancelled"}
 		}
 	}
-	return s.execAITool(ctx, call)
+	return s.execChatTool(ctx, call, *tool)
+}
+
+// execChatTool 执行经 chat 入口授权的工具；复合工具以根模式进入（定义内作用域授权，
+// 仍从 chat 根压栈并检查深度/循环；嵌套调用由 pipeline/agent 当前 grant 取交集）。
+func (s *Server) execChatTool(ctx iris.Context, call aiToolCall, tool aiTool) any {
+	if tool.Kind != toolKindComposite {
+		return s.execAITool(ctx, call)
+	}
+	ctx.Values().Set(irisKeyToolGrant, toolGrant{Profile: "chat", AllowApproval: true, Stack: []string{"agent:chat"}, Depth: 0})
+	ctx.Values().Set(irisKeyRootComposite, true)
+	res := s.execAITool(ctx, call)
+	ctx.Values().Set(irisKeyRootComposite, false)
+	ctx.Values().Set(irisKeyToolGrant, toolGrant{})
+	return res
 }
 
 // handleAIApproval POST /api/ai/approval — 用户对写工具调用的审批决定。

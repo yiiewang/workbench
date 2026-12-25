@@ -6,8 +6,14 @@ package server
 //   - 别名/Profile/授权判定集中在此，调用方只读消费，不改变既有工具行为。
 
 import (
+	"context"
+	"crypto/sha1"
+	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/kataras/iris/v12"
+	"github.com/yiiewang/workbench/internal/pipeline"
 )
 
 type toolKind string
@@ -291,9 +297,18 @@ func (s *Server) toolsByNames(names []string) []aiTool {
 	return out
 }
 
+const maxToolCompositionDepth = 4
+
+// toolGrant 12-0b：不可变快照（maps/slices 只读派生，不原地修改）。
+// AllowWrite 仅用于 12-0a 兼容调用方；AllowTools/AllowEntries 非 nil 时以集合为准。
 type toolGrant struct {
+	Profile       string
 	AllowWrite    []string
+	AllowTools    map[string]bool
+	AllowEntries  map[string]bool
 	AllowApproval bool
+	Stack         []string
+	Depth         int
 }
 
 type toolAuthDecision int
@@ -304,7 +319,8 @@ const (
 	toolAuthDeny
 )
 
-// authorizeTool 12-0a 授权判定：以 NeedApproval 为准（与现状一致），Access 不参与授权。
+// authorizeTool 授权判定：以 NeedApproval 为准（与现状一致），Access 不参与授权。
+// 12-0b：AllowTools 非 nil 时按集合精确判定（嵌套/作用域 grant），否则回退 12-0a 的 AllowWrite 展开。
 func (s *Server) authorizeTool(tool aiTool, grant toolGrant) (toolAuthDecision, string) {
 	if tool.Access == toolAccessInference {
 		return toolAuthDeny, fmt.Sprintf("tool %q is internal and cannot be invoked", tool.Name)
@@ -312,11 +328,212 @@ func (s *Server) authorizeTool(tool aiTool, grant toolGrant) (toolAuthDecision, 
 	if !tool.NeedApproval {
 		return toolAuthAllow, ""
 	}
-	if s.allowWriteAllows(grant.AllowWrite, tool.Name) {
+	allowed := false
+	if grant.AllowTools != nil {
+		allowed = grant.AllowTools[tool.Name]
+	} else {
+		allowed = s.allowWriteAllows(grant.AllowWrite, tool.Name)
+	}
+	if allowed {
 		return toolAuthAllow, ""
 	}
 	if grant.AllowApproval {
 		return toolAuthNeedApproval, ""
 	}
 	return toolAuthDeny, fmt.Sprintf("write tool %q must be listed in allowWrite", tool.Name)
+}
+
+func cloneBoolMap(in map[string]bool) map[string]bool {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]bool, len(in))
+	for k, v := range in {
+		if v {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+func cloneToolGrant(g toolGrant) toolGrant {
+	g.AllowWrite = append([]string(nil), g.AllowWrite...)
+	g.AllowTools = cloneBoolMap(g.AllowTools)
+	g.AllowEntries = cloneBoolMap(g.AllowEntries)
+	g.Stack = append([]string(nil), g.Stack...)
+	return g
+}
+
+func intersectBoolMaps(a, b map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	for k := range a {
+		if b[k] {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+// splitAllowWrite 把原始 allowWrite 列表拆成：
+//   - tools：工具名/别名经 expandToolAliases 展开后的具体工具集合；
+//   - entries：非工具项 api/<path>、email:<地址> 的精确字符串集合。
+func (s *Server) splitAllowWrite(allow []string) (map[string]bool, map[string]bool) {
+	tools := map[string]bool{}
+	entries := map[string]bool{}
+	var toolTokens []string
+	for _, raw := range allow {
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			continue
+		}
+		if strings.HasPrefix(t, "api/") || strings.HasPrefix(t, "email:") {
+			entries[t] = true
+			continue
+		}
+		toolTokens = append(toolTokens, t)
+	}
+	for _, name := range s.expandToolAliases(toolTokens) {
+		if strings.HasPrefix(name, "api/") || strings.HasPrefix(name, "email:") {
+			entries[name] = true
+			continue
+		}
+		tools[name] = true
+	}
+	return tools, entries
+}
+
+// toolStepGrant 供定义自身的 tool/<name> 与 api/<path> 步骤：只含 def.AllowWrite（不含 llm 步 with.tools）。
+func (s *Server) toolStepGrant(def pipeline.Definition) toolGrant {
+	tools, entries := s.splitAllowWrite(def.AllowWrite)
+	return toolGrant{Profile: "pipeline", AllowTools: tools, AllowEntries: entries}
+}
+
+// llmStepGrant 仅供定义自身的某一个 llm 步 agent：def.AllowWrite 工具项 ∪ 该步 with.tools。
+func (s *Server) llmStepGrant(def pipeline.Definition, stepTools []string) toolGrant {
+	tools, entries := s.splitAllowWrite(def.AllowWrite)
+	stepAllowTools, _ := s.splitAllowWrite(stepTools)
+	for name := range stepAllowTools {
+		tools[name] = true
+	}
+	return toolGrant{Profile: "pipeline", AllowTools: tools, AllowEntries: entries}
+}
+
+// restrictGrant 嵌套模式：子定义的作用域 grant 与父 grant 取交集（不可提权）。
+func (s *Server) restrictGrant(ceiling toolGrant, scope toolGrant) toolGrant {
+	return toolGrant{
+		Profile:      ceiling.Profile,
+		AllowTools:   intersectBoolMaps(ceiling.AllowTools, scope.AllowTools),
+		AllowEntries: intersectBoolMaps(ceiling.AllowEntries, scope.AllowEntries),
+	}
+}
+
+func grantAllowList(g toolGrant) []string {
+	out := make([]string, 0, len(g.AllowTools)+len(g.AllowEntries))
+	for name := range g.AllowTools {
+		out = append(out, name)
+	}
+	for entry := range g.AllowEntries {
+		out = append(out, entry)
+	}
+	return out
+}
+
+func grantAllowEntryList(g toolGrant) []string {
+	out := make([]string, 0, len(g.AllowEntries))
+	for entry := range g.AllowEntries {
+		out = append(out, entry)
+	}
+	return out
+}
+
+// enterComposite 进入子复合工具前检查循环与深度，返回压栈后的新 grant（不改父 grant）。
+func (s *Server) enterComposite(parent toolGrant, id string) (toolGrant, error) {
+	if containsString(parent.Stack, id) {
+		chain := append(append([]string(nil), parent.Stack...), id)
+		return toolGrant{}, fmt.Errorf("composite cycle detected: %s", strings.Join(chain, " -> "))
+	}
+	nextDepth := parent.Depth + 1
+	if nextDepth > maxToolCompositionDepth {
+		return toolGrant{}, fmt.Errorf("composite depth limit exceeded (%d)", maxToolCompositionDepth)
+	}
+	child := cloneToolGrant(parent)
+	child.Stack = append(append([]string(nil), parent.Stack...), id)
+	child.Depth = nextDepth
+	child.AllowApproval = false
+	return child, nil
+}
+
+func definitionFingerprint(def pipeline.Definition) string {
+	raw, _ := json.Marshal(def)
+	sum := sha1.Sum(raw)
+	return fmt.Sprintf("%x", sum[:])
+}
+
+// ---- 执行上下文（不可变值传递，不放入共享 pipeline.RunContext） ----
+
+type toolGrantCtxKey struct{}
+
+func withToolGrant(ctx context.Context, g toolGrant) context.Context {
+	return context.WithValue(ctx, toolGrantCtxKey{}, g)
+}
+
+func toolGrantFromContext(ctx context.Context) (toolGrant, bool) {
+	if ctx == nil {
+		return toolGrant{}, false
+	}
+	g, ok := ctx.Value(toolGrantCtxKey{}).(toolGrant)
+	return g, ok
+}
+
+type pipelineExecState struct {
+	rootDef     bool
+	ceiling     *toolGrant // 嵌套模式：父 grant（与定义作用域取交集）；rootDef 时为 nil
+	stack       []string
+	depth       int
+	profile     string
+	agentPrefix string // llm 步 agent 标识前缀：pipeline:<fp> 或 job:<id>
+}
+
+type pipelineExecCtxKey struct{}
+
+func withPipelineExecState(ctx context.Context, st pipelineExecState) context.Context {
+	return context.WithValue(ctx, pipelineExecCtxKey{}, st)
+}
+
+func pipelineExecStateFromContext(ctx context.Context) (pipelineExecState, bool) {
+	if ctx == nil {
+		return pipelineExecState{}, false
+	}
+	st, ok := ctx.Value(pipelineExecCtxKey{}).(pipelineExecState)
+	return st, ok
+}
+
+const (
+	irisKeyToolGrant     = "toolGrant"
+	irisKeyRootComposite = "toolRootComposite"
+)
+
+func currentToolGrantFromIris(ctx iris.Context) (toolGrant, bool) {
+	if ctx == nil {
+		return toolGrant{}, false
+	}
+	if v := ctx.Values().Get(irisKeyToolGrant); v != nil {
+		if g, ok := v.(toolGrant); ok {
+			return g, true
+		}
+	}
+	if ctx.Request() != nil {
+		if g, ok := toolGrantFromContext(ctx.Request().Context()); ok {
+			return g, true
+		}
+	}
+	return toolGrant{}, false
+}
+
+func isRootCompositeFromIris(ctx iris.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Values().Get(irisKeyRootComposite).(bool)
+	return v
 }

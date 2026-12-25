@@ -7,6 +7,12 @@
 
 ### Changed
 
+- **AI 工具复合嵌套保护（stage12-0 / 12-0b）**
+  - 新增作用域授权 `toolStepGrant(def)`（仅 `AllowWrite`，用于 `tool/`/`api/` 步骤）与 `llmStepGrant(def, step)`（`AllowWrite ∪ step.with.tools`，仅用于该 `llm` 步 agent），避免 `llm` 步 `with.tools` 泄漏到同定义 `tool/` 步骤；根模式入口（scheduled 任务根、`/api/pipeline/run`、chat 审批 `run_pipeline`/`run_job`）按定义自身作用域授权，保持既有 `mergeAllowWrite` 单层行为
+  - 嵌套复合调用（agent/工具调用 `run_pipeline`/`run_job`）按步与父 grant 取交集（`AllowTools` 与 `AllowEntries` 精确交集，不可提权）；新增复合调用栈与深度上限（`maxToolCompositionDepth = 4`），循环调用返回 `composite cycle detected: ...`，超深返回 `composite depth limit exceeded (4)`；定时任务既有黑名单保持不变
+  - grant 以不可变值经 `context.Context` 传播（不进共享 `pipeline.RunContext`），同层并行步骤独立派生；`execPipelineTool`/`execPipelineAPI`/`execPipelineLLM`/`execRunPipeline`/`execRunJob`/`execAIJob`/`runToolWithApproval` 接入作用域与嵌套规则
+  - 校验：新增 `TestToolCompositionScopeGrants`、`TestToolCompositionCycleAndDepth`、`TestToolCompositionEntryStates`、`TestToolCompositionChatRootModeComposite`、`TestToolCompositionParallelStepsRace`、`TestToolCompositionExecPipelineToolGrant`；`go test -race -tags sqlite_fts5 ./internal/server -run TestToolComposition` 通过；全量 `go test -tags sqlite_fts5 ./internal/server/ ./internal/config/... ./internal/pipeline/...` 通过，`go build`/`go vet` 通过
+
 - **AI 工具系统规范化（stage12-0 / 12-0a，行为等价的内部重构）**
   - 新增 `internal/server/tool_registry.go`：`aiTool` 元数据（`Kind`/`Group`/`Access`/`Capabilities`/`Source`）与统一 `toolCatalog()`（`Ordered` 模型可见工具 + 独立 `Internal` 描述 `llm`/`agent`，后者无 `Exec`、不进入 `ByName`/payload/Profile）；`NeedApproval` 保持现状授权语义，不由 `Access` 推导（保留 `create_task`/`remember`/`update_memory`/`forget`/`update_state` 等无审批写工具例外）
   - 声明式别名（`web_search` 按旧规则 `mcp_*search*` 能力展开，含非只读；`files`/`sandbox` 集中声明），测试直接注入的裸 MCP 工具由 `normalizeTool` 兜底；工具 Profile（`chat`/`pet`/`mail_advice`）集中定义，`mailAdviceToolNames` 改用 `mail_advice` Profile 并保留 `UseWebSearch()` 门控

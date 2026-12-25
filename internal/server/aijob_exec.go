@@ -87,6 +87,10 @@ func (s *Server) execAIJob(ctx context.Context, job db.AIJobWithOwner, trigger s
 		"job", job.ID, "name", job.Name, "user", job.UserID, "target", job.TargetType,
 		"steps", stepUses(def.Steps), "allowWrite", def.AllowWrite, "mcpSteps", mcpStepUses(def.Steps))
 	ctx = withJobScope(ctx, job.ID)
+	if _, ok := pipelineExecStateFromContext(ctx); !ok {
+		id := fmt.Sprintf("job:%d", job.ID)
+		ctx = withPipelineExecState(ctx, pipelineExecState{rootDef: true, stack: []string{id}, depth: 0, profile: "scheduled", agentPrefix: id})
+	}
 	results, runErr := s.runPipeline(ctx, job.OrgID, job.UserID, runID, def)
 	res = aiJobRunResult{
 		Output:        summarizeAIJobResults(results, runErr),

@@ -76,10 +76,18 @@ func (s *Server) handlePipelineRun(ctx iris.Context) {
 	}
 	orgID, userID := currentOrgID(ctx), currentUserID(ctx)
 	runID := uuid.NewString()
+	fp := definitionFingerprint(def)
+	state := pipelineExecState{
+		rootDef:     true,
+		stack:       []string{"pipeline:" + fp},
+		depth:       0,
+		profile:     "pipeline",
+		agentPrefix: "pipeline:" + fp,
+	}
 	go func() {
 		runCtx, cancel := context.WithTimeout(context.Background(), pipelineRunTimeout)
 		defer cancel()
-		if _, err := s.runPipeline(runCtx, orgID, userID, runID, def); err != nil {
+		if _, err := s.runPipeline(withPipelineExecState(runCtx, state), orgID, userID, runID, def); err != nil {
 			slog.Warn("pipeline run failed", "run", runID, "err", err)
 		}
 	}()

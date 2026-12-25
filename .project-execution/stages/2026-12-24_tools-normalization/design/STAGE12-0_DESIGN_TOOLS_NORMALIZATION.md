@@ -13,7 +13,7 @@
   5. 12-0b 的权限交集覆盖 `api/`、`email:` 等非工具条目，显示聊天对复合工具的一次性审批语义，grant 通过不可变值 + `context.Context` 传播，复合身份/深度起算与并行隔离全部定义；12-0b 仍不随 12-0a 实施。
 - **未决问题 / 风险**：12-0a 依赖基线与等价测试锁定行为；12-0b 存在对嵌套/聊天审批流程的收紧或语义固化，需独立评审确认；`pet` Profile 仍留给 `stage12-1` 消费。
 
-> Deliverable ID：`DEL-054`（V5）
+> Deliverable ID：`DEL-054`（V7）
 > Stage ID：`stage12-0` / Task ID：`TASK-001`（12-0a）、`TASK-002`（12-0b）
 > 日期：2026-12-24
 > 类型：`DESIGN`（事前设计）
@@ -281,29 +281,46 @@ type toolGrant struct {
 - 进入子复合前检查：`contains(parent.Stack, childID)` → `Deny`，文案 `composite cycle detected: <chain>`；`newDepth = parent.Depth+1 > 4` → `Deny`，文案 `composite depth limit exceeded (4)`；否则子 grant 携带新 Stack/Depth。根（Depth 0）→ 第 1 层（Depth 1）… 第 4 层（Depth 4）允许，第 5 层（Depth 5）拒绝。
 - 定时任务 `scheduledJobBlacklist` 保持生效（现有校验仍拒绝 `run_pipeline`/`run_job` 等），与栈保护并存。
 
-### 4.3 权限继承与各入口父 grant
+### 4.3 权限继承与作用域 grant（V7：关闭 B-01 与 B-02）
 
-- **父 grant 定义**：
+**原则：`with.tools` 是「某个 llm 步的局部静态预授权」，不是整份定义的全局预授权；`AllowWrite` 是定义级预授权。两者作用域分离，嵌套复合调用再与父 grant 取交集。**
 
-| 入口 | Profile | AllowTools / AllowEntries | AllowApproval |
+- **定义级作用域 helper**（仅用于根模式执行某份定义自己的步骤）：
+  - `toolStepGrant(def)`（供该定义的 `tool/<name>` / `api/<path>` 步骤）：
+    - `AllowTools = expanded(def.AllowWrite 的工具项/别名)`（**不含**任何 `llm` 步 `with.tools`）；
+    - `AllowEntries = nonToolEntries(def.AllowWrite)`（精确 `api/<path>`、`email:<地址>`）。
+  - `llmStepGrant(def, step)`（仅供该定义的某一个 `llm` 步的 agent）：
+    - `AllowTools = expanded(def.AllowWrite 工具项 ∪ step.with.tools 工具名)`（保持现有 `mergeAllowWrite(def.AllowWrite, step.tools)` 语义，仅该步生效）；
+    - `AllowEntries = nonToolEntries(def.AllowWrite)`。
+  - 由此：`def.AllowWrite=[]`、`llm` 步 `with.tools=["write_file"]` 时，该 `llm` 步 agent 可调用 `write_file`，但同定义的 `tool/write_file` 步骤仍被拒绝（**关闭 B-02**）。
+
+- **根模式入口**（用户/任务/API 直接授权整份定义；该定义自己的步骤按上面两个 helper 取 grant）：
+
+| 入口 | Profile | 自身步骤 grant | AllowApproval |
 |---|---|---|---|
-| chat | `chat` | 空（静态无预授权） | true |
-| scheduled 任务根 | `scheduled`（无固定限制，仅显式白名单 = `def.AllowWrite` 展开 + 所有 `llm` 步 `with.tools` 展开合并，保持现有 `mergeAllowWrite` 等价语义） | 工具项展开集合 + 非工具项精确集合 | false |
-| pipeline 内 `llm` 步 agent | 继承 pipeline 入口 Profile/grant | `parent ∩ expanded(mergeAllowWrite(def.AllowWrite, stepWithTools))`（由于 job 根已包含各步 `with.tools`，与现有 `stepDef` 行为等价） | false |
-| pipeline 直接 API 运行 | 继承调用入口；`/api/pipeline/run` 以 `chat` 同等级无静态预授权（按现有 API 行为仅 `def.AllowWrite`，此处取 `def.AllowWrite` 为根静态预授权，保持现状） | `expanded(def.AllowWrite)` + 非工具项 | false |
-| pet / mail_advice | `pet` / `mail_advice` | 空 | false |
+| chat | `chat` | 根 chat grant：`AllowTools/AllowEntries` 为空（静态无预授权） | true |
+| scheduled 任务根 | `scheduled` | 根模式执行 `jobDef`：`tool/api` 步骤用 `toolStepGrant(jobDef)`，`llm` 步（含超时/重试）用 `llmStepGrant(jobDef, step)` | false |
+| `/api/pipeline/run` 根 | `pipeline` | 根模式执行 `def`：同上（`llm` 步 `with.tools` 保留，修复 B-01；不影响 `tool/` 步骤，修复 B-02） | false |
+| chat 批准 `run_pipeline` | `pipeline` 根模式 | 根模式执行 `args` 中的 `def`：`tool/api` 步骤 `toolStepGrant(def)`，`llm` 步 `llmStepGrant(def, step)` | false（审批已完成） |
+| chat 批准 `run_job` | `scheduled` 根模式 | 根模式执行 `run_job` 目标任务归一化后的 `jobDef`：同上（修复 B-01；`tool/` 步骤不继承 `with.tools`，修复 B-02） | false（审批已完成） |
+| pet / mail_advice | `pet` / `mail_advice` | 空集（且 Profile 不允许 execute，无法进入 pipeline/job） | false |
 
-- **交集规则**：子复合 `effective.AllowTools = parent.AllowTools ∩ expanded(child.AllowWrite)`；`effective.AllowEntries = parent.AllowEntries ∩ nonToolEntries(child.AllowWrite)`；`AllowEntries` 按精确字符串比较（`api/<path>`、`email:<地址>` 不得绕过交集）；`authorizeTool` 使用 `AllowTools`，`resolveAPIRequest`/`emailRecipientAllowed` 读取由 `AllowTools ∪ AllowEntries` 重建的 `jobAllowWrite` 列表。
-- **聊天对复合工具的一次性审批**：chat 调用 `run_pipeline`/`run_job` 时，若用户批准该复合工具，则生成一次性子 grant：`AllowTools = expanded(child.AllowWrite)`、`AllowEntries = nonToolEntries(child.AllowWrite)`、`AllowApproval=false`，并压入子栈；即保持“一次审批后按该定义声明的 allowWrite 执行”的现有体验，同时嵌套再调用其它复合工具仍与这份快照取交集；若用户拒绝/超时，不执行。
-- `pet`/`mail_advice` 父 grant 为空集 → 任何嵌套写/执行工具被拒绝；`run_pipeline`/`run_job` 自身为 execute 且在 Profile 受限时也不可用。
+- **嵌套复合调用（由正在运行的 agent 通过 `run_pipeline`/`run_job` 调用子复合）**：设调用时当前有效 grant 为 `G`（来自 `toolStepGrant`/`llmStepGrant` 或外层子 grant），子定义自己的步骤 grant 为上面的 `toolStepGrant(childDef)`/`llmStepGrant(childDef, step)`，则子级实际生效 grant 对每一步取交集：
+  - `child tool/api step`：`AllowTools = G.AllowTools ∩ toolStepGrant(childDef).AllowTools`；`AllowEntries = G.AllowEntries ∩ toolStepGrant(childDef).AllowEntries`；
+  - `child llm step agent`：`AllowTools = G.AllowTools ∩ llmStepGrant(childDef, step).AllowTools`；`AllowEntries = G.AllowEntries ∩ llmStepGrant(childDef, step).AllowEntries`；
+  - 即：子复合自身的 `with.tools`/`allowWrite` 只有在父 `G` 已包含对应条目时才生效，**不能借嵌套提权**；子级再嵌套第三层时继续用其当前步 grant 取交集。
+- **严格交集**：`AllowTools` 按展开后的具体工具名比较；`AllowEntries` 按精确字符串比较（`api/<path>`、`email:<地址>` 不得绕过交集）；`authorizeTool` 使用 `AllowTools`，`resolveAPIRequest`/`emailRecipientAllowed` 读取由 `AllowTools ∪ AllowEntries` 重建的 `jobAllowWrite` 列表。
+- **聊天对复合工具的一次性审批**：chat 调用 `run_pipeline`/`run_job` 且用户批准后，以**根模式**执行该复合工具（即按上表使用定义自身作用域的 grant，而不是与 chat 空 grant 求交），从而保持现有“一次审批后定义内 `tool/`、`api/`、`email:` 与各 `llm` 步 `with.tools` 均可按定义声明执行”的体验；但从该定义内部再嵌套调用其它复合工具时，按嵌套交集规则受当前步骤 grant 约束；用户拒绝/超时则不执行。
+- `pet`/`mail_advice` 父 grant 为空集 → 无法调用 `run_pipeline`/`run_job`（Profile execute 不可用且 grant 为空）；其内部任何写工具均被拒绝。
 - **函数/上下文桥接清单（修改点）**：
-  - 新增 `withToolGrant/toolGrantFromContext`；
-  - `withToolContext` 从 `ctx` 取 grant 写入 `ictx.Values()`；`execPipelineTool` 从 `ctx`/`ictx` 读取 grant 调用 `authorizeTool(tool, grant)`；
-  - `ai.go:runToolWithApproval` 用根 chat grant；审批通过复合工具后构造一次性子 grant 调用 `execRunPipeline`/`execRunJob`；
-  - `pipeline.go:execRunPipeline`/`execRunJob` 接受父 grant，计算链式身份与深度后调用 `runPipelineWithGrant`（`runPipeline` 增加 grant 参数或 context 携带，**不改 `pipeline.RunContext` 结构**）；
-  - `aijob_agent.go:aiChatAgentWith/execAgentTool`：`agentOptions` 增加 `Grant toolGrant`；`execPipelineLLM` 从当前 grant 派生 agent 子 grant；
-  - `aitools.go` 的 `run_pipeline`/`run_job` 执行器读取父 grant。
-- **错误文案**：`parent grant denies tool "..."`、`composite cycle detected: <chain>`、`composite depth limit exceeded (4)`。
+  - 新增 `withToolGrant/toolGrantFromContext`；`withToolContext` 从 `ctx` 取 grant 写入 `ictx.Values()`；`execPipelineTool` 从 `ctx`/`ictx` 读取当前步 grant 调用 `authorizeTool(tool, grant)`；
+  - `ai.go:runToolWithApproval` 使用根 chat grant；chat 批准 `run_pipeline`/`run_job` 后以根模式调用 `execRunPipeline`/`execRunJob`（无需先构造并集 grant）；
+  - `pipeline.go`：`runPipeline` 增加运行模式/grant 上下文参数（`rootDefMode bool` 或 `rootGrant + nestedCeiling *toolGrant`；**不改 `pipeline.RunContext` 结构**），并在调度每个步骤时按 `toolStepGrant`/`llmStepGrant` 及嵌套 ceiling 计算步 grant；
+  - `pipeline_http.go:handlePipelineRun` 以根模式调用 `runPipeline`（使 `/api/pipeline/run` 的 `with.tools` 保留且不泄漏到 `tool/` 步骤）；
+  - `ai.go`/`aitools.go`：chat 批准的 `execRunPipeline`/`execRunJob` 以根模式进入；`run_pipeline`/`run_job` 被普通 agent 调用时读取当前 grant 作为嵌套 ceiling；
+  - `aijob_trigger.go`/`aijob_exec.go`/`aijob_target.go`：任务执行（`runAIJobOnce`→`runPipeline`）以根模式执行 `jobDef`；`execRunJob` 从目标任务解析 `jobDef` 以根模式执行；
+  - `aijob_agent.go`：`aiChatAgentWith/execAgentTool` 的 `agentOptions` 携带当前 grant；`execPipelineLLM` 以 `llmStepGrant`（根模式）或与父 ceiling 交集（嵌套模式）派生 agent grant；`execAITool` 不承担权限判定。
+- **错误文案**：工具授权拒绝统一沿用 12-0a 文案 `write tool %q must be listed in allowWrite`（不新增/不破坏既有断言）；复合进入保护新增 `composite cycle detected: <chain>`、`composite depth limit exceeded (4)`；复合工具自身被 Profile/父 grant 拒绝时仍由 `authorizeTool` 返回 `write tool "run_pipeline" must be listed in allowWrite`（或对应工具名）。
 
 ## 5. 实施边界与门禁
 
@@ -325,7 +342,7 @@ type toolGrant struct {
 
 ### 12-0b（后续单独验收）
 1. 根/子复合身份、深度 0→4 允许/5 拒绝、A→B→A 真实嵌套拒绝，错误文案确定。
-2. 权限交集覆盖工具名与 `api/`/`email:` 条目；聊天审批一次性子 grant、`mergeAllowWrite` 既有行为保持；`pet`/`mail_advice` 写/执行全拒；TR-B01 期望唯一确定。
+2. 权限按作用域隔离：`toolStepGrant(def)`（仅 `AllowWrite`）用于 `tool/`/`api/` 步骤，`llmStepGrant(def, step)`（`AllowWrite ∪ step.with.tools`）仅用于该 `llm` 步 agent；根模式入口（scheduled/API/chat 审批 `run_pipeline`/`run_job`）按定义自身作用域授权；嵌套子复合每一步与父 grant 取交集不可提权；`with.tools` 不得泄漏到同定义 `tool/` 步骤；`pet`/`mail_advice` 写/执行全拒；TR-B01 期望唯一确定。
 3. 同层并行复合步骤无数据竞争（`-race`）、grant 隔离；单层调用与定时任务黑名单行为不变。
 
 ## 7. 风险、回滚与后续
@@ -341,3 +358,5 @@ type toolGrant struct {
 - V3（2026-12-24）：按用户确认拆为 12-0a（纯规范化）与 12-0b（嵌套保护），收敛 Profile。
 - V4（2026-12-24）：按独立设计审查 `DEL-056` 的 F-01~F-13 修订：Access 与 NeedApproval 解耦并列出无审批写工具例外；取消 Exposable，内部 llm/agent 改用独立 descriptor 且 aiToolByName 不包含；保留 web_search 旧匹配与 mail_advice UseWebSearch 门控；normalize 兜底测试注入 MCP；补全工具元数据表/run_code/sandbox/update_state 处理；明确 Profile 过滤公式；明确 inference 授权拒绝文案；12-0b 改用不可变 grant + 显式身份/深度/桥接/聊天审批快照/非工具 allowWrite 交集。待第 2 轮独立审查。
 - V5（2026-12-24，小修）：按实施基线核对，将 §3.4 `pet` 内置工具顺序改为实际 catalog 顺序（`query_activity` 在 `recall` 前）；其余设计不变（第 2 轮审查 `DEL-057` 已 PASS 12-0a，本小修已记录于实施报告）。
+- V6（2026-12-24，12-0b 修订，关闭 B-01）：新增 `staticPreauth(def)`（`AllowWrite` 工具展开 ∪ 所有 `llm` 步 `with.tools` 展开 + 非工具项），统一用于 scheduled 根、`/api/pipeline/run` 根与 chat 审批 `run_pipeline`/`run_job` 的一次性子 grant；嵌套子复合仍与父 grant 取交集；同步 §6 验收标准。仅修订 12-0b 设计，12-0a 已冻结内容不变（V5 已基线）。
+- V7（2026-12-24，12-0b 修订，关闭 B-02）：用作用域分离取代 `staticPreauth` 并集——`toolStepGrant(def)` 只含 `AllowWrite`（用于 `tool/`/`api/` 步骤），`llmStepGrant(def, step)` 含 `AllowWrite ∪ step.with.tools`（仅用于该 `llm` 步 agent）；根模式入口按定义自身作用域授权，嵌套子复合按步与父 grant 取交集；补充 `pipeline_http.go`/`aijob_trigger.go`/`aijob_exec.go` 桥接点与错误文案边界；同步 §6 验收标准。仅修订 12-0b 设计。

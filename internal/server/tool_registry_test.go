@@ -1,7 +1,10 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 
@@ -318,4 +321,287 @@ func TestToolRegistryScheduledAndBlacklist(t *testing.T) {
 	err := srv.validateAIJobDefinition(apiDef)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not allowed")
+}
+
+func TestToolCompositionScopeGrants(t *testing.T) {
+	srv, _ := newAIJobSaveTestServer(t)
+	def := pipeline.Definition{
+		AllowWrite: []string{"api/tasks", "email:a@x.com"},
+		Steps: []pipeline.Step{
+			{ID: "call", Uses: "tool/write_file"},
+			{ID: "chat", Uses: "llm", With: map[string]any{"prompt": "x", "tools": []any{"write_file", "notify_user"}}},
+		},
+	}
+
+	toolG := srv.toolStepGrant(def)
+	assert.Empty(t, toolG.AllowTools)
+	assert.True(t, toolG.AllowEntries["api/tasks"])
+	assert.True(t, toolG.AllowEntries["email:a@x.com"])
+	assert.False(t, toolG.AllowTools["write_file"])
+
+	llmG := srv.llmStepGrant(def, []string{"write_file"})
+	assert.True(t, llmG.AllowTools["write_file"])
+	assert.False(t, llmG.AllowTools["notify_user"])
+	assert.True(t, llmG.AllowEntries["api/tasks"])
+
+	writeFile := srv.aiToolByName("write_file")
+	require.NotNil(t, writeFile)
+	decision, reason := srv.authorizeTool(*writeFile, toolG)
+	assert.Equal(t, toolAuthDeny, decision)
+	assert.Equal(t, `write tool "write_file" must be listed in allowWrite`, reason)
+	decision, _ = srv.authorizeTool(*writeFile, llmG)
+	assert.Equal(t, toolAuthAllow, decision)
+
+	// 嵌套 ceiling 与子作用域取交集：父只允许 write_file 时，子 llm 步 with.tools 的 notify_user 不可提权。
+	ceiling := toolGrant{
+		Profile:      "pipeline",
+		AllowTools:   map[string]bool{"write_file": true},
+		AllowEntries: map[string]bool{"api/tasks": true},
+	}
+	restricted := srv.restrictGrant(ceiling, srv.llmStepGrant(def, []string{"write_file", "notify_user"}))
+	assert.True(t, restricted.AllowTools["write_file"])
+	assert.False(t, restricted.AllowTools["notify_user"])
+	assert.True(t, restricted.AllowEntries["api/tasks"])
+	assert.False(t, restricted.AllowEntries["email:a@x.com"])
+
+	// 根模式：tool/ 步骤不继承 llm 步 with.tools（B-02）；llm 步 agent 仅继承本步 with.tools 并压入 agent 身份。
+	state := pipelineExecState{rootDef: true, profile: "pipeline", stack: []string{"job:1"}, depth: 0, agentPrefix: "job:1"}
+	toolCtx, err := srv.pipelineStepContext(context.Background(), "call", "tool", map[string]any{}, def, state)
+	require.NoError(t, err)
+	toolGrantCtx, ok := toolGrantFromContext(toolCtx)
+	require.True(t, ok)
+	assert.Empty(t, toolGrantCtx.AllowTools)
+	assert.Equal(t, []string{"job:1"}, toolGrantCtx.Stack)
+	assert.Equal(t, 0, toolGrantCtx.Depth)
+
+	llmCtx, err := srv.pipelineStepContext(context.Background(), "chat", "llm", def.Steps[1].With, def, state)
+	require.NoError(t, err)
+	llmGrantCtx, ok := toolGrantFromContext(llmCtx)
+	require.True(t, ok)
+	assert.True(t, llmGrantCtx.AllowTools["write_file"])
+	assert.True(t, llmGrantCtx.AllowTools["notify_user"])
+	assert.False(t, llmGrantCtx.AllowTools["delete_task"])
+	assert.Equal(t, []string{"job:1", "agent:job:1:chat"}, llmGrantCtx.Stack)
+	assert.Equal(t, 1, llmGrantCtx.Depth)
+	assert.False(t, llmGrantCtx.AllowApproval)
+
+	// 嵌套模式：子定义自身 with.tools 也受父 ceiling 约束。
+	nestedState := pipelineExecState{
+		rootDef:     false,
+		ceiling:     &ceiling,
+		profile:     "pipeline",
+		stack:       []string{"agent:chat", "pipeline:parent"},
+		depth:       1,
+		agentPrefix: "pipeline:parent",
+	}
+	nestedCtx, err := srv.pipelineStepContext(context.Background(), "chat", "llm", def.Steps[1].With, def, nestedState)
+	require.NoError(t, err)
+	nestedGrant, ok := toolGrantFromContext(nestedCtx)
+	require.True(t, ok)
+	assert.True(t, nestedGrant.AllowTools["write_file"])
+	assert.False(t, nestedGrant.AllowTools["notify_user"])
+	assert.Equal(t, 2, nestedGrant.Depth)
+}
+
+func TestToolCompositionCycleAndDepth(t *testing.T) {
+	srv, _ := newAIJobSaveTestServer(t)
+	parent := toolGrant{Profile: "chat", AllowApproval: true, Stack: []string{"agent:chat"}, Depth: 0, AllowTools: map[string]bool{"write_file": true}}
+
+	child, err := srv.enterComposite(parent, "pipeline:aaa")
+	require.NoError(t, err)
+	assert.Equal(t, 1, child.Depth)
+	assert.Equal(t, []string{"agent:chat", "pipeline:aaa"}, child.Stack)
+	assert.False(t, child.AllowApproval)
+	assert.True(t, child.AllowTools["write_file"])
+	// 父 grant 不可被修改。
+	assert.Equal(t, 0, parent.Depth)
+	assert.Equal(t, []string{"agent:chat"}, parent.Stack)
+
+	_, err = srv.enterComposite(child, "pipeline:aaa")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "composite cycle detected")
+
+	deep := toolGrant{Profile: "pipeline", Stack: []string{"a", "b", "c", "d"}, Depth: 3}
+	allowed, err := srv.enterComposite(deep, "e")
+	require.NoError(t, err)
+	assert.Equal(t, 4, allowed.Depth)
+	assert.Len(t, allowed.Stack, 5)
+	_, err = srv.enterComposite(allowed, "f")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "composite depth limit exceeded (4)")
+
+	// 独立快照：并行派生互不共享 Stack 底层数组。
+	branchA, err := srv.enterComposite(parent, "pipeline:a")
+	require.NoError(t, err)
+	branchB, err := srv.enterComposite(parent, "pipeline:b")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"agent:chat", "pipeline:a"}, branchA.Stack)
+	assert.Equal(t, []string{"agent:chat", "pipeline:b"}, branchB.Stack)
+}
+
+func TestToolCompositionEntryStates(t *testing.T) {
+	srv, _ := newAIJobSaveTestServer(t)
+	def := pipeline.Definition{Name: "p", Steps: []pipeline.Step{{ID: "s", Uses: "tool/read_file"}}}
+	fp := definitionFingerprint(def)
+
+	root, err := srv.pipelineEntryState(nil, def)
+	require.NoError(t, err)
+	assert.True(t, root.rootDef)
+	assert.Nil(t, root.ceiling)
+	assert.Equal(t, []string{"pipeline:" + fp}, root.stack)
+	assert.Equal(t, 0, root.depth)
+
+	rec := newCaptureWriter()
+	ictx := srv.app.ContextPool.Acquire(rec, httptest.NewRequest(http.MethodPost, "/", nil))
+	defer srv.app.ContextPool.Release(ictx)
+
+	chatGrant := toolGrant{Profile: "chat", AllowApproval: true, Stack: []string{"agent:chat"}, Depth: 0}
+	ictx.Values().Set(irisKeyToolGrant, chatGrant)
+	ictx.Values().Set(irisKeyRootComposite, true)
+	chatPipeline, err := srv.pipelineEntryState(ictx, def)
+	require.NoError(t, err)
+	assert.True(t, chatPipeline.rootDef)
+	assert.Nil(t, chatPipeline.ceiling)
+	assert.Equal(t, 1, chatPipeline.depth)
+	assert.Equal(t, []string{"agent:chat", "pipeline:" + fp}, chatPipeline.stack)
+
+	ictx.Values().Set(irisKeyRootComposite, false)
+	parent := toolGrant{
+		Profile:    "pipeline",
+		AllowTools: map[string]bool{"write_file": true},
+		Stack:      []string{"agent:chat", "pipeline:parent"},
+		Depth:      1,
+	}
+	ictx.Values().Set(irisKeyToolGrant, parent)
+	nested, err := srv.pipelineEntryState(ictx, def)
+	require.NoError(t, err)
+	assert.False(t, nested.rootDef)
+	require.NotNil(t, nested.ceiling)
+	assert.True(t, nested.ceiling.AllowTools["write_file"])
+	assert.Equal(t, 2, nested.depth)
+	assert.Equal(t, []string{"agent:chat", "pipeline:parent", "pipeline:" + fp}, nested.stack)
+
+	// 循环身份：嵌套调用同一 pipeline 定义。
+	ictx.Values().Set(irisKeyToolGrant, toolGrant{
+		Profile: "pipeline",
+		Stack:   []string{"agent:chat", "pipeline:" + fp},
+		Depth:   1,
+	})
+	_, err = srv.pipelineEntryState(ictx, def)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "composite cycle detected")
+
+	// run_job 根/嵌套状态。
+	ictx.Values().Set(irisKeyRootComposite, true)
+	ictx.Values().Set(irisKeyToolGrant, chatGrant)
+	chatJob, err := srv.jobEntryState(ictx, 7)
+	require.NoError(t, err)
+	assert.True(t, chatJob.rootDef)
+	assert.Equal(t, 1, chatJob.depth)
+	assert.Equal(t, []string{"agent:chat", "job:7"}, chatJob.stack)
+
+	ictx.Values().Set(irisKeyRootComposite, false)
+	ictx.Values().Set(irisKeyToolGrant, parent)
+	nestedJob, err := srv.jobEntryState(ictx, 7)
+	require.NoError(t, err)
+	assert.False(t, nestedJob.rootDef)
+	assert.Equal(t, 2, nestedJob.depth)
+	assert.Equal(t, []string{"agent:chat", "pipeline:parent", "job:7"}, nestedJob.stack)
+
+	// 同 job 嵌套循环。
+	ictx.Values().Set(irisKeyToolGrant, toolGrant{Profile: "scheduled", Stack: []string{"agent:chat", "job:7"}, Depth: 1})
+	_, err = srv.jobEntryState(ictx, 7)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "composite cycle detected")
+}
+
+func TestToolCompositionChatRootModeComposite(t *testing.T) {
+	srv, _ := newAIJobSaveTestServer(t)
+	rec := newCaptureWriter()
+	ictx := srv.app.ContextPool.Acquire(rec, httptest.NewRequest(http.MethodPost, "/", nil))
+	defer srv.app.ContextPool.Release(ictx)
+	ictx.Values().Set("userID", int64(1))
+	ictx.Values().Set("orgID", int64(1))
+
+	runPipelineTool := srv.aiToolByName("run_pipeline")
+	require.NotNil(t, runPipelineTool)
+	require.Equal(t, toolKindComposite, runPipelineTool.Kind)
+
+	runDef := func(def map[string]any) map[string]any {
+		raw, err := json.Marshal(def)
+		require.NoError(t, err)
+		call := aiToolCall{ID: "c1", Type: "function", Function: aiToolCallFunction{Name: "run_pipeline", Arguments: string(raw)}}
+		got := srv.execChatTool(ictx, call, *runPipelineTool)
+		out, ok := got.(map[string]any)
+		require.True(t, ok, "unexpected result type: %T", got)
+		return out
+	}
+
+	// 根模式：llm 步 with.tools 不应授权同定义 tool/ 步骤（B-02）；tool 步骤先执行直接拒绝。
+	out := runDef(map[string]any{
+		"name": "b02",
+		"steps": []any{
+			map[string]any{"id": "call", "uses": "tool/write_file"},
+			map[string]any{"id": "chat", "uses": "llm", "with": map[string]any{"prompt": "x", "tools": []any{"write_file"}}},
+		},
+	})
+	assert.Equal(t, "failed", out["status"])
+	assert.Contains(t, out["error"], `write tool "write_file" must be listed in allowWrite`)
+
+	// 根模式：def.AllowWrite 显式授权 tool/ 步骤后可通过授权（缺参报参数错误而非授权错误）。
+	out = runDef(map[string]any{
+		"name":       "b02-allowed",
+		"allowWrite": []any{"write_file"},
+		"steps":      []any{map[string]any{"id": "call", "uses": "tool/write_file"}},
+	})
+	assert.Equal(t, "failed", out["status"])
+	assert.NotContains(t, out["error"], "must be listed in allowWrite")
+
+	// 复合执行结束后根标记/临时 grant 已清理，不影响后续普通对话。
+	assert.False(t, isRootCompositeFromIris(ictx))
+	g, _ := currentToolGrantFromIris(ictx)
+	assert.Nil(t, g.AllowTools)
+	assert.Empty(t, g.Stack)
+}
+
+func TestToolCompositionParallelStepsRace(t *testing.T) {
+	srv, _ := newAIJobSaveTestServer(t)
+	inner := map[string]any{
+		"name":       "inner",
+		"allowWrite": []any{"read_file"},
+		"steps":      []any{map[string]any{"id": "r", "uses": "tool/read_file", "with": map[string]any{"path": "/no-such-file-for-race.txt"}}},
+	}
+	def := pipeline.Definition{
+		Name:       "outer-parallel",
+		AllowWrite: []string{"run_pipeline"},
+		Steps: []pipeline.Step{
+			{ID: "a", Uses: "tool/run_pipeline", Needs: []string{}, With: inner},
+			{ID: "b", Uses: "tool/run_pipeline", Needs: []string{}, With: inner},
+		},
+	}
+	results, runErr := srv.runPipeline(context.Background(), 1, 1, "race-run-1", def)
+	require.Len(t, results, 2)
+	if runErr != nil {
+		assert.NotContains(t, runErr.Error(), "composite cycle")
+		assert.NotContains(t, runErr.Error(), "must be listed in allowWrite")
+	}
+	for _, r := range results {
+		assert.NotContains(t, r.Error, "composite cycle")
+		assert.NotContains(t, r.Error, "must be listed in allowWrite")
+	}
+}
+
+func TestToolCompositionExecPipelineToolGrant(t *testing.T) {
+	srv, _ := newAIJobSaveTestServer(t)
+	rctx := pipeline.NewRunContext(1, 2)
+
+	deniedCtx := withToolGrant(context.Background(), toolGrant{AllowTools: map[string]bool{}, AllowEntries: map[string]bool{}})
+	_, err := srv.execPipelineTool(deniedCtx, "write_file", map[string]any{}, pipeline.Definition{}, rctx)
+	require.Error(t, err)
+	assert.Equal(t, `write tool "write_file" must be listed in allowWrite`, err.Error())
+
+	allowedCtx := withToolGrant(context.Background(), toolGrant{AllowTools: map[string]bool{"write_file": true}})
+	_, err = srv.execPipelineTool(allowedCtx, "write_file", map[string]any{}, pipeline.Definition{}, rctx)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "must be listed in allowWrite")
 }

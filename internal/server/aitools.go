@@ -1602,7 +1602,15 @@ func execRunJob(s *Server, ctx iris.Context, args map[string]any) any {
 	if jobID <= 0 {
 		return map[string]any{"error": "jobId is required"}
 	}
-	if err := s.RunJobNow(aiToolRunCtx(ctx), currentOrgID(ctx), currentUserID(ctx), jobID); err != nil {
+	state, stateErr := s.jobEntryState(ctx, jobID)
+	if stateErr != nil {
+		return map[string]any{"error": stateErr.Error()}
+	}
+	baseCtx := aiToolRunCtx(ctx)
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	if err := s.RunJobNow(withPipelineExecState(baseCtx, state), currentOrgID(ctx), currentUserID(ctx), jobID); err != nil {
 		return map[string]any{"error": err.Error()}
 	}
 	return map[string]any{

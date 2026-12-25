@@ -136,7 +136,8 @@ type agentOptions struct {
 	ToolNames  []string
 	AllowWrite []string
 	MaxRounds  int
-	Thinking   *bool // nil = 跟随 ai.chat.thinking / 网关配置
+	Thinking   *bool      // nil = 跟随 ai.chat.thinking / 网关配置
+	Grant      *toolGrant // 12-0b：当前 agent 的有效授权快照；nil = 由 AllowWrite+ToolNames 生成兼容 grant
 }
 
 func (s *Server) aiChatAgent(stepID string, ctx context.Context, prompt string, names []string, def pipeline.Definition, rctx *pipeline.RunContext, maxRounds int) (string, string, error) {
@@ -162,6 +163,21 @@ func (s *Server) aiChatAgentWith(opt agentOptions, ctx context.Context, rctx *pi
 	}
 	maxRounds := normalizeMaxRounds(opt.MaxRounds)
 	stepDef := pipeline.Definition{AllowWrite: mergeAllowWrite(opt.AllowWrite, opt.ToolNames)}
+	var effectiveGrant toolGrant
+	if opt.Grant != nil {
+		effectiveGrant = cloneToolGrant(*opt.Grant)
+	} else {
+		// 兼容独立调用（如 mail_advice/aiChatAgent 旧签名）：保持旧 mergeAllowWrite 行为。
+		allowTools, allowEntries := s.splitAllowWrite(mergeAllowWrite(opt.AllowWrite, opt.ToolNames))
+		effectiveGrant = toolGrant{
+			Profile:      "agent",
+			AllowTools:   allowTools,
+			AllowEntries: allowEntries,
+			Stack:        []string{"agent:" + stepID},
+			Depth:        0,
+		}
+	}
+	runCtx := withToolGrant(ctx, effectiveGrant)
 	system := opt.System
 	if strings.TrimSpace(system) == "" {
 		system = defaultAgentSystem
@@ -210,7 +226,7 @@ func (s *Server) aiChatAgentWith(opt agentOptions, ctx context.Context, rctx *pi
 		start := time.Now()
 		var firstAt time.Duration
 		contentChars, reasoningChars := 0, 0
-		msg, finish, roundUsage, err := s.aiChatRound(ctx, gw, payload, func(kind, text string) {
+		msg, finish, roundUsage, err := s.aiChatRound(runCtx, gw, payload, func(kind, text string) {
 			if firstAt == 0 {
 				firstAt = time.Since(start)
 			}
@@ -250,7 +266,7 @@ func (s *Server) aiChatAgentWith(opt agentOptions, ctx context.Context, rctx *pi
 			toolCallsUsed++
 			logf("工具调用 %s(%s)", call.Function.Name, truncateStr(call.Function.Arguments, 200))
 			toolStart := time.Now()
-			result := s.execAgentTool(ctx, call, opt.ToolNames, stepDef, rctx)
+			result := s.execAgentTool(runCtx, call, opt.ToolNames, stepDef, rctx)
 			resultJSON, _ := json.Marshal(result)
 			logf("工具返回 %s：%d 字节（%s）", call.Function.Name, len(resultJSON), formatLogDuration(time.Since(toolStart)))
 			msgs = append(msgs, aiMessage{Role: "tool", ToolCallID: call.ID,

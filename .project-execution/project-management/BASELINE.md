@@ -24,7 +24,25 @@
 - 归档历史版本（不参与当前基线指针）：`DEL-003` V1、`DEL-004` V1、`DEL-007` V2、`DEL-008` V2。
 - 已接受已知项（验收记录 `DEL-027`）：`DEL-010` V3 §6 设计已披露偏差 11 项、`DEL-020` LOW-3/INFO-2、`DEL-025` LOW-1 + 5 INFO；整改方案草案见 `DEL-031`（未实施、未授权）。
 
-## 阶段基线：stage12-0（仅 12-0a）
+## 阶段基线：stage12-0（V2，当前，完整 12-0a + 12-0b）
+
+| 项 | 值 |
+|---|---|
+| Baseline ID | `BASELINE-STAGE12-0-V2` |
+| Project / Stage | Workbench / `stage12-0`（完整：12-0a + 12-0b） |
+| 冻结时间 | 2026-12-24（平台提供日期，具体时刻 `UNKNOWN`） |
+| 基线状态 | `FROZEN`（纳入产物 `BASELINED`） |
+| 替代关系 | 替代 `BASELINE-STAGE12-0A-V1`（历史保留，仅 12-0a） |
+| 阶段基线记录 | `.project-execution/stages/2026-12-24_tools-normalization/baseline/STAGE12-0_BASELINE_V2_TOOLS_NORMALIZATION.md`（`DEL-075` V1） |
+| 交付物清单 | `.project-execution/stages/2026-12-24_tools-normalization/MANIFEST.md` |
+| 12-0a 验收 | `DEC-20261224-018`（`DEL-062`）/ `DEL-063` |
+| 12-0b 验收 | `DEC-20261224-021`（`DEL-072`）/ `DEL-073` |
+| 基线更新/提交授权 | `DEC-20261224-022`（`DEL-074`，基线更新 + Git Commit；不含 Push/部署） |
+
+- 纳入范围：`DEL-052`~`DEL-073` 当前权威版本 + 12-0a/12-0b 源码、测试、基线夹具与 CHANGELOG 快照（哈希清单见 `DEL-075`）。
+- 未纳入：`stage12-1` 文档、既有未提交前端桌宠改动。
+
+## 历史基线：stage12-0A（V1，仅 12-0a，已由 V2 替代）
 
 | 项 | 值 |
 |---|---|

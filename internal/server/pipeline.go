@@ -53,6 +53,9 @@ func (s *Server) withToolContext(ctx context.Context, orgID, userID int64, fn fu
 	defer s.app.ContextPool.Release(ictx)
 	ictx.Values().Set("userID", userID)
 	ictx.Values().Set("orgID", orgID)
+	if grant, ok := toolGrantFromContext(ctx); ok {
+		ictx.Values().Set(irisKeyToolGrant, grant)
+	}
 	// 任务作用域同样要落到工具侧：update_state / remember 按 jobID 判定归属，
 	// 只在 RunContext 上标了任务、这里不补会出现「工具可见但一调就报无作用域」。
 	if jobID := jobIDFrom(ctx); jobID > 0 {
@@ -100,14 +103,21 @@ func validateFileStepPath(args map[string]any) error {
 	return nil
 }
 
-// execPipelineTool 执行一次 AI 工具：写类工具必须在 allowWrite 中显式授权
+// execPipelineTool 执行一次 AI 工具：授权按当前上下文 grant（12-0b 作用域/嵌套交集）判定
 func (s *Server) execPipelineTool(ctx context.Context, name string, args map[string]any, def pipeline.Definition, rctx *pipeline.RunContext) (any, error) {
 	tool := s.aiToolByName(name)
 	if tool == nil {
 		return nil, fmt.Errorf("unknown tool %q", name)
 	}
-	// allowWrite 里可能是能力别名（files / web_search / sandbox），先展开再比对
-	if decision, reason := s.authorizeTool(*tool, toolGrant{AllowWrite: def.AllowWrite}); decision != toolAuthAllow {
+	grant, hasGrant := toolGrantFromContext(ctx)
+	if !hasGrant {
+		allowTools, allowEntries := s.splitAllowWrite(def.AllowWrite)
+		grant = toolGrant{AllowTools: allowTools, AllowEntries: allowEntries}
+	}
+	if decision, reason := s.authorizeTool(*tool, grant); decision != toolAuthAllow {
+		if reason == "" {
+			reason = fmt.Sprintf("write tool %q must be listed in allowWrite", tool.Name)
+		}
 		return nil, fmt.Errorf("%s", reason)
 	}
 	if pipelineFileTools[name] {
@@ -122,9 +132,13 @@ func (s *Server) execPipelineTool(ctx context.Context, name string, args map[str
 		Function: aiToolCallFunction{Name: name, Arguments: string(argsJSON)},
 	}
 	result := s.withToolContext(ctx, rctx.OrgID, rctx.UserID, func(ictx iris.Context) any {
-		// 参数级预授权：把本次流程的 allowWrite 带进工具上下文，
+		// 参数级预授权：把当前有效 grant 的工具与条目带进工具上下文，
 		// send_email 用它校验「发往本人以外地址」是否有 email:<地址> 授权。
-		ictx.Values().Set("jobAllowWrite", def.AllowWrite)
+		if hasGrant {
+			ictx.Values().Set("jobAllowWrite", grantAllowList(grant))
+		} else {
+			ictx.Values().Set("jobAllowWrite", def.AllowWrite)
+		}
 		return s.execAITool(ictx, call)
 	})
 	if m, ok := result.(map[string]any); ok {
@@ -190,7 +204,19 @@ func (s *Server) execPipelineLLM(stepID string, ctx context.Context, args map[st
 		rctx.Logf(stepID, "生成 %d 字", len([]rune(content)))
 		return content, nil
 	}
-	content, reasoning, err := s.aiChatAgent(stepID, ctx, prompt, names, def, rctx, maxRounds)
+	var grantPtr *toolGrant
+	if g, ok := toolGrantFromContext(ctx); ok {
+		gc := cloneToolGrant(g)
+		grantPtr = &gc
+	}
+	content, reasoning, err := s.aiChatAgentWith(agentOptions{
+		StepID:     stepID,
+		Prompt:     prompt,
+		ToolNames:  names,
+		AllowWrite: def.AllowWrite,
+		MaxRounds:  maxRounds,
+		Grant:      grantPtr,
+	}, ctx, rctx)
 	rctx.SetReasoning(stepID, reasoning)
 	return content, err
 }
@@ -231,7 +257,11 @@ func formatToolNames(names []string) string {
 // execPipelineAPI 调用站内 /api/*：自签 token 携带当前用户身份，
 // 非 GET 方法需在 allowWrite 里按 "api/<path>" 显式授权。
 func (s *Server) execPipelineAPI(ctx context.Context, name string, args map[string]any, def pipeline.Definition, rctx *pipeline.RunContext) (any, error) {
-	path, method, err := resolveAPIRequest(name, args, def)
+	effectiveDef := def
+	if g, ok := toolGrantFromContext(ctx); ok {
+		effectiveDef = pipeline.Definition{AllowWrite: grantAllowEntryList(g)}
+	}
+	path, method, err := resolveAPIRequest(name, args, effectiveDef)
 	if err != nil {
 		return nil, err
 	}
@@ -315,9 +345,20 @@ func (s *Server) runPipeline(ctx context.Context, orgID, userID int64, runID str
 	// 步骤日志：执行器写 RunContext，运行中直推 SSE（pipelineLive.log），
 	// 终态随 attachLogs 归档进 StepResult.Log
 	rctx.SetLogHook(func(stepID, text string) { s.pipelineLive.log(runID, stepID, text) })
+	state, okState := pipelineExecStateFromContext(ctx)
+	if !okState {
+		fp := definitionFingerprint(def)
+		state = pipelineExecState{rootDef: true, stack: []string{"pipeline:" + fp}, depth: 0, profile: "pipeline", agentPrefix: "pipeline:" + fp}
+	}
 	exec := func(stepCtx context.Context, stepID, kind, name string, stepArgs map[string]any, rctx *pipeline.RunContext) (any, error) {
 		start := time.Now()
 		rctx.Logf(stepID, "开始 %s：%s", kind, name)
+		grantCtx, grantErr := s.pipelineStepContext(stepCtx, stepID, kind, stepArgs, def, state)
+		if grantErr != nil {
+			rctx.Logf(stepID, "失败（%s）：%v", formatLogDuration(time.Since(start)), grantErr)
+			return nil, grantErr
+		}
+		stepCtx = grantCtx
 		var (
 			out any
 			err error
@@ -362,6 +403,41 @@ func (s *Server) runPipeline(ctx context.Context, orgID, userID int64, runID str
 	return results, runErr
 }
 
+// pipelineStepContext 为单个步骤计算不可变 grant（不改 RunContext）：
+//   - 根模式：tool/api 步骤只用 def.AllowWrite（toolStepGrant）；llm 步只在该步叠加 with.tools（llmStepGrant）；
+//   - 嵌套模式：定义作用域再与父 ceiling 取交集；llm 步带 tools 时进入 agent 复合身份（循环/深度检查）。
+func (s *Server) pipelineStepContext(ctx context.Context, stepID, kind string, args map[string]any, def pipeline.Definition, state pipelineExecState) (context.Context, error) {
+	var scope toolGrant
+	var stepTools []string
+	if kind == "llm" {
+		names, err := stepToolNames(args)
+		if err != nil {
+			return ctx, err
+		}
+		names = s.expandToolAliases(names)
+		stepTools = names
+		scope = s.llmStepGrant(def, names)
+	} else {
+		scope = s.toolStepGrant(def)
+	}
+	if !state.rootDef && state.ceiling != nil {
+		scope = s.restrictGrant(*state.ceiling, scope)
+	}
+	scope.Profile = state.profile
+	scope.Stack = append([]string(nil), state.stack...)
+	scope.Depth = state.depth
+	scope.AllowApproval = false
+	if kind == "llm" && len(stepTools) > 0 {
+		id := fmt.Sprintf("agent:%s:%s", state.agentPrefix, stepID)
+		entered, err := s.enterComposite(scope, id)
+		if err != nil {
+			return ctx, err
+		}
+		scope = entered
+	}
+	return withToolGrant(ctx, scope), nil
+}
+
 // aiJobIDFromArgs 解析 run_pipeline 的可选 jobId（JSON number/string 都可能）。
 func aiJobIDFromArgs(v any) int64 {
 	switch n := v.(type) {
@@ -379,6 +455,68 @@ func aiJobIDFromArgs(v any) int64 {
 		return i
 	}
 	return 0
+}
+
+// pipelineEntryState 决定一次 run_pipeline 调用的执行模式与复合身份：
+//   - chat 审批后的顶层调用（root 标记）：该定义根模式执行，但仍从 chat 根压入 pipeline 身份并检查深度；
+//   - agent 内的嵌套调用（当前上下文有 grant）：子 grant 与父 ceiling 取交集，压栈并检查循环/深度；
+//   - 无上下文（直接调用/测试）：按根模式、以 pipeline:<fp> 为根。
+func (s *Server) pipelineEntryState(ctx iris.Context, def pipeline.Definition) (pipelineExecState, error) {
+	fp := definitionFingerprint(def)
+	id := "pipeline:" + fp
+	rootState := pipelineExecState{rootDef: true, stack: []string{id}, depth: 0, profile: "pipeline", agentPrefix: id}
+	if ctx == nil {
+		return rootState, nil
+	}
+	if isRootCompositeFromIris(ctx) {
+		parent := toolGrant{Profile: "chat", AllowApproval: true, Stack: []string{"agent:chat"}, Depth: 0}
+		if g, ok := currentToolGrantFromIris(ctx); ok {
+			parent = g
+		}
+		entered, err := s.enterComposite(parent, id)
+		if err != nil {
+			return pipelineExecState{}, err
+		}
+		return pipelineExecState{rootDef: true, stack: entered.Stack, depth: entered.Depth, profile: "pipeline", agentPrefix: id}, nil
+	}
+	if parent, ok := currentToolGrantFromIris(ctx); ok {
+		entered, err := s.enterComposite(parent, id)
+		if err != nil {
+			return pipelineExecState{}, err
+		}
+		ceiling := cloneToolGrant(parent)
+		return pipelineExecState{rootDef: false, ceiling: &ceiling, stack: entered.Stack, depth: entered.Depth, profile: parent.Profile, agentPrefix: id}, nil
+	}
+	return rootState, nil
+}
+
+// jobEntryState 决定一次 run_job 工具调用的执行模式与复合身份（job:<id> 压栈/循环/深度检查）。
+func (s *Server) jobEntryState(ctx iris.Context, jobID int64) (pipelineExecState, error) {
+	id := fmt.Sprintf("job:%d", jobID)
+	rootState := pipelineExecState{rootDef: true, stack: []string{id}, depth: 0, profile: "scheduled", agentPrefix: id}
+	if ctx == nil {
+		return rootState, nil
+	}
+	if isRootCompositeFromIris(ctx) {
+		parent := toolGrant{Profile: "chat", AllowApproval: true, Stack: []string{"agent:chat"}, Depth: 0}
+		if g, ok := currentToolGrantFromIris(ctx); ok {
+			parent = g
+		}
+		entered, err := s.enterComposite(parent, id)
+		if err != nil {
+			return pipelineExecState{}, err
+		}
+		return pipelineExecState{rootDef: true, stack: entered.Stack, depth: entered.Depth, profile: "scheduled", agentPrefix: id}, nil
+	}
+	if parent, ok := currentToolGrantFromIris(ctx); ok {
+		entered, err := s.enterComposite(parent, id)
+		if err != nil {
+			return pipelineExecState{}, err
+		}
+		ceiling := cloneToolGrant(parent)
+		return pipelineExecState{rootDef: false, ceiling: &ceiling, stack: entered.Stack, depth: entered.Depth, profile: parent.Profile, agentPrefix: id}, nil
+	}
+	return rootState, nil
 }
 
 // execRunPipeline AI 工具入口：整条流程一次审批，按序执行（运行态在内存、
@@ -418,7 +556,15 @@ func execRunPipeline(s *Server, ctx iris.Context, args map[string]any) any {
 
 	start := time.Now()
 	runID := uuid.NewString()
-	results, runErr := s.runPipeline(aiToolRunCtx(ctx), orgID, userID, runID, def)
+	execState, stateErr := s.pipelineEntryState(ctx, def)
+	if stateErr != nil {
+		return map[string]any{"error": stateErr.Error()}
+	}
+	baseCtx := aiToolRunCtx(ctx)
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	results, runErr := s.runPipeline(withPipelineExecState(baseCtx, execState), orgID, userID, runID, def)
 	status, errMsg := "done", ""
 	if runErr != nil {
 		status, errMsg = "failed", runErr.Error()

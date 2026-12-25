@@ -3,7 +3,7 @@
 ## 阶段概览（面向人）
 
 - **本阶段目标**：以 `inbox_messages` 为被动推送输入，以用户主动关注（当前查看/编辑对象指针与停留元数据）为主动输入，融合后端工作记忆与现有长期记忆，由复用现有 Agent 工具环的 PetMind 判断并输出前端气泡建议；第一阶段不执行写操作。
-- **当前进度**：`stage12-0` 已完成；stage12-1 设计 V7 经 5 轮审查 CONDITIONAL PASS，用户已批准并显式确认 N-13（`DEL-084` / `DEC-20261224-025`）且授权实施与测试；实施/测试已完成（`DEL-085`/`DEL-086`），第 1 轮实施审查 `DEL-087` FAIL（B-01：TodoView import 位置错误）→ 已整改，第 2 轮实施复审 `DEL-088` 关闭 B-01、发现 B-02（旧前端测试 flags 断言仍 7 键）→ 已整改；第 3 轮实施复审 `DEL-089` **CONDITIONAL PASS**（0 阻断；B-02 关闭），用户验收通过（`DEL-090`/`DEL-091`，接受剩余非阻断范围）；已按 `DEC-20261224-027` 冻结基线 `BASELINE-STAGE12-1-V1` 并授权 Commit/Push/重新构建部署（记录 `DEL-092`/`DEL-093`）；部署已完成（`DEL-094`：commit `508c2c5`、`make build`、本机 `:8001` 重启健康检查通过；未打 tag/Release/跨主机部署）；**补齐轮**（动态焦点适配器 + HTTP/stub 测试）已按用户指示继续收尾：独立实施审查 `DEL-095` FAIL（B-01/B-02/B-03）→ 整改 → `DEL-096` 关闭 B-02/B-03、B-01 残余 B-04 → 路由守卫修复（Maintainer 自查）→ 基线 `BASELINE-STAGE12-1-V2` 已冻结并提交/推送/重新构建部署（`DEC-20261224-028` / `DEL-097` / `DEL-098`，部署记录 `DEL-099`）。
+- **当前进度**：`stage12-0` 已完成；stage12-1 设计 V7 经 5 轮审查 CONDITIONAL PASS，用户已批准并显式确认 N-13（`DEL-084` / `DEC-20261224-025`）且授权实施与测试；实施/测试已完成（`DEL-085`/`DEL-086`），第 1 轮实施审查 `DEL-087` FAIL（B-01：TodoView import 位置错误）→ 已整改，第 2 轮实施复审 `DEL-088` 关闭 B-01、发现 B-02（旧前端测试 flags 断言仍 7 键）→ 已整改；第 3 轮实施复审 `DEL-089` **CONDITIONAL PASS**（0 阻断；B-02 关闭），用户验收通过（`DEL-090`/`DEL-091`，接受剩余非阻断范围）；已按 `DEC-20261224-027` 冻结基线 `BASELINE-STAGE12-1-V1` 并授权 Commit/Push/重新构建部署（记录 `DEL-092`/`DEL-093`）；部署已完成（`DEL-094`：commit `508c2c5`、`make build`、本机 `:8001` 重启健康检查通过；未打 tag/Release/跨主机部署）；**补齐轮**（动态焦点适配器 + HTTP/stub 测试）已按用户指示继续收尾：独立实施审查 `DEL-095` FAIL（B-01/B-02/B-03）→ 整改 → `DEL-096` 关闭 B-02/B-03、B-01 残余 B-04 → 路由守卫修复（Maintainer 自查）→ 基线 `BASELINE-STAGE12-1-V2` 已冻结并提交/推送/重新构建部署（`DEC-20261224-028` / `DEL-097` / `DEL-098`，部署记录 `DEL-099`：commit `6f58ade`，本机 PID `3924409`）。
 - **用户需要做什么**：如需真实浏览器手工验证焦点上报/切换、或处理剩余非阻断项请告知；当前无必须操作。
 - **未决问题 / 风险**：主动感知与记忆整理增加 LLM 调用成本（配置可关 + 限额）；工作记忆/建议为内存态，服务重启会丢弃；审计/邮件记录本阶段不接；**范围**：桌宠聊天相关既有未提交前端文件已按 `DEC-20261224-024`（`DEL-079`）纳入本阶段；依赖 `stage12-0` 已完成。
 
@@ -12,7 +12,7 @@
 - Project：Workbench
 - Stage / Sub-stage：Stage 12.1 桌宠主动感知、记忆与融合反应（被动 inbox + 主动关注 → PetMind → 气泡建议）
 - Stage ID：`stage12-1`
-- Manifest Version：V13
+- Manifest Version：V14
 - Maintainer：AI Maintainer（单实例会话）
 - Created At：2026-12-24
 - Updated At：2026-12-24
@@ -47,6 +47,7 @@
 | DEL-096 | stage12-1 | TASK-002 | IMPLEMENTATION_REVIEW | 补齐轮整改独立复审报告（第 2 轮，FAIL：仅 B-04；B-02/B-03 关闭） | `.project-execution/stages/2026-12-24_pet-inbox-reaction/review-reports/IMPLEMENTATION_REVIEW_PET_FOCUS_ADAPTERS_REMEDIATION.md` | Reviewer（独立 Agent） | V1 | VERIFIED |
 | DEL-097 | stage12-1 | TASK-002 | DECISION_RECORD | 补齐轮收尾、基线更新、Commit、Push 与重新构建部署决策记录 | `.project-execution/stages/2026-12-24_pet-inbox-reaction/decisions/DECISION_RECORD_PET_FOCUS_COMPLETION.md` | Maintainer | V1 | ACCEPTED |
 | DEL-098 | stage12-1 | TASK-002 | BASELINE | 补齐轮基线记录（BASELINE-STAGE12-1-V2） | `.project-execution/stages/2026-12-24_pet-inbox-reaction/baseline/BASELINE_PET_FOCUS_COMPLETION.md` | Maintainer | V1 | ACCEPTED |
+| DEL-099 | stage12-1 | TASK-002 | DEPLOYMENT_REPORT | 补齐轮本机重新构建部署记录 | `.project-execution/stages/2026-12-24_pet-inbox-reaction/deployment/DEPLOYMENT_PET_FOCUS_COMPLETION.md` | Maintainer | V1 | SUBMITTED |
 
 ## 产物详情
 
@@ -227,4 +228,17 @@
 - Owner Role：Maintainer
 - Version：`V1`
 - Status：`ACCEPTED`
+- Created At：2026-12-24 / Updated At：2026-12-24
+
+### DEL-099
+
+- Deliverable ID：`DEL-099`
+- Stage ID：`stage12-1`（目录 `2026-12-24_pet-inbox-reaction`）
+- Task ID：`TASK-002`
+- Artifact Type：`DEPLOYMENT_REPORT`
+- Artifact Name：补齐轮本机重新构建部署记录
+- Relative Path：`.project-execution/stages/2026-12-24_pet-inbox-reaction/deployment/DEPLOYMENT_PET_FOCUS_COMPLETION.md`
+- Owner Role：Maintainer
+- Version：`V1`
+- Status：`SUBMITTED`
 - Created At：2026-12-24 / Updated At：2026-12-24

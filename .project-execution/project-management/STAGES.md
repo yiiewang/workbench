@@ -1,7 +1,7 @@
 # STAGES（项目级阶段/任务索引）
 
 > 文档类型：项目级阶段索引（只做索引与归档指针，不承载全局产物清单）
-> 更新日期：2026-12-24
+> 更新日期：2026-12-25
 
 | Stage ID | 主题 | 目录 | 状态 | Baseline ID | 本阶段 Manifest |
 |---|---|---|---|---|---|
@@ -9,6 +9,7 @@
 | `stage11-1` | 桌宠 UI 重设计（PetLayer 比例重排、气泡动态自适应与界面细节优化） | `.project-execution/stages/2026-12-24_pet-ui-redesign/` | `ACCEPTED`（用户验收通过，待基线冻结/提交授权） | 无 | `.project-execution/stages/2026-12-24_pet-ui-redesign/MANIFEST.md` |
 | `stage12-0` | tools 体系规范化（12-0a 纯规范化 + 12-0b 复合嵌套保护，均已验收/基线 V2/已推送/本地部署） | `.project-execution/stages/2026-12-24_tools-normalization/` | `DEPLOYED`（`BASELINE-STAGE12-0-V2`；`origin/main`=`9932172`；本机 `:8001` 部署成功；未打 tag/Release/跨主机） | `BASELINE-STAGE12-0-V2` | `.project-execution/stages/2026-12-24_tools-normalization/MANIFEST.md` |
 | `stage12-1` | 桌宠主动感知、记忆与融合反应（被动 inbox + 主动关注 → 工作记忆/长期记忆 → PetMind → 气泡建议） | `.project-execution/stages/2026-12-24_pet-inbox-reaction/` | `DEPLOYED`（`BASELINE-STAGE12-1-V1` 已验收部署；补齐轮 `BASELINE-STAGE12-1-V2` 已冻结并提交/推送（`6f58ade`）/重新构建部署本机 `:8001`（PID `3924409`）；未打 tag/Release/跨主机） | `BASELINE-STAGE12-1-V1` | `.project-execution/stages/2026-12-24_pet-inbox-reaction/MANIFEST.md` |
+| `2026-12-25_dsh-architecture-design` | DSH 架构借鉴与 Workbench 目标技术架构设计（只读研究 + 设计文档） | `.project-execution/stages/2026-12-25_dsh-architecture-design/` | `DESIGNED`（`DEL-101` 研究、`DEL-102` 目标架构；用户认可架构路线 `DEC-20261225-002`；未修改源码、实施未授权） | 无 | `.project-execution/stages/2026-12-25_dsh-architecture-design/MANIFEST.md` |
 
 ## 规则
 

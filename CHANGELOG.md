@@ -13,6 +13,7 @@
   - 长期记忆：新增 `pet_memory.go` 桌宠整理器（`source=pet`、单飞、完成/关注触发、最多 4 条 ops）与 `db.AddMemoryIfAbsent`（不覆写既有来源）；`remember`/`update_memory`/`forget` 与 `aimemory_extract` 自动抽取均保护 `source=pet` 不被改写/删除；`req.Pet` 聊天跳过 auto 抽取，只走桌宠整理器
   - `/api/ai/chat` 新增 `pet: true` 模式：工具表只下发 `petTools()`、注入工作记忆、设置 `petGrant`（`AllowedTools` 限制全集）、`Deny` 直接返回不进入审批；`toolGrant` 扩展 `AllowedTools`，`currentToolGrantFromIris` 将零值视为不存在
   - 动态焦点补齐：`PetLayer` 监听 `indexStore.activeTabPath` 上报文件指针、`AiChat` 在面板打开时上报会话 id、`AiJobsView` 以路由 `?id=`（详情权威）上报任务 id；`usePetFocus` 注册 sink 时补发初始焦点并新增 `clearPetFocusIfModule`；被 `KeepAlive` 缓存的 Run/Todo/AiJobs 页面改用 `onActivated`/`onDeactivated` 并按当前路由路径同步校验，避免失活页响应全局路由变化而串台
+  - 气泡定位修复：`updateSpeechLayout()` 原仅在普通气泡 `speech.value` 存在时计算，气泡内对话（`.pet-speech.is-chat`）激活期间 `speech.value` 为空导致 `shiftX`/`below` 永不更新；改为 `!speech.value && !petChatActive.value` 才跳过，使聊天气泡同样随桌宠位置左右收拢、顶部翻转并持续重定位
   - 校验：新增 `pet_attention_test.go`/`pet_reactor_test.go`/`pet_memory_test.go`/`config/pet_test.go` 与 `tool_registry_test.go` 授权扩展用例（含 `POST /api/pet/attention` HTTP 级 401/200/400/关闭忽略且不写工作记忆、`pet` 模式工具表与工作记忆注入、stub 网关下幻写工具被拒绝）；`go test -tags sqlite_fts5 ./internal/server/ ./internal/config/... ./internal/db/... ./internal/pipeline/...` 通过；`go build`/`go vet` 通过；`npm run build`（token 门禁 + vue-tsc + vite build）通过
 
 - **AI 工具复合嵌套保护（stage12-0 / 12-0b）**

@@ -1049,7 +1049,7 @@ function resetSpeechLayout() {
 }
 
 function updateSpeechLayout() {
-  if (!speech.value) return
+  if (!speech.value && !petChatActive.value) return
   const bubbleW = speechMetrics.width
   const bubbleH = speechMetrics.height
   if (bubbleW <= 0 || bubbleH <= 0) return

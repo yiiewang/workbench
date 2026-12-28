@@ -15,6 +15,7 @@
 | `2026-12-25_workspace-artifact` | P0-S3 Workspace/Artifact 元数据（workspaces/artifacts 与文件↔执行/任务关联） | `.project-execution/stages/2026-12-25_workspace-artifact/` | `BASELINED`（`BASELINE-WORKSPACE-ARTIFACT-V1`；设计 V4 获批准；实施审查 `DEL-143` CONDITIONAL PASS；用户验收通过；已授权 commit/push；未部署） | 无 | `.project-execution/stages/2026-12-25_workspace-artifact/MANIFEST.md` |
 | `2026-12-28_capability-seams` | P1-S4 Capability 首批 seam（internal/capability Registry + fs/llm/mcp/notify/store 可替换 Provider） | `.project-execution/stages/2026-12-28_capability-seams/` | `BASELINED`（`BASELINE-CAPABILITY-SEAMS-V1`；设计/实施审查均 CONDITIONAL PASS 0 阻断；用户验收通过；已授权 commit/push；未部署） | 无 | `.project-execution/stages/2026-12-28_capability-seams/MANIFEST.md` |
 | `2026-12-28_agent-runtime` | P1-S5 Agent Runtime 与工具执行管线（internal/agent 契约 + 统一工具管线 + 非流式 Runtime 迁移；S5-2 后续切片） | `.project-execution/stages/2026-12-28_agent-runtime/` | `BASELINED`（`BASELINE-AGENT-RUNTIME-V1`；设计/实施审查均 CONDITIONAL PASS 0 阻断；用户验收通过；已授权 commit/push；未部署） | 无 | `.project-execution/stages/2026-12-28_agent-runtime/MANIFEST.md` |
+| `2026-12-28_streaming-runtime` | P1-S5-2 流式 Runtime 与 LLM 流式能力（LLM.OpenStream + agent.StreamingRuntime + ai_sessions 双轨/web；按切片验收） | `.project-execution/stages/2026-12-28_streaming-runtime/` | `IMPLEMENTING`（设计 V5 经 5 轮审查；S5-2A/B 实施/测试完成第 1 轮实施审查 FAIL → 已整改，待第 2 轮复审 `DEL-185`；未 commit/push） | 无 | `.project-execution/stages/2026-12-28_streaming-runtime/MANIFEST.md` |
 
 
 ## 规则
@@ -24,3 +25,4 @@
 3. 阶段验收通过并基线冻结后，在 `BASELINE.md` 与本索引登记 Baseline ID，阶段目录与 Manifest 只读归档（状态 `ARCHIVED`）。
 4. 原全局 `.project-execution/project-management/DELIVERABLE_MANIFEST.md` 已于 2026-12-24 按阶段拆分并保留为指针；拆分依据见 `DEC-20261224-009`（`DEL-038`）。
 5. 历史阶段 `stage10-1` 目录已按新规范更名为 `.project-execution/stages/2026-12-23_pet-e2e-governance/`（创建日期 + 主题），依据 `DEC-20261224-010`（`DEL-039`）；Stage ID 与 Baseline ID 保持不变。
+| `2026-12-28_web-session-verification` | P1-S5-3 `ai_sessions` 双轨校验与 `web` Provider/消费者（从 S5-2 拆出） | `.project-execution/stages/2026-12-28_web-session-verification/` | `PLANNED`（仅登记；详细设计待启动） | 无 | `.project-execution/stages/2026-12-28_web-session-verification/MANIFEST.md` |

@@ -166,6 +166,21 @@
 | 用户验收 | `DEC-20261228-007`（`DEL-170`）/ `DEL-171` |
 | 基线/提交/推送授权 | `DEC-20261228-008`（`DEL-172`）；未部署 |
 
+## 阶段基线：2026-12-28_streaming-runtime（P1-S5-2A/B 流式 Runtime 与 LLM 流式能力）
+
+| 项 | 值 |
+|---|---|
+| Baseline ID | `BASELINE-STREAMING-RUNTIME-V1` |
+| Project / Stage | Workbench / `2026-12-28_streaming-runtime` |
+| 冻结时间 | 2026-12-28 |
+| 基线状态 | `FROZEN` |
+| 阶段基线记录 | `.project-execution/stages/2026-12-28_streaming-runtime/baseline/BASELINE_STREAMING_RUNTIME_V1.md`（`DEL-189`） |
+| 交付物清单 | `.project-execution/stages/2026-12-28_streaming-runtime/MANIFEST.md` |
+| 设计审查 | `DEL-180` CONDITIONAL PASS（0 阻断） |
+| 实施审查 | `DEL-185` CONDITIONAL PASS（0 阻断） |
+| 用户验收 | `DEC-20261228-011`（`DEL-186`）/ `DEL-187` |
+| 基线/提交/推送授权 | `DEC-20261228-012`（`DEL-188`）；未部署 |
+
 ## 基线变更规则
 
 1. 历史基线记录不得覆盖；新增基线以新 Baseline ID 追加（如 `BASELINE-STAGE10-1-V2`）并记录替代关系。

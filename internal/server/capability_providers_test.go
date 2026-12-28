@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -288,6 +289,9 @@ type fakeLLMProvider struct {
 }
 
 func (f *fakeLLMProvider) Name() string { return "fake" }
+func (f *fakeLLMProvider) OpenStream(context.Context, capability.StreamRequest) (capability.StreamResponse, error) {
+	return capability.StreamResponse{}, errors.New("fake llm has no stream")
+}
 func (f *fakeLLMProvider) Round(_ context.Context, req capability.LLMRequest, onDelta func(capability.Delta)) (capability.LLMResponse, error) {
 	f.calls++
 	f.last = req

@@ -48,6 +48,8 @@ type Server struct {
 	caps *capability.Registry
 	// agentRT 非流式 AgentRuntime（P1-S5）；nil 时由 agentRuntime() 懒构建默认实现。
 	agentRT agent.Runtime
+	// agentStreamRT 流式 AgentRuntime（P1-S5-2）；nil 时由 agentStreamingRuntime() 懒构建。
+	agentStreamRT agent.StreamingRuntime
 	// aiApprovals AI 写工具审批协调器（Agent 模式，跨请求状态：
 	// SSE 对话流 create/等待，POST /api/ai/approval resolve）
 	aiApprovals aiApprovalHub

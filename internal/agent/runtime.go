@@ -19,9 +19,9 @@ type ToolDescriptor struct {
 
 // Usage 一次运行的 token 统计。
 type Usage struct {
-	PromptTokens     int64
-	CompletionTokens int64
-	TotalTokens      int64
+	PromptTokens     int64 `json:"prompt_tokens"`
+	CompletionTokens int64 `json:"completion_tokens"`
+	TotalTokens      int64 `json:"total_tokens"`
 }
 
 // RunRequest 非流式 Agent 运行请求。

@@ -234,6 +234,40 @@ func (p *openAICompatLLMProvider) Round(ctx context.Context, req capability.LLMR
 	return out, nil
 }
 
+// OpenStream 承接 chat 主循环与自省路径的原生流式上游建连；不改写已构造的 payload。
+func (p *openAICompatLLMProvider) OpenStream(ctx context.Context, req capability.StreamRequest) (capability.StreamResponse, error) {
+	body, err := json.Marshal(req.Payload)
+	if err != nil {
+		return capability.StreamResponse{}, &capability.StreamError{Kind: "build", Err: err}
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, normalizeAIEndpoint(req.Gateway.BaseURL), bytes.NewReader(body))
+	if err != nil {
+		return capability.StreamResponse{}, &capability.StreamError{Kind: "build", Err: err}
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Authorization", "Bearer "+req.Gateway.APIKey)
+	httpReq.Header.Set("Accept", "text/event-stream")
+	httpReq.Header.Set("X-Model-Request-Id", uuid.NewString())
+	for _, key := range []string{"X-QA-Id", "X-Session-Id"} {
+		if v := req.Headers[key]; v != "" {
+			httpReq.Header.Set(key, v)
+		}
+	}
+	resp, err := aiClient.Do(httpReq)
+	if err != nil {
+		return capability.StreamResponse{}, &capability.StreamError{Kind: "upstream", Err: err}
+	}
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		resp.Body.Close()
+		return capability.StreamResponse{
+			StatusCode: resp.StatusCode, StatusText: resp.Status,
+			Snippet: strings.TrimSpace(string(raw)), ErrKind: "upstream",
+		}, nil
+	}
+	return capability.StreamResponse{StatusCode: resp.StatusCode, StatusText: resp.Status, Body: resp.Body}, nil
+}
+
 // httpMCPProvider 基于 mcpclient 的 MCP Provider（启动时按配置构建客户端，顺序保持）。
 type httpMCPProvider struct {
 	servers []mcpServerEntry

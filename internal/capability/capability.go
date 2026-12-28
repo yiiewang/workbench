@@ -2,7 +2,10 @@
 // 本包只依赖标准库，不引用 server/db/config/iris 类型。
 package capability
 
-import "context"
+import (
+	"context"
+	"io"
+)
 
 const (
 	NameFS     = "fs"
@@ -115,9 +118,35 @@ type LLMResponse struct {
 	Usage        *LLMUsage
 }
 
+// StreamRequest 原生流式上游请求；Payload 已构造完整，Provider 不改写。
+type StreamRequest struct {
+	Gateway LLMGateway
+	Payload map[string]any
+	Headers map[string]string // 仅白名单 X-QA-Id/X-Session-Id
+}
+
+// StreamResponse 上游流式建连结果；非 200 时 Body 为 nil，Snippet 为前 1024 字节。
+type StreamResponse struct {
+	StatusCode int
+	StatusText string        // 等于 net/http resp.Status
+	Body       io.ReadCloser // 仅 200 时非 nil，由调用方关闭
+	Snippet    string
+	ErrKind    string // 非 200 时固定 "upstream"
+}
+
+// StreamError 区分请求构造错误（build）与上游建连/传输错误（upstream）。
+type StreamError struct {
+	Kind string
+	Err  error
+}
+
+func (e *StreamError) Error() string { return e.Err.Error() }
+func (e *StreamError) Unwrap() error { return e.Err }
+
 type LLM interface {
 	Name() string
 	Round(ctx context.Context, req LLMRequest, onDelta func(Delta)) (LLMResponse, error)
+	OpenStream(ctx context.Context, req StreamRequest) (StreamResponse, error)
 }
 
 type MCPAnnotations struct {

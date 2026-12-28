@@ -7,6 +7,11 @@
 
 ### Changed
 
+- **流式 Runtime 与 LLM 流式能力（P1-S5-2A/B，行为等价）**
+  - `capability.LLM` 增 `OpenStream` / `StreamRequest` / `StreamResponse` / `StreamError`（区分 build/upstream、headers 白名单 `X-QA-Id`/`X-Session-Id`、非 200 返回 `StatusText` 与 1024 字节 snippet）；`openai_compat` Provider 实现原生流式建连，chat 主循环与自省路径改经 Provider
+  - `internal/agent` 增 `StreamingRuntime`/`ChatSink`/`ChatRequest`/`ChatRunResult`（零内部依赖；`Usage` 补 snake_case JSON tag）；`internal/server/streaming_runtime.go` 实现 `serverStreamingRuntime` 与 `chatSinkAdapter`，`handleAIChat` 主循环委托 Runtime，复用 S5-1 `runAIChatToolRound` / `aiApprovalAdapter`，保留 SSE 帧顺序、心跳、断连恢复、usage/trace、错误分流、记忆抽取与 execution shadow
+  - `Server` 新增 `agentStreamRT` 字段（nil-safe 懒构建）；S5-2C（`ai_sessions` 双轨校验、`web` Provider）拆出为 P1-S5-3
+  - 校验：新增 `internal/server/streaming_runtime_test.go`、扩展 `capability_providers_test.go`；`go test -tags sqlite_fts5` 全量相关包、`-race`、`go build`、`go vet` 与启动烟测通过
 - **Agent Runtime 与工具执行管线（P1-S5-1，行为等价）**
   - 新增 `internal/agent`（零内部依赖）：`ToolPipeline`/`ToolStage`/`ToolOutcome`（阶段显式携带 outcome、短路/空管线/并发语义）、`Approver`/`ApprovalRequest`/`ApprovalOutcome`、`Runtime`/`RunRequest`/`RunResult`/`EventSink`/`ToolExecutor`
   - 新增 `internal/server/tool_pipeline.go` 与 `approval_adapter.go`：interactive 管线（`lookup→guard→approval→execute→post`）与 static 管线（`lookup→guard→filepath→execute`）按模式保留既有校验顺序、错误文案、授权判定、复合工具根 grant、`jobAllowWrite` 与结果截断；`aiApprovalAdapter` 适配 `aiApprovalHub`，保持会话放行无 request 事件、create 后发 request、runCtx 取消退回 declined 事件、`5 分钟`超时与归属/一次性语义

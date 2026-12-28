@@ -7,6 +7,11 @@
 
 ### Changed
 
+- **Core 骨架（P0-S1，行为等价的内部启动装配重构）**
+  - 新增 `internal/core`：`App` 服务注册表（`Provide/Get/MustGet/GetAs`、`Registry` 接口）、模块生命周期（`Module{Name/Provides/Requires/Init/Close}`，按 `(depth, 注册索引)` 分层拓扑排序，缺失依赖/循环/重复提供报错）、`Init` 后 `Provides` 实际提供校验（`ErrProvideMismatch`/`ErrUndeclaredProvide`）、启动前校验挂点（`AddValidator/Validate` 缓存）、`OnClose` 逆序回调与并发单飞 `Close`；启动失败统一 `cleanup`（逆序关闭已 Init 模块 + OnClose），`ModuleError` 保留原错误文本与 `errors.Is/As` 链
+  - `internal/server/app.go`：新增 `NewFromApp` / `FromAppOptions`（读取 `config/db/tokenSecret/logFile` 服务；legacy 与 `AssembleOnly + InitState(OPEN/CLOSED)` 路径保留 `create server`/`assemble server`/`e2e startup recovery` 错误前缀）；`New`/`NewAssembleOnly` 复用 `newWithDeps` 行为不变；`Server` 新增 `coreApp` 字段（legacy 为 nil）
+  - `cmd/workbench`：拆出 `run.go` 的 `runWith`，用 `core.App` 组织校验/服务/`serverModule` 启动，完整保留既有配置校验、错误文案、E2E 监听前 `VerifyExplicitE2EFileUnchanged` 复验与 `AfterInit` 配置；`main.go` 仅保留参数解析、`runWith` 调用与工具函数
+  - 校验：新增 `internal/core/{app,module,config}_test.go`、`internal/server/app_test.go`、`cmd/workbench/run_test.go`；`go test -tags sqlite_fts5 ./internal/core ./internal/server/ ./internal/config/... ./internal/db/... ./internal/pipeline/... ./cmd/workbench` 通过
 - **桌宠主动感知、记忆与融合反应（stage12-1）**
   - 主动感知：新增 `POST /api/pet/attention`（严格字段校验、每用户 12 次/分钟限流、不写业务审计）与后端工作记忆（按 org+user 隔离、TTL 30min、最近焦点合并、停留摘要）；前端新增 `attention` 功能开关（同步 `PET_FEATURE_KEYS`/`FeatureFlags`/`PetFeatureConsent`/精确键测试）、`AttentionObserver`、`usePetFocus` 与 Run/Todo 视图适配器；敏感页（`/admin` 等）不采集，只上报对象指针/模式/停留时长
   - 融合反应：新增 `pet_reactor.go`（收件箱写入包装 `insertInboxMessage`、PetMind 单 worker、`POST /api/pet/reactions` 拉取队列、`petTools()`/`petGrant()` 复用 `toolsForProfile("pet")`）；`aiChatAgentWith` 以显式 `petGrant` 只读工具执行；`GET /api/pet/reactions` 前端 20s 轮询并在气泡展示 `presentSuggestion`

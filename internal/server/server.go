@@ -18,6 +18,7 @@ import (
 
 	"github.com/kataras/iris/v12"
 	"github.com/yiiewang/workbench/internal/config"
+	"github.com/yiiewang/workbench/internal/core"
 	"github.com/yiiewang/workbench/internal/db"
 	"github.com/yiiewang/workbench/internal/notify"
 	"github.com/yiiewang/workbench/internal/rag"
@@ -33,6 +34,8 @@ type Server struct {
 	tokenSecret []byte
 	logFile     string
 	app         *iris.Application
+	// coreApp 仅在通过 NewFromApp 构造时非 nil；legacy New/NewAssembleOnly 构造时为 nil（使用前需判空）。
+	coreApp *core.App
 	// aiApprovals AI 写工具审批协调器（Agent 模式，跨请求状态：
 	// SSE 对话流 create/等待，POST /api/ai/approval resolve）
 	aiApprovals aiApprovalHub
@@ -82,30 +85,7 @@ func New(database *db.DB, cfg *config.Config, tokenSecret []byte, logFile string
 // NewAssembleOnly 只创建 Server 结构/静态目录与 iris app，不写 DB、不启动后台任务，
 // 供 E2E guard 路径在状态校验（S5）之后按状态调用 RunStartupRecovery。
 func NewAssembleOnly(database *db.DB, cfg *config.Config, tokenSecret []byte, logFile string) (*Server, error) {
-	absDir, err := filepath.Abs(config.ResolvePath(cfg.Server.StaticDir))
-	if err != nil {
-		return nil, fmt.Errorf("resolve static dir: %w", err)
-	}
-	if err := os.MkdirAll(absDir, 0755); err != nil {
-		return nil, fmt.Errorf("create static dir %s: %w", absDir, err)
-	}
-	adminRoot := filepath.Join(absDir, "_admin")
-	if err := os.MkdirAll(adminRoot, 0755); err != nil {
-		return nil, fmt.Errorf("create admin dir: %w", err)
-	}
-
-	srv := &Server{
-		db:          database,
-		cfg:         cfg,
-		serDirAbs:   absDir,
-		adminRoot:   adminRoot,
-		tokenSecret: tokenSecret,
-		logFile:     logFile,
-		// cron 在启动阶段即 Start，定时任务可能早于 App() 装配路由触发；
-		// 提前建好 app，让工具执行所需的 ContextPool 始终可用。
-		app: iris.New(),
-	}
-	return srv, nil
+	return newWithDeps(appDeps{DB: database, Cfg: cfg, TokenSecret: tokenSecret, LogFile: logFile})
 }
 
 // RunStartupRecovery 按初始化状态执行启动恢复与后台装配：

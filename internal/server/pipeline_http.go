@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/kataras/iris/v12"
 	"github.com/yiiewang/workbench/internal/db"
+	"github.com/yiiewang/workbench/internal/events"
 	"github.com/yiiewang/workbench/internal/pipeline"
 )
 
@@ -87,7 +88,7 @@ func (s *Server) handlePipelineRun(ctx iris.Context) {
 	go func() {
 		runCtx, cancel := context.WithTimeout(context.Background(), pipelineRunTimeout)
 		defer cancel()
-		if _, err := s.runPipeline(withPipelineExecState(runCtx, state), orgID, userID, runID, def); err != nil {
+		if _, err := s.runPipeline(withExecutionSource(withPipelineExecState(runCtx, state), events.SourceAPI, "api"), orgID, userID, runID, def); err != nil {
 			slog.Warn("pipeline run failed", "run", runID, "err", err)
 		}
 	}()

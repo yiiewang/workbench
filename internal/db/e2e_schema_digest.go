@@ -13,12 +13,12 @@ import (
 // schema_sha256 的固定向量来自 Stage 10.1A-2 设计 §5.1.2.8.1。
 // 新增或改写 migration 时，必须重新计算这些常量并重新审查设计合同。
 const (
-	ExpectedMigrationSchemaEntries  = 62
-	ExpectedMigrationSchemaUpFiles  = 31
-	ExpectedMigrationSchemaBytes    = 28687
-	ExpectedMigrationSchemaSHA256   = "cc3ac983b43ec8d4ec22ae29a337577e8a503b0861f0a119f982e162d0659e50"
-	ExpectedMigrationManifestSHA256 = "c0fbbc2a4773acba9ba31eb3d13f270d19eda51fffa055e12a729409fb6a6004"
-	ConfusableSchemaHexTextSHA256   = "db7ae406ecb42bb7ae95fe12e07464c7158ccf866000d213b11724117d55b49e"
+	ExpectedMigrationSchemaEntries  = 64
+	ExpectedMigrationSchemaUpFiles  = 32
+	ExpectedMigrationSchemaBytes    = 30465
+	ExpectedMigrationSchemaSHA256   = "749368deaa524e0a7eb941f1e3d1845252979594bd80d571b54774d991c8828b"
+	ExpectedMigrationManifestSHA256 = "b77a736db16290eb1eef6086c294724ad3d2d93086e11392bb63cb7a5218eb1f"
+	ConfusableSchemaHexTextSHA256   = "00c4b45f182518d3d28080a3d5599108048d10cbf58a2c6c53dd7480499dc439"
 )
 
 var (
@@ -67,6 +67,7 @@ var canonicalMigrationSchemaFiles = []migrationSchemaFile{
 	{"000029_inbox_outcome.up.sql", 1358},
 	{"000030_ai_runs_session.up.sql", 457},
 	{"000031_user_org_feature_task_email.up.sql", 421},
+	{"000032_execution_events.up.sql", 1778},
 }
 
 // MigrationSchemaDigest 是一次摘要计算的可核对结果，不含 SQL 原文。
@@ -126,7 +127,7 @@ func migrationSchemaDigest(source fs.FS) (MigrationSchemaDigest, error) {
 		case strings.HasSuffix(entry.Name(), ".up.sql"):
 			upEntries = append(upEntries, entry)
 		case strings.HasSuffix(entry.Name(), ".down.sql"):
-			// down.sql 只参与 62 项目录项计数，不进入 SQL 拼接。
+			// down.sql 只参与 64 项目录项计数，不进入 SQL 拼接。
 		default:
 			return MigrationSchemaDigest{}, fmt.Errorf("%w: unexpected migration file %q", ErrSchemaDigestOrderMismatch, entry.Name())
 		}

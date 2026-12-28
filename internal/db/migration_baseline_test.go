@@ -16,6 +16,7 @@ func TestMigrationsBaselineSchema(t *testing.T) {
 		"file_index_state", "file_chunks", "rag_meta",
 		"ai_sessions", "ai_session_messages", "ai_runs",
 		"pipeline_runs", "jobs", "job_runs", "schedule_triggers",
+		"executions", "execution_events",
 	}
 	for _, name := range tables {
 		ok, err := hasTable(d.conn, name)
@@ -32,6 +33,7 @@ func TestMigrationsBaselineSchema(t *testing.T) {
 		{"file_chunks", "start_line"},
 		{"schedule_triggers", "lease_until"}, {"schedule_triggers", "finished_at"},
 		{"jobs", "retry"}, {"job_runs", "finished_at"}, {"job_runs", "pipeline_run_id"},
+		{"executions", "event_format"}, {"execution_events", "payload_json"},
 	}
 	for _, tc := range cols {
 		ok, err := hasColumn(d.conn, tc.table, tc.col)

@@ -10,6 +10,7 @@ import (
 	"github.com/yiiewang/workbench/internal/config"
 	"github.com/yiiewang/workbench/internal/core"
 	"github.com/yiiewang/workbench/internal/db"
+	"github.com/yiiewang/workbench/internal/events"
 )
 
 const (
@@ -83,6 +84,9 @@ func newWithDeps(deps appDeps) (*Server, error) {
 		// cron 在启动阶段即 Start，定时任务可能早于 App() 装配路由触发；
 		// 提前建好 app，让工具执行所需的 ContextPool 始终可用。
 		app: iris.New(),
+	}
+	if deps.Cfg != nil && deps.DB != nil && deps.Cfg.ExecutionLog.IsEnabled() {
+		srv.execEvents = events.NewService(deps.DB, true)
 	}
 	return srv, nil
 }

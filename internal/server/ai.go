@@ -28,6 +28,7 @@ import (
 
 	"github.com/kataras/iris/v12"
 	"github.com/yiiewang/workbench/internal/db"
+	"github.com/yiiewang/workbench/internal/events"
 	"github.com/yiiewang/workbench/internal/rag"
 	"github.com/yiiewang/workbench/internal/schedule"
 )
@@ -67,6 +68,9 @@ type aiRunState struct {
 	lastFlush time.Time
 	// sessionID 前端会话 ID：写工具「本会话内允许」的放行键（见 aiapproval.go）
 	sessionID string
+	// execRecorder 执行日志影子写入（nil = 关闭/未装配）；finalContent 最终轮正文（不含工具轮累计）。
+	execRecorder *events.Recorder
+	finalContent string
 }
 
 func (r *aiRunState) addEvent(name string, data any) {
@@ -1213,22 +1217,26 @@ func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call ai
 	}
 	// 本会话已放行该工具：不再打扰用户，但仍推一条 resolved 事件让卡片定格
 	if s.aiApprovals.allowed(scope, call.Function.Name) {
-		s.emitRunEvent(w, run, "approval_resolved", map[string]any{
+		resolved := map[string]any{
 			"id":         call.ID,
 			"outcome":    "approved",
 			"remembered": true,
-		})
+		}
+		s.emitRunEvent(w, run, "approval_resolved", resolved)
+		emitApprovalShadow(run, events.KindApprovalResolved, resolved)
 		return s.execChatTool(ctx, call, *tool)
 	}
 
 	// 审批 ID 直接复用 tool_call ID（一次对话内上游保证唯一）
 	ch := s.aiApprovals.create(call.ID, userID, scope, call.Function.Name)
-	s.emitRunEvent(w, run, "approval_request", map[string]any{
+	approvalReq := map[string]any{
 		"id":           call.ID,
 		"name":         call.Function.Name,
 		"arguments":    call.Function.Arguments,
 		"rememberable": scope != "",
-	})
+	}
+	s.emitRunEvent(w, run, "approval_request", approvalReq)
+	emitApprovalShadow(run, events.KindApprovalRequest, approvalReq)
 
 	var decision aiApprovalDecision
 	var outcome string
@@ -1247,7 +1255,9 @@ func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call ai
 		// 仍落一条 resolved：恢复轮询的客户端不能把卡片永远停在待确认。
 		s.aiApprovals.remove(call.ID)
 		slog.Info("ai approval aborted", "tool", call.Function.Name, "reason", "run ended")
-		s.emitRunEvent(w, run, "approval_resolved", map[string]any{"id": call.ID, "outcome": "declined"})
+		declined := map[string]any{"id": call.ID, "outcome": "declined"}
+		s.emitRunEvent(w, run, "approval_resolved", declined)
+		emitApprovalShadow(run, events.KindApprovalResolved, declined)
 		return map[string]any{"error": "运行已结束，写操作已跳过"}
 	}
 
@@ -1256,6 +1266,7 @@ func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call ai
 		resolved["remembered"] = true
 	}
 	s.emitRunEvent(w, run, "approval_resolved", resolved)
+	emitApprovalShadow(run, events.KindApprovalResolved, resolved)
 
 	if decision == aiApprovalDecline {
 		switch outcome {

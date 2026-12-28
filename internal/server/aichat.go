@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/kataras/iris/v12"
 	"github.com/yiiewang/workbench/internal/config"
+	"github.com/yiiewang/workbench/internal/events"
 	"github.com/yiiewang/workbench/internal/rag"
 )
 
@@ -80,6 +81,22 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 		serverError(ctx, "create ai run failed", err)
 		return
 	}
+	source, trigger := events.SourceChat, "chat"
+	if req.Pet {
+		source, trigger = events.SourcePet, "pet_chat"
+	}
+	execInput, _ := json.Marshal(map[string]any{"messages": len(req.Messages), "gateway": gw.ID})
+	run.execRecorder = s.startExecution(runCtx, events.Execution{
+		OrgID: orgID, UserID: userID, Kind: events.ExecutionKindAgent, Source: source, Trigger: trigger,
+		SessionID: req.SessionId, RunID: run.id, InputJSON: execInput,
+	})
+	if run.execRecorder != nil {
+		runCtx = withExecutionRecorder(runCtx, run.execRecorder)
+		ctx.Values().Set(aiRunCtxKey, runCtx)
+		uCtx, uCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = run.execRecorder.Emit(uCtx, events.KindUserMessage, "user", map[string]any{"content": lastUserContent(req.Messages)}, false)
+		uCancel()
+	}
 	// 审计：对话请求（网关 / 消息条数 / run id），内容不落库
 	s.auditAIChat(ctx, run.id, req.Gateway, len(req.Messages))
 	// 任一路径退出都落库最终状态；正常结束时在 [DONE] 前改为 done。
@@ -94,6 +111,19 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 			runErrMsg = "对话未完成（上游错误或运行中断）"
 		}
 		run.flush(s, runStatus, runErrMsg)
+		if rec := run.execRecorder; rec != nil {
+			bgCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			if runStatus == "done" {
+				if run.finalContent != "" {
+					_ = rec.Emit(bgCtx, events.KindAssistantMessage, "assistant", map[string]any{"content": run.finalContent}, false)
+				}
+				_ = rec.Finish(bgCtx, events.StatusDone, map[string]any{"content": run.finalContent}, "")
+			} else {
+				_ = rec.Emit(bgCtx, events.KindAssistantAttempt, "assistant", map[string]any{"error": runErrMsg}, false)
+				_ = rec.Finish(bgCtx, events.StatusFailed, map[string]any{}, runErrMsg)
+			}
+			cancel()
+		}
 	}()
 
 	prep := s.prepareAIChat(ctx, runCtx, &req, gw)
@@ -236,6 +266,7 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 		}
 
 		// 最终轮（stop / 无工具请求 / 达到轮数上限）：usage / trace 事件 + 统一结束标记
+		run.finalContent = res.Content
 		trace = append(trace, step)
 		if usageSum.TotalTokens > 0 {
 			sseWriteEvent(w, "usage", usageSum)
@@ -516,10 +547,28 @@ func openAIChatStream(ctx iris.Context, s *Server, w aiStreamWriter, run *aiRunS
 // 结果回传下一轮 messages。每个工具轮落一次快照，断连期间也能看到完成到哪一步。
 // 返回值 failures 为返回 error 的调用数（供会话轨迹统计工具失败）。
 func (s *Server) runAIChatToolRound(ctx iris.Context, w aiStreamWriter, run *aiRunState, msgs []aiMessage, res aiRoundResult, round, maxRounds int) ([]aiMessage, int) {
-	msgs = append(msgs, aiMessage{Role: "assistant", Content: res.Content, ToolCalls: sanitizeToolCalls(res.ToolCalls)})
+	calls := sanitizeToolCalls(res.ToolCalls)
+	msgs = append(msgs, aiMessage{Role: "assistant", Content: res.Content, ToolCalls: calls})
+	if run != nil && run.execRecorder != nil {
+		evtCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = run.execRecorder.Emit(evtCtx, events.KindAssistantMessage, "assistant", map[string]any{
+			"content":   res.Content,
+			"toolCalls": eventToolCalls(calls),
+		}, false)
+		cancel()
+	}
 	failures := 0
 	for _, call := range res.ToolCalls {
 		s.emitRunEvent(w, run, "tool_call", call)
+		if run != nil && run.execRecorder != nil {
+			callCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = run.execRecorder.Emit(callCtx, events.KindToolCall, "assistant", map[string]any{
+				"id":        call.ID,
+				"name":      call.Function.Name,
+				"arguments": call.Function.Arguments,
+			}, false)
+			cancel()
+		}
 		result := s.runToolWithApproval(ctx, w, call)
 		// 工具失败的统一约定：返回带 error 字段的对象（见 execAITool）
 		if m, ok := result.(map[string]any); ok && m["error"] != nil {
@@ -531,6 +580,11 @@ func (s *Server) runAIChatToolRound(ctx iris.Context, w aiStreamWriter, run *aiR
 			"result": result,
 		}
 		s.emitRunEvent(w, run, "tool_result", data)
+		if run != nil && run.execRecorder != nil {
+			resCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = run.execRecorder.Emit(resCtx, events.KindToolResult, "tool", data, false)
+			cancel()
+		}
 		resultJSON, _ := json.Marshal(result)
 		msgs = append(msgs, aiMessage{Role: "tool", ToolCallID: call.ID, Content: string(resultJSON)})
 	}
@@ -652,6 +706,7 @@ func (s *Server) streamAIChatRefine(ctx iris.Context, w aiStreamWriter, run *aiR
 		return opened, err
 	}
 	w.Flush()
+	run.finalContent = current
 	// 记忆自动整理：正文只含最终稿（草稿走 refine_delta），与正常路径同一套抽取
 	if req.Pet {
 		s.asyncOrganizePetMemory(upCtx, run.orgID, run.userID, "pet-chat", lastUserContent(req.Messages), run.content.String())

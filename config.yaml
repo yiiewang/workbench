@@ -140,6 +140,10 @@ ai:
     organize_interval_seconds: 600
     max_evals_per_hour: 20
 
+# 执行日志影子写入（S2）：false 时完全不写 executions/execution_events
+execution_log:
+  enabled: ${EXECUTION_LOG_ENABLED:-true}
+
 # 定时调度（cron 引擎 + 进程内事件总线，internal/schedule）
 schedule:
   enabled: ${SCHEDULE_ENABLED:-true}  # 开启后启动调度器

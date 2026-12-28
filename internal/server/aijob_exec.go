@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/yiiewang/workbench/internal/db"
+	"github.com/yiiewang/workbench/internal/events"
 	"github.com/yiiewang/workbench/internal/pipeline"
 )
 
@@ -91,7 +92,11 @@ func (s *Server) execAIJob(ctx context.Context, job db.AIJobWithOwner, trigger s
 		id := fmt.Sprintf("job:%d", job.ID)
 		ctx = withPipelineExecState(ctx, pipelineExecState{rootDef: true, stack: []string{id}, depth: 0, profile: "scheduled", agentPrefix: id})
 	}
-	results, runErr := s.runPipeline(ctx, job.OrgID, job.UserID, runID, def)
+	jobTrigger := "job"
+	if trigger == "cron" {
+		jobTrigger = "cron"
+	}
+	results, runErr := s.runPipeline(withExecutionSource(ctx, events.SourceJob, jobTrigger), job.OrgID, job.UserID, runID, def)
 	res = aiJobRunResult{
 		Output:        summarizeAIJobResults(results, runErr),
 		PipelineRunID: runID,

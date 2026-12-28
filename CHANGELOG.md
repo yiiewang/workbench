@@ -7,6 +7,12 @@
 
 ### Changed
 
+- **事件与执行日志底座（P0-S2，影子双写，行为等价）**
+  - 迁移 `000032_execution_events`：新增 `executions`（kind/source/status/parent/session/run/trigger/input/output/error/event_format）与 `execution_events`（append-only，`(execution_id, seq)` 唯一，级联删除）；同步重算 E2E schema 摘要常量（Entries 64、UpFiles 32、Bytes 30465、新 SHA/Manifest/Confusable）、`E2EMigrationsFinalVersion=32`、`e2eExpectedMigrationNames` 与迁移基线断言
+  - 新增 `internal/events`：类型与 kind 常量、`Store` 接口、`Service/NewService(store, enabled)`、`Recorder`（串行 Emit、degraded 降级、Finish 仍尝试关闭状态）、纯函数 `DeriveMessages`（user/assistant(toolCalls)/tool 折叠，忽略元/审批/step/attempt 事件，未知 kind 按 ignorable 处理）；标准库 + 既有 `google/uuid`，零内部依赖
+  - `internal/db/execution_events.go`：`*db.DB` 实现 `events.Store` 五方法（默认值归一、事务内 `MAX(seq)+1`、终态幂等与终态冲突拒绝、JSON 校验）；`internal/config` 新增 `execution_log.enabled`（默认 true）+ `config.yaml`
+  - Server 影子双写：`newWithDeps` 按开关构造 `Server.execEvents`（nil-safe/struct literal 路径 no-op）；Chat 在 `CreateAIRun` 后创建 execution，写 `user.message`、工具轮 `assistant.message.toolCalls`（sanitize 语义与模型历史一致，保留全部 call 数量/ID/name、非法 arguments 归一 `{}`）+ `tool.call`（raw）+ `tool.result`、审批事件、最终 `assistant.message`（最终轮 `finalContent`，不重复工具轮内容）与失败 `assistant.attempt`，统一 defer 收尾；`runPipeline` 顶部 defer 收尾（含 `CreatePipelineRun` 失败），用 Runner `onStep` 快照差分 + 结果对账生成 `step.started/step.finished/step.skipped`，不改 `internal/pipeline` 执行语义；source/trigger 按 chat/pet/api/tool/job/cron 传递
+  - 校验：新增 `internal/events/{events,derive}_test.go`、`internal/db/execution_events_test.go`、`internal/server/execution_shadow_test.go`、`internal/config` 用例；更新 `internal/db/e2e_schema_digest_test.go` 注释；`go test -tags sqlite_fts5`（events/db/server/config/pipeline/cmd）+ `-race` + `go build` + `go vet` 通过
 - **Core 骨架（P0-S1，行为等价的内部启动装配重构）**
   - 新增 `internal/core`：`App` 服务注册表（`Provide/Get/MustGet/GetAs`、`Registry` 接口）、模块生命周期（`Module{Name/Provides/Requires/Init/Close}`，按 `(depth, 注册索引)` 分层拓扑排序，缺失依赖/循环/重复提供报错）、`Init` 后 `Provides` 实际提供校验（`ErrProvideMismatch`/`ErrUndeclaredProvide`）、启动前校验挂点（`AddValidator/Validate` 缓存）、`OnClose` 逆序回调与并发单飞 `Close`；启动失败统一 `cleanup`（逆序关闭已 Init 模块 + OnClose），`ModuleError` 保留原错误文本与 `errors.Is/As` 链
   - `internal/server/app.go`：新增 `NewFromApp` / `FromAppOptions`（读取 `config/db/tokenSecret/logFile` 服务；legacy 与 `AssembleOnly + InitState(OPEN/CLOSED)` 路径保留 `create server`/`assemble server`/`e2e startup recovery` 错误前缀）；`New`/`NewAssembleOnly` 复用 `newWithDeps` 行为不变；`Server` 新增 `coreApp` 字段（legacy 为 nil）

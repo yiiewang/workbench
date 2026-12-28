@@ -23,6 +23,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/kataras/iris/v12"
 	"github.com/yiiewang/workbench/internal/db"
+	"github.com/yiiewang/workbench/internal/events"
 	"github.com/yiiewang/workbench/internal/pipeline"
 )
 
@@ -324,9 +325,34 @@ func argInt(args map[string]any, key string) int {
 // 定时任务触发共用。运行中进度进内存 hub，终态落一次库，返回步骤结果与最终错误。
 func (s *Server) runPipeline(ctx context.Context, orgID, userID int64, runID string, def pipeline.Definition) ([]pipeline.StepResult, error) {
 	defJSON, _ := json.Marshal(def)
+	inputJSON, _ := json.Marshal(map[string]any{"name": def.Name, "steps": len(def.Steps)})
+	source, trigger := executionSourceFromContext(ctx)
+	parentExecID := executionIDFromContext(ctx)
+	rec := s.startExecution(ctx, events.Execution{
+		OrgID: orgID, UserID: userID, Kind: events.ExecutionKindWorkflow, Source: source, Trigger: trigger,
+		RunID: runID, ParentExecutionID: parentExecID, InputJSON: inputJSON,
+	})
+	var results []pipeline.StepResult
+	var runErr error
+	defer func() {
+		if rec == nil {
+			return
+		}
+		summary := summarizePipelineResults(results)
+		if runErr != nil {
+			finishExecution(rec, events.StatusFailed, map[string]any{"steps": summary}, runErr.Error())
+		} else {
+			finishExecution(rec, events.StatusDone, map[string]any{"steps": summary}, "")
+		}
+	}()
 	if err := s.db.CreatePipelineRun(ctx, orgID, userID, runID, def.Name, string(defJSON)); err != nil {
+		runErr = err
 		return nil, fmt.Errorf("create pipeline run: %w", err)
 	}
+	if rec != nil {
+		ctx = withExecutionRecorder(ctx, rec)
+	}
+	tracker := newExecutionStepTracker(rec)
 	save := func(status, errMsg string, results []pipeline.StepResult) {
 		stepsJSON, _ := json.Marshal(results)
 		if err := s.db.SavePipelineRun(context.Background(), orgID, userID, db.PipelineRun{
@@ -387,10 +413,12 @@ func (s *Server) runPipeline(ctx context.Context, orgID, userID int64, runID str
 	// 状态迁移次数是「步骤数 × 尝试次数」，逐次落库会重复序列化已完成的
 	// 大输出，且让 pipeline_runs 变成消息总线（见 pipeline_live.go）。
 	s.pipelineLive.start(runID)
-	runner := pipeline.NewRunner(exec, func(results []pipeline.StepResult) {
-		s.pipelineLive.update(runID, results)
+	runner := pipeline.NewRunner(exec, func(snapshot []pipeline.StepResult) {
+		s.pipelineLive.update(runID, snapshot)
+		tracker.observe(snapshot)
 	})
-	results, runErr := runner.Run(ctx, def, rctx)
+	results, runErr = runner.Run(ctx, def, rctx)
+	tracker.reconcile(results)
 	status, errMsg := "done", ""
 	if runErr != nil {
 		status, errMsg = "failed", runErr.Error()
@@ -564,7 +592,7 @@ func execRunPipeline(s *Server, ctx iris.Context, args map[string]any) any {
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
-	results, runErr := s.runPipeline(withPipelineExecState(baseCtx, execState), orgID, userID, runID, def)
+	results, runErr := s.runPipeline(withExecutionSource(withPipelineExecState(baseCtx, execState), events.SourceTool, "tool"), orgID, userID, runID, def)
 	status, errMsg := "done", ""
 	if runErr != nil {
 		status, errMsg = "failed", runErr.Error()

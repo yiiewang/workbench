@@ -30,6 +30,7 @@ import (
 
 	"github.com/kataras/iris/v12"
 	"github.com/yiiewang/workbench/internal/db"
+	"github.com/yiiewang/workbench/internal/events"
 	"github.com/yiiewang/workbench/internal/pipeline"
 	"github.com/yiiewang/workbench/internal/schedule"
 )
@@ -1614,7 +1615,7 @@ func execRunJob(s *Server, ctx iris.Context, args map[string]any) any {
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
-	if err := s.RunJobNow(withPipelineExecState(baseCtx, state), currentOrgID(ctx), currentUserID(ctx), jobID); err != nil {
+	if err := s.RunJobNow(withExecutionSource(withPipelineExecState(baseCtx, state), events.SourceJob, "job"), currentOrgID(ctx), currentUserID(ctx), jobID); err != nil {
 		return map[string]any{"error": err.Error()}
 	}
 	return map[string]any{

@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestDefaultConfig(t *testing.T) {
@@ -385,4 +387,24 @@ func TestVerifyExplicitE2EFileUnchanged(t *testing.T) {
 	if err := VerifyExplicitE2EFileUnchanged(path, digest); err == nil {
 		t.Fatal("changed config should be rejected")
 	}
+}
+
+func TestExecutionLogConfigDefaultAndOverride(t *testing.T) {
+	cfg := DefaultConfig()
+	assert.True(t, cfg.ExecutionLog.IsEnabled(), "execution log enabled by default")
+
+	off := false
+	dst := DefaultConfig()
+	mergeConfig(dst, &Config{ExecutionLog: ExecutionLogConfig{Enabled: &off}})
+	assert.False(t, dst.ExecutionLog.IsEnabled())
+
+	on := true
+	dst2 := DefaultConfig()
+	mergeConfig(dst2, &Config{ExecutionLog: ExecutionLogConfig{Enabled: &on}})
+	assert.True(t, dst2.ExecutionLog.IsEnabled())
+
+	// 未显式配置（零值）合并保留默认
+	dst3 := DefaultConfig()
+	mergeConfig(dst3, &Config{})
+	assert.True(t, dst3.ExecutionLog.IsEnabled())
 }

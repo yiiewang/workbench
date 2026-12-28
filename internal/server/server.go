@@ -20,6 +20,7 @@ import (
 	"github.com/yiiewang/workbench/internal/config"
 	"github.com/yiiewang/workbench/internal/core"
 	"github.com/yiiewang/workbench/internal/db"
+	"github.com/yiiewang/workbench/internal/events"
 	"github.com/yiiewang/workbench/internal/notify"
 	"github.com/yiiewang/workbench/internal/rag"
 	"github.com/yiiewang/workbench/internal/schedule"
@@ -36,6 +37,8 @@ type Server struct {
 	app         *iris.Application
 	// coreApp 仅在通过 NewFromApp 构造时非 nil；legacy New/NewAssembleOnly 构造时为 nil（使用前需判空）。
 	coreApp *core.App
+	// execEvents 执行日志影子写入服务；execution_log.enabled=false 或 &Server{} 测试字面量构造时为 nil（no-op）。
+	execEvents *events.Service
 	// aiApprovals AI 写工具审批协调器（Agent 模式，跨请求状态：
 	// SSE 对话流 create/等待，POST /api/ai/approval resolve）
 	aiApprovals aiApprovalHub

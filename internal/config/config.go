@@ -16,16 +16,25 @@ import (
 // Config 应用总配置
 // SiteURL 为站点对外根地址（如 https://wb.example.com），供邮件跳转等无 HTTP 请求上下文的场景使用。
 type Config struct {
-	SiteURL  string            `yaml:"site_url"`
-	Server   ServerConfig      `yaml:"server"`
-	DB       DBConfig          `yaml:"database"`
-	Auth     AuthConfig        `yaml:"auth"`
-	Routes   map[string]string `yaml:"routes"`
-	Logging  LogConfig         `yaml:"logging"`
-	AI       AIConfig          `yaml:"ai"`
-	Schedule ScheduleConfig    `yaml:"schedule"`
-	Notify   NotifyConfig      `yaml:"notify"`
+	SiteURL      string             `yaml:"site_url"`
+	Server       ServerConfig       `yaml:"server"`
+	DB           DBConfig           `yaml:"database"`
+	Auth         AuthConfig         `yaml:"auth"`
+	Routes       map[string]string  `yaml:"routes"`
+	Logging      LogConfig          `yaml:"logging"`
+	AI           AIConfig           `yaml:"ai"`
+	Schedule     ScheduleConfig     `yaml:"schedule"`
+	Notify       NotifyConfig       `yaml:"notify"`
+	ExecutionLog ExecutionLogConfig `yaml:"execution_log"`
 }
+
+// ExecutionLogConfig 执行日志影子写入开关（S2：executions/execution_events）。
+type ExecutionLogConfig struct {
+	Enabled *bool `yaml:"enabled"` // 缺省 true；false 时零写入
+}
+
+// IsEnabled 是否开启执行日志影子写入（缺省开）。
+func (c ExecutionLogConfig) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
 
 // ScheduleConfig 定时调度配置（schedule 包：cron 引擎 + 事件总线）
 type ScheduleConfig struct {
@@ -692,6 +701,9 @@ func mergeConfig(dst, src *Config) {
 	}
 	if src.Routes != nil {
 		dst.Routes = src.Routes
+	}
+	if src.ExecutionLog.Enabled != nil {
+		dst.ExecutionLog.Enabled = src.ExecutionLog.Enabled
 	}
 }
 

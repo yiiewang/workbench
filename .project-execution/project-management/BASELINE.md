@@ -106,6 +106,21 @@
 | 用户验收 | `DEC-20261225-005`（`DEL-115`）/ `DEL-116` |
 | 基线/提交/推送授权 | `DEC-20261225-006`（`DEL-117`）；未部署 |
 
+## 阶段基线：2026-12-25_execution-event-log（P0-S2 事件与执行日志底座）
+
+| 项 | 值 |
+|---|---|
+| Baseline ID | `BASELINE-EXECUTION-EVENT-LOG-V1` |
+| Project / Stage | Workbench / `2026-12-25_execution-event-log` |
+| 冻结时间 | 2026-12-25 |
+| 基线状态 | `FROZEN` |
+| 阶段基线记录 | `.project-execution/stages/2026-12-25_execution-event-log/baseline/BASELINE_EXECUTION_EVENT_LOG_V1.md`（`DEL-134`） |
+| 交付物清单 | `.project-execution/stages/2026-12-25_execution-event-log/MANIFEST.md` |
+| 设计审查 | `DEL-125` CONDITIONAL PASS（0 阻断） |
+| 实施审查 | `DEL-130` PASS（0 阻断） |
+| 用户验收 | `DEC-20261225-009`（`DEL-131`）/ `DEL-132` |
+| 基线/提交/推送授权 | `DEC-20261225-010`（`DEL-133`）；未部署 |
+
 ## 基线变更规则
 
 1. 历史基线记录不得覆盖；新增基线以新 Baseline ID 追加（如 `BASELINE-STAGE10-1-V2`）并记录替代关系。

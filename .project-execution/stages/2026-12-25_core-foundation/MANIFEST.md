@@ -3,15 +3,15 @@
 ## 阶段概览（面向人）
 
 - **本阶段目标**：在单二进制 + SQLite 不变、外部行为零变化的前提下，新增轻量 `internal/core`（App、服务注册、模块生命周期、启动前配置校验挂点），并把 `cmd/workbench` 的启动装配迁到 Core。
-- **当前进度**：设计 4 轮审查 `DEL-109` PASS；实施与测试完成（`DEL-111`/`DEL-112`）；第 2 轮实施复审 `DEL-114` **PASS**（0 阻断）；用户验收通过（`DEL-115` / `DEC-20261225-005`）；未 commit/push/deploy。
-- **用户需要做什么**：如需基线冻结/commit/push/部署请另行授权；下一步可启动 P0-S2 详细设计。
+- **当前进度**：设计 4 轮审查 `DEL-109` PASS；实施与测试完成；实施审查 `DEL-114` PASS（0 阻断）；用户验收通过（`DEL-115`/`DEL-116`）；已按 `DEC-20261225-006` 冻结 `BASELINE-CORE-FOUNDATION-V1` 并 commit/push（`DEL-117`/`DEL-118`）；未部署。
+- **用户需要做什么**：如需部署或启动 P0-S2 详细设计请告知。
 - **未决问题 / 风险**：影响启动/关闭路径，需保证 E2E guard 装配顺序与 `NewAssembleOnly` 行为不变；不新增对外 API、不改 DB/前端/依赖。
 
 ## Manifest 元数据
 
 - Project：Workbench
 - Stage：`2026-12-25_core-foundation`（目录名即唯一阶段标识；对应架构 Roadmap P0-S1）
-- Manifest Version：V10
+- Manifest Version：V11
 - Maintainer：AI Maintainer（单实例会话）
 - Created At：2026-12-25 / Updated At：2026-12-25
 - 上游设计：`DEL-102`（`.project-execution/stages/2026-12-25_dsh-architecture-design/design/DESIGN_WORKBENCH_TARGET_ARCHITECTURE.md`）
@@ -33,6 +33,8 @@
 | DEL-114 | 2026-12-25_core-foundation | TASK-001 | IMPLEMENTATION_REVIEW | Core 骨架独立实施审查报告（第 2 轮，I-01 整改复审 PASS：0 阻断） | `.project-execution/stages/2026-12-25_core-foundation/review-reports/IMPLEMENTATION_REVIEW_CORE_FOUNDATION_ROUND2.md` | Reviewer（独立 Agent） | V1 | VERIFIED |
 | DEL-115 | 2026-12-25_core-foundation | TASK-001 | DECISION_RECORD | Core 骨架用户验收通过决策记录 | `.project-execution/stages/2026-12-25_core-foundation/decisions/DECISION_RECORD_CORE_FOUNDATION_ACCEPTANCE.md` | Maintainer | V1 | ACCEPTED |
 | DEL-116 | 2026-12-25_core-foundation | TASK-001 | ACCEPTANCE | Core 骨架验收记录 | `.project-execution/stages/2026-12-25_core-foundation/acceptance/ACCEPTANCE_CORE_FOUNDATION.md` | Maintainer（记录）/ User（验收） | V1 | ACCEPTED |
+| DEL-117 | 2026-12-25_core-foundation | TASK-001 | DECISION_RECORD | Core 骨架基线冻结与 commit/push 授权决策记录 | `.project-execution/stages/2026-12-25_core-foundation/decisions/DECISION_RECORD_CORE_FOUNDATION_BASELINE_COMMIT.md` | Maintainer | V1 | ACCEPTED |
+| DEL-118 | 2026-12-25_core-foundation | TASK-001 | BASELINE | Core 骨架基线记录（BASELINE-CORE-FOUNDATION-V1） | `.project-execution/stages/2026-12-25_core-foundation/baseline/BASELINE_CORE_FOUNDATION_V1.md` | Maintainer | V1 | ACCEPTED |
 
 ## 阶段门禁记录
 

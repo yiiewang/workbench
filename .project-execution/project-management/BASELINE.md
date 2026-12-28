@@ -91,6 +91,21 @@
 - 纳入范围：文件/AI Chat/AiJobs 动态焦点适配器、`usePetFocus` 补发与模块级清理、KeepAlive 生命周期修复、`pet_attention_test.go` HTTP/stub 测试、`CHANGELOG.md`（哈希见 `DEL-098`）。
 - 残余风险：B-04 自查无独立审查；真实浏览器手工验证未执行；N-02/N-03/N-04 等非阻断保留。
 
+## 阶段基线：2026-12-25_core-foundation（P0-S1 Core 骨架）
+
+| 项 | 值 |
+|---|---|
+| Baseline ID | `BASELINE-CORE-FOUNDATION-V1` |
+| Project / Stage | Workbench / `2026-12-25_core-foundation` |
+| 冻结时间 | 2026-12-25 |
+| 基线状态 | `FROZEN` |
+| 阶段基线记录 | `.project-execution/stages/2026-12-25_core-foundation/baseline/BASELINE_CORE_FOUNDATION_V1.md`（`DEL-118`） |
+| 交付物清单 | `.project-execution/stages/2026-12-25_core-foundation/MANIFEST.md` |
+| 设计审查 | `DEL-109` PASS（0 阻断） |
+| 实施审查 | `DEL-114` PASS（0 阻断） |
+| 用户验收 | `DEC-20261225-005`（`DEL-115`）/ `DEL-116` |
+| 基线/提交/推送授权 | `DEC-20261225-006`（`DEL-117`）；未部署 |
+
 ## 基线变更规则
 
 1. 历史基线记录不得覆盖；新增基线以新 Baseline ID 追加（如 `BASELINE-STAGE10-1-V2`）并记录替代关系。

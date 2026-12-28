@@ -151,6 +151,21 @@
 | 用户验收 | `DEC-20261228-003`（`DEL-156`）/ `DEL-157` |
 | 基线/提交/推送授权 | `DEC-20261228-004`（`DEL-158`）；未部署 |
 
+## 阶段基线：2026-12-28_agent-runtime（P1-S5-1 Agent Runtime 与工具执行管线）
+
+| 项 | 值 |
+|---|---|
+| Baseline ID | `BASELINE-AGENT-RUNTIME-V1` |
+| Project / Stage | Workbench / `2026-12-28_agent-runtime` |
+| 冻结时间 | 2026-12-28 |
+| 基线状态 | `FROZEN` |
+| 阶段基线记录 | `.project-execution/stages/2026-12-28_agent-runtime/baseline/BASELINE_AGENT_RUNTIME_V1.md`（`DEL-173`） |
+| 交付物清单 | `.project-execution/stages/2026-12-28_agent-runtime/MANIFEST.md` |
+| 设计审查 | `DEL-164` CONDITIONAL PASS（0 阻断） |
+| 实施审查 | `DEL-169` CONDITIONAL PASS（0 阻断） |
+| 用户验收 | `DEC-20261228-007`（`DEL-170`）/ `DEL-171` |
+| 基线/提交/推送授权 | `DEC-20261228-008`（`DEL-172`）；未部署 |
+
 ## 基线变更规则
 
 1. 历史基线记录不得覆盖；新增基线以新 Baseline ID 追加（如 `BASELINE-STAGE10-1-V2`）并记录替代关系。

@@ -7,6 +7,12 @@
 
 ### Changed
 
+- **Agent Runtime 与工具执行管线（P1-S5-1，行为等价）**
+  - 新增 `internal/agent`（零内部依赖）：`ToolPipeline`/`ToolStage`/`ToolOutcome`（阶段显式携带 outcome、短路/空管线/并发语义）、`Approver`/`ApprovalRequest`/`ApprovalOutcome`、`Runtime`/`RunRequest`/`RunResult`/`EventSink`/`ToolExecutor`
+  - 新增 `internal/server/tool_pipeline.go` 与 `approval_adapter.go`：interactive 管线（`lookup→guard→approval→execute→post`）与 static 管线（`lookup→guard→filepath→execute`）按模式保留既有校验顺序、错误文案、授权判定、复合工具根 grant、`jobAllowWrite` 与结果截断；`aiApprovalAdapter` 适配 `aiApprovalHub`，保持会话放行无 request 事件、create 后发 request、runCtx 取消退回 declined 事件、`5 分钟`超时与归属/一次性语义
+  - 新增 `internal/server/agent_runtime.go`：`serverAgentRuntime.Run` 承接原 `aiChatAgentWith` 非流式循环，错误路径保留 partial reasoning，`aiChatAgentWith` 变薄委托；`execPipelineLLM`/桌宠/邮件建议经 Runtime 执行
+  - 调用点：`runToolWithApproval`、`execPipelineTool` 改经管线；`aiChatAgentWith` 改经 Runtime；`Server` 新增 `agentRT` 字段（nil-safe 懒构建）；chat 主 SSE 循环与 LLM 主 SSE（S5-2）、web 消费者不动
+  - 校验：新增 `internal/agent/tool_test.go`、`internal/server/{tool_pipeline,approval_adapter,agent_runtime}_test.go`；`go test -tags sqlite_fts5` 全量相关包、`-race`、`go build`、`go vet` 与启动烟测通过
 - **Capability 首批 seam（P1-S4，可装配 Provider，行为等价）**
   - 新增 `internal/capability`：`Registry`（`Register/Provider/Infos` + `FS/LLM/MCP/Notify/Store/Web` 类型化读取，唯一 Provider、typed-nil/重复/未知能力校验、零值安全、`-race` 并发读取）与能力接口/DTO/错误哨兵（`FSError`、`ErrNotifyEmailDisabled/ErrNotifyNoUserEmail`）
   - 默认 Provider 适配器（`internal/server/capability_providers.go` / `capability_wiring.go`）：`fs/local`（复用 `resolvePathUnder`/`isHidden`/`fsWriteUnder`/`readFileWindow`/RAG 500 rune 截断与校验顺序）、`llm/openai_compat`（原 `aiChatRound` 传输/聚合，`_thinking` 最高优先级覆盖并删除、payload 浅克隆、headers/错误/空响应判定保真）、`mcp/http`（`mcpclient` 列表/调用、schema 归一）、`notify/default`（抽取 `sendEmailFor`，保留 `UserName`/`AllowWrite`/CC 预授权/审计/`user.notify` 与 `bus==nil` 保护）、`store/workspace`（动态读取 `s.workspaces`，nil Service no-op）

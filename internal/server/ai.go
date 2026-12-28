@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/kataras/iris/v12"
+	"github.com/yiiewang/workbench/internal/agent"
 	"github.com/yiiewang/workbench/internal/db"
 	"github.com/yiiewang/workbench/internal/events"
 	"github.com/yiiewang/workbench/internal/rag"
@@ -1193,90 +1194,19 @@ func (s *Server) handleAIJobRuns(ctx iris.Context) {
 //
 // 返回值即 tool 消息内容：拒绝/超时返回说明性结果，由模型向用户解释。
 func (s *Server) runToolWithApproval(ctx iris.Context, w aiStreamWriter, call aiToolCall) any {
-	tool := s.aiToolByName(call.Function.Name)
-	if tool == nil {
-		return s.execAITool(ctx, call) // 未知工具直接走原路径（返回 unknown tool）
-	}
-	grant, hasGrant := currentToolGrantFromIris(ctx)
-	if !hasGrant {
-		grant = toolGrant{Profile: "chat", AllowApproval: true, Stack: []string{"agent:chat"}, Depth: 0}
-	}
-	authDecision, denyReason := s.authorizeTool(*tool, grant)
-	if authDecision == toolAuthAllow {
-		return s.execChatTool(ctx, call, *tool) // 读类/无审批写类/已列入 AllowedTools 的工具直接执行
-	}
-	if authDecision == toolAuthDeny {
-		return map[string]any{"error": denyReason} // Profile/AllowedTools 拒绝：不审批、不执行
-	}
 	run, _ := ctx.Values().Get(aiRunStateKey).(*aiRunState)
-
-	userID := currentUserID(ctx)
-	scope := ""
-	if run != nil {
-		scope = aiApprovalScope(userID, run.sessionID)
+	emit := approvalEventEmitter(s, w, run)
+	approver := &aiApprovalAdapter{
+		s: s, ctx: ctx, userID: currentUserID(ctx), timeout: aiApprovalTimeout, run: run,
+		onRequest:  func(data map[string]any) { emit("approval_request", data) },
+		onResolved: func(data map[string]any) { emit("approval_resolved", data) },
 	}
-	// 本会话已放行该工具：不再打扰用户，但仍推一条 resolved 事件让卡片定格
-	if s.aiApprovals.allowed(scope, call.Function.Name) {
-		resolved := map[string]any{
-			"id":         call.ID,
-			"outcome":    "approved",
-			"remembered": true,
-		}
-		s.emitRunEvent(w, run, "approval_resolved", resolved)
-		emitApprovalShadow(run, events.KindApprovalResolved, resolved)
-		return s.execChatTool(ctx, call, *tool)
+	pipeline, req, _ := interactiveToolPipeline(s, ctx, call, approver)
+	outcome := &agent.ToolOutcome{}
+	if err := pipeline.Run(ctx, req, outcome); err != nil {
+		return map[string]any{"error": err.Error()}
 	}
-
-	// 审批 ID 直接复用 tool_call ID（一次对话内上游保证唯一）
-	ch := s.aiApprovals.create(call.ID, userID, scope, call.Function.Name)
-	approvalReq := map[string]any{
-		"id":           call.ID,
-		"name":         call.Function.Name,
-		"arguments":    call.Function.Arguments,
-		"rememberable": scope != "",
-	}
-	s.emitRunEvent(w, run, "approval_request", approvalReq)
-	emitApprovalShadow(run, events.KindApprovalRequest, approvalReq)
-
-	var decision aiApprovalDecision
-	var outcome string
-	select {
-	case decision = <-ch:
-		if decision == aiApprovalDecline {
-			outcome = "declined"
-		} else {
-			outcome = "approved"
-		}
-	case <-time.After(aiApprovalTimeout):
-		s.aiApprovals.remove(call.ID)
-		decision, outcome = aiApprovalDecline, "timeout"
-	case <-aiToolRunCtx(ctx).Done():
-		// 运行超时/取消：作废审批、不执行写工具，循环继续收尾。
-		// 仍落一条 resolved：恢复轮询的客户端不能把卡片永远停在待确认。
-		s.aiApprovals.remove(call.ID)
-		slog.Info("ai approval aborted", "tool", call.Function.Name, "reason", "run ended")
-		declined := map[string]any{"id": call.ID, "outcome": "declined"}
-		s.emitRunEvent(w, run, "approval_resolved", declined)
-		emitApprovalShadow(run, events.KindApprovalResolved, declined)
-		return map[string]any{"error": "运行已结束，写操作已跳过"}
-	}
-
-	resolved := map[string]any{"id": call.ID, "outcome": outcome}
-	if decision == aiApprovalAllowSession && scope != "" {
-		resolved["remembered"] = true
-	}
-	s.emitRunEvent(w, run, "approval_resolved", resolved)
-	emitApprovalShadow(run, events.KindApprovalResolved, resolved)
-
-	if decision == aiApprovalDecline {
-		switch outcome {
-		case "declined":
-			return map[string]any{"error": "user declined this operation"}
-		default: // timeout
-			return map[string]any{"error": "user did not confirm within 5 minutes, operation cancelled"}
-		}
-	}
-	return s.execChatTool(ctx, call, *tool)
+	return outcome.Result
 }
 
 // execChatTool 执行经 chat 入口授权的工具；复合工具以根模式进入（定义内作用域授权，

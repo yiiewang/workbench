@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kataras/iris/v12"
+	"github.com/yiiewang/workbench/internal/agent"
 	"github.com/yiiewang/workbench/internal/capability"
 	"github.com/yiiewang/workbench/internal/config"
 	"github.com/yiiewang/workbench/internal/core"
@@ -45,6 +46,8 @@ type Server struct {
 	workspaces *workspace.Service
 	// caps 能力注册表（P1-S4）；newWithDeps 按配置装配，&Server{} 字面量时由 capabilities() 懒构建。
 	caps *capability.Registry
+	// agentRT 非流式 AgentRuntime（P1-S5）；nil 时由 agentRuntime() 懒构建默认实现。
+	agentRT agent.Runtime
 	// aiApprovals AI 写工具审批协调器（Agent 模式，跨请求状态：
 	// SSE 对话流 create/等待，POST /api/ai/approval resolve）
 	aiApprovals aiApprovalHub

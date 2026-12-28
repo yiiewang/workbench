@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kataras/iris/v12"
+	"github.com/yiiewang/workbench/internal/agent"
 	"github.com/yiiewang/workbench/internal/db"
 	"github.com/yiiewang/workbench/internal/events"
 	"github.com/yiiewang/workbench/internal/pipeline"
@@ -104,50 +105,14 @@ func validateFileStepPath(args map[string]any) error {
 	return nil
 }
 
-// execPipelineTool 执行一次 AI 工具：授权按当前上下文 grant（12-0b 作用域/嵌套交集）判定
+// execPipelineTool 执行一次 AI 工具：经 static 工具管线（lookup → guard → filepath → execute）。
 func (s *Server) execPipelineTool(ctx context.Context, name string, args map[string]any, def pipeline.Definition, rctx *pipeline.RunContext) (any, error) {
-	tool := s.aiToolByName(name)
-	if tool == nil {
-		return nil, fmt.Errorf("unknown tool %q", name)
+	toolPipeline, req, _ := staticToolPipeline(s, ctx, name, args, def, rctx)
+	outcome := &agent.ToolOutcome{}
+	if err := toolPipeline.Run(ctx, req, outcome); err != nil {
+		return nil, err
 	}
-	grant, hasGrant := toolGrantFromContext(ctx)
-	if !hasGrant {
-		allowTools, allowEntries := s.splitAllowWrite(def.AllowWrite)
-		grant = toolGrant{AllowTools: allowTools, AllowEntries: allowEntries}
-	}
-	if decision, reason := s.authorizeTool(*tool, grant); decision != toolAuthAllow {
-		if reason == "" {
-			reason = fmt.Sprintf("write tool %q must be listed in allowWrite", tool.Name)
-		}
-		return nil, fmt.Errorf("%s", reason)
-	}
-	if pipelineFileTools[name] {
-		if err := validateFileStepPath(args); err != nil {
-			return nil, err
-		}
-	}
-	argsJSON, _ := json.Marshal(args)
-	call := aiToolCall{
-		ID:       "pipe-" + uuid.NewString(),
-		Type:     "function",
-		Function: aiToolCallFunction{Name: name, Arguments: string(argsJSON)},
-	}
-	result := s.withToolContext(ctx, rctx.OrgID, rctx.UserID, func(ictx iris.Context) any {
-		// 参数级预授权：把当前有效 grant 的工具与条目带进工具上下文，
-		// send_email 用它校验「发往本人以外地址」是否有 email:<地址> 授权。
-		if hasGrant {
-			ictx.Values().Set("jobAllowWrite", grantAllowList(grant))
-		} else {
-			ictx.Values().Set("jobAllowWrite", def.AllowWrite)
-		}
-		return s.execAITool(ictx, call)
-	})
-	if m, ok := result.(map[string]any); ok {
-		if e, ok := m["error"].(string); ok && e != "" {
-			return nil, fmt.Errorf("%s", e)
-		}
-	}
-	return result, nil
+	return outcome.Result, outcome.Err
 }
 
 func (s *Server) execPipelineLLM(stepID string, ctx context.Context, args map[string]any, def pipeline.Definition, rctx *pipeline.RunContext) (any, error) {

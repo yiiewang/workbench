@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"time"
 
+	"github.com/yiiewang/workbench/internal/agent"
 	"github.com/yiiewang/workbench/internal/capability"
 	"github.com/yiiewang/workbench/internal/config"
 	"github.com/yiiewang/workbench/internal/pipeline"
@@ -147,18 +147,16 @@ func (s *Server) aiChatAgent(stepID string, ctx context.Context, prompt string, 
 	}, ctx, rctx)
 }
 
-// aiChatAgentWith 按 opt 驱动工具循环；rctx 可为空实现（不落步骤日志）。
+// aiChatAgentWith 将 opt 适配为 agent.RunRequest 并委托 Runtime；签名与副作用保持。
 func (s *Server) aiChatAgentWith(opt agentOptions, ctx context.Context, rctx *pipeline.RunContext) (string, string, error) {
 	stepID := opt.StepID
 	tools := s.scheduledAgentTools(opt.ToolNames, rctx)
 	if len(tools) == 0 {
 		return "", "", fmt.Errorf("no usable tools in whitelist")
 	}
-	gw, ok := s.cfg.AI.Chat.DefaultGateway()
-	if !ok {
+	if _, ok := s.cfg.AI.Chat.DefaultGateway(); !ok {
 		return "", "", fmt.Errorf("AI not configured (ai.chat.gateways)")
 	}
-	maxRounds := normalizeMaxRounds(opt.MaxRounds)
 	stepDef := pipeline.Definition{AllowWrite: mergeAllowWrite(opt.AllowWrite, opt.ToolNames)}
 	var effectiveGrant toolGrant
 	if opt.Grant != nil {
@@ -175,101 +173,33 @@ func (s *Server) aiChatAgentWith(opt agentOptions, ctx context.Context, rctx *pi
 		}
 	}
 	runCtx := withToolGrant(ctx, effectiveGrant)
-	system := opt.System
-	if strings.TrimSpace(system) == "" {
-		system = defaultAgentSystem
-	}
-	msgs := []aiMessage{
-		{Role: "system", Content: system},
-		{Role: "user", Content: opt.Prompt},
+	req := agent.RunRequest{
+		Kind:      kindFromStepID(stepID),
+		StepID:    stepID,
+		System:    opt.System,
+		Prompt:    opt.Prompt,
+		ToolNames: opt.ToolNames,
+		Tools:     toolDescriptors(tools),
+		MaxRounds: opt.MaxRounds,
+		Thinking:  opt.Thinking,
+		Logf: func(format string, args ...any) {
+			if rctx != nil {
+				rctx.Logf(stepID, format, args...)
+			}
+		},
+		Options: map[string]any{agentRunExtrasKey: agentRunExtras{tools: tools}},
 	}
 	if rctx != nil {
-		rctx.Logf(stepID, "工具轮次上限 %d，模型 %s", maxRounds, gw.Model)
+		req.OrgID, req.UserID = rctx.OrgID, rctx.UserID
 	}
-	// logf 允许 rctx 为空：邮件建议这类非 pipeline 调用不落步骤日志
-	logf := func(format string, args ...any) {
-		if rctx != nil {
-			rctx.Logf(stepID, format, args...)
-		}
-	}
-	toolCallsUsed := 0
-	var reasoning strings.Builder
-	var usage aiUsage
-	for round := 0; ; round++ {
-		forceAnswer := round >= maxRounds
-		// 工具轮之间显式告知剩余轮次：该路径没有对话侧的 UI 提示，
-		// 模型容易在有限轮次里反复换 query 拼数据。
-		payloadMsgs := msgs
-		if !forceAnswer && round > 0 {
-			payloadMsgs = append(append([]aiMessage{}, msgs...), aiMessage{Role: "system", Content: fmt.Sprintf(
-				"工具轮次预算：剩余 %d 轮（已调用 %d 次工具）。信息足够时直接给出最终回答。",
-				maxRounds-round, toolCallsUsed)})
-		}
-		payload := map[string]any{
-			"messages": payloadMsgs,
-		}
-		if opt.Thinking != nil {
-			payload["_thinking"] = *opt.Thinking
-		}
-		if !forceAnswer {
-			payload["tools"] = aiToolsPayload(tools)
-			payload["tool_choice"] = "auto"
-		}
-		if forceAnswer {
-			logf("第 %d 轮：轮次已用尽，强制输出回答（不带工具）", round+1)
-		} else {
-			logf("第 %d 轮：请求模型（消息 %d 条，工具 %d 个）", round+1, len(payloadMsgs), len(tools))
-		}
-		start := time.Now()
-		var firstAt time.Duration
-		contentChars, reasoningChars := 0, 0
-		msg, finish, roundUsage, err := s.aiChatRound(runCtx, gw, payload, func(kind, text string) {
-			if firstAt == 0 {
-				firstAt = time.Since(start)
-			}
-			if kind == "content" {
-				contentChars += len([]rune(text))
-			} else {
-				reasoningChars += len([]rune(text))
-			}
-		})
-		if err != nil {
-			logf("第 %d 轮失败（%s）：%v", round+1, formatLogDuration(time.Since(start)), err)
-			return "", reasoning.String(), err
-		}
-		if roundUsage != nil {
-			usage.PromptTokens += roundUsage.PromptTokens
-			usage.CompletionTokens += roundUsage.CompletionTokens
-			usage.TotalTokens += roundUsage.TotalTokens
-		}
-		logf("第 %d 轮：首字 %s，耗时 %s，finish=%s，正文 %d 字，思考 %d 字",
-			round+1, formatFirstByte(firstAt), formatLogDuration(time.Since(start)), finish, contentChars, reasoningChars)
-		reasoning.WriteString(msg.ReasoningContent)
-		if forceAnswer || finish != "tool_calls" || len(msg.ToolCalls) == 0 {
-			text := stripToolMarkers(msg.Content)
-			if strings.TrimSpace(text) == "" {
-				logf("第 %d 轮未返回正文，任务失败", round+1)
-				if r := strings.TrimSpace(reasoning.String()); r != "" {
-					return "", reasoning.String(), fmt.Errorf("empty model response (reasoning %d chars)", len([]rune(r)))
-				}
-				return "", reasoning.String(), fmt.Errorf("empty model response")
-			}
-			logf("最终回答 %d 字，累计 tokens %d（in %d / out %d）",
-				len([]rune(text)), usage.TotalTokens, usage.PromptTokens, usage.CompletionTokens)
-			return text, reasoning.String(), nil
-		}
-		msgs = append(msgs, aiMessage{Role: "assistant", Content: msg.Content, ToolCalls: sanitizeToolCalls(msg.ToolCalls)})
-		for _, call := range msg.ToolCalls {
-			toolCallsUsed++
-			logf("工具调用 %s(%s)", call.Function.Name, truncateStr(call.Function.Arguments, 200))
-			toolStart := time.Now()
-			result := s.execAgentTool(runCtx, call, opt.ToolNames, stepDef, rctx)
-			resultJSON, _ := json.Marshal(result)
-			logf("工具返回 %s：%d 字节（%s）", call.Function.Name, len(resultJSON), formatLogDuration(time.Since(toolStart)))
-			msgs = append(msgs, aiMessage{Role: "tool", ToolCallID: call.ID,
-				Content: summarizeToolResult(call.Function.Name, resultJSON) + string(resultJSON)})
-		}
-	}
+	executor := agent.ToolExecutorFunc(func(execCtx context.Context, call agent.ToolCall, _ *agent.RunRequest) any {
+		return s.execAgentTool(execCtx, aiToolCall{
+			ID: call.ID, Type: "function",
+			Function: aiToolCallFunction{Name: call.Name, Arguments: call.Arguments},
+		}, opt.ToolNames, stepDef, rctx)
+	})
+	result, err := s.agentRuntime().Run(runCtx, req, executor, nil)
+	return result.Content, result.Reasoning, err
 }
 
 // scheduledAgentTools 按白名单顺序取工具定义；模型看不到清单以外的能力。

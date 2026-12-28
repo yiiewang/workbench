@@ -14,6 +14,7 @@
 | `2026-12-25_execution-event-log` | P0-S2 事件与执行日志底座（executions/execution_events + deriveMessages + 影子双写） | `.project-execution/stages/2026-12-25_execution-event-log/` | `BASELINED`（`BASELINE-EXECUTION-EVENT-LOG-V1`；设计 V6 获批准；实施审查 `DEL-130` PASS；用户验收通过；已授权 commit/push；未部署） | 无 | `.project-execution/stages/2026-12-25_execution-event-log/MANIFEST.md` |
 | `2026-12-25_workspace-artifact` | P0-S3 Workspace/Artifact 元数据（workspaces/artifacts 与文件↔执行/任务关联） | `.project-execution/stages/2026-12-25_workspace-artifact/` | `BASELINED`（`BASELINE-WORKSPACE-ARTIFACT-V1`；设计 V4 获批准；实施审查 `DEL-143` CONDITIONAL PASS；用户验收通过；已授权 commit/push；未部署） | 无 | `.project-execution/stages/2026-12-25_workspace-artifact/MANIFEST.md` |
 | `2026-12-28_capability-seams` | P1-S4 Capability 首批 seam（internal/capability Registry + fs/llm/mcp/notify/store 可替换 Provider） | `.project-execution/stages/2026-12-28_capability-seams/` | `BASELINED`（`BASELINE-CAPABILITY-SEAMS-V1`；设计/实施审查均 CONDITIONAL PASS 0 阻断；用户验收通过；已授权 commit/push；未部署） | 无 | `.project-execution/stages/2026-12-28_capability-seams/MANIFEST.md` |
+| `2026-12-28_agent-runtime` | P1-S5 Agent Runtime 与工具执行管线（internal/agent 契约 + 统一工具管线 + 非流式 Runtime 迁移；S5-2 后续切片） | `.project-execution/stages/2026-12-28_agent-runtime/` | `BASELINED`（`BASELINE-AGENT-RUNTIME-V1`；设计/实施审查均 CONDITIONAL PASS 0 阻断；用户验收通过；已授权 commit/push；未部署） | 无 | `.project-execution/stages/2026-12-28_agent-runtime/MANIFEST.md` |
 
 
 ## 规则

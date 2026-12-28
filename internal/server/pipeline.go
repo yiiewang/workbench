@@ -377,6 +377,7 @@ func (s *Server) runPipeline(ctx context.Context, orgID, userID int64, runID str
 		state = pipelineExecState{rootDef: true, stack: []string{"pipeline:" + fp}, depth: 0, profile: "pipeline", agentPrefix: "pipeline:" + fp}
 	}
 	exec := func(stepCtx context.Context, stepID, kind, name string, stepArgs map[string]any, rctx *pipeline.RunContext) (any, error) {
+		stepCtx = withExecutionStep(stepCtx, stepID)
 		start := time.Now()
 		rctx.Logf(stepID, "开始 %s：%s", kind, name)
 		grantCtx, grantErr := s.pipelineStepContext(stepCtx, stepID, kind, stepArgs, def, state)

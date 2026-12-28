@@ -172,6 +172,7 @@ func (s *Server) handleDeleteFile(ctx iris.Context) {
 	if s.rag != nil {
 		s.rag.HandleDelete(currentOrgID(ctx), currentUserID(ctx), cleanRel, ragDir)
 	}
+	s.workspaceDeletePath(currentOrgID(ctx), currentUserID(ctx), cleanRel)
 
 	slog.Info("fsop delete", "user", currentUserID(ctx), "org", currentOrgID(ctx), "path", cleanRel, "isDir", info.IsDir())
 	writeOK(ctx, map[string]interface{}{"path": cleanRel, "isDir": info.IsDir()})
@@ -223,6 +224,8 @@ func (s *Server) handleRename(ctx iris.Context) {
 	if s.rag != nil {
 		s.rag.HandleRename(currentOrgID(ctx), currentUserID(ctx), srcRel, newRel, ragDir)
 	}
+	s.workspaceMovePath(currentOrgID(ctx), currentUserID(ctx), srcRel, newRel)
+	s.workspaceRenameTaskRefs(currentOrgID(ctx), currentUserID(ctx), srcRel, newRel)
 
 	slog.Info("fsop rename", "user", currentUserID(ctx), "org", currentOrgID(ctx), "path", srcRel, "newName", newName)
 	writeOK(ctx, map[string]interface{}{
@@ -291,6 +294,8 @@ func (s *Server) handleMove(ctx iris.Context) {
 	if s.rag != nil {
 		s.rag.HandleRename(currentOrgID(ctx), currentUserID(ctx), srcRel, newPath, ragDir)
 	}
+	s.workspaceMovePath(currentOrgID(ctx), currentUserID(ctx), srcRel, newPath)
+	s.workspaceRenameTaskRefs(currentOrgID(ctx), currentUserID(ctx), srcRel, newPath)
 	slog.Info("fsop move", "user", currentUserID(ctx), "org", currentOrgID(ctx), "path", srcRel, "dest", dstRel)
 	writeOK(ctx, map[string]interface{}{"path": newPath})
 }

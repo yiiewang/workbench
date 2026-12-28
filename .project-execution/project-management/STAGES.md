@@ -12,7 +12,7 @@
 | `2026-12-25_dsh-architecture-design` | DSH 架构借鉴与 Workbench 目标技术架构设计（只读研究 + 设计文档） | `.project-execution/stages/2026-12-25_dsh-architecture-design/` | `DESIGNED`（`DEL-101` 研究、`DEL-102` 目标架构；用户认可架构路线 `DEC-20261225-002`；未修改源码、实施未授权） | 无 | `.project-execution/stages/2026-12-25_dsh-architecture-design/MANIFEST.md` |
 | `2026-12-25_core-foundation` | P0-S1 Core 骨架（internal/core 服务注册 + 模块生命周期 + 校验挂点 + main/server 接入） | `.project-execution/stages/2026-12-25_core-foundation/` | `BASELINED`（`BASELINE-CORE-FOUNDATION-V1`；设计 `DEL-109` PASS；实施审查 `DEL-114` PASS；用户验收通过；已授权 commit/push；未部署） | 无 | `.project-execution/stages/2026-12-25_core-foundation/MANIFEST.md` |
 | `2026-12-25_execution-event-log` | P0-S2 事件与执行日志底座（executions/execution_events + deriveMessages + 影子双写） | `.project-execution/stages/2026-12-25_execution-event-log/` | `BASELINED`（`BASELINE-EXECUTION-EVENT-LOG-V1`；设计 V6 获批准；实施审查 `DEL-130` PASS；用户验收通过；已授权 commit/push；未部署） | 无 | `.project-execution/stages/2026-12-25_execution-event-log/MANIFEST.md` |
-| `2026-12-25_workspace-artifact` | P0-S3 Workspace/Artifact 元数据（workspaces/artifacts 与文件↔执行/任务关联） | `.project-execution/stages/2026-12-25_workspace-artifact/` | `PLANNED`（仅登记；详细设计待授权） | 无 | `.project-execution/stages/2026-12-25_workspace-artifact/MANIFEST.md` |
+| `2026-12-25_workspace-artifact` | P0-S3 Workspace/Artifact 元数据（workspaces/artifacts 与文件↔执行/任务关联） | `.project-execution/stages/2026-12-25_workspace-artifact/` | `BASELINED`（`BASELINE-WORKSPACE-ARTIFACT-V1`；设计 V4 获批准；实施审查 `DEL-143` CONDITIONAL PASS；用户验收通过；已授权 commit/push；未部署） | 无 | `.project-execution/stages/2026-12-25_workspace-artifact/MANIFEST.md` |
 
 
 ## 规则

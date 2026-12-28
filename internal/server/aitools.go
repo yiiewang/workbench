@@ -2246,6 +2246,8 @@ func execWriteFile(s *Server, ctx iris.Context, args map[string]any) any {
 		s.rag.HandleWrite(currentOrgID(ctx), currentUserID(ctx),
 			filepath.Join(s.userRoot(ctx), strings.TrimPrefix(result.Path, "/")), result.Path)
 	}
+	// S3 元数据影子索引：记录 artifact（失败不影响写入结果）
+	s.workspaceRecordToolWrite(ctx, result.Path)
 	return map[string]any{
 		"ok":          true,
 		"path":        result.Path,

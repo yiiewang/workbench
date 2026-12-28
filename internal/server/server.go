@@ -24,6 +24,7 @@ import (
 	"github.com/yiiewang/workbench/internal/notify"
 	"github.com/yiiewang/workbench/internal/rag"
 	"github.com/yiiewang/workbench/internal/schedule"
+	"github.com/yiiewang/workbench/internal/workspace"
 )
 
 // Server HTTP 服务
@@ -39,6 +40,8 @@ type Server struct {
 	coreApp *core.App
 	// execEvents 执行日志影子写入服务；execution_log.enabled=false 或 &Server{} 测试字面量构造时为 nil（no-op）。
 	execEvents *events.Service
+	// workspaces Workspace/Artifact 元数据影子索引；workspace_artifacts.enabled=false 或 &Server{} 字面量时为 nil（no-op）。
+	workspaces *workspace.Service
 	// aiApprovals AI 写工具审批协调器（Agent 模式，跨请求状态：
 	// SSE 对话流 create/等待，POST /api/ai/approval resolve）
 	aiApprovals aiApprovalHub

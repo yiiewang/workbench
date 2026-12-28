@@ -11,6 +11,7 @@ import (
 	"github.com/yiiewang/workbench/internal/core"
 	"github.com/yiiewang/workbench/internal/db"
 	"github.com/yiiewang/workbench/internal/events"
+	"github.com/yiiewang/workbench/internal/workspace"
 )
 
 const (
@@ -87,6 +88,9 @@ func newWithDeps(deps appDeps) (*Server, error) {
 	}
 	if deps.Cfg != nil && deps.DB != nil && deps.Cfg.ExecutionLog.IsEnabled() {
 		srv.execEvents = events.NewService(deps.DB, true)
+	}
+	if deps.Cfg != nil && deps.DB != nil && deps.Cfg.WorkspaceArtifacts.IsEnabled() {
+		srv.workspaces = workspace.NewService(deps.DB, deps.DB, true)
 	}
 	return srv, nil
 }

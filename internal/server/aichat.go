@@ -85,6 +85,8 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 	if req.Pet {
 		source, trigger = events.SourcePet, "pet_chat"
 	}
+	runCtx = withExecutionSource(runCtx, source, trigger)
+	ctx.Values().Set(aiRunCtxKey, runCtx)
 	execInput, _ := json.Marshal(map[string]any{"messages": len(req.Messages), "gateway": gw.ID})
 	run.execRecorder = s.startExecution(runCtx, events.Execution{
 		OrgID: orgID, UserID: userID, Kind: events.ExecutionKindAgent, Source: source, Trigger: trigger,

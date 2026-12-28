@@ -26,8 +26,8 @@ const (
 	E2EInitStateBroken       = "BROKEN"
 
 	E2EInitGuardProtocolVersion = 1
-	E2EMigrationsFinalVersion   = 32
-	E2EExpectedSchemaSHA256     = "749368deaa524e0a7eb941f1e3d1845252979594bd80d571b54774d991c8828b"
+	E2EMigrationsFinalVersion   = 33
+	E2EExpectedSchemaSHA256     = "14de05277d597c8d07b30069d15f6936778d0727dfa3e3a1f7427b9dcd8c9137"
 )
 
 var e2eExpectedMigrationNames = []string{
@@ -63,6 +63,7 @@ var e2eExpectedMigrationNames = []string{
 	"000030_ai_runs_session.up.sql",
 	"000031_user_org_feature_task_email.up.sql",
 	"000032_execution_events.up.sql",
+	"000033_workspace_artifacts.up.sql",
 }
 
 // E2EOpenOptions fresh DB 身份与路径预期（来自临时 config 的 server.e2e）。

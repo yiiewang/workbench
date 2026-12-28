@@ -144,6 +144,10 @@ ai:
 execution_log:
   enabled: ${EXECUTION_LOG_ENABLED:-true}
 
+# Workspace/Artifact 元数据影子索引（S3）：false 时不写 workspaces/artifacts 元数据
+workspace_artifacts:
+  enabled: ${WORKSPACE_ARTIFACTS_ENABLED:-true}
+
 # 定时调度（cron 引擎 + 进程内事件总线，internal/schedule）
 schedule:
   enabled: ${SCHEDULE_ENABLED:-true}  # 开启后启动调度器

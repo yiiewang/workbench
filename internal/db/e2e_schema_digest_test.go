@@ -16,7 +16,7 @@ func hashBytes(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// 构造与当前 embed.FS 等价的可变目录：64 项、32 up.sql、32 down.sql。
+// 构造与当前 embed.FS 等价的可变目录：66 项、33 up.sql、33 down.sql。
 func digestTestFS(t *testing.T) fstest.MapFS {
 	t.Helper()
 	base, err := migrationSchemaDigest(migrationsFS)

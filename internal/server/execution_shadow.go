@@ -13,6 +13,7 @@ import (
 
 type executionRecorderCtxKey struct{}
 type executionSourceCtxKey struct{}
+type executionStepCtxKey struct{}
 
 type executionSource struct {
 	source  string
@@ -45,6 +46,24 @@ func executionIDFromContext(ctx context.Context) string {
 	return rec.ExecutionID()
 }
 
+func withExecutionStep(ctx context.Context, stepID string) context.Context {
+	if stepID == "" {
+		return ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, executionStepCtxKey{}, stepID)
+}
+
+func executionStepIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(executionStepCtxKey{}).(string)
+	return v
+}
+
 func withExecutionSource(ctx context.Context, source, trigger string) context.Context {
 	if source == "" {
 		source = events.SourceAPI
@@ -59,12 +78,19 @@ func withExecutionSource(ctx context.Context, source, trigger string) context.Co
 }
 
 func executionSourceFromContext(ctx context.Context) (string, string) {
-	if ctx != nil {
-		if src, ok := ctx.Value(executionSourceCtxKey{}).(executionSource); ok && src.source != "" {
-			return src.source, src.trigger
-		}
+	if source, trigger, ok := executionSourceValueFromContext(ctx); ok {
+		return source, trigger
 	}
 	return events.SourceAPI, events.SourceAPI
+}
+
+func executionSourceValueFromContext(ctx context.Context) (string, string, bool) {
+	if ctx != nil {
+		if src, ok := ctx.Value(executionSourceCtxKey{}).(executionSource); ok && src.source != "" {
+			return src.source, src.trigger, true
+		}
+	}
+	return "", "", false
 }
 
 // startExecution 创建影子 execution 并返回 Recorder；禁用/未装配/失败返回 nil（不影响主流程）。

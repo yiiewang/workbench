@@ -7,6 +7,12 @@
 
 ### Changed
 
+- **Workspace/Artifact 元数据底座（P0-S3，影子索引，行为等价）**
+  - 迁移 `000033_workspace_artifacts`：新增 `workspaces`（默认工作区 partial unique、`root_path`/`is_default`/`template`）与 `artifacts`（`(workspace_id,path)` 唯一、`sha256`/`size_bytes`/`version`/`produced_by`/`execution_id`/`step_id`、级联删除）；同步重算 E2E schema 摘要（Entries 66、UpFiles 33、Bytes 32055、新 SHA/Manifest/Confusable）、`E2EMigrationsFinalVersion=33`、`e2eExpectedMigrationNames` 与迁移基线断言
+  - 新增 `internal/workspace`：`Workspace`/`Artifact`/`Store`/`TaskFiles` 接口、`NormalizeFilePath`（先按段拒绝 `.`/`..`，拒绝空/控制字符/盘符）与 `NormalizeWorkspaceRoot`（空串仅默认工作区，拒绝 procdata 与隐藏目录）、`Service`（`EnsureDefaultWorkspace`/`RecordWrite`/`MovePath`/`DeletePath`/`CreateWorkspace`/`ListByTask`/`RenameTaskRefs` 等，禁用/nil-safe、路径选择最长 `root_path` 前缀、procdata/隐藏路径排除、sha256 流式计算、version 内容变化递增）
+  - `internal/db/workspace_artifacts.go`：`*db.DB` 实现 Store 与 TaskFiles（事务 Upsert/version 规则、`length()/substr()` 精确前缀 Move/Delete、跨工作区重绑 `workspace_id` 与冲突回滚、`RenameTaskFileRefs` 保留前导 `/` 风格并 bump `users.revision`）
+  - Server 影子埋点：`workspace_artifacts.enabled`（默认 true）+ `Server.workspaces`（`newWithDeps` 装配，nil-safe）；`write_file`（chat/pipeline/job，经 `withExecutionStep`+`withExecutionSource` 关联 execution/step/source）、上传、rename/move（同步 `tasks.files` 引用）、delete；所有元数据失败仅 warn 不影响文件操作与 HTTP 响应；不改旧表结构/路由/前端/`internal/pipeline`/`internal/events`
+  - 校验：新增 `internal/workspace/{workspace,service}_test.go`、`internal/db/workspace_artifacts_test.go`、`internal/server/workspace_artifacts_test.go`、config 用例；`go test -tags sqlite_fts5`、`-race`、`go build`、`go vet` 通过
 - **事件与执行日志底座（P0-S2，影子双写，行为等价）**
   - 迁移 `000032_execution_events`：新增 `executions`（kind/source/status/parent/session/run/trigger/input/output/error/event_format）与 `execution_events`（append-only，`(execution_id, seq)` 唯一，级联删除）；同步重算 E2E schema 摘要常量（Entries 64、UpFiles 32、Bytes 30465、新 SHA/Manifest/Confusable）、`E2EMigrationsFinalVersion=32`、`e2eExpectedMigrationNames` 与迁移基线断言
   - 新增 `internal/events`：类型与 kind 常量、`Store` 接口、`Service/NewService(store, enabled)`、`Recorder`（串行 Emit、degraded 降级、Finish 仍尝试关闭状态）、纯函数 `DeriveMessages`（user/assistant(toolCalls)/tool 折叠，忽略元/审批/step/attempt 事件，未知 kind 按 ignorable 处理）；标准库 + 既有 `google/uuid`，零内部依赖

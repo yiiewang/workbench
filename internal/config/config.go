@@ -16,16 +16,17 @@ import (
 // Config 应用总配置
 // SiteURL 为站点对外根地址（如 https://wb.example.com），供邮件跳转等无 HTTP 请求上下文的场景使用。
 type Config struct {
-	SiteURL      string             `yaml:"site_url"`
-	Server       ServerConfig       `yaml:"server"`
-	DB           DBConfig           `yaml:"database"`
-	Auth         AuthConfig         `yaml:"auth"`
-	Routes       map[string]string  `yaml:"routes"`
-	Logging      LogConfig          `yaml:"logging"`
-	AI           AIConfig           `yaml:"ai"`
-	Schedule     ScheduleConfig     `yaml:"schedule"`
-	Notify       NotifyConfig       `yaml:"notify"`
-	ExecutionLog ExecutionLogConfig `yaml:"execution_log"`
+	SiteURL            string                   `yaml:"site_url"`
+	Server             ServerConfig             `yaml:"server"`
+	DB                 DBConfig                 `yaml:"database"`
+	Auth               AuthConfig               `yaml:"auth"`
+	Routes             map[string]string        `yaml:"routes"`
+	Logging            LogConfig                `yaml:"logging"`
+	AI                 AIConfig                 `yaml:"ai"`
+	Schedule           ScheduleConfig           `yaml:"schedule"`
+	Notify             NotifyConfig             `yaml:"notify"`
+	ExecutionLog       ExecutionLogConfig       `yaml:"execution_log"`
+	WorkspaceArtifacts WorkspaceArtifactsConfig `yaml:"workspace_artifacts"`
 }
 
 // ExecutionLogConfig 执行日志影子写入开关（S2：executions/execution_events）。
@@ -35,6 +36,14 @@ type ExecutionLogConfig struct {
 
 // IsEnabled 是否开启执行日志影子写入（缺省开）。
 func (c ExecutionLogConfig) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
+
+// WorkspaceArtifactsConfig Workspace/Artifact 元数据影子索引开关（S3）。
+type WorkspaceArtifactsConfig struct {
+	Enabled *bool `yaml:"enabled"` // 缺省 true；false 时零写入/零元数据操作
+}
+
+// IsEnabled 是否开启 Workspace/Artifact 元数据影子索引（缺省开）。
+func (c WorkspaceArtifactsConfig) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
 
 // ScheduleConfig 定时调度配置（schedule 包：cron 引擎 + 事件总线）
 type ScheduleConfig struct {
@@ -704,6 +713,9 @@ func mergeConfig(dst, src *Config) {
 	}
 	if src.ExecutionLog.Enabled != nil {
 		dst.ExecutionLog.Enabled = src.ExecutionLog.Enabled
+	}
+	if src.WorkspaceArtifacts.Enabled != nil {
+		dst.WorkspaceArtifacts.Enabled = src.WorkspaceArtifacts.Enabled
 	}
 }
 

@@ -408,3 +408,17 @@ func TestExecutionLogConfigDefaultAndOverride(t *testing.T) {
 	mergeConfig(dst3, &Config{})
 	assert.True(t, dst3.ExecutionLog.IsEnabled())
 }
+
+func TestWorkspaceArtifactsConfigDefaultAndOverride(t *testing.T) {
+	cfg := DefaultConfig()
+	assert.True(t, cfg.WorkspaceArtifacts.IsEnabled(), "workspace artifacts enabled by default")
+
+	off := false
+	dst := DefaultConfig()
+	mergeConfig(dst, &Config{WorkspaceArtifacts: WorkspaceArtifactsConfig{Enabled: &off}})
+	assert.False(t, dst.WorkspaceArtifacts.IsEnabled())
+
+	dst2 := DefaultConfig()
+	mergeConfig(dst2, &Config{})
+	assert.True(t, dst2.WorkspaceArtifacts.IsEnabled())
+}

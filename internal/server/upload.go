@@ -104,6 +104,10 @@ func (s *Server) handleUpload(ctx iris.Context) {
 		if s.rag != nil {
 			s.rag.HandleWrite(currentOrgID(ctx), currentUserID(ctx), dst, relPath+"/"+name)
 		}
+		// S3 元数据影子索引：记录上传产生的 artifact（失败不影响上传结果）
+		if root := s.userRoot(ctx); root != "" {
+			s.workspaceRecordUpload(ctx, root, strings.TrimSuffix(relPath, "/")+"/"+name)
+		}
 		// 命中 hidden 规则（如 .js、点开头文件）的文件树里不可见，单独报告
 		if s.isHidden(name) {
 			data.HiddenNames = append(data.HiddenNames, name)

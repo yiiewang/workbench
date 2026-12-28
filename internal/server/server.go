@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kataras/iris/v12"
+	"github.com/yiiewang/workbench/internal/capability"
 	"github.com/yiiewang/workbench/internal/config"
 	"github.com/yiiewang/workbench/internal/core"
 	"github.com/yiiewang/workbench/internal/db"
@@ -42,6 +43,8 @@ type Server struct {
 	execEvents *events.Service
 	// workspaces Workspace/Artifact 元数据影子索引；workspace_artifacts.enabled=false 或 &Server{} 字面量时为 nil（no-op）。
 	workspaces *workspace.Service
+	// caps 能力注册表（P1-S4）；newWithDeps 按配置装配，&Server{} 字面量时由 capabilities() 懒构建。
+	caps *capability.Registry
 	// aiApprovals AI 写工具审批协调器（Agent 模式，跨请求状态：
 	// SSE 对话流 create/等待，POST /api/ai/approval resolve）
 	aiApprovals aiApprovalHub

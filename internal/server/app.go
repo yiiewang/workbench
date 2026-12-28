@@ -92,6 +92,11 @@ func newWithDeps(deps appDeps) (*Server, error) {
 	if deps.Cfg != nil && deps.DB != nil && deps.Cfg.WorkspaceArtifacts.IsEnabled() {
 		srv.workspaces = workspace.NewService(deps.DB, deps.DB, true)
 	}
+	caps, err := buildCapabilityRegistry(srv)
+	if err != nil {
+		return nil, fmt.Errorf("init capabilities: %w", err)
+	}
+	srv.caps = caps
 	return srv, nil
 }
 

@@ -148,6 +148,14 @@ execution_log:
 workspace_artifacts:
   enabled: ${WORKSPACE_ARTIFACTS_ENABLED:-true}
 
+# 能力 Provider 装配（P1-S4）：缺省均为内置实现；当前仅接受下列取值
+capabilities:
+  fs: local
+  llm: openai_compat
+  mcp: http
+  notify: default
+  store: workspace
+
 # 定时调度（cron 引擎 + 进程内事件总线，internal/schedule）
 schedule:
   enabled: ${SCHEDULE_ENABLED:-true}  # 开启后启动调度器

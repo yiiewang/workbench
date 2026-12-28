@@ -29,6 +29,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kataras/iris/v12"
+	"github.com/yiiewang/workbench/internal/capability"
 	"github.com/yiiewang/workbench/internal/db"
 	"github.com/yiiewang/workbench/internal/events"
 	"github.com/yiiewang/workbench/internal/pipeline"
@@ -837,89 +838,58 @@ func mustJSON(v any) []byte {
 // 工具执行器
 // ============================================================
 
-// execListDir 列目录：路径沙箱校验 → ReadDir → 过滤隐藏条目
+// execListDir 列目录：经 FS Provider（路径沙箱校验 → ReadDir → 过滤隐藏条目）
 func execListDir(s *Server, ctx iris.Context, args map[string]any) any {
 	path, _ := args["path"].(string)
-	if strings.TrimSpace(path) == "" {
-		path = "/"
+	fsCap := s.capabilities().FS()
+	if fsCap == nil {
+		return map[string]any{"error": "fs capability not available"}
 	}
-	fsPath, _, ok := s.resolveUserPathSafe(ctx, path)
-	if !ok {
-		return map[string]any{"error": "invalid path"}
+	scope := capability.FSScope{OrgID: currentOrgID(ctx), UserID: currentUserID(ctx), RootAbs: s.userRoot(ctx)}
+	res, ferr := fsCap.List(ctx, scope, path)
+	if ferr != nil {
+		return map[string]any{"error": ferr.Message}
 	}
-	entries, err := os.ReadDir(fsPath)
-	if err != nil {
-		return map[string]any{"error": "read dir failed: " + err.Error()}
-	}
-	items := make([]map[string]any, 0, len(entries))
-	for _, e := range entries {
-		if s.isHidden(e.Name()) {
-			continue
-		}
-		item := map[string]any{"name": e.Name(), "isDir": e.IsDir()}
-		if !e.IsDir() {
-			if info, err := e.Info(); err == nil {
-				item["size"] = info.Size()
-			}
+	items := make([]map[string]any, 0, len(res.Entries))
+	for _, e := range res.Entries {
+		item := map[string]any{"name": e.Name, "isDir": e.IsDir}
+		if !e.IsDir {
+			item["size"] = e.Size
 		}
 		items = append(items, item)
 	}
-	return map[string]any{"path": path, "entries": items}
+	return map[string]any{"path": res.Path, "entries": items}
 }
 
-// execReadFile 分段读文本文件：按字节窗口（默认/最多 12KB）只读这一段，
-// 文件本体不设上限，靠 hasMore + nextOffset 续读；二进制粗判只看文件前 512 字节。
+// execReadFile 分段读文本文件（经 FS Provider；行为与窗口/rune 裁剪语义保持）
 func execReadFile(s *Server, ctx iris.Context, args map[string]any) any {
 	path, _ := args["path"].(string)
-	if strings.TrimSpace(path) == "" {
-		return map[string]any{"error": "path is required"}
+	fsCap := s.capabilities().FS()
+	if fsCap == nil {
+		return map[string]any{"error": "fs capability not available"}
 	}
-	fsPath, cleanRel, ok := s.resolveUserPathSafe(ctx, path)
-	if !ok {
-		return map[string]any{"error": "invalid path"}
-	}
-	info, err := os.Stat(fsPath)
-	if err != nil {
-		return map[string]any{"error": "file not found"}
-	}
-	if info.IsDir() {
-		return map[string]any{"error": "path is a directory, use list_dir instead"}
-	}
-	size := info.Size()
 	offset := int64(0)
 	if v, ok := args["offset"].(float64); ok && v > 0 {
 		offset = int64(v)
-	}
-	if offset > size {
-		return map[string]any{"error": "offset beyond file size", "size": size}
 	}
 	limit := aiReadFileMaxBytes
 	if v, ok := args["limit"].(float64); ok && v > 0 && int(v) < limit {
 		limit = int(v)
 	}
-	if remain := size - offset; remain < int64(limit) {
-		limit = int(remain)
-	}
-	f, err := os.Open(fsPath)
-	if err != nil {
-		return map[string]any{"error": "read file failed"}
-	}
-	defer f.Close()
-	// 粗判二进制：文件前 512 字节含 NUL 视为二进制文件（与窗口无关）
-	head := make([]byte, 512)
-	n, _ := f.ReadAt(head, 0)
-	for _, b := range head[:n] {
-		if b == 0 {
-			return map[string]any{"error": "binary file not supported"}
+	scope := capability.FSScope{OrgID: currentOrgID(ctx), UserID: currentUserID(ctx), RootAbs: s.userRoot(ctx)}
+	res, ferr := fsCap.Read(ctx, scope, path, offset, limit)
+	if ferr != nil {
+		if ferr.Code == "offset_beyond" {
+			return map[string]any{"error": ferr.Message, "size": ferr.Size}
 		}
+		return map[string]any{"error": ferr.Message}
 	}
-	content, end := readFileWindow(f, size, offset, limit)
 	out := map[string]any{
-		"path": cleanRel, "size": size, "offset": offset,
-		"content": content, "hasMore": end < size,
+		"path": res.Path, "size": res.Size, "offset": res.Offset,
+		"content": res.Content, "hasMore": res.HasMore,
 	}
-	if end < size {
-		out["nextOffset"] = end
+	if res.HasMore {
+		out["nextOffset"] = res.Next
 	}
 	return out
 }
@@ -956,40 +926,28 @@ func trimPartialRune(b []byte) []byte {
 	return b
 }
 
-// execSearchFiles 语义检索用户文件（RAG）：query → 向量 KNN → 片段列表
-// （含路径与起始行号）。片段自带原文，比开一个 12KB 的 read_file 窗口更省；
-// 命中为空明确要求停止检索，避免模型换关键词反复试探。
+// execSearchFiles 语义检索用户文件（RAG）：经 FS Provider（rag 检查/query 校验/截断均交给 Provider）
 func execSearchFiles(s *Server, ctx iris.Context, args map[string]any) any {
-	if s.rag == nil {
-		return map[string]any{"error": "RAG not enabled (ai.embedding not configured)"}
+	fsCap := s.capabilities().FS()
+	if fsCap == nil {
+		return map[string]any{"error": "fs capability not available"}
 	}
 	query, _ := args["query"].(string)
-	query = strings.TrimSpace(query)
-	if query == "" {
-		return map[string]any{"error": "query is required"}
-	}
 	topK := 5
 	if v, ok := args["topK"].(float64); ok && v >= 1 && v <= 10 {
 		topK = int(v)
 	}
-	hits, err := s.rag.Search(aiToolRunCtx(ctx), currentOrgID(ctx), currentUserID(ctx), query, topK)
-	if err != nil {
-		return map[string]any{"error": "search failed: " + err.Error()}
+	scope := capability.FSScope{OrgID: currentOrgID(ctx), UserID: currentUserID(ctx), RootAbs: s.userRoot(ctx)}
+	res, ferr := fsCap.Search(aiToolRunCtx(ctx), scope, query, topK)
+	if ferr != nil {
+		return map[string]any{"error": ferr.Message}
 	}
-	if len(hits) == 0 {
+	if len(res.Hits) == 0 {
 		return map[string]any{"ok": true, "hits": []any{}, "hint": "无命中：停止检索，直接说明未找到"}
 	}
-	// 片段截断：topK=10 全中文长块会逼近 32KB 工具结果上限（截断=整个结果变错误提示）
-	const quoteMax = 500
-	trimmed := make([]map[string]any, len(hits))
-	for i, h := range hits {
-		content := h.Content
-		if len([]rune(content)) > quoteMax {
-			content = string([]rune(content)[:quoteMax]) + "…"
-		}
-		trimmed[i] = map[string]any{
-			"path": h.Path, "startLine": h.StartLine, "content": content,
-		}
+	trimmed := make([]map[string]any, len(res.Hits))
+	for i, h := range res.Hits {
+		trimmed[i] = map[string]any{"path": h.Path, "startLine": h.StartLine, "content": h.Content}
 	}
 	return map[string]any{
 		"ok":   true,
@@ -1990,7 +1948,7 @@ func execNotifyUser(s *Server, ctx iris.Context, args map[string]any) any {
 			Detail: `{"subject":` + strconv.Quote(subject) + `}`,
 		})
 	}
-	recipient, _, err := s.sendEmail(ctx, subject, body, "", nil, "notify_user")
+	recipient, _, err := s.sendEmailViaCapability(ctx, subject, body, "", nil, "notify_user")
 	if errors.Is(err, errTaskEmailDisabled) {
 		return map[string]any{"ok": true, "channels": "inbox", "note": "已写站内信（任务邮件提醒已关闭，跳过邮件）"}
 	}
@@ -2020,7 +1978,7 @@ func execSendEmail(s *Server, ctx iris.Context, args map[string]any) any {
 		return map[string]any{"error": "body too large (max 64KB)"}
 	}
 	to, _ := args["to"].(string)
-	recipient, ccSent, err := s.sendEmail(ctx, subject, body, to, emailCCArgs(args["cc"]), "send_email")
+	recipient, ccSent, err := s.sendEmailViaCapability(ctx, subject, body, to, emailCCArgs(args["cc"]), "send_email")
 	if errors.Is(err, errTaskEmailDisabled) {
 		return map[string]any{"ok": true, "skipped": true, "note": "任务邮件提醒已关闭，未发送邮件"}
 	}
@@ -2034,11 +1992,11 @@ func execSendEmail(s *Server, ctx iris.Context, args map[string]any) any {
 	return out
 }
 
-// errNoUserEmail 当前用户未配置邮箱且未指定收件人
-var errNoUserEmail = errors.New("当前用户未配置邮箱，无法发送邮件")
+// errNoUserEmail 当前用户未配置邮箱且未指定收件人（哨兵定义在 capability 包）
+var errNoUserEmail = capability.ErrNotifyNoUserEmail
 
 // errTaskEmailDisabled 当前用户在所属组织未开启「任务邮件提醒」功能开关（task_email）
-var errTaskEmailDisabled = errors.New("任务邮件提醒未开启")
+var errTaskEmailDisabled = capability.ErrNotifyEmailDisabled
 
 // sendEmailMaxCC 单封邮件抄送上限（与任务抄送 tasks.cc 同口径，避免变成群发通道）
 const sendEmailMaxCC = 10
@@ -2048,10 +2006,26 @@ const sendEmailMaxCC = 10
 // to 为空时发往本人邮箱；cc 中的地址必须逐条在 allowWrite 里列出 email:<地址>，
 // 任一未授权即整封拒绝（不做"部分发出"，否则调用方以为发全了、实际漏人）。
 func (s *Server) sendEmail(ctx iris.Context, subject, body, to string, cc []string, source string) (string, []string, error) {
+	var allowWrite []string
+	if v, ok := ctx.Values().Get("jobAllowWrite").([]string); ok {
+		allowWrite = v
+	}
+	scope := capability.NotifyScope{
+		OrgID: currentOrgID(ctx), UserID: currentUserID(ctx),
+		UserName: currentUserName(ctx), AllowWrite: allowWrite,
+	}
+	return s.sendEmailFor(ctx, scope, subject, body, to, cc, source)
+}
+
+// sendEmailFor 与 sendEmail 语义一致，供 Notify Provider 直接调用。
+func (s *Server) sendEmailFor(ctx context.Context, scope capability.NotifyScope, subject, body, to string, cc []string, source string) (string, []string, error) {
 	if s.db == nil {
 		return "", nil, errors.New("database not available")
 	}
-	uid, oid := currentUserID(ctx), currentOrgID(ctx)
+	if s.bus == nil {
+		return "", nil, errors.New("event bus not available")
+	}
+	uid, oid := scope.UserID, scope.OrgID
 	if !s.userFeatureEnabled(ctx, uid, oid, db.FeatureTaskEmail) {
 		return "", nil, errTaskEmailDisabled
 	}
@@ -2060,9 +2034,7 @@ func (s *Server) sendEmail(ctx iris.Context, subject, body, to string, cc []stri
 		return "", nil, fmt.Errorf("get user email failed: %w", err)
 	}
 	var allowWrite []string
-	if v, ok := ctx.Values().Get("jobAllowWrite").([]string); ok {
-		allowWrite = v
-	}
+	allowWrite = scope.AllowWrite
 	to = strings.TrimSpace(to)
 	if own == "" && to == "" {
 		return "", nil, errNoUserEmail
@@ -2083,7 +2055,7 @@ func (s *Server) sendEmail(ctx iris.Context, subject, body, to string, cc []stri
 		Topic: schedule.TopicUserNotify,
 		Payload: schedule.UserNotifyEvent{
 			UserID: uid, OrgID: oid, Subject: subject, Body: body, To: recipient, CC: ccAddrs,
-			UserName: currentUserName(ctx), Source: "tool." + source,
+			UserName: scope.UserName, Source: "tool." + source,
 		},
 	})
 	detail, _ := json.Marshal(map[string]any{
@@ -2227,19 +2199,14 @@ const aiWriteFileMaxBytes = 256 * 1024
 func execWriteFile(s *Server, ctx iris.Context, args map[string]any) any {
 	path, _ := args["path"].(string)
 	content, _ := args["content"].(string)
-	result, err := s.fsWriteUnder(s.userRoot(ctx), path, content, aiWriteFileMaxBytes)
-	if err != nil {
-		// 保持既有错误文案：模型靠这些字判断该改路径还是改大小
-		msg := err.Error()
-		switch msg {
-		case "path is required":
-			return map[string]any{"error": "path is required"}
-		case "invalid file name":
-			return map[string]any{"error": "invalid file name"}
-		case "invalid path":
-			return map[string]any{"error": "invalid path"}
-		}
-		return map[string]any{"error": msg}
+	fsCap := s.capabilities().FS()
+	if fsCap == nil {
+		return map[string]any{"error": "fs capability not available"}
+	}
+	scope := capability.FSScope{OrgID: currentOrgID(ctx), UserID: currentUserID(ctx), RootAbs: s.userRoot(ctx)}
+	result, ferr := fsCap.Write(ctx, scope, path, content, aiWriteFileMaxBytes)
+	if ferr != nil {
+		return map[string]any{"error": ferr.Message}
 	}
 	// RAG 索引钩子：AI 写入的文件同样进语义索引
 	if s.rag != nil {

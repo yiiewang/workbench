@@ -13,6 +13,7 @@
 | `2026-12-25_core-foundation` | P0-S1 Core 骨架（internal/core 服务注册 + 模块生命周期 + 校验挂点 + main/server 接入） | `.project-execution/stages/2026-12-25_core-foundation/` | `BASELINED`（`BASELINE-CORE-FOUNDATION-V1`；设计 `DEL-109` PASS；实施审查 `DEL-114` PASS；用户验收通过；已授权 commit/push；未部署） | 无 | `.project-execution/stages/2026-12-25_core-foundation/MANIFEST.md` |
 | `2026-12-25_execution-event-log` | P0-S2 事件与执行日志底座（executions/execution_events + deriveMessages + 影子双写） | `.project-execution/stages/2026-12-25_execution-event-log/` | `BASELINED`（`BASELINE-EXECUTION-EVENT-LOG-V1`；设计 V6 获批准；实施审查 `DEL-130` PASS；用户验收通过；已授权 commit/push；未部署） | 无 | `.project-execution/stages/2026-12-25_execution-event-log/MANIFEST.md` |
 | `2026-12-25_workspace-artifact` | P0-S3 Workspace/Artifact 元数据（workspaces/artifacts 与文件↔执行/任务关联） | `.project-execution/stages/2026-12-25_workspace-artifact/` | `BASELINED`（`BASELINE-WORKSPACE-ARTIFACT-V1`；设计 V4 获批准；实施审查 `DEL-143` CONDITIONAL PASS；用户验收通过；已授权 commit/push；未部署） | 无 | `.project-execution/stages/2026-12-25_workspace-artifact/MANIFEST.md` |
+| `2026-12-28_capability-seams` | P1-S4 Capability 首批 seam（internal/capability Registry + fs/llm/mcp/notify/store 可替换 Provider） | `.project-execution/stages/2026-12-28_capability-seams/` | `BASELINED`（`BASELINE-CAPABILITY-SEAMS-V1`；设计/实施审查均 CONDITIONAL PASS 0 阻断；用户验收通过；已授权 commit/push；未部署） | 无 | `.project-execution/stages/2026-12-28_capability-seams/MANIFEST.md` |
 
 
 ## 规则

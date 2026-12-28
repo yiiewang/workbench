@@ -48,6 +48,9 @@ func (s *Server) listTreeItems(fsPath string) (dirs, files []treeItem, err error
 
 // isHidden 根据配置中的 hidden 规则判断文件名是否应隐藏
 func (s *Server) isHidden(name string) bool {
+	if s == nil || s.cfg == nil {
+		return false
+	}
 	for _, pattern := range s.cfg.Server.Hidden {
 		if pattern == ".*" && strings.HasPrefix(name, ".") {
 			return true
@@ -101,7 +104,7 @@ func (s *Server) resolveUserPath(ctx iris.Context, relPath string) (string, bool
 	if !ok {
 		return "", false
 	}
-	if s.cfg.Server.AllowSymlink {
+	if s != nil && s.cfg != nil && s.cfg.Server.AllowSymlink {
 		return fsPath, true
 	}
 	realPath, err := filepath.EvalSymlinks(fsPath)
@@ -128,7 +131,7 @@ func (s *Server) resolveUserPathByOwner(ctx context.Context, orgID, userID int64
 	if !ok {
 		return "", false
 	}
-	if s.cfg.Server.AllowSymlink {
+	if s != nil && s.cfg != nil && s.cfg.Server.AllowSymlink {
 		return fsPath, true
 	}
 	realPath, err := filepath.EvalSymlinks(fsPath)
@@ -161,7 +164,7 @@ func (s *Server) resolvePathUnder(root, relPath string) (string, string, bool) {
 	if !ok {
 		return "", "", false
 	}
-	if s.cfg.Server.AllowSymlink {
+	if s != nil && s.cfg != nil && s.cfg.Server.AllowSymlink {
 		return fsPath, cleanRel, true
 	}
 	realPath, err := filepath.EvalSymlinks(fsPath)
@@ -195,8 +198,9 @@ func (s *Server) ensureDirUnder(root, relDir string) (string, string, bool) {
 	if root == "" {
 		return "", "", false
 	}
+	allowSymlink := s != nil && s.cfg != nil && s.cfg.Server.AllowSymlink
 	realRoot := root
-	if !s.cfg.Server.AllowSymlink {
+	if !allowSymlink {
 		if resolved, err := filepath.EvalSymlinks(root); err == nil {
 			realRoot = resolved
 		}
@@ -211,7 +215,7 @@ func (s *Server) ensureDirUnder(root, relDir string) (string, string, bool) {
 			return "", "", false
 		}
 		// 建下一层之前，当前层必须真实落在根内
-		if !s.cfg.Server.AllowSymlink {
+		if !allowSymlink {
 			realCur, err := filepath.EvalSymlinks(cur)
 			if err != nil {
 				return "", "", false
@@ -224,7 +228,7 @@ func (s *Server) ensureDirUnder(root, relDir string) (string, string, bool) {
 		info, err := os.Lstat(next)
 		switch {
 		case err == nil && info.IsDir():
-		case err == nil && info.Mode()&os.ModeSymlink != 0 && s.cfg.Server.AllowSymlink && isDirSafe(next):
+		case err == nil && info.Mode()&os.ModeSymlink != 0 && allowSymlink && isDirSafe(next):
 			// 允许符号链接目录（仅 AllowSymlink 时），真实路径校验交给末尾的 resolveUserPathSafe
 		case err == nil:
 			return "", "", false

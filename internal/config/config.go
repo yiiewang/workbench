@@ -27,6 +27,37 @@ type Config struct {
 	Notify             NotifyConfig             `yaml:"notify"`
 	ExecutionLog       ExecutionLogConfig       `yaml:"execution_log"`
 	WorkspaceArtifacts WorkspaceArtifactsConfig `yaml:"workspace_artifacts"`
+	Capabilities       CapabilitiesConfig       `yaml:"capabilities"`
+}
+
+// CapabilitiesConfig 能力 Provider 装配（P1-S4）；空值表示使用内置默认名。
+type CapabilitiesConfig struct {
+	FS     string `yaml:"fs"`
+	LLM    string `yaml:"llm"`
+	MCP    string `yaml:"mcp"`
+	Notify string `yaml:"notify"`
+	Store  string `yaml:"store"`
+}
+
+// ResolvedCapabilities 返回归一化后的 Provider 名（空值回落到内置默认）。
+func (c CapabilitiesConfig) Resolved() CapabilitiesConfig {
+	out := c
+	if out.FS == "" {
+		out.FS = "local"
+	}
+	if out.LLM == "" {
+		out.LLM = "openai_compat"
+	}
+	if out.MCP == "" {
+		out.MCP = "http"
+	}
+	if out.Notify == "" {
+		out.Notify = "default"
+	}
+	if out.Store == "" {
+		out.Store = "workspace"
+	}
+	return out
 }
 
 // ExecutionLogConfig 执行日志影子写入开关（S2：executions/execution_events）。
@@ -716,6 +747,21 @@ func mergeConfig(dst, src *Config) {
 	}
 	if src.WorkspaceArtifacts.Enabled != nil {
 		dst.WorkspaceArtifacts.Enabled = src.WorkspaceArtifacts.Enabled
+	}
+	if src.Capabilities.FS != "" {
+		dst.Capabilities.FS = src.Capabilities.FS
+	}
+	if src.Capabilities.LLM != "" {
+		dst.Capabilities.LLM = src.Capabilities.LLM
+	}
+	if src.Capabilities.MCP != "" {
+		dst.Capabilities.MCP = src.Capabilities.MCP
+	}
+	if src.Capabilities.Notify != "" {
+		dst.Capabilities.Notify = src.Capabilities.Notify
+	}
+	if src.Capabilities.Store != "" {
+		dst.Capabilities.Store = src.Capabilities.Store
 	}
 }
 

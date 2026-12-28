@@ -422,3 +422,24 @@ func TestWorkspaceArtifactsConfigDefaultAndOverride(t *testing.T) {
 	mergeConfig(dst2, &Config{})
 	assert.True(t, dst2.WorkspaceArtifacts.IsEnabled())
 }
+
+func TestCapabilitiesConfigDefaultAndOverride(t *testing.T) {
+	cfg := DefaultConfig()
+	resolved := cfg.Capabilities.Resolved()
+	assert.Equal(t, "local", resolved.FS)
+	assert.Equal(t, "openai_compat", resolved.LLM)
+	assert.Equal(t, "http", resolved.MCP)
+	assert.Equal(t, "default", resolved.Notify)
+	assert.Equal(t, "workspace", resolved.Store)
+
+	dst := DefaultConfig()
+	mergeConfig(dst, &Config{Capabilities: CapabilitiesConfig{FS: "custom-fs", Notify: "custom-notify"}})
+	resolved = dst.Capabilities.Resolved()
+	assert.Equal(t, "custom-fs", resolved.FS)
+	assert.Equal(t, "custom-notify", resolved.Notify)
+	assert.Equal(t, "openai_compat", resolved.LLM, "empty fields keep defaults")
+
+	dst2 := DefaultConfig()
+	mergeConfig(dst2, &Config{})
+	assert.Equal(t, "local", dst2.Capabilities.Resolved().FS)
+}

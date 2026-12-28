@@ -48,16 +48,24 @@ func (s *Server) aiToolByName(name string) *aiTool {
 	return &tool
 }
 
-// initMCPTools 启动时逐个服务握手 + tools/list，转成静态工具表。
-// 配置缺 name/url 直接报错；服务不可达只记日志并跳过，不影响 AI 主流程。
+// initMCPTools 启动时逐个服务握手 + tools/list（经 MCP Provider），转成静态工具表。
+// 配置缺 name/url 或重名直接报错；服务不可达只记日志并跳过，不影响 AI 主流程。
 func (s *Server) initMCPTools() error {
+	mcpCap := s.capabilities().MCP()
+	if mcpCap == nil {
+		return fmt.Errorf("mcp capability not available")
+	}
+	seenNames := make(map[string]bool, len(s.cfg.AI.MCP.Servers))
 	for _, cfg := range s.cfg.AI.MCP.Servers {
 		if cfg.Name == "" || cfg.URL == "" {
 			return fmt.Errorf("ai.mcp.servers: name and url are required")
 		}
-		c := mcpclient.New(cfg.Name, cfg.URL, cfg.Headers)
+		if seenNames[cfg.Name] {
+			return fmt.Errorf("ai.mcp.servers: duplicate name %q", cfg.Name)
+		}
+		seenNames[cfg.Name] = true
 		ctx, cancel := context.WithTimeout(context.Background(), mcpInitTimeout)
-		tools, err := c.ListTools(ctx)
+		tools, err := mcpCap.ListTools(ctx, cfg.Name)
 		cancel()
 		if err != nil {
 			slog.Warn("mcp server unavailable, skip", "name", cfg.Name, "err", err)
@@ -72,8 +80,8 @@ func (s *Server) initMCPTools() error {
 				Name:         mcpToolName(cfg.Name, t.Name),
 				Desc:         "[MCP: " + cfg.Name + "] " + t.Description,
 				Params:       params,
-				Exec:         mcpToolExec(c, t.Name),
-				NeedApproval: mcpToolNeedsApproval(cfg.ReadOnly, t.Annotations),
+				Exec:         mcpToolExec(cfg.Name, t.Name),
+				NeedApproval: mcpToolNeedsApproval(cfg.ReadOnly, mcpclient.ToolAnnotations{ReadOnlyHint: t.Annotations.ReadOnlyHint}),
 			})
 		}
 		slog.Info("mcp server tools loaded", "name", cfg.Name, "tools", len(tools))
@@ -83,9 +91,13 @@ func (s *Server) initMCPTools() error {
 
 // mcpToolExec 把 tools/call 包装成内置工具执行器；结果以 {"result": text}
 // 回传模型，沿用现有 32KB 结果限长。
-func mcpToolExec(c *mcpclient.Client, tool string) func(*Server, iris.Context, map[string]any) any {
+func mcpToolExec(serverName, tool string) func(*Server, iris.Context, map[string]any) any {
 	return func(s *Server, ctx iris.Context, args map[string]any) any {
-		text, err := c.CallTool(ctx.Request().Context(), tool, args)
+		mcpCap := s.capabilities().MCP()
+		if mcpCap == nil {
+			return map[string]any{"error": "mcp capability not available"}
+		}
+		text, err := mcpCap.Call(ctx.Request().Context(), serverName, tool, args)
 		if err != nil {
 			return map[string]any{"error": err.Error()}
 		}

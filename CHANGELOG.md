@@ -7,6 +7,13 @@
 
 ### Changed
 
+- **Capability 首批 seam（P1-S4，可装配 Provider，行为等价）**
+  - 新增 `internal/capability`：`Registry`（`Register/Provider/Infos` + `FS/LLM/MCP/Notify/Store/Web` 类型化读取，唯一 Provider、typed-nil/重复/未知能力校验、零值安全、`-race` 并发读取）与能力接口/DTO/错误哨兵（`FSError`、`ErrNotifyEmailDisabled/ErrNotifyNoUserEmail`）
+  - 默认 Provider 适配器（`internal/server/capability_providers.go` / `capability_wiring.go`）：`fs/local`（复用 `resolvePathUnder`/`isHidden`/`fsWriteUnder`/`readFileWindow`/RAG 500 rune 截断与校验顺序）、`llm/openai_compat`（原 `aiChatRound` 传输/聚合，`_thinking` 最高优先级覆盖并删除、payload 浅克隆、headers/错误/空响应判定保真）、`mcp/http`（`mcpclient` 列表/调用、schema 归一）、`notify/default`（抽取 `sendEmailFor`，保留 `UserName`/`AllowWrite`/CC 预授权/审计/`user.notify` 与 `bus==nil` 保护）、`store/workspace`（动态读取 `s.workspaces`，nil Service no-op）
+  - 调用点迁移：`list_dir`/`read_file`/`write_file`/`search_files`、`initMCPTools`/`mcpToolExec`（新增重名配置报错）、`execSendEmail`/`execNotifyUser`、`aiChatRound`、S3 `workspace_*` helpers；`pathfs.go`/`fsx.go` 增加 `cfg==nil` 安全默认（AllowSymlink=false、无 hidden）
+  - 配置：`capabilities.{fs,llm,mcp,notify,store}` Provider 选择（缺省内置，空值回落默认；未知 provider 启动前以 `init capabilities:` 前缀报错）；`config.yaml` 注释段；无新迁移/路由/前端/依赖
+  - 边界：LLM 主对话 SSE 路径（`handleAIChat`/`streamAIChatRefine`）与 `web` 消费者未迁移（留待 S5 AgentRuntime）；S4 为 P1 Capability 子集
+  - 校验：新增 `internal/capability/registry_test.go`、`internal/server/capability_providers_test.go`、config 用例；`go test -tags sqlite_fts5` 全量相关包、`-race`、`go build`、`go vet` 通过
 - **Workspace/Artifact 元数据底座（P0-S3，影子索引，行为等价）**
   - 迁移 `000033_workspace_artifacts`：新增 `workspaces`（默认工作区 partial unique、`root_path`/`is_default`/`template`）与 `artifacts`（`(workspace_id,path)` 唯一、`sha256`/`size_bytes`/`version`/`produced_by`/`execution_id`/`step_id`、级联删除）；同步重算 E2E schema 摘要（Entries 66、UpFiles 33、Bytes 32055、新 SHA/Manifest/Confusable）、`E2EMigrationsFinalVersion=33`、`e2eExpectedMigrationNames` 与迁移基线断言
   - 新增 `internal/workspace`：`Workspace`/`Artifact`/`Store`/`TaskFiles` 接口、`NormalizeFilePath`（先按段拒绝 `.`/`..`，拒绝空/控制字符/盘符）与 `NormalizeWorkspaceRoot`（空串仅默认工作区，拒绝 procdata 与隐藏目录）、`Service`（`EnsureDefaultWorkspace`/`RecordWrite`/`MovePath`/`DeletePath`/`CreateWorkspace`/`ListByTask`/`RenameTaskRefs` 等，禁用/nil-safe、路径选择最长 `root_path` 前缀、procdata/隐藏路径排除、sha256 流式计算、version 内容变化递增）

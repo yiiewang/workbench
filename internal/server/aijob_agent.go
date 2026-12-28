@@ -4,18 +4,14 @@ package server
 // 白名单同时是该步的静态预授权（定时执行无界面审批）。
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"regexp"
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
+	"github.com/yiiewang/workbench/internal/capability"
 	"github.com/yiiewang/workbench/internal/config"
 	"github.com/yiiewang/workbench/internal/pipeline"
 )
@@ -46,52 +42,53 @@ func (s *Server) aiChatCompletionStream(ctx context.Context, gw config.ChatGatew
 	return msg, finish, err
 }
 
-// aiChatRound 一次上游请求 + 流式汇总；额外返回本轮 usage（Agent 多轮累加记账用）。
+// aiChatRound 一次上游请求 + 流式汇总；委托 LLM Provider（默认 openai_compat）。
+// 额外返回本轮 usage（Agent 多轮累加记账用）。
 func (s *Server) aiChatRound(ctx context.Context, gw config.ChatGateway, payload map[string]any, onDelta func(kind, text string)) (aiMessage, string, *aiUsage, error) {
-	thinking := s.cfg.AI.Chat.Thinking
-	if gw.Thinking != nil {
-		thinking = *gw.Thinking
+	llmCap := s.capabilities().LLM()
+	if llmCap == nil {
+		return aiMessage{}, "", nil, fmt.Errorf("llm capability not available")
 	}
-	// 内部覆盖键：会话压缩这类纯整理任务显式关掉 thinking。
-	// 消费后必须删除，不能把非 OpenAI 字段转发给上游。
-	if v, ok := payload["_thinking"]; ok {
-		if b, ok := v.(bool); ok {
-			thinking = b
+	// 浅克隆顶层 map：Provider 处理内部键 "_thinking" 时不影响调用方 map。
+	cloned := make(map[string]any, len(payload))
+	for k, v := range payload {
+		cloned[k] = v
+	}
+	req := capability.LLMRequest{
+		Gateway: capability.LLMGateway{
+			BaseURL: gw.BaseURL, APIKey: gw.APIKey, Model: gw.Model, Thinking: gw.Thinking,
+		},
+		Payload:  cloned,
+		Thinking: s.aiChatThinkingDefault(),
+	}
+	var sink func(capability.Delta)
+	if onDelta != nil {
+		sink = func(d capability.Delta) { onDelta(d.Kind, d.Text) }
+	}
+	resp, err := llmCap.Round(ctx, req, sink)
+	if err != nil {
+		return aiMessage{}, "", nil, err
+	}
+	msg := aiMessage{Role: "assistant", Content: resp.Content, ReasoningContent: resp.Reasoning}
+	for _, tc := range resp.ToolCalls {
+		msg.ToolCalls = append(msg.ToolCalls, aiToolCall{
+			ID: tc.ID, Type: tc.Type, Function: aiToolCallFunction{Name: tc.Name, Arguments: tc.Arguments},
+		})
+	}
+	var usage *aiUsage
+	if resp.Usage != nil {
+		usage = &aiUsage{
+			PromptTokens: resp.Usage.PromptTokens, CompletionTokens: resp.Usage.CompletionTokens, TotalTokens: resp.Usage.TotalTokens,
 		}
-		delete(payload, "_thinking")
 	}
-	if thinking {
-		payload["chat_template_kwargs"] = map[string]any{"thinking": true}
+	return msg, resp.FinishReason, usage, nil
+}
+
+func (s *Server) aiChatThinkingDefault() bool {
+	if s == nil || s.cfg == nil {
+		return false
 	}
-	payload["model"] = gw.Model
-	payload["stream"] = true
-	payload["stream_options"] = map[string]any{"include_usage": true}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return aiMessage{}, "", nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, normalizeAIEndpoint(gw.BaseURL), bytes.NewReader(body))
-	if err != nil {
-		return aiMessage{}, "", nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+gw.APIKey)
-	req.Header.Set("Accept", "text/event-stream")
-	req.Header.Set("X-Model-Request-Id", uuid.NewString())
-	resp, err := aiClient.Do(req)
-	if err != nil {
-		return aiMessage{}, "", nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		return aiMessage{}, "", nil, fmt.Errorf("upstream %s: %s", resp.Status, truncateStr(string(raw), 200))
-	}
-	res, _ := streamAIReader(bufio.NewReader(resp.Body), nil, onDelta)
-	if res.FinishReason == "" && res.Content == "" && len(res.ToolCalls) == 0 {
-		return aiMessage{}, "", nil, fmt.Errorf("unexpected upstream response")
-	}
-	return aiMessage{Role: "assistant", Content: res.Content, ReasoningContent: res.Reasoning, ToolCalls: res.ToolCalls}, res.FinishReason, res.Usage, nil
+	return s.cfg.AI.Chat.Thinking
 }
 
 // 上游网关偶发把工具调用以 <tool_calls:xxxx>…</tool_calls:xxxx> 的文本形式

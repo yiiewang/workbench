@@ -55,6 +55,16 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 	if n := sanitizeHistoryToolCalls(req.Messages); n > 0 {
 		slog.Warn("ai history tool_call arguments sanitized", "count", n, "dbSession", req.DBSessionID)
 	}
+	orgID, userID := currentOrgID(ctx), currentUserID(ctx)
+	if req.Gateway == "" && s.profiles != nil && s.profiles.Enabled() {
+		if p, perr := s.profiles.Active(ctx.Request().Context(), orgID, userID); perr == nil && p.DefaultGateway != "" {
+			if _, gok := s.cfg.AI.Chat.Gateway(p.DefaultGateway); gok {
+				req.Gateway = p.DefaultGateway
+			} else {
+				slog.Warn("active profile gateway unavailable, fallback to default", "gateway", p.DefaultGateway, "user", userID)
+			}
+		}
+	}
 	gw, ok := s.cfg.AI.Chat.Gateway(req.Gateway)
 	if !ok {
 		writeFailMsg(ctx, iris.StatusBadRequest, CodeInvalidParam, "unknown or unavailable gateway: "+req.Gateway)
@@ -72,7 +82,6 @@ func (s *Server) handleAIChat(ctx iris.Context) {
 	defer runCancel()
 	ctx.Values().Set(aiRunCtxKey, runCtx)
 
-	orgID, userID := currentOrgID(ctx), currentUserID(ctx)
 	run := &aiRunState{id: uuid.NewString(), orgID: orgID, userID: userID, sessionID: req.SessionId, events: []any{}}
 	ctx.Values().Set(aiRunStateKey, run)
 	if req.Pet {

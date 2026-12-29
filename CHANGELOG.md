@@ -7,6 +7,10 @@
 
 ### Changed
 
+- **Workspace Profile 与渐进式固化（P2-2，迁移 000036）**
+  - 新增 `workspace_profiles` 与 `internal/profile`：模型/工具/MCP/权限偏好组合、单 org/user 唯一 active Profile、切换写 `domain_events`；active Profile 仅在 chat 未指定网关且网关可用时生效，显式网关与无 Profile 行为零回归
+  - 新增 `internal/pattern` 与 server 适配：仅用同 org/user 真实脱敏只读工具序列（`tool.call`/`step.started`，严格正则+工具注册表存在性+`!NeedApproval`+黑名单门禁）聚类；`SuggestPatterns` 只读建议、`ConfirmPattern` 用户显式确认后生成声明式草案（省略 `needs` 顺序依赖）并经 P2-1 `CreateDraft`→`Validate`→`Simulate`，绝不自动发布
+  - E2E schema 摘要重算至 version 36（Entries 72、UpFiles 36）；10.1 模板测试报告与 §8 执行报告；无新 HTTP/前端/依赖
 - **工作流版本化底座（P2-1，迁移 000034/000035）**
   - 新增 `workflow_definitions` / `workflow_versions` / `domain_events` 三表与 `internal/workflow` 契约/服务、`internal/db/workflow_versioning.go` Store；草稿→校验→模拟→发布→回滚全链路，发布版本定义/checksum 不可变，回滚只切 `current_version_id` 并追加 `domain_events` 生命周期事件（与状态同事务）
   - canonical JSON（与 `pipeline.Definition`/`Step` 同 tag，含 `needs` 无 omitempty 保护显式 `[]`）+ sha256 checksum 读写校验；owner 隔离与显式状态迁移表（`ErrVersionImmutable`/`ErrInvalidTransition`/`ErrChecksumMismatch`）

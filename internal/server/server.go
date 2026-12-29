@@ -24,6 +24,7 @@ import (
 	"github.com/yiiewang/workbench/internal/db"
 	"github.com/yiiewang/workbench/internal/events"
 	"github.com/yiiewang/workbench/internal/notify"
+	"github.com/yiiewang/workbench/internal/profile"
 	"github.com/yiiewang/workbench/internal/rag"
 	"github.com/yiiewang/workbench/internal/schedule"
 	"github.com/yiiewang/workbench/internal/workflow"
@@ -47,6 +48,10 @@ type Server struct {
 	workspaces *workspace.Service
 	// workflows 版本化工作流服务（P2-1）；newWithDeps 装配，&Server{} 字面量时为 nil。
 	workflows *workflow.Service
+	// profiles Workspace Profile 服务（P2-2）；newWithDeps 装配，nil 时禁用。
+	profiles *profile.Service
+	// patternsEnabled 渐进式固化诊断开关（P2-2）；newWithDeps 装配后为 true。
+	patternsEnabled bool
 	// caps 能力注册表（P1-S4）；newWithDeps 按配置装配，&Server{} 字面量时由 capabilities() 懒构建。
 	caps *capability.Registry
 	// agentRT 非流式 AgentRuntime（P1-S5）；nil 时由 agentRuntime() 懒构建默认实现。

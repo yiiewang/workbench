@@ -98,6 +98,8 @@ func newWithDeps(deps appDeps) (*Server, error) {
 	}
 	srv.caps = caps
 	srv.workflows = newWorkflowService(srv)
+	srv.profiles = newProfileService(srv)
+	srv.patternsEnabled = true
 	return srv, nil
 }
 

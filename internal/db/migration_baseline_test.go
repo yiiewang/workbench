@@ -17,7 +17,7 @@ func TestMigrationsBaselineSchema(t *testing.T) {
 		"ai_sessions", "ai_session_messages", "ai_runs",
 		"pipeline_runs", "jobs", "job_runs", "schedule_triggers",
 		"executions", "execution_events", "workspaces", "artifacts",
-		"workflow_definitions", "workflow_versions", "domain_events",
+		"workflow_definitions", "workflow_versions", "domain_events", "workspace_profiles",
 	}
 	for _, name := range tables {
 		ok, err := hasTable(d.conn, name)
@@ -38,6 +38,7 @@ func TestMigrationsBaselineSchema(t *testing.T) {
 		{"artifacts", "version"}, {"artifacts", "execution_id"}, {"workspaces", "root_path"},
 		{"workflow_definitions", "current_version_id"}, {"workflow_versions", "checksum"}, {"workflow_versions", "status"},
 		{"domain_events", "type"}, {"domain_events", "payload_json"},
+		{"workspace_profiles", "default_gateway"}, {"workspace_profiles", "active"},
 	}
 	for _, tc := range cols {
 		ok, err := hasColumn(d.conn, tc.table, tc.col)

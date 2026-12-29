@@ -212,6 +212,22 @@
 | 用户验收 | `DEC-20261229-006`（`DEL-220`）/ `DEL-221` |
 | 基线/提交/推送授权 | `DEC-20261229-007`（`DEL-222`）；本阶段未部署 |
 
+## 阶段基线：2026-12-29_workspace-profile-patterns（P2-2 Workspace Profile 与渐进式固化）
+
+| 项 | 值 |
+|---|---|
+| Baseline ID | `BASELINE-PROFILE-PATTERN-V1` |
+| Project / Stage | Workbench / `2026-12-29_workspace-profile-patterns` |
+| 冻结时间 | 2026-12-29 |
+| 基线状态 | `FROZEN` |
+| E2E schema | `36`（Entries 72、UpFiles 36） |
+| 阶段基线记录 | `.project-execution/stages/2026-12-29_workspace-profile-patterns/baseline/BASELINE_PROFILE_PATTERN_V1.md`（`DEL-239`） |
+| 交付物清单 | `.project-execution/stages/2026-12-29_workspace-profile-patterns/MANIFEST.md` |
+| 设计审查 | `DEL-230` CONDITIONAL PASS（0 阻断） |
+| 实施审查 | `DEL-235` PASS（0 阻断） |
+| 用户验收 | `DEC-20261229-010`（`DEL-236`）/ `DEL-237` |
+| 基线/提交/推送授权 | `DEC-20261229-011`（`DEL-238`）；本阶段未部署 |
+
 ## 基线变更规则
 
 1. 历史基线记录不得覆盖；新增基线以新 Baseline ID 追加（如 `BASELINE-STAGE10-1-V2`）并记录替代关系。

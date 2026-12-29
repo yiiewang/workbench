@@ -260,6 +260,22 @@
 | 用户验收 | `DEC-20261229-018`（`DEL-265`）/ `DEL-266` |
 | 基线/提交/推送授权 | `DEC-20261229-019`（`DEL-267`）；本阶段未部署 |
 
+## 阶段基线：2026-12-29_ai-builder（P3-2 AI Builder）
+
+| 项 | 值 |
+|---|---|
+| Baseline ID | `BASELINE-AI-BUILDER-V1` |
+| Project / Stage | Workbench / `2026-12-29_ai-builder` |
+| 冻结时间 | 2026-12-29 |
+| 基线状态 | `FROZEN` |
+| E2E schema | `38`（无迁移，Entries 76、UpFiles 38） |
+| 阶段基线记录 | `.project-execution/stages/2026-12-29_ai-builder/baseline/BASELINE_AI_BUILDER_V1.md`（`DEL-279`） |
+| 交付物清单 | `.project-execution/stages/2026-12-29_ai-builder/MANIFEST.md` |
+| 设计审查 | `DEL-271` CONDITIONAL PASS（0 阻断） |
+| 实施审查 | `DEL-275` PASS（0 阻断） |
+| 用户验收 | `DEC-20261229-022`（`DEL-276`）/ `DEL-277` |
+| 基线/提交/推送授权 | `DEC-20261229-023`（`DEL-278`）；部署由用户自行执行 |
+
 ## 基线变更规则
 
 1. 历史基线记录不得覆盖；新增基线以新 Baseline ID 追加（如 `BASELINE-STAGE10-1-V2`）并记录替代关系。

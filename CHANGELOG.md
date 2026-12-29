@@ -7,6 +7,12 @@
 
 ### Changed
 
+- **AI Builder（P3-2，自然语言→声明式业务定义草案，无迁移）**
+  - 新增 `internal/builder`（仅依赖标准库与 `internal/business`）：封闭词汇 system prompt + 分隔块嵌入不可信需求；`ExtractJSON` 去代码围栏、限长 `MaxReplyBytes=64KiB`；`Build` 只把模型输出交给 P3-1 `business.ParseDefinition` 严格解码，失败时带错误摘要（≤512B）与上次回复（≤8KiB）修复，至多 `MaxAttempts=3` 次；Generator 出错不重试，ctx 结束返回 `ctx.Err()`，否则返回 `ErrGenerate` 且不包装上游原始错误
+  - 新增 `internal/server/builder_adapter.go`：`Server.BuildBusinessDraft` 在调用 LLM 前校验网关、新建时的名称与既有定义 owner（跨 owner 返回 `ErrNotFound`）；经 `CreateDraft`/`SaveDraft`→`Validate`→`Simulate` 产出 validated 草案与模拟结果，**不调用 `Publish`**；非法 sample 以 `Simulation.Valid=false` 返回而非错误
+  - LLM 经 `aiChatCompletionWith`→`capability.LLM`：payload 不带 `tools`、`_thinking:false`、`reasoning_effort:"none"`、`temperature 0.2`、`max_tokens 4096`；`finish=="length"` 或出现 tool_calls 视为失败
+  - 草案落库后经既有 `db.AppendDomainEvent` 追加 `business.builder_drafted`（Actor=`builder`，payload 仅 `definitionId`/整数 `attempts`/`requirementRunes`/`gateway`，不含需求原文、模型输出与错误摘要；非同事务、失败仅 warn）
+  - `Server` 新增 `builderEnabled`（依赖 `business` 与 `cfg`，`&Server{}` 为 false）；无新表/迁移（E2E schema 保持 38）、无 HTTP/UI/依赖
 - **声明式业务对象引擎（P3-1，迁移 000038）**
   - 新增 `business_definitions`（逻辑父表 + `current_version_id` 工作指针 + `published_version_id` 发布指针）、`business_versions`、`business_records`、`business_events` 四表与 `internal/business` 契约/服务、`dbBusinessStore` 包装
   - 声明式 Definition 封闭词汇表（字段类型 string/number/boolean/datetime/enum、规则 required/range/enum/max_length、显式生命周期转换与字段相等 Guard），`ParseDefinition`/`ParseRecordData` 严格解码拒绝未知字段与超大输入，不执行任意代码/表达式

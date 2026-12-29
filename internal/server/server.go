@@ -24,6 +24,7 @@ import (
 	"github.com/yiiewang/workbench/internal/db"
 	"github.com/yiiewang/workbench/internal/events"
 	"github.com/yiiewang/workbench/internal/notify"
+	"github.com/yiiewang/workbench/internal/plugin"
 	"github.com/yiiewang/workbench/internal/profile"
 	"github.com/yiiewang/workbench/internal/rag"
 	"github.com/yiiewang/workbench/internal/schedule"
@@ -52,6 +53,11 @@ type Server struct {
 	profiles *profile.Service
 	// patternsEnabled 渐进式固化诊断开关（P2-2）；newWithDeps 装配后为 true。
 	patternsEnabled bool
+	// plugins 运行期插件服务与已加载全局工具绑定（P2-3）。
+	plugins        *plugin.Service
+	pluginMu       sync.Mutex
+	pluginTools    []aiTool
+	pluginBindings []pluginBinding
 	// caps 能力注册表（P1-S4）；newWithDeps 按配置装配，&Server{} 字面量时由 capabilities() 懒构建。
 	caps *capability.Registry
 	// agentRT 非流式 AgentRuntime（P1-S5）；nil 时由 agentRuntime() 懒构建默认实现。

@@ -100,6 +100,8 @@ func newWithDeps(deps appDeps) (*Server, error) {
 	srv.workflows = newWorkflowService(srv)
 	srv.profiles = newProfileService(srv)
 	srv.patternsEnabled = true
+	srv.plugins = newPluginService(srv)
+	_ = srv.LoadEnabledPlugins(context.Background())
 	return srv, nil
 }
 
@@ -118,6 +120,7 @@ func NewFromApp(app *core.App, opt FromAppOptions) (*Server, error) {
 			return nil, fmt.Errorf("create server: %w", err)
 		}
 		srv.coreApp = app
+		srv.registerPluginCloser(app)
 		if opt.AfterInit != nil {
 			if err := opt.AfterInit(srv); err != nil {
 				return nil, err
@@ -139,6 +142,7 @@ func NewFromApp(app *core.App, opt FromAppOptions) (*Server, error) {
 		return nil, fmt.Errorf("e2e startup recovery: %w", err)
 	}
 	srv.coreApp = app
+	srv.registerPluginCloser(app)
 	if opt.AfterInit != nil {
 		if err := opt.AfterInit(srv); err != nil {
 			return nil, err

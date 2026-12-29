@@ -39,6 +39,7 @@ const (
 	toolSourceSynthetic toolSource = "synthetic"
 	toolSourceSandbox   toolSource = "sandbox"
 	toolSourceMCP       toolSource = "mcp"
+	toolSourcePlugin    toolSource = "plugin"
 )
 
 // toolDescriptor 内部执行器描述（llm / agent 等）：仅元数据，不是可执行工具，
@@ -184,13 +185,17 @@ type toolCatalogView struct {
 
 // toolCatalog 每次按当前 Server 状态重建，顺序与旧 allTools() 完全一致。
 func (s *Server) toolCatalog() toolCatalogView {
-	raw := make([]aiTool, 0, len(aiTools)+3+len(s.mcpTools))
+	s.pluginMu.Lock()
+	pluginTools := append([]aiTool{}, s.pluginTools...)
+	s.pluginMu.Unlock()
+	raw := make([]aiTool, 0, len(aiTools)+3+len(s.mcpTools)+len(pluginTools))
 	raw = append(raw, aiTools...)
 	raw = append(raw, pipelineTool(), runJobTool())
 	if code := s.codeTool(); code != nil {
 		raw = append(raw, *code)
 	}
 	raw = append(raw, s.mcpTools...)
+	raw = append(raw, pluginTools...)
 
 	ordered := make([]aiTool, 0, len(raw))
 	byName := make(map[string]aiTool, len(raw))

@@ -7,6 +7,10 @@
 
 ### Changed
 
+- **运行期插件机制（P2-3，迁移 000037，全局声明式 MCP 工具贡献）**
+  - 新增 `plugins` 表与 `internal/plugin`：封闭权限白名单 `{"mcp.call"}`、`Permissions.Tools`/`MCPServers` 与 `ToolSpec` 双向精确相等、canonical JSON/checksum、`plugin.*` 生命周期事件与状态同事务
+  - 新增 `internal/server/plugin_adapter.go`：`newWithDeps` 启动期加载全局 `(0,0)` 启用插件并追加到 `toolCatalog()`（`toolSourcePlugin`），`NeedApproval` 由真实 MCP server `ReadOnly` 与工具 `Annotations` 推导（忽略 manifest 伪称），单插件故障隔离标记 failed 不阻塞启动；`UnloadPlugin`/`DisablePlugin`/`UnloadAllPlugins` 逆序清理并通过 `app.OnClose` 注册
+  - 插件工具完全走既有 `aiToolByName`/`checkToolAllowWrite`/审批/`AllowWrite` 管线，不加载任意代码、不新增 HTTP/前端/依赖；E2E schema 摘要重算至 37（Entries 74、UpFiles 37）
 - **Workspace Profile 与渐进式固化（P2-2，迁移 000036）**
   - 新增 `workspace_profiles` 与 `internal/profile`：模型/工具/MCP/权限偏好组合、单 org/user 唯一 active Profile、切换写 `domain_events`；active Profile 仅在 chat 未指定网关且网关可用时生效，显式网关与无 Profile 行为零回归
   - 新增 `internal/pattern` 与 server 适配：仅用同 org/user 真实脱敏只读工具序列（`tool.call`/`step.started`，严格正则+工具注册表存在性+`!NeedApproval`+黑名单门禁）聚类；`SuggestPatterns` 只读建议、`ConfirmPattern` 用户显式确认后生成声明式草案（省略 `needs` 顺序依赖）并经 P2-1 `CreateDraft`→`Validate`→`Simulate`，绝不自动发布

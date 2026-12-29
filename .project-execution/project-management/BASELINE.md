@@ -228,6 +228,22 @@
 | 用户验收 | `DEC-20261229-010`（`DEL-236`）/ `DEL-237` |
 | 基线/提交/推送授权 | `DEC-20261229-011`（`DEL-238`）；本阶段未部署 |
 
+## 阶段基线：2026-12-29_runtime-plugins（P2-3 运行期插件机制）
+
+| 项 | 值 |
+|---|---|
+| Baseline ID | `BASELINE-RUNTIME-PLUGINS-V1` |
+| Project / Stage | Workbench / `2026-12-29_runtime-plugins` |
+| 冻结时间 | 2026-12-29 |
+| 基线状态 | `FROZEN` |
+| E2E schema | `37`（Entries 74、UpFiles 37） |
+| 阶段基线记录 | `.project-execution/stages/2026-12-29_runtime-plugins/baseline/BASELINE_RUNTIME_PLUGINS_V1.md`（`DEL-253`） |
+| 交付物清单 | `.project-execution/stages/2026-12-29_runtime-plugins/MANIFEST.md` |
+| 设计审查 | `DEL-243` CONDITIONAL PASS（0 阻断） |
+| 实施审查 | `DEL-249` PASS（0 阻断） |
+| 用户验收 | `DEC-20261229-014`（`DEL-250`）/ `DEL-251` |
+| 基线/提交/推送授权 | `DEC-20261229-015`（`DEL-252`）；本阶段未部署 |
+
 ## 基线变更规则
 
 1. 历史基线记录不得覆盖；新增基线以新 Baseline ID 追加（如 `BASELINE-STAGE10-1-V2`）并记录替代关系。

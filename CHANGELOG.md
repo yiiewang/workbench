@@ -7,6 +7,11 @@
 
 ### Changed
 
+- **ai_sessions 双轨校验与 web Provider（P1-S5-3A/B，只读/opt-in）**
+  - 新增 `internal/sessionverify`：`ParseSessionMessagesJSON` 解析 `GetAISession.Messages` 扁平数组、`NormalizeSessionRows`/`NormalizeDerived`（先过滤 tool 行再折叠 assistant、`normalizeArgs` 归一非法/截断 JSON arguments）、`CompareSessionRun` 纯函数对比
+  - 新增 `Server.VerifyRun`：按 `executions.run_id → ai_runs.id → ai_runs.db_session_id` 校验 owner/run/status，显式传入 `sessionRows` 窗口（拒绝隐式全量），仅成功 execution 只读对比并记录 warn；不接路由、不切 `ai_sessions` 读路径
+  - 新增 `capability.ErrWebUnavailable` 与 opt-in `capabilities.web: mcp`：`webMCPProvider` 复用只读 MCP 检索/抓取工具实现 `capability.Web`（ListTools 失败跳过、大小写敏感启发式、空参数校验）；`web_search` 别名与工具表/审批不变
+  - 校验：新增 `internal/sessionverify/sessionverify_test.go`、`internal/server/{session_verify,web_provider}_test.go`、config 用例；`go test -tags sqlite_fts5` 全量相关包、`-race`、`go build`、`go vet` 与启动烟测通过
 - **流式 Runtime 与 LLM 流式能力（P1-S5-2A/B，行为等价）**
   - `capability.LLM` 增 `OpenStream` / `StreamRequest` / `StreamResponse` / `StreamError`（区分 build/upstream、headers 白名单 `X-QA-Id`/`X-Session-Id`、非 200 返回 `StatusText` 与 1024 字节 snippet）；`openai_compat` Provider 实现原生流式建连，chat 主循环与自省路径改经 Provider
   - `internal/agent` 增 `StreamingRuntime`/`ChatSink`/`ChatRequest`/`ChatRunResult`（零内部依赖；`Usage` 补 snake_case JSON tag）；`internal/server/streaming_runtime.go` 实现 `serverStreamingRuntime` 与 `chatSinkAdapter`，`handleAIChat` 主循环委托 Runtime，复用 S5-1 `runAIChatToolRound` / `aiApprovalAdapter`，保留 SSE 帧顺序、心跳、断连恢复、usage/trace、错误分流、记忆抽取与 execution shadow

@@ -37,6 +37,7 @@ type CapabilitiesConfig struct {
 	MCP    string `yaml:"mcp"`
 	Notify string `yaml:"notify"`
 	Store  string `yaml:"store"`
+	Web    string `yaml:"web"` // 缺省空（不注册）；当前仅 "mcp"
 }
 
 // ResolvedCapabilities 返回归一化后的 Provider 名（空值回落到内置默认）。
@@ -762,6 +763,9 @@ func mergeConfig(dst, src *Config) {
 	}
 	if src.Capabilities.Store != "" {
 		dst.Capabilities.Store = src.Capabilities.Store
+	}
+	if src.Capabilities.Web != "" {
+		dst.Capabilities.Web = src.Capabilities.Web
 	}
 }
 

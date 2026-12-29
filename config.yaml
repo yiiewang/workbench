@@ -155,6 +155,7 @@ capabilities:
   mcp: http
   notify: default
   store: workspace
+  # web: mcp   # 可选：注册 web/mcp Provider（需已配置只读 MCP 检索工具）
 
 # 定时调度（cron 引擎 + 进程内事件总线，internal/schedule）
 schedule:

@@ -25,4 +25,4 @@
 3. 阶段验收通过并基线冻结后，在 `BASELINE.md` 与本索引登记 Baseline ID，阶段目录与 Manifest 只读归档（状态 `ARCHIVED`）。
 4. 原全局 `.project-execution/project-management/DELIVERABLE_MANIFEST.md` 已于 2026-12-24 按阶段拆分并保留为指针；拆分依据见 `DEC-20261224-009`（`DEL-038`）。
 5. 历史阶段 `stage10-1` 目录已按新规范更名为 `.project-execution/stages/2026-12-23_pet-e2e-governance/`（创建日期 + 主题），依据 `DEC-20261224-010`（`DEL-039`）；Stage ID 与 Baseline ID 保持不变。
-| `2026-12-28_web-session-verification` | P1-S5-3 `ai_sessions` 双轨校验与 `web` Provider/消费者（从 S5-2 拆出） | `.project-execution/stages/2026-12-28_web-session-verification/` | `PLANNED`（仅登记；详细设计待启动） | 无 | `.project-execution/stages/2026-12-28_web-session-verification/MANIFEST.md` |
+| `2026-12-28_web-session-verification` | P1-S5-3 `ai_sessions` 双轨校验与 `web` Provider/消费者（从 S5-2 拆出） | `.project-execution/stages/2026-12-28_web-session-verification/` | `BASELINED`（`BASELINE-WEB-SESSION-V1`；设计/实施审查均 CONDITIONAL PASS 0 阻断；用户验收通过；已授权 commit/push；未部署） | 无 | `.project-execution/stages/2026-12-28_web-session-verification/MANIFEST.md` |

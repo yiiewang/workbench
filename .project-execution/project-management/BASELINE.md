@@ -181,6 +181,21 @@
 | 用户验收 | `DEC-20261228-011`（`DEL-186`）/ `DEL-187` |
 | 基线/提交/推送授权 | `DEC-20261228-012`（`DEL-188`）；未部署 |
 
+## 阶段基线：2026-12-28_web-session-verification（P1-S5-3A/B ai_sessions 双轨校验与 web Provider）
+
+| 项 | 值 |
+|---|---|
+| Baseline ID | `BASELINE-WEB-SESSION-V1` |
+| Project / Stage | Workbench / `2026-12-28_web-session-verification` |
+| 冻结时间 | 2026-12-29 |
+| 基线状态 | `FROZEN` |
+| 阶段基线记录 | `.project-execution/stages/2026-12-28_web-session-verification/baseline/BASELINE_WEB_SESSION_V1.md`（`DEL-203`） |
+| 交付物清单 | `.project-execution/stages/2026-12-28_web-session-verification/MANIFEST.md` |
+| 设计审查 | `DEL-194` CONDITIONAL PASS（0 阻断） |
+| 实施审查 | `DEL-199` CONDITIONAL PASS（0 阻断） |
+| 用户验收 | `DEC-20261229-001`（`DEL-200`）/ `DEL-201` |
+| 基线/提交/推送授权 | `DEC-20261229-002`（`DEL-202`）；未部署 |
+
 ## 基线变更规则
 
 1. 历史基线记录不得覆盖；新增基线以新 Baseline ID 追加（如 `BASELINE-STAGE10-1-V2`）并记录替代关系。

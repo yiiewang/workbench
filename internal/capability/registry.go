@@ -13,6 +13,7 @@ var (
 	ErrDuplicateProvider = errors.New("capability: provider already registered")
 	ErrInvalidProvider   = errors.New("capability: invalid provider implementation")
 	ErrNotRegistered     = errors.New("capability: not registered")
+	ErrWebUnavailable    = errors.New("capability: web provider unavailable")
 
 	ErrNotifyEmailDisabled = errors.New("任务邮件提醒未开启")
 	ErrNotifyNoUserEmail   = errors.New("当前用户未配置邮箱，无法发送邮件")

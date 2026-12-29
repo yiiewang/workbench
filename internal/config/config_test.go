@@ -443,3 +443,17 @@ func TestCapabilitiesConfigDefaultAndOverride(t *testing.T) {
 	mergeConfig(dst2, &Config{})
 	assert.Equal(t, "local", dst2.Capabilities.Resolved().FS)
 }
+
+func TestCapabilitiesConfigWebOverride(t *testing.T) {
+	cfg := DefaultConfig()
+	assert.Empty(t, cfg.Capabilities.Resolved().Web, "web provider off by default")
+
+	dst := DefaultConfig()
+	mergeConfig(dst, &Config{Capabilities: CapabilitiesConfig{Web: "mcp"}})
+	assert.Equal(t, "mcp", dst.Capabilities.Resolved().Web)
+	assert.Equal(t, "local", dst.Capabilities.Resolved().FS)
+
+	dst2 := DefaultConfig()
+	mergeConfig(dst2, &Config{})
+	assert.Empty(t, dst2.Capabilities.Resolved().Web)
+}

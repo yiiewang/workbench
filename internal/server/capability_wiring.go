@@ -29,6 +29,7 @@ func resolveCapabilityNames(cfg *config.Config) map[string]string {
 	names[capability.NameMCP] = resolved.MCP
 	names[capability.NameNotify] = resolved.Notify
 	names[capability.NameStore] = resolved.Store
+	names[capability.NameWeb] = resolved.Web
 	return names
 }
 
@@ -44,6 +45,8 @@ func supportedProvider(capName, provider string) bool {
 		return provider == "default"
 	case capability.NameStore:
 		return provider == "workspace"
+	case capability.NameWeb:
+		return provider == "" || provider == "mcp"
 	default:
 		return false
 	}
@@ -57,11 +60,14 @@ func buildCapabilityRegistry(s *Server) (*capability.Registry, error) {
 	}
 	names := resolveCapabilityNames(cfg)
 	reg := capability.NewRegistry()
-	order := []string{capability.NameFS, capability.NameLLM, capability.NameMCP, capability.NameNotify, capability.NameStore}
+	order := []string{capability.NameFS, capability.NameLLM, capability.NameMCP, capability.NameNotify, capability.NameStore, capability.NameWeb}
 	for _, capName := range order {
 		provider := names[capName]
 		if !supportedProvider(capName, provider) {
 			return nil, fmt.Errorf("capabilities.%s: unsupported provider %q", capName, provider)
+		}
+		if capName == capability.NameWeb && provider == "" {
+			continue // web 默认不注册
 		}
 		var impl any
 		switch capName {
@@ -75,6 +81,8 @@ func buildCapabilityRegistry(s *Server) (*capability.Registry, error) {
 			impl = &defaultNotifyProvider{s: s}
 		case capability.NameStore:
 			impl = &workspaceStoreProvider{s: s}
+		case capability.NameWeb:
+			impl = &webMCPProvider{s: s}
 		}
 		if err := reg.Register(capName, provider, impl); err != nil {
 			return nil, err

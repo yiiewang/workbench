@@ -22,7 +22,7 @@
 
 ## 2. Executive summary
 
-- Status：`COMPLETED`（含一处范围澄清后的补做；commit/push 仅针对已验收的阶段产物，新增增补报告与本执行报告尚未提交）
+- Status：`COMPLETED`（含一处范围澄清后的补做；已验收阶段与本执行报告/增补已提交推送，用户已自行部署 `42fd120` 至 `:8001`）
 - Outcome：P1 四个阶段全部完成设计独立审查、实施、测试、实施独立审查、用户验收、基线冻结与 `origin/main` 推送；线上服务未部署（无部署授权）。
 - Main deliverables：
   - 已推送 commits：`9041d19`（S1，早前）、`6df97c8`（S2）、`52080a4`（S3）、`d0efab1`（S4）、`85935cb`（S5-1）、`d1cbe01`（S5-2A/B）、`b342b34`（S5-3A/B）
@@ -40,12 +40,13 @@
 | S5-3A/B `ai_sessions` 只读双轨校验 + opt-in `web/mcp` Provider，不切读路径 | PASS | `DEL-194`（第 3 轮 CONDITIONAL PASS）、`DEL-199`（第 2 轮实施审查 CONDITIONAL PASS）、`BASELINE-WEB-SESSION-V1` |
 | 每阶段全量相关 `go test -tags sqlite_fts5`、`-race`、build、vet、启动烟测 | PASS | 各阶段 `test-reports/TEST_REPORT_*.md` 与 `_SUPPLEMENT.md` 的实际命令/结果 |
 | 不引入新 DB 迁移/HTTP 路由/前端/go.mod 变更（E2E schema 保持 33） | PASS | 四阶段实施/审查报告范围核对；烟测 `schema_migrations=33` |
-| 线上部署与 tag/Release | NOT COVERED | 无部署/tag 授权；`:8001` 仍运行旧版本 |
+| 线上部署 | PASS | 用户执行 `set -a; source .env; set +a && make run`，构建 `v1.4.2-46-g42fd120`（revision `42fd1202cc80e820f9ff8063e2136506280f0b49`），`2026-12-29T10:26:18+08:00` 启动并监听 `:8001`；见终端输出 |
 | `/project-execution` §8 执行报告 | PASS | 本报告文件（用户明确要求生成） |
-| 10.1 标准模板测试报告补充（P1 四阶段） | PASS | `DEL-205`~`DEL-208`（按用户选择补全，文档增补自查，未独立审查） |
+| 10.1 标准模板测试报告补充（P1 四阶段） | PASS | `DEL-205`~`DEL-208`（按用户选择补全，文档增补自查，未独立审查；随 `42fd120` 提交推送） |
+| tag / Release | NOT COVERED | 无 tag/Release 授权 |
 
 - Scope changes and approvals：S5-2 原含 `ai_sessions` 双轨与 `web` 消费者，经第 1 轮设计审查 `DEL-176` 拆出并登记为 `2026-12-28_web-session-verification`（P1-S5-3），用户后续授权 S5-3A+B 实施；S5-3 明确多轮自动切窗与 `web` 生产消费者不在本切片。
-- Assumptions / unknowns：真实外部模型/MCP/SMTP 网关与浏览器端到端链路未验证；线上部署行为未验证。
+- Assumptions / unknowns：真实外部模型/MCP/SMTP 网关与浏览器端到端链路未验证；线上部署仅记录用户提供的 `make run` 启动日志，未做额外线上验证。
 
 ## 4. Changes and execution
 
@@ -67,7 +68,7 @@
   - 实施期测试暴露并修复：`ToolPipeline.Run` 递归引用问题、`aiChatRound` 中 `aiToolRunCtx` 请求取消导致审批中断、非 200 时 `runStatus` 未置 `failed`、trace 回填在非命名返回下失效；
   - 用户两次显式中断（`<turn_aborted>`）后按 `/project-execution` 恢复，未回滚已授权工作；
   - 误解用户「10.1 有要求生成报告的 /project-execution」为 Stage 10.1 测试报告模板，先生成 P1 四阶段 10.1 测试报告增补；用户澄清其意为本 skill §8 执行报告后补做本报告（增补报告保留为独立交付物，未改写冻结产物）。
-- Unresolved blockers / side effects：无 `BLOCKING`；已知非阻断项见各 `IMPLEMENTATION_REVIEW` 与 `TEST_REPORT_*_SUPPLEMENT.md`；既有 `captureNotify` 测试 helper 的 `-race` 竞态未修改（非本次引入）。
+- Unresolved blockers / side effects：无 `BLOCKING`；已知非阻断项见各 `IMPLEMENTATION_REVIEW` 与 `TEST_REPORT_*_SUPPLEMENT.md`；既有 `captureNotify` 测试 helper 的 `-race` 竞态未修改（非本次引入）；部署日志显示 `run_code disabled`（沙箱镜像 `cloaks/workbench-sandbox:latest` 不可用，按既有设计降级）与 vite chunk >500kB 提示（非阻断构建警告）。
 
 ## 5. Verification
 
@@ -117,6 +118,11 @@ No telemetry field may be inferred from a proxy and labeled as measured.
   - 本执行报告：`.project-execution/reports/2026-12-29_p1-runtime-and-capability-stages.md`
   - 10.1 测试报告增补：`DEL-205`~`DEL-208`（见 `2026-12-29_test-report-supplement/MANIFEST.md`）
   - 已验收并推送的阶段基线：S4/S5-1/S5-2/S5-3 各自 `.project-execution/stages/.../baseline/BASELINE_*_V1.md` 与 `baseline/BASELINE.md`
-- User action / decision required：是否授权 commit/push 当前未提交的 4 份增补报告、增补阶段清单与本执行报告；是否授权部署当前构建到 `:8001`；是否启动 P2。
-- Recommended next step：先 commit/push 增补报告与本执行报告（低风险、无源码变更），再决定是否部署或进入 P2 详细设计。
+- User action / decision required：是否授权 commit/push 本次部署事实的记录更新；是否启动 P2 详细设计。
+- Recommended next step：提交部署事实补记（英文 commit message），或进入 P2 详细设计与独立审查。
 - Report limitations：仅汇总宿主可见证据与仓库实际产物；未暴露 token/耗时遥测按 `UNAVAILABLE` 记录；报告非独立质量评分。
+
+## 变更记录
+
+- V1（2026-12-29）：初版，按 `/project-execution` §8 汇总 P1 四阶段执行与验证证据；当时线上部署记为 `NOT COVERED`。
+- V2（2026-12-29）：用户通过终端输出确认已自行执行 `make run` 部署 `42fd120` 至 `:8001`；将线上部署验收更新为 `PASS` 并记录构建版本、revision、启动时间与启动日志中的非阻断提示（`run_code disabled`、vite chunk 警告）；同步 `STAGES.md`/`BASELINE.md` 部署栏；未改动任何冻结阶段基线快照。

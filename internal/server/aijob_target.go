@@ -24,19 +24,21 @@ import (
 	"github.com/yiiewang/workbench/internal/db"
 	"github.com/yiiewang/workbench/internal/pipeline"
 	"github.com/yiiewang/workbench/internal/rag"
+	"github.com/yiiewang/workbench/internal/workflow"
 )
 
 // aiJobTarget jobs.target_json 的结构。
 type aiJobTarget struct {
-	Type       string               `json:"type"`
-	Prompt     string               `json:"prompt,omitempty"`
-	Tool       string               `json:"tool,omitempty"`
-	Method     string               `json:"method,omitempty"`
-	Path       string               `json:"path,omitempty"`
-	Query      map[string]any       `json:"query,omitempty"`
-	Body       any                  `json:"body,omitempty"`
-	Definition *pipeline.Definition `json:"definition,omitempty"`
-	Params     map[string]any       `json:"params,omitempty"`
+	Type              string               `json:"type"`
+	Prompt            string               `json:"prompt,omitempty"`
+	Tool              string               `json:"tool,omitempty"`
+	Method            string               `json:"method,omitempty"`
+	Path              string               `json:"path,omitempty"`
+	Query             map[string]any       `json:"query,omitempty"`
+	Body              any                  `json:"body,omitempty"`
+	Definition        *pipeline.Definition `json:"definition,omitempty"`
+	WorkflowVersionID string               `json:"workflowVersionId,omitempty"`
+	Params            map[string]any       `json:"params,omitempty"`
 }
 
 // aiJobContext jobs.context_json 的结构；缺省 = 带任务数据 + RAG top3。
@@ -108,7 +110,10 @@ func (t aiJobTarget) validate() error {
 			return fmt.Errorf("interface target requires path")
 		}
 	case aiJobTypePipeline:
-		if t.Definition == nil {
+		if t.WorkflowVersionID != "" && t.Definition != nil {
+			return fmt.Errorf("workflowVersionId cannot be combined with inline definition")
+		}
+		if t.Definition == nil && t.WorkflowVersionID == "" {
 			return fmt.Errorf("pipeline target requires definition")
 		}
 	default:
@@ -139,10 +144,27 @@ func (s *Server) buildAIJobDefinition(ctx context.Context, job db.AIJobWithOwner
 	if err != nil {
 		return pipeline.Definition{}, err
 	}
-	if t.Type != aiJobTypePipeline || t.Definition == nil {
+	if t.Type != aiJobTypePipeline {
 		return pipeline.Definition{}, fmt.Errorf("target type %q is no longer supported; expected pipeline", t.Type)
 	}
-	def := *t.Definition
+	var def pipeline.Definition
+	if t.WorkflowVersionID != "" {
+		if s.workflows == nil {
+			return pipeline.Definition{}, workflow.ErrDisabled
+		}
+		v, err := s.workflows.GetVersion(ctx, job.OrgID, job.UserID, t.WorkflowVersionID)
+		if err != nil {
+			return pipeline.Definition{}, err
+		}
+		if v.Status != "published" && v.Status != "superseded" {
+			return pipeline.Definition{}, fmt.Errorf("%w: version %s status %s", workflow.ErrInvalidTransition, v.ID, v.Status)
+		}
+		if err := json.Unmarshal([]byte(v.DefinitionJSON), &def); err != nil {
+			return pipeline.Definition{}, workflow.ErrChecksumMismatch
+		}
+	} else {
+		def = *t.Definition
+	}
 	if def.Name == "" {
 		def.Name = job.Name
 	}

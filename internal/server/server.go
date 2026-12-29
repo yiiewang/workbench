@@ -26,6 +26,7 @@ import (
 	"github.com/yiiewang/workbench/internal/notify"
 	"github.com/yiiewang/workbench/internal/rag"
 	"github.com/yiiewang/workbench/internal/schedule"
+	"github.com/yiiewang/workbench/internal/workflow"
 	"github.com/yiiewang/workbench/internal/workspace"
 )
 
@@ -44,6 +45,8 @@ type Server struct {
 	execEvents *events.Service
 	// workspaces Workspace/Artifact 元数据影子索引；workspace_artifacts.enabled=false 或 &Server{} 字面量时为 nil（no-op）。
 	workspaces *workspace.Service
+	// workflows 版本化工作流服务（P2-1）；newWithDeps 装配，&Server{} 字面量时为 nil。
+	workflows *workflow.Service
 	// caps 能力注册表（P1-S4）；newWithDeps 按配置装配，&Server{} 字面量时由 capabilities() 懒构建。
 	caps *capability.Registry
 	// agentRT 非流式 AgentRuntime（P1-S5）；nil 时由 agentRuntime() 懒构建默认实现。

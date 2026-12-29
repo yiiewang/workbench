@@ -7,6 +7,11 @@
 
 ### Changed
 
+- **工作流版本化底座（P2-1，迁移 000034/000035）**
+  - 新增 `workflow_definitions` / `workflow_versions` / `domain_events` 三表与 `internal/workflow` 契约/服务、`internal/db/workflow_versioning.go` Store；草稿→校验→模拟→发布→回滚全链路，发布版本定义/checksum 不可变，回滚只切 `current_version_id` 并追加 `domain_events` 生命周期事件（与状态同事务）
+  - canonical JSON（与 `pipeline.Definition`/`Step` 同 tag，含 `needs` 无 omitempty 保护显式 `[]`）+ sha256 checksum 读写校验；owner 隔离与显式状态迁移表（`ErrVersionImmutable`/`ErrInvalidTransition`/`ErrChecksumMismatch`）
+  - `aiJobTarget` 增可选 `workflowVersionId`：`parseAIJobTarget`/`buildAIJobDefinition` 守卫同步更新，引用已发布版本并沿用 job 级 `AllowWrite`，旧内联 `jobs.target_json` 行为零变化；P2-1 不新增 HTTP/前端
+  - E2E schema 摘要重算至 version 35（Entries 70、UpFiles 35）；测试与实施/测试报告已补
 - **ai_sessions 双轨校验与 web Provider（P1-S5-3A/B，只读/opt-in）**
   - 新增 `internal/sessionverify`：`ParseSessionMessagesJSON` 解析 `GetAISession.Messages` 扁平数组、`NormalizeSessionRows`/`NormalizeDerived`（先过滤 tool 行再折叠 assistant、`normalizeArgs` 归一非法/截断 JSON arguments）、`CompareSessionRun` 纯函数对比
   - 新增 `Server.VerifyRun`：按 `executions.run_id → ai_runs.id → ai_runs.db_session_id` 校验 owner/run/status，显式传入 `sessionRows` 窗口（拒绝隐式全量），仅成功 execution 只读对比并记录 warn；不接路由、不切 `ai_sessions` 读路径

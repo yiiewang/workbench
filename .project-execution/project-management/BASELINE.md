@@ -196,6 +196,22 @@
 | 用户验收 | `DEC-20261229-001`（`DEL-200`）/ `DEL-201` |
 | 基线/提交/推送授权 | `DEC-20261229-002`（`DEL-202`）；用户已部署 `42fd120`（`make run`, `:8001`） |
 
+## 阶段基线：2026-12-29_workflow-versioning（P2-1 工作流版本化底座）
+
+| 项 | 值 |
+|---|---|
+| Baseline ID | `BASELINE-WORKFLOW-VERSIONING-V1` |
+| Project / Stage | Workbench / `2026-12-29_workflow-versioning` |
+| 冻结时间 | 2026-12-29 |
+| 基线状态 | `FROZEN` |
+| E2E schema | `35`（Entries 70、UpFiles 35） |
+| 阶段基线记录 | `.project-execution/stages/2026-12-29_workflow-versioning/baseline/BASELINE_WORKFLOW_VERSIONING_V1.md`（`DEL-223`） |
+| 交付物清单 | `.project-execution/stages/2026-12-29_workflow-versioning/MANIFEST.md` |
+| 设计审查 | `DEL-214` CONDITIONAL PASS（0 阻断） |
+| 实施审查 | `DEL-219` PASS（0 阻断） |
+| 用户验收 | `DEC-20261229-006`（`DEL-220`）/ `DEL-221` |
+| 基线/提交/推送授权 | `DEC-20261229-007`（`DEL-222`）；本阶段未部署 |
+
 ## 基线变更规则
 
 1. 历史基线记录不得覆盖；新增基线以新 Baseline ID 追加（如 `BASELINE-STAGE10-1-V2`）并记录替代关系。

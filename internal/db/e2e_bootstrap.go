@@ -26,8 +26,8 @@ const (
 	E2EInitStateBroken       = "BROKEN"
 
 	E2EInitGuardProtocolVersion = 1
-	E2EMigrationsFinalVersion   = 33
-	E2EExpectedSchemaSHA256     = "14de05277d597c8d07b30069d15f6936778d0727dfa3e3a1f7427b9dcd8c9137"
+	E2EMigrationsFinalVersion   = 35
+	E2EExpectedSchemaSHA256     = "0b13f696131acf6830b324af2671c35bc4a6ff85e9ea9abc20e62c2d5ab7be61"
 )
 
 var e2eExpectedMigrationNames = []string{
@@ -64,6 +64,8 @@ var e2eExpectedMigrationNames = []string{
 	"000031_user_org_feature_task_email.up.sql",
 	"000032_execution_events.up.sql",
 	"000033_workspace_artifacts.up.sql",
+	"000034_workflow_versioning.up.sql",
+	"000035_domain_events.up.sql",
 }
 
 // E2EOpenOptions fresh DB 身份与路径预期（来自临时 config 的 server.e2e）。
@@ -166,7 +168,7 @@ func e2eUpMigrations() ([]string, error) {
 	return names, nil
 }
 
-// E2ESchemaSHA256 从 embed.FS 按固定顺序原样拼接 31 个 up 迁移计算摘要。
+// E2ESchemaSHA256 从 embed.FS 按固定顺序原样拼接 35 个 up 迁移计算摘要。
 func E2ESchemaSHA256() (string, error) {
 	names, err := e2eUpMigrations()
 	if err != nil {

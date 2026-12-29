@@ -97,6 +97,7 @@ func newWithDeps(deps appDeps) (*Server, error) {
 		return nil, fmt.Errorf("init capabilities: %w", err)
 	}
 	srv.caps = caps
+	srv.workflows = newWorkflowService(srv)
 	return srv, nil
 }
 

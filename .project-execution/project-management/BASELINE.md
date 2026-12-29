@@ -244,6 +244,22 @@
 | 用户验收 | `DEC-20261229-014`（`DEL-250`）/ `DEL-251` |
 | 基线/提交/推送授权 | `DEC-20261229-015`（`DEL-252`）；用户已部署 `8827abdd8ff0b69694d6599e3501e6f8d3468d7f`（`8827abd`）（`make run`, `:8001`） |
 
+## 阶段基线：2026-12-29_declarative-business（P3-1 声明式业务对象引擎）
+
+| 项 | 值 |
+|---|---|
+| Baseline ID | `BASELINE-DECLARATIVE-BUSINESS-V1` |
+| Project / Stage | Workbench / `2026-12-29_declarative-business` |
+| 冻结时间 | 2026-12-29 |
+| 基线状态 | `FROZEN` |
+| E2E schema | `38`（Entries 76、UpFiles 38） |
+| 阶段基线记录 | `.project-execution/stages/2026-12-29_declarative-business/baseline/BASELINE_DECLARATIVE_BUSINESS_V1.md`（`DEL-268`） |
+| 交付物清单 | `.project-execution/stages/2026-12-29_declarative-business/MANIFEST.md` |
+| 设计审查 | `DEL-259` CONDITIONAL PASS（0 阻断） |
+| 实施审查 | `DEL-264` PASS（0 阻断） |
+| 用户验收 | `DEC-20261229-018`（`DEL-265`）/ `DEL-266` |
+| 基线/提交/推送授权 | `DEC-20261229-019`（`DEL-267`）；本阶段未部署 |
+
 ## 基线变更规则
 
 1. 历史基线记录不得覆盖；新增基线以新 Baseline ID 追加（如 `BASELINE-STAGE10-1-V2`）并记录替代关系。

@@ -101,6 +101,7 @@ func newWithDeps(deps appDeps) (*Server, error) {
 	srv.profiles = newProfileService(srv)
 	srv.patternsEnabled = true
 	srv.plugins = newPluginService(srv)
+	srv.business = newBusinessService(srv)
 	_ = srv.LoadEnabledPlugins(context.Background())
 	return srv, nil
 }

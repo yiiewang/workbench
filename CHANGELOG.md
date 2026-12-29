@@ -7,6 +7,11 @@
 
 ### Changed
 
+- **声明式业务对象引擎（P3-1，迁移 000038）**
+  - 新增 `business_definitions`（逻辑父表 + `current_version_id` 工作指针 + `published_version_id` 发布指针）、`business_versions`、`business_records`、`business_events` 四表与 `internal/business` 契约/服务、`dbBusinessStore` 包装
+  - 声明式 Definition 封闭词汇表（字段类型 string/number/boolean/datetime/enum、规则 required/range/enum/max_length、显式生命周期转换与字段相等 Guard），`ParseDefinition`/`ParseRecordData` 严格解码拒绝未知字段与超大输入，不执行任意代码/表达式
+  - 版本化 draft→validate→simulate→publish 与发布不可变；记录绑定逻辑定义并解析当前发布版本，草稿版本窗口不改发布指针；Store 原子 `ApplyTransition`/仅数据 `UpdateRecord` 与 `expectedVersion` 乐观并发、守卫/并发失败不写事件
+  - E2E schema 摘要重算至 38（Entries 76、UpFiles 38）；无新 HTTP/前端/依赖
 - **运行期插件机制（P2-3，迁移 000037，全局声明式 MCP 工具贡献）**
   - 新增 `plugins` 表与 `internal/plugin`：封闭权限白名单 `{"mcp.call"}`、`Permissions.Tools`/`MCPServers` 与 `ToolSpec` 双向精确相等、canonical JSON/checksum、`plugin.*` 生命周期事件与状态同事务
   - 新增 `internal/server/plugin_adapter.go`：`newWithDeps` 启动期加载全局 `(0,0)` 启用插件并追加到 `toolCatalog()`（`toolSourcePlugin`），`NeedApproval` 由真实 MCP server `ReadOnly` 与工具 `Annotations` 推导（忽略 manifest 伪称），单插件故障隔离标记 failed 不阻塞启动；`UnloadPlugin`/`DisablePlugin`/`UnloadAllPlugins` 逆序清理并通过 `app.OnClose` 注册

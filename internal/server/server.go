@@ -18,6 +18,7 @@ import (
 
 	"github.com/kataras/iris/v12"
 	"github.com/yiiewang/workbench/internal/agent"
+	"github.com/yiiewang/workbench/internal/business"
 	"github.com/yiiewang/workbench/internal/capability"
 	"github.com/yiiewang/workbench/internal/config"
 	"github.com/yiiewang/workbench/internal/core"
@@ -58,6 +59,8 @@ type Server struct {
 	pluginMu       sync.Mutex
 	pluginTools    []aiTool
 	pluginBindings []pluginBinding
+	// business 声明式业务对象服务（P3-1）；newWithDeps 装配，nil-safe。
+	business *business.Service
 	// caps 能力注册表（P1-S4）；newWithDeps 按配置装配，&Server{} 字面量时由 capabilities() 懒构建。
 	caps *capability.Registry
 	// agentRT 非流式 AgentRuntime（P1-S5）；nil 时由 agentRuntime() 懒构建默认实现。

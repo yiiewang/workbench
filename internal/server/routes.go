@@ -167,6 +167,9 @@ func (s *Server) registerAIAPIRoutes(api iris.Party, auth iris.Handler) {
 	// AI Builder：自然语言生成声明式业务定义草案（不发布）；发布需显式指定已校验版本
 	api.Post("/builder/business/drafts", auth, s.handleBuilderBusinessDraft)
 	api.Post("/builder/business/{defId}/publish", auth, s.handleBuilderBusinessPublish)
+	// AI Builder：自然语言生成只读工作流草案（仅只读工具 + llm 步骤，不发布）；发布前复检只读策略
+	api.Post("/builder/workflows/drafts", auth, s.handleBuilderWorkflowDraft)
+	api.Post("/builder/workflows/{wfId}/publish", auth, s.handleBuilderWorkflowPublish)
 }
 
 // registerAdminRoutes 注册 Admin API（需 admin 或 org_admin 角色，

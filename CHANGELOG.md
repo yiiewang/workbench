@@ -7,6 +7,13 @@
 
 ### Changed
 
+- **AI Builder 工作流草案（P3-2c，无迁移）**
+  - `internal/builder` 抽出两条通道共用的修复循环 `run`（每轮 Generate → `ExtractJSON` → parse，成功返回去围栏 JSON）；`Build`（业务定义）行为与签名不变，`Request` 新增 `Tools []ToolBrief`
+  - 新增 `BuildWorkflow`：`ParseWorkflowDefinition` 严格解码（拒绝结构体未知字段、尾随数据、>64KiB、空 steps、非空 `allowWrite`）→ `CheckWorkflowStructure`（复用 `pipeline.Definition.Validate` + llm 步 `with.prompt` 非空）→ 注入的只读策略；任一失败进入修复轮；工作流专用 system/user/repair prompt，system prompt 注入只读工具清单（按名排序、最多 40 个、描述截断 120 字）
+  - 新增 `internal/server/builder_workflow.go`：`readOnlyToolSet` 以 `toolCatalog().ByName` 快照 `Access=read`、免审批、不在定时黑名单、非别名的工具；`checkReadOnlyWorkflow` 要求 `allowWrite` 为空、步骤只能是只读 `tool/*` 或纯 `llm`（拒绝 `llm/<name>`、`api/*`、`condition/*`、`transform/*`、执行类与需审批工具、大小写变体与首尾空白），llm 步 `with` 只允许 `prompt`/`tools`，`tools` 经与运行期相同的 `stepToolNames` 解析后**禁止任何别名**（`files`/`web_search`/`sandbox` 在运行期才展开，可能随配置变成写/执行工具）
+  - `BuildWorkflowDraft`：LLM 前校验网关、新建名称与既有工作流 owner；策略在生成循环内与落库前各执行一次；`CreateDraft`/`SaveDraft` → `domain_events` 追加 `workflow.builder_drafted`（仅计数类 payload）→ `Validate` 后 `GetVersion` 重取版本状态 → `Simulate`；不发布
+  - `PublishBuilderWorkflow`：发布前以当前工具目录复检严格解码、结构与只读策略，非只读版本（如经其他入口写入的 llm `with.tools:["write_file"]` 或 `allowWrite` 非空）返回 400；空 ID 拒绝；版本须属于该工作流
+  - 新增 `POST /api/builder/workflows/drafts` 与 `POST /api/builder/workflows/{wfId}/publish`，复用 P3-2b 读体/超时/错误映射，与业务定义生成**共享**每用户每分钟 5 次额度；新增 workflow 错误映射（404/409/400/500），工作流重名以 `UNIQUE constraint failed: workflow_definitions.` 识别为 409；`TestBuilderWiringAndNoRoutes` 扩为四条路由
 - **AI Builder HTTP 入口（P3-2b，无迁移）**
   - 新增 `POST /api/builder/business/drafts`：鉴权后调用 `Server.BuildBusinessDraft` 生成并校验/模拟草案，**不发布**；返回 `definition`/`version`（含 canonical `definitionJson`，不回显模型原始回复）/`simulation`/`attempts`（`n`/`error`）
   - 新增 `POST /api/builder/business/{defId}/publish`：显式传 `versionId`（`defId`/`versionId` 均 TrimSpace，空值 400，避免被 P3-1 当作「取当前版本」），仅 `validated` 版本可发布，否则 409

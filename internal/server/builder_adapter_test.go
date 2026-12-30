@@ -186,6 +186,8 @@ func TestBuilderWiringAndNoRoutes(t *testing.T) {
 	assert.ElementsMatch(t, []string{
 		"POST /api/builder/business/drafts",
 		"POST /api/builder/business/{defId}/publish",
+		"POST /api/builder/workflows/drafts",
+		"POST /api/builder/workflows/{wfId}/publish",
 	}, builderRoutes)
 
 	var empty Server

@@ -31,6 +31,8 @@ type Generator interface {
 
 type Request struct {
 	Requirement string
+	// Tools 只读工具清单，仅工作流通道使用；业务定义通道忽略。
+	Tools []ToolBrief
 }
 
 // Attempt.Error 仅返回给调用方，不落库。
@@ -62,37 +64,66 @@ func (b *Builder) Build(ctx context.Context, req Request) (Result, error) {
 	if !b.Enabled() {
 		return Result{}, ErrDisabled
 	}
-	requirement := strings.TrimSpace(req.Requirement)
-	if requirement == "" || utf8.RuneCountInString(requirement) > MaxPromptRunes {
+	requirement, ok := normalizeRequirement(req.Requirement)
+	if !ok {
 		return Result{}, ErrInvalidInput
 	}
-	var res Result
+	var def business.Definition
+	attempts, raw, err := b.run(ctx, SystemPrompt(), UserPrompt, RepairPrompt, requirement, func(raw string) error {
+		d, err := business.ParseDefinition([]byte(raw))
+		if err == nil {
+			def = d
+		}
+		return err
+	})
+	if err != nil {
+		return Result{Attempts: attempts}, err
+	}
+	return Result{Definition: def, RawJSON: raw, Attempts: attempts}, nil
+}
+
+func normalizeRequirement(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" || utf8.RuneCountInString(s) > MaxPromptRunes {
+		return "", false
+	}
+	return s, true
+}
+
+// run 是两条生成通道共用的修复循环：每轮 Generate → ExtractJSON → parse；
+// 成功返回去围栏后的 JSON。parse 失败的错误摘要进入下一轮修复 prompt。
+func (b *Builder) run(
+	ctx context.Context,
+	system string,
+	userPrompt func(requirement string) string,
+	repairPrompt func(requirement, previousReply, parseErr string) string,
+	requirement string,
+	parse func(raw string) error,
+) ([]Attempt, string, error) {
+	var attempts []Attempt
 	var lastReply, lastErr string
 	for n := 1; n <= MaxAttempts; n++ {
-		user := UserPrompt(requirement)
+		user := userPrompt(requirement)
 		if n > 1 {
-			user = RepairPrompt(requirement, lastReply, lastErr)
+			user = repairPrompt(requirement, lastReply, lastErr)
 		}
-		reply, err := b.gen.Generate(ctx, SystemPrompt(), user)
+		reply, err := b.gen.Generate(ctx, system, user)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return res, ctxErr
+				return attempts, "", ctxErr
 			}
-			return res, ErrGenerate
+			return attempts, "", ErrGenerate
 		}
 		raw, err := ExtractJSON(reply)
 		if err == nil {
-			var d business.Definition
-			if d, err = business.ParseDefinition([]byte(raw)); err == nil {
-				res.Definition = d
-				res.RawJSON = raw
-				res.Attempts = append(res.Attempts, Attempt{N: n})
-				return res, nil
+			if err = parse(raw); err == nil {
+				attempts = append(attempts, Attempt{N: n})
+				return attempts, raw, nil
 			}
 		}
 		lastReply = reply
 		lastErr = truncateBytes(err.Error(), maxAttemptErrBytes)
-		res.Attempts = append(res.Attempts, Attempt{N: n, Error: lastErr})
+		attempts = append(attempts, Attempt{N: n, Error: lastErr})
 	}
-	return res, ErrNoValidDraft
+	return attempts, "", ErrNoValidDraft
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yiiewang/workbench/internal/builder"
 	"github.com/yiiewang/workbench/internal/capability"
 	"github.com/yiiewang/workbench/internal/config"
 	"github.com/yiiewang/workbench/internal/db"
@@ -316,4 +317,96 @@ func TestBuilderHTTPClientCanceled(t *testing.T) {
 	assert.Equal(t, statusClientClosedRequest, rec.Code)
 	code, _ := decodeEnvelope(t, rec.Body.String())
 	assert.Equal(t, CodeBuilderClientClosed, code)
+}
+
+func (env *builderHTTPEnv) workflowDraft(token string, body map[string]any) *httpexpect.Response {
+	return env.e.POST("/api/builder/workflows/drafts").
+		WithHeader("Authorization", authHeader(token)).WithJSON(body).Expect()
+}
+
+func (env *builderHTTPEnv) workflowPublish(token, wfID string, body map[string]any) *httpexpect.Response {
+	return env.e.POST("/api/builder/workflows/"+wfID+"/publish").
+		WithHeader("Authorization", authHeader(token)).WithJSON(body).Expect()
+}
+
+func TestBuilderHTTPWorkflowDraftThenPublish(t *testing.T) {
+	llm := &scriptedLLM{replies: []capability.LLMResponse{stopReply(builderTestWorkflow)}}
+	env := newBuilderHTTPEnv(t, llm)
+	tok, orgID, userID := env.user(t, "acme", "alice")
+	tokB, _, _ := env.user(t, "beta", "bob")
+
+	env.e.POST("/api/builder/workflows/drafts").WithJSON(map[string]any{"requirement": "x", "name": "n"}).
+		Expect().Status(http.StatusUnauthorized)
+
+	raw := env.workflowDraft(tok, map[string]any{"requirement": "每周汇总", "name": "weekly"}).Status(http.StatusOK).Body().Raw()
+	code, data := decodeEnvelope(t, raw)
+	assert.Equal(t, CodeOK, code)
+	wf := data["workflow"].(map[string]any)
+	ver := data["version"].(map[string]any)
+	assert.Equal(t, "weekly", wf["name"])
+	assert.Equal(t, "validated", ver["status"])
+	assert.Equal(t, ver["id"], wf["currentVersionId"])
+	assert.Equal(t, []any{}, data["simulation"].(map[string]any)["errors"])
+	assert.Equal(t, []any{map[string]any{"n": float64(1)}}, data["attempts"])
+	assert.Equal(t, 0, countDomainEvents(t, env.srv, orgID, userID, "workflow.published"))
+
+	wfID, verID := wf["id"].(string), ver["id"].(string)
+	env.workflowPublish(tokB, wfID, map[string]any{"versionId": verID}).Status(http.StatusNotFound)
+	raw = env.workflowPublish(tok, wfID, map[string]any{"versionId": " "}).Status(http.StatusBadRequest).Body().Raw()
+	assert.Contains(t, raw, "wfId and versionId are required")
+	raw = env.workflowPublish(tok, wfID, map[string]any{"versionId": verID}).Status(http.StatusOK).Body().Raw()
+	_, data = decodeEnvelope(t, raw)
+	assert.Equal(t, "published", data["version"].(map[string]any)["status"])
+
+	raw = env.workflowDraft(tok, map[string]any{"requirement": "again", "name": "weekly"}).Status(http.StatusConflict).Body().Raw()
+	code, _ = decodeEnvelope(t, raw)
+	assert.Equal(t, CodeBuilderConflict, code)
+	assert.Contains(t, raw, "workflow name already exists")
+
+	ctx := context.Background()
+	writeDef := `{"name":"w","steps":[{"id":"a","uses":"llm","with":{"prompt":"p","tools":["write_file"]}}]}`
+	w2, wv, err := env.srv.workflows.CreateDraft(ctx, orgID, userID, "writer", "", writeDef)
+	require.NoError(t, err)
+	_, err = env.srv.workflows.Validate(ctx, orgID, userID, w2.ID, wv.ID)
+	require.NoError(t, err)
+	raw = env.workflowPublish(tok, w2.ID, map[string]any{"versionId": wv.ID}).Status(http.StatusBadRequest).Body().Raw()
+	assert.Contains(t, raw, "read-only tools and llm steps only")
+
+	gateways := env.srv.cfg.AI.Chat.Gateways
+	env.srv.cfg.AI.Chat.Gateways = nil
+	env.workflowDraft(tok, map[string]any{"requirement": "x", "name": "n"}).Status(http.StatusServiceUnavailable)
+	_, wv3, err := env.srv.workflows.CreateDraft(ctx, orgID, userID, "ro", "", builderTestWorkflow)
+	require.NoError(t, err)
+	w3, err := env.srv.workflows.GetVersion(ctx, orgID, userID, wv3.ID)
+	require.NoError(t, err)
+	_, err = env.srv.workflows.Validate(ctx, orgID, userID, w3.DefinitionID, wv3.ID)
+	require.NoError(t, err)
+	env.workflowPublish(tok, w3.DefinitionID, map[string]any{"versionId": wv3.ID}).Status(http.StatusOK)
+	env.srv.cfg.AI.Chat.Gateways = gateways
+}
+
+func TestBuilderHTTPWorkflowFailuresAndSharedLimit(t *testing.T) {
+	writer := &scriptedLLM{replies: []capability.LLMResponse{stopReply(
+		`{"name":"x","steps":[{"id":"a","uses":"tool/write_file","with":{"path":"/a.md","content":"x"}}]}`)}}
+	env := newBuilderHTTPEnv(t, writer)
+	tok, _, _ := env.user(t, "acme", "alice")
+	raw := env.workflowDraft(tok, map[string]any{"requirement": "写文件", "name": "w"}).
+		Status(http.StatusUnprocessableEntity).Body().Raw()
+	code, data := decodeEnvelope(t, raw)
+	assert.Equal(t, CodeBuilderInvalid, code)
+	assert.Len(t, data["attempts"], builder.MaxAttempts)
+
+	env = newBuilderHTTPEnv(t, &scriptedLLM{replies: []capability.LLMResponse{stopReply(builderTestDef)}})
+	tok, _, _ = env.user(t, "acme", "alice")
+	for i := 0; i < builderRateLimitMax; i++ {
+		env.draft(tok, map[string]any{"requirement": "x"}).Status(http.StatusBadRequest)
+	}
+	env.workflowDraft(tok, map[string]any{"requirement": "x", "name": "n"}).Status(http.StatusTooManyRequests)
+
+	prev := builderUpstreamTimeout
+	builderUpstreamTimeout = 50 * time.Millisecond
+	defer func() { builderUpstreamTimeout = prev }()
+	env = newBuilderHTTPEnv(t, &blockingLLM{})
+	tok, _, _ = env.user(t, "acme", "alice")
+	env.workflowDraft(tok, map[string]any{"requirement": "x", "name": "n"}).Status(http.StatusGatewayTimeout)
 }

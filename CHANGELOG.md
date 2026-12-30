@@ -7,6 +7,12 @@
 
 ### Changed
 
+- **AI Builder HTTP 入口（P3-2b，无迁移）**
+  - 新增 `POST /api/builder/business/drafts`：鉴权后调用 `Server.BuildBusinessDraft` 生成并校验/模拟草案，**不发布**；返回 `definition`/`version`（含 canonical `definitionJson`，不回显模型原始回复）/`simulation`/`attempts`（`n`/`error`）
+  - 新增 `POST /api/builder/business/{defId}/publish`：显式传 `versionId`（`defId`/`versionId` 均 TrimSpace，空值 400，避免被 P3-1 当作「取当前版本」），仅 `validated` 版本可发布，否则 409
+  - 生成接口：功能不可用 404、AI 未配置 503（均不消耗限流额度）；请求体 ≤32KiB（超限 413、空/非法 JSON 400）；每用户每分钟 5 次（读体之后、参数校验之前计数，参数非法也计数）；整次生成 `context.WithTimeout` 90s（包级 `builderUpstreamTimeout`），超时 504、客户端断开 499
+  - 固定错误映射：新增 `CodeBuilderConflict=40903`（重名/版本不可发布）、`CodeBuilderInvalid=42201`（模型 3 次非法，附 `attempts`）、`CodeBuilderUpstreamError=50203`、`CodeBuilderClientClosed=49901`；不使用 `serverError`，日志只记错误类别，不记 err 文本、需求、attempts 或模型输出；HTTP 审计照常只记字段名
+  - `codes.go` 中 502/504 段注释去掉「桌宠行为 AI」限定；`TestBuilderWiringAndNoRoutes` 改为断言恰有上述两条 `/api/builder/` 路由
 - **AI Builder（P3-2，自然语言→声明式业务定义草案，无迁移）**
   - 新增 `internal/builder`（仅依赖标准库与 `internal/business`）：封闭词汇 system prompt + 分隔块嵌入不可信需求；`ExtractJSON` 去代码围栏、限长 `MaxReplyBytes=64KiB`；`Build` 只把模型输出交给 P3-1 `business.ParseDefinition` 严格解码，失败时带错误摘要（≤512B）与上次回复（≤8KiB）修复，至多 `MaxAttempts=3` 次；Generator 出错不重试，ctx 结束返回 `ctx.Err()`，否则返回 `ErrGenerate` 且不包装上游原始错误
   - 新增 `internal/server/builder_adapter.go`：`Server.BuildBusinessDraft` 在调用 LLM 前校验网关、新建时的名称与既有定义 owner（跨 owner 返回 `ErrNotFound`）；经 `CreateDraft`/`SaveDraft`→`Validate`→`Simulate` 产出 validated 草案与模拟结果，**不调用 `Publish`**；非法 sample 以 `Simulation.Valid=false` 返回而非错误

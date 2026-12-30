@@ -276,6 +276,22 @@
 | 用户验收 | `DEC-20261229-022`（`DEL-276`）/ `DEL-277` |
 | 基线/提交/推送授权 | `DEC-20261229-023`（`DEL-278`）；部署由用户自行执行 |
 
+## 阶段基线：2026-12-30_ai-builder-http（P3-2b AI Builder HTTP 入口）
+
+| 项 | 值 |
+|---|---|
+| Baseline ID | `BASELINE-AI-BUILDER-HTTP-V1` |
+| Project / Stage | Workbench / `2026-12-30_ai-builder-http` |
+| 冻结时间 | 2026-12-30 |
+| 基线状态 | `FROZEN` |
+| E2E schema | `38`（无迁移） |
+| 阶段基线记录 | `.project-execution/stages/2026-12-30_ai-builder-http/baseline/BASELINE_AI_BUILDER_HTTP_V1.md`（`DEL-291`） |
+| 交付物清单 | `.project-execution/stages/2026-12-30_ai-builder-http/MANIFEST.md` |
+| 设计审查 | `DEL-282` FAIL → `DEL-283` FAIL → `DEL-284` PASS（0 阻断） |
+| 实施审查 | `DEL-288` PASS（0 阻断） |
+| 用户验收 | `DEC-20261230-003`（`DEL-289`）/ `DEL-290` |
+| 提交/推送 | `DEC-20261230-004`（`DEL-292`）授权 commit/push；部署未授权 |
+
 ## 基线变更规则
 
 1. 历史基线记录不得覆盖；新增基线以新 Baseline ID 追加（如 `BASELINE-STAGE10-1-V2`）并记录替代关系。

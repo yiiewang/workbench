@@ -164,6 +164,9 @@ func (s *Server) registerAIAPIRoutes(api iris.Party, auth iris.Handler) {
 	api.Delete("/ai/sessions/{id}", auth, s.handleAISessionDelete)
 	api.Put("/ai/sessions/{id}/messages", auth, s.handleAISessionMessagesUpsert)
 	api.Post("/ai/sessions/{id}/compact", auth, s.handleAISessionCompact)
+	// AI Builder：自然语言生成声明式业务定义草案（不发布）；发布需显式指定已校验版本
+	api.Post("/builder/business/drafts", auth, s.handleBuilderBusinessDraft)
+	api.Post("/builder/business/{defId}/publish", auth, s.handleBuilderBusinessPublish)
 }
 
 // registerAdminRoutes 注册 Admin API（需 admin 或 org_admin 角色，

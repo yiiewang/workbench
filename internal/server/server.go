@@ -89,6 +89,8 @@ type Server struct {
 	pipelineLive pipelineLiveHub
 	// petThinkLimiter 桌宠行为 AI 用户级内存限流（仅 /api/pet/think；不依赖 SQLite）
 	petThinkLimiter petThinkRateLimiter
+	// builderLimiter AI Builder 生成接口用户级内存限流（仅 POST /api/builder/business/drafts）
+	builderLimiter builderRateLimiter
 	// petSubsystem 桌宠感知/记忆/建议反应子系统（惰性初始化；见 pet_reactor.go）
 	petMu      sync.Mutex
 	petSubsys  *petSubsystem

@@ -34,19 +34,29 @@ const (
 	// 5xx 服务端错误
 	CodeInternalError = 50000 // 内部错误
 
-	// 502 上游/模型响应错误（桌宠行为 AI）
+	// 502 上游/模型响应错误
 	CodeAIUpstreamError = 50201 // 上游 AI 网关请求失败
 	CodeAIInvalidOutput = 50202 // 上游 AI 返回不符合约定 JSON schema
+
+	CodeBuilderUpstreamError = 50203 // AI Builder 生成时上游 AI 请求失败
 
 	// 503 服务不可用
 	CodeAINotConfigured = 50301 // AI 功能未配置（config.yaml ai 段缺失 api_key/base_url）
 
-	// 504 上游超时（桌宠行为 AI）
+	// 504 上游超时
 	CodeAIUpstreamTimeout = 50401 // 上游 AI 服务超时
 
 	// 409 冲突
 	CodeTaskConflict   = 40901 // 任务乐观锁冲突（baseRevision 落后于服务端 revision）
 	CodeReindexRunning = 40902 // 全量重建已在进行中（防重复触发）
+
+	CodeBuilderConflict = 40903 // AI Builder 定义重名或版本不可发布
+
+	// 422 不可处理
+	CodeBuilderInvalid = 42201 // AI Builder 模型多次输出不合法定义
+
+	// 499 客户端关闭请求
+	CodeBuilderClientClosed = 49901 // AI Builder 生成中客户端断开
 )
 
 // errMsgMap 错误字典：业务码 → 默认消息
@@ -82,6 +92,11 @@ var errMsgMap = map[int]string{
 	CodeAIUpstreamTimeout:  "AI upstream timeout",
 	CodeTaskConflict:       "Task conflict: outdated baseRevision, server copy returned",
 	CodeReindexRunning:     "Reindex already running",
+
+	CodeBuilderConflict:      "Definition name already exists or version conflict",
+	CodeBuilderInvalid:       "Model did not produce a valid definition",
+	CodeBuilderClientClosed:  "Client closed request",
+	CodeBuilderUpstreamError: "AI upstream error",
 }
 
 // errMsg 返回业务码对应的默认消息，未注册时返回兜底消息

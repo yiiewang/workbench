@@ -177,9 +177,16 @@ func TestBuildBusinessDraftLLMFailures(t *testing.T) {
 func TestBuilderWiringAndNoRoutes(t *testing.T) {
 	srv, _, _, _ := newExecutionShadowTestServer(t, nil)
 	assert.True(t, srv.builderEnabled)
+	var builderRoutes []string
 	for _, r := range srv.App().GetRoutesReadOnly() {
-		assert.NotContains(t, strings.ToLower(r.Path()), "builder")
+		if strings.Contains(strings.ToLower(r.Path()), "builder") {
+			builderRoutes = append(builderRoutes, r.Method()+" "+r.Path())
+		}
 	}
+	assert.ElementsMatch(t, []string{
+		"POST /api/builder/business/drafts",
+		"POST /api/builder/business/{defId}/publish",
+	}, builderRoutes)
 
 	var empty Server
 	assert.False(t, newBuilderEnabled(&empty))
